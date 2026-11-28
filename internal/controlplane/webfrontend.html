@@ -1176,9 +1176,11 @@
   #hk-log { flex: 1; overflow-y: auto; padding: 12px max(32px, calc((100% - 768px) / 2));
             font-family: var(--seek-mono); font-size: 12px; line-height: 19px; }
   #hk-log .pane-hint { font-family: var(--seek-sans); }
-  // #hk-pause.held 不另加样式（c_jkyu7a 复核）：main 上它本来就没有 CSS——冻结态由
-  // 图标形状（pause→play）+ 字标（暂停→恢复）承载，≤480px 收起字标后形状仍在，
-  // 本来就不是「只靠颜色」；开关态补的是 aria-pressed（标记里 + 点击处）。
+  /* #hk-pause.held 不另加样式（c_jkyu7a 复核）：main 上它本来就没有 CSS——冻结态由
+     图标形状（pause→play）+ 字标（暂停→恢复）承载，≤480px 收起字标后形状仍在，
+     本来就不是「只靠颜色」；开关态补的是 aria-pressed（标记里 + 点击处）。
+     注：样式块里只能用 slash-star——`//` 不是 CSS 注释，解析器会把它连同下一条
+     规则的选择器并成一条非法规则整条丢弃（本条注释首版就吞掉了 .hk-row）。 */
   .hk-row { display: flex; gap: 10px; white-space: nowrap; }
   .hk-row .hk-ts { color: var(--seek-fg-dim); flex: none; }
   .hk-row .hk-hook { color: var(--seek-ok); flex: none; max-width: 180px;

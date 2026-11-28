@@ -29,7 +29,7 @@ import (
 // updates this pin IN THE SAME COMMIT:
 //
 //	shasum -a 256 internal/controlplane/webfrontend.html
-const webPageSHA256 = "c606a5fcf6437b57ff40783e25cef395e3dfdb8b17ff85918ff73769fc57bd52"
+const webPageSHA256 = "5fd5275040336c214b06da0fd6e451c2da1c53d41e240463eb89d8c19056051e"
 
 func TestWeb_AssetHashPinned(t *testing.T) {
 	sum := sha256.Sum256(webPage)
@@ -344,10 +344,12 @@ func TestWeb_GzipSkipsSSE(t *testing.T) {
 // cannot see HTML: webfrontend.html is one embedded data asset no
 // toolchain parses, while drive/* pre-merges ride textual
 // auto-merge — the more concurrent the cards, the more of these.
-// Three assertion groups move "page silently broken" from
-// headless-acceptance time to go-test time. Pure test assertions,
-// no production surface (mechanisms.md 口径: test-only code is not
-// a resident mechanism).
+// Four assertion groups move "page silently broken" from
+// headless-acceptance time to go-test time — three merge-swallow
+// shapes, plus css-comment-syntax, the hand-written twin (a `//`
+// comment in <style> takes the next rule with it, c_jkyu7a). Pure
+// test assertions, no production surface (mechanisms.md 口径:
+// test-only code is not a resident mechanism).
 //
 // The good state runs against the embedded webPage; the bad states
 // in the paired Detect* tests are transforms of that same string —
@@ -436,8 +438,75 @@ func keyComponentProblems(page []byte) []string {
 	return problems
 }
 
+// cssSlashCommentHint rides the CSS-syntax group's failure lines.
+const cssSlashCommentHint = "CSS 只有 /* */ 注释，写 // 的是把 JS 习惯带进了样式块；见 docs/pitfalls/web-frontend-asset-plane/「CSS 里写双斜杠行注释会连吞下一条规则」条目（卡 c_jkyu7a）"
+
+// CSS legal homes of `//`: inside a /* comment */, a quoted string, or a
+// url(...) token. Blanked IN PLACE (bytes become spaces, newlines stay), so
+// offsets and line numbers in the blanked text still address the source.
+var cssLegalDoubleSlash = []*regexp.Regexp{
+	regexp.MustCompile(`(?s)/\*.*?\*/`),                       // well-formed comments
+	regexp.MustCompile(`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'`), // quoted strings
+	regexp.MustCompile(`(?i)url\([^)]*\)`),                    // unquoted URLs
+}
+
+// cssSlashCommentProblems: `//` is not a CSS comment. The parser reads it —
+// and everything up to the next `{` — as the SELECTOR of the rule that
+// follows; that selector is invalid, so the whole rule is dropped with no
+// error anywhere: go test stays green, every headless suite stays green, and
+// only the rendered page shows the loss. c_jkyu7a's first cut lost
+// `.hk-row { display: flex; gap: 10px }` this way and the audit rows collapsed
+// into one run-on line. A stray `*/` (comment close with no opener) and an
+// unterminated `/*` poison the next rule the same way, so both are flagged.
+func cssSlashCommentProblems(page []byte) []string {
+	s := bytes.Index(page, []byte("<style>"))
+	e := bytes.Index(page, []byte("</style>"))
+	if s < 0 || e < s {
+		return []string{"<style> 块不在场或未闭合——CSS 注释语法守卫无从运行"}
+	}
+	css := append([]byte{}, page[s+len("<style>"):e]...)
+	for _, re := range cssLegalDoubleSlash {
+		for _, m := range re.FindAllIndex(css, -1) {
+			for i := m[0]; i < m[1]; i++ {
+				if css[i] != '\n' {
+					css[i] = ' '
+				}
+			}
+		}
+	}
+	var problems []string
+	for _, tok := range []string{"//", "*/", "/*"} {
+		for start := 0; ; {
+			i := bytes.Index(css[start:], []byte(tok))
+			if i < 0 {
+				break
+			}
+			i += start
+			start = i + 1
+			// css starts after the <style> tag itself — count from there, or
+			// the reported line is off by one whenever a newline sits in the gap.
+			line := bytes.Count(page[:s+len("<style>")+i], []byte("\n")) + 1
+			msg := fmt.Sprintf("<style> 第 %d 行有游离的 %q——%s", line, tok, cssSlashCommentHint)
+			// Name what the parser eats. `//` / `*/`: the text up to the next
+			// block becomes the following rule's selector, invalid, rule
+			// dropped. An unterminated `/*` comments out everything after it.
+			if tok == "/*" {
+				msg += "；未闭合，其后的规则到 </style> 为止全部被注释掉"
+			} else if b := bytes.Index(css[i:], []byte("{")); b > 0 {
+				tail := []rune(strings.Join(strings.Fields(string(css[i:i+b])), " "))
+				if len(tail) > 48 {
+					tail = append([]rune("…"), tail[len(tail)-47:]...)
+				}
+				msg += fmt.Sprintf("；到下一个 { 为止的文本会成为下一条规则的选择器并把它整条带走：%q", string(tail))
+			}
+			problems = append(problems, msg)
+		}
+	}
+	return problems
+}
+
 // TestWeb_PageStructureGuard is the GOOD state: the embedded page
-// as shipped satisfies all three groups. The paired Detect* tests
+// as shipped satisfies every group. The paired Detect* tests
 // prove each group goes red on constructed corruption — two states
 // per group, or the green here could be vacuous.
 func TestWeb_PageStructureGuard(t *testing.T) {
@@ -448,6 +517,7 @@ func TestWeb_PageStructureGuard(t *testing.T) {
 		{"tag-balance", tagBalanceProblems},
 		{"id-uniqueness", idUniquenessProblems},
 		{"key-components", keyComponentProblems},
+		{"css-comment-syntax", cssSlashCommentProblems},
 	} {
 		if probs := g.check(webPage); len(probs) > 0 {
 			t.Errorf("结构守卫 %s 组对当前页面报红（好样本应绿）：%s", g.name, strings.Join(probs, "; "))
@@ -562,4 +632,57 @@ func TestWeb_StructureGuardDetectsMissingKeyComponent(t *testing.T) {
 			t.Errorf("改名应同时红「input 恰一次」与「textarea#input 在场」两条，得：%s", strings.Join(probs, "; "))
 		}
 	})
+}
+
+// TestWeb_StructureGuardDetectsSlashComment: the c_jkyu7a replica. A `//`
+// line comment written into <style> takes the next rule with it — turn the
+// block comment above .hk-row back into its `//` form and the CSS-syntax
+// group must go red naming .hk-row. The legal homes of `//` (comment, string,
+// url) have to stay green, or the guard could not be lived with.
+func TestWeb_StructureGuardDetectsSlashComment(t *testing.T) {
+	const open, close = "  /* #hk-pause.held 不另加样式", "（本条注释首版就吞掉了 .hk-row）。 */"
+	if !bytes.Contains(webPage, []byte(open)) || !bytes.Contains(webPage, []byte(close)) {
+		t.Fatal("锚点漂了：.hk-row 上方的块注释不再是这个形状——换仍存在的锚点")
+	}
+	t.Run("pure // lines", func(t *testing.T) {
+		corrupt := bytes.Replace(webPage, []byte(open), []byte("  // #hk-pause.held 不另加样式"), 1)
+		corrupt = bytes.Replace(corrupt, []byte(close), []byte("（本条注释首版就吞掉了 .hk-row）。"), 1)
+		probs := cssSlashCommentProblems(corrupt)
+		joined := strings.Join(probs, "\n")
+		if !strings.Contains(joined, `"//"`) || !strings.Contains(joined, `.hk-row"`) {
+			t.Errorf("纯 // 行注释应红且点名被带走的选择器 .hk-row，得：%d 条：%s", len(probs), joined)
+		}
+		// The pointer must name the real line: count newlines up to the first
+		// `//` in the corrupted page and expect exactly that number.
+		at := bytes.Index(corrupt, []byte("// #hk-pause.held"))
+		want := fmt.Sprintf("第 %d 行", bytes.Count(corrupt[:at], []byte("\n"))+1)
+		if !strings.Contains(joined, want) {
+			t.Errorf("失败信息应指到真实行号 %s，得：%s", want, joined)
+		}
+	})
+	t.Run("leftover comment close", func(t *testing.T) {
+		corrupt := bytes.Replace(webPage, []byte(open), []byte("  // #hk-pause.held 不另加样式"), 1)
+		probs := cssSlashCommentProblems(corrupt)
+		joined := strings.Join(probs, "\n")
+		if !strings.Contains(joined, `"//"`) || !strings.Contains(joined, `"*/"`) {
+			t.Errorf("// 与游离的 */ 应各报一条，得：%s", joined)
+		}
+	})
+	around := func(extra string) []byte {
+		return bytes.Replace(webPage, []byte("</style>"), []byte(extra+"\n</style>"), 1)
+	}
+	for _, legal := range []string{
+		`a { content: "//"; }`,
+		`a { background: url(https://example.test/x.png); }`,
+		"/* // is fine inside a real comment */\na { color: red; }",
+	} {
+		if probs := cssSlashCommentProblems(around(legal)); len(probs) > 0 {
+			t.Errorf("合法的 // 被误报：%s → %s", legal, strings.Join(probs, "; "))
+		}
+	}
+	for _, bad := range []string{"*/\na { color: red; }", "/* never closed\na { color: red; }"} {
+		if probs := cssSlashCommentProblems(around(bad)); len(probs) == 0 {
+			t.Errorf("游离的注释定界符未检出：%s", bad)
+		}
+	}
 }
