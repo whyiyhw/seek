@@ -161,7 +161,7 @@
 #（+246941B）不是 main，勿混。web-gate 不带 -trimpath，绝对路径进产物，换
 # 目录重编有 ±9KB 量级抖动（实测两处独立 clone 分别 −8960B / +72B）——远在
 # 200KB 预算余量内，不改闸判据；主会话在自己检出重跑复核即同线。
-31827957
+31832005
 # 2026-11-28 c_lf2qrc 390px 审计行结论可见（本卡 delta +4120B，DELTA-added）：
 # 同路径非 -trimpath 实测（linux/amd64 CGO_ENABLED=0，同 worktree stash 往返）：
 # 32024673B → 32028793B；-trimpath 交叉核：31948663B → 31952847B（+4184B）。
@@ -244,3 +244,15 @@
 # 2026-11-28 c_4wpajv W6-8 补丁：390px composer 两侧留白（本卡 delta +88B，
 # DELTA-added；-trimpath 实测 main 31948607B → 本卡 31948695B）。增量是一行 CSS
 # （form 宽度 calc(100% - 24px)）；抬 pin 只认本卡 delta（31823749 → 31823837）。
+
+# 2026-11-28 c_jkyu7a 无障碍底线八处（本卡 delta +4048B，DELTA-added）：
+# 同路径实测（linux/amd64 CGO_ENABLED=0，基线 = main d2ea0233；续做车道按最终
+# 实现重量——只换 webfrontend.html 这一个进 embed 的文件）：非 -trimpath
+# 32028665B → 32032713B（+4048B）；-trimpath 交叉核 31952799B → 31956927B
+# （+4128B）。增量全是页面源（webfrontend.html 278360→284822B：
+# aria-label/role/aria-current/aria-pressed 语义层、<main id="center"> 收编六视图、
+# 输入类 :focus-visible 环、焦点 token 两主题提亮、.ws-caret 24×24、选中态左缘条 /
+# 描边），无新 Go。验收脚本（web-page-review 等 .mjs）与探针不进 embed。
+# 抬 pin 而非 --update-baseline 绝对值：本卡只认自己的 delta（31827957 →
+# 31832005；首测 +4192B 是改定前的读数，embed 段 ~4KB 台阶内的抖动），不吸收
+# 既有未棘轮漂移（同 c_lf2qrc 归因口径）。

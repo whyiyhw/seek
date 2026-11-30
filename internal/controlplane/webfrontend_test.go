@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1516,7 +1518,7 @@ func TestWeb_PageLazyResumeW65(t *testing.T) {
 func TestWeb_PageAssetPanelsW67(t *testing.T) {
 	page := string(webPage)
 	for _, need := range []string{
-		`<section id="agents" class="pane">`, // agents joins the .pane family
+		`<section id="agents" class="pane" aria-label="后台子代理">`, // agents joins the .pane family
 		`data-pane="agents"`, `data-pane="memory"`, `data-pane="stats"`, `data-pane="hooks"`,
 		`<span class="pane-title">`,
 		"padding: 16px max(32px, calc((100% - 768px) / 2))", // the 768 column
@@ -1839,4 +1841,545 @@ func TestWeb_PageMemoryPickerNarrow(t *testing.T) {
 	if !strings.Contains(narrow, ".pane-bar select, #hk-filter { max-width: 38vw; }") {
 		t.Error("≤480px select cap changed — the picker fix is a label change, not a wider select (c_b6chn5)")
 	}
+}
+
+// a11yBaselineProblems returns every way `page` falls short of the
+// accessibility baseline the 2026-11-27 page review pinned (card c_jkyu7a),
+// against accessibility-baseline.md + color.md. Empty = good.
+//
+// A page string goes in on purpose: the good state runs against the embedded
+// page, and the paired TestWeb_A11yBaselineDetects feeds it corrupted
+// transforms of that same string — two states per group, or the green could be
+// vacuous (same shape as tagBalanceProblems / the c_lxe3lz structure guard).
+//
+// What the review found, and what this now pins:
+//
+//	① #input carried only a placeholder — a placeholder is not a label
+//	   (1.3.1 / 3.3.2), and it disappears on the first keystroke;
+//	② .sess-row / .ws-head were div[tabindex=0] with Enter/Space already
+//	   wired but no role — the CSS comment said role=button while AT saw
+//	   a bare div; the .cur row had no aria-current either;
+//	③ the only <main> was #list, which display:none's in five of the six
+//	   views — those views had no landmark at all;
+//	④ the input classes swapped a 1px border colour on :focus with no
+//	   ring (the composer had none at all: border 0 + outline none), and
+//	   the focus colour missed 3:1 — dark vs the panel (2.38:1), light vs
+//	   the unfocused border (2.50–2.92:1). Focus indicator vs adjacent
+//	   colour AND vs the unfocused state needs 3:1; 2.4.13 wants a 2px
+//	   area, so a 1px border never qualifies even at 3:1;
+//	⑤ .ws-caret was 2px padding + a 13px icon = 17×17, inside a row that
+//	   is itself clickable — AA is 24×24 (2.5.8) and the Spacing exception
+//	   does not apply;
+//	⑦ the selected/active state rode background --seek-sel alone
+//	   (1.11:1 light / 1.34:1 dark against adjacent surfaces) with no
+//	   non-colour cue.
+//
+// The numeric half is measured, not pinned to literals: the theme tokens
+// are parsed out of the page and run through WCAG contrast, so a future
+// re-tint is free to move the values as long as the ratios hold. The
+// rendered half (computed style on a real page, screenshots) is the main
+// session's headless probe — out/ evidence, not this test.
+func a11yBaselineProblems(page string) []string {
+	var probs []string
+	bad := func(format string, args ...any) { probs = append(probs, fmt.Sprintf(format, args...)) }
+
+	// ① the chat input has a real accessible name.
+	if !strings.Contains(page, `aria-label="输入消息"`) {
+		bad("#input carries no aria-label — a placeholder is not a label (1.3.1 / 3.3.2)")
+	}
+	if !strings.Contains(page, `<textarea id="input"`) {
+		bad("#input is no longer the textarea — the a11y contract moved, re-anchor this guard")
+		return probs
+	}
+
+	// ② role + selected state on the two div-borne rows. Both are built in
+	// JS (div, because a row hosts buttons and a rename input), so this
+	// asserts the setAttribute at its only site — a rename here silently
+	// regresses AT to the bare-div shape.
+	for _, need := range []string{
+		`head.setAttribute('role', 'button');`,
+		`row.setAttribute('role', 'button');`,
+		// Enter/Space paths stay wired right beside the role (they were the
+		// half that already worked).
+		`if (ev.target !== row || (ev.key !== 'Enter' && ev.key !== ' ')) return;`,
+		`if (ev.target !== head || (ev.key !== 'Enter' && ev.key !== ' ')) return;`,
+		// role=button names the head from its content, and the first child is
+		// the caret button's aria-label — the head then reads as
+		// 「收起这个工作区 proj 3」(Chrome AX tree, measured) while its action
+		// is "go to this workspace". An explicit label ends name-from-content.
+		`head.setAttribute('aria-label', (g.noBind ? '工作区 ' : '切换到工作区 ') + g.name`,
+		// Same reason on the session row: focusing it shows the rename /
+		// archive buttons (:focus-within), and a content-derived name then
+		// reads「标题 6天 重命名会话 归档会话」. The label is title + relative
+		// time, stable across idle and focused (measured both).
+		`row.setAttribute('aria-label', (s.archived ? '已归档，' : '') + (s.title || '（无标题）')`,
+	} {
+		if !strings.Contains(page, need) {
+			bad("embedded page lost the a11y row piece %q (c_jkyu7a)", need)
+		}
+	}
+	// .cur and aria-current have ONE writer. Session rows, workspace heads,
+	// memory rows and agent rows (native buttons carrying the same .cur)
+	// all change selection through setCur, so the AT state cannot drift
+	// behind the visual one. A bare classList write on 'cur' anywhere else
+	// is that drift starting — count them.
+	if !strings.Contains(page, "function setCur(el, on) {") ||
+		!strings.Contains(page, "if (on) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');") {
+		bad("setCur — the single writer of .cur + aria-current — is gone or no longer mirrors the state (c_jkyu7a)")
+	}
+	for _, w := range []struct {
+		literal string
+		want    int
+	}{
+		{`classList.toggle('cur'`, 1}, // setCur itself
+		{`classList.add('cur'`, 0},
+		{`classList.remove('cur'`, 0},
+	} {
+		if got := strings.Count(page, w.literal); got != w.want {
+			bad("page carries %d× %q, want %d — .cur is only written through setCur so aria-current follows (c_jkyu7a)", got, w.literal, w.want)
+		}
+	}
+	for _, need := range []string{
+		`setCur(row, row.dataset.sid === sid);`,   // agents list
+		`setCur(row, row.dataset.name === name);`, // memory list
+	} {
+		if !strings.Contains(page, need) {
+			bad("asset-pane row selection bypasses setCur: %q missing (c_jkyu7a)", need)
+		}
+	}
+
+	// aria-pressed on the four toggle families: the initial markup where the
+	// control exists statically, the runtime write where it is built/updated.
+	for _, need := range []string{
+		`id="side-arch" class="btn-icon" type="button" title="显示归档会话" aria-label="显示归档会话" aria-pressed="false"`,
+		`sideArch.setAttribute('aria-pressed', String(showArchived));`,
+		`id="hk-pause" type="button"`,
+		`hkPauseBtn.setAttribute('aria-pressed', 'true');`,
+		`hkPauseBtn.setAttribute('aria-pressed', 'false');`,
+		`b.setAttribute('aria-pressed', String(w === trend.win));`, // trend window buttons (.tbtn)
+		`b.setAttribute('aria-pressed', String(on));`,              // #set-theme three-way
+	} {
+		if !strings.Contains(page, need) {
+			bad("embedded page lost the toggle-state piece %q (c_jkyu7a)", need)
+		}
+	}
+
+	// ③ one main landmark that every view lives inside: the centre column is
+	// <main id="center">, and the four asset panes plus the composer are
+	// inside it. #list is a plain div now (it was the landmark that
+	// display:none'd away).
+	centerStart := strings.Index(page, `<main id="center">`)
+	if centerStart < 0 {
+		bad("#center is not the page's <main> landmark (c_jkyu7a) — five of six views would be landmark-less")
+	} else {
+		harnessEnd := strings.Index(page[centerStart:], "</main>")
+		if harnessEnd < 0 {
+			bad("main landmark shape changed: <main id=\"center\"> never closes")
+		} else {
+			centerBlock := page[centerStart : centerStart+harnessEnd]
+			for _, id := range []string{"agents", "memory", "stats", "hooks"} {
+				if strings.Index(centerBlock, `<section id="`+id+`"`) < 0 {
+					bad("pane %q is outside the main landmark — that view would have no landmark", id)
+				}
+			}
+			for _, id := range []string{"list", "hist", "fresh-hero", "form"} {
+				if !strings.Contains(centerBlock, `id="`+id+`"`) {
+					bad("#%s escaped the main landmark — the conversation / history views lose their landmark", id)
+				}
+			}
+		}
+	}
+	if strings.Contains(page, `<main id="list">`) {
+		bad("#list is still a <main> — the centre column owns the landmark now (two mains would both hide in turn)")
+	}
+	// Exactly one landmark, never nested: a second <main> inside #center is
+	// the #list shape again.
+	if opens, closes := strings.Count(page, "<main"), strings.Count(page, "</main>"); opens != 1 || closes != 1 {
+		bad("page carries %d <main> / %d </main>, want 1/1 — one landmark, no nesting (c_jkyu7a)", opens, closes)
+	}
+	// Each pane carries an accessible name: <section> + aria-label = region.
+	for _, need := range []string{
+		`<section id="agents" class="pane" aria-label="后台子代理">`,
+		`<section id="memory" class="pane" aria-label="记忆浏览">`,
+		`<section id="stats" class="pane" aria-label="会话统计">`,
+		`<section id="hooks" class="pane" aria-label="hooks 审计日志">`,
+	} {
+		if !strings.Contains(page, need) {
+			bad("embedded page lost the pane label %q (c_jkyu7a: named sections are regions)", need)
+		}
+	}
+
+	// ④ inputs get a 2px :focus-visible ring, and no rule may leave a
+	// 1px border swap as the only focus affordance.
+	for _, need := range []string{
+		`body:not(.dropping) form:has(#input:focus-visible) { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }`,
+		`#side-search:focus-visible, #menu .dirfilter:focus-visible, .sess-edit:focus-visible {`,
+		`.sess-row:focus-visible { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }`,
+		`button:focus-visible { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }`,
+		// The drag-drop cue the composer ring must yield to (see below).
+		`body.dropping form { outline: 2px dashed var(--seek-line-focus); outline-offset: -4px; }`,
+	} {
+		if !strings.Contains(page, need) {
+			bad("embedded page lost the focus-ring piece %q (c_jkyu7a)", need)
+		}
+	}
+	// :has() arguments count toward specificity. An unprefixed
+	// form:has(#input:focus-visible) is (1,1,1) and outranks body.dropping
+	// form's (0,1,1): with the textarea focused (its normal state — it is
+	// autofocused) the 2px dashed drop target is replaced by the solid ring.
+	// Measured on the first cut of this card: outline "2px solid", offset 1px,
+	// under body.dropping. The body:not(.dropping) prefix is what restores it.
+	if strings.Contains(page, "\n  form:has(#input:focus-visible) {") {
+		bad("composer focus ring is not scoped past body.dropping — it outranks the drag-drop cue and hides the drop target while the input holds focus (c_jkyu7a)")
+	}
+	for _, gone := range []string{
+		"#input:focus { border-color: var(--seek-line-focus); }",
+		"#side-search:focus { border-color: var(--seek-line-focus); }",
+		".sess-row:focus-visible { outline: 1px",
+		"outline: 1px solid var(--seek-line-focus)",
+	} {
+		if strings.Contains(page, gone) {
+			bad("page still carries the retired focus affordance %q — a 1px border swap fails 2.4.13 and the >=3:1 indicator rule", gone)
+		}
+	}
+	// .sess-edit's resting border is --seek-line, not the ring's own token:
+	// the ring has to contrast with the UNFOCUSED state, and a border painted
+	// in the ring colour makes that pair 1:1 by construction.
+	if edit := cssRuleAt(page, "\n  .sess-edit {"); !strings.Contains(edit, "border: 1px solid var(--seek-line);") || strings.Contains(edit, "--seek-line-focus") {
+		bad(".sess-edit resting border must be --seek-line (c_jkyu7a: ring vs unfocused >= 3:1) — rule reads %q", edit)
+	}
+
+	// ⑤ the workspace caret is a full 24×24 target (2.5.8 AA). It sits inside
+	// an itself-clickable row, so Spacing cannot excuse a smaller box.
+	caret := cssRuleAt(page, "\n  .ws-head .ws-caret {")
+	if caret == "" {
+		bad(".ws-caret rule not found — the touch-target guard cannot run")
+	}
+	for _, need := range []string{"width: 24px", "height: 24px"} {
+		if !strings.Contains(caret, need) {
+			bad(".ws-caret is no longer a 24×24 target (%q missing) — AA floor is 24×24 (2.5.8, c_jkyu7a)", need)
+		}
+	}
+
+	// ⑦ the selected/active state carries a non-colour cue for every family
+	// the review named: rows get a left bar (the W6 skeleton's「▌当前会话」,
+	// same as .ws-head.cur), borderless toggle buttons a brand ring, and the
+	// theme picker — which owns a 1px --seek-line border already — swaps that
+	// border for the brand colour (an inset ring there would double the line).
+	for _, need := range []string{
+		`.sess-row.cur, .mem-row.cur, .ag-row.cur { box-shadow: inset 2px 0 0 var(--seek-brand); }`,
+		`#side-arch.on, #side-find.on { background: var(--seek-sel); box-shadow: inset 0 0 0 1px var(--seek-brand); }`,
+		`.tbtn.on { color: var(--seek-fg); background: var(--seek-sel); box-shadow: inset 0 0 0 1px var(--seek-brand); }`,
+	} {
+		if !strings.Contains(page, need) {
+			bad("embedded page lost the selected-state cue %q (c_jkyu7a: --seek-sel alone is 1.11:1 light / 1.34:1 dark)", need)
+		}
+	}
+	if setTheme := cssRuleAt(page, "\n  #set-theme button.on {"); !strings.Contains(setTheme, "border-color: var(--seek-brand);") {
+		bad("#set-theme .on lost its brand border — the three-way theme choice would be background-only again (rule: %q)", setTheme)
+	}
+	// #hk-pause.held needs no CSS on purpose: its state is carried by icon
+	// shape (pause→play) and label (暂停→恢复) — non-colour already, at every
+	// width (≤480px hides the label, the icon shape stays). What it lacked
+	// was the AT state, pinned above via aria-pressed.
+
+	// Numeric half: the focus ring and the selection cue must clear 3:1
+	// against every surface they can land on (color.md「UI 组件对其相邻
+	// 表面 / 焦点指示器对相邻色与未聚焦态 3:1」). Ratios are COMPUTED from
+	// the page's tokens, so a re-tint passes as long as the floor holds.
+	for _, theme := range []struct {
+		name   string
+		anchor string
+	}{
+		{"dark", `  :root {`},
+		{"light", `  :root[data-theme="light"] {`},
+	} {
+		block, err := cssBlockAt(page, theme.anchor)
+		if err != nil {
+			bad("%s token block: %v", theme.name, err)
+			continue
+		}
+		focus, ok := cssToken(block, "--seek-line-focus")
+		if !ok {
+			bad("%s: --seek-line-focus missing from the token block", theme.name)
+			continue
+		}
+		brand, ok := cssToken(block, "--seek-brand")
+		if !ok {
+			bad("%s: --seek-brand missing from the token block", theme.name)
+			continue
+		}
+		sel, ok := cssToken(block, "--seek-sel")
+		if !ok {
+			bad("%s: --seek-sel missing from the token block", theme.name)
+			continue
+		}
+		surfaceHex := func(name string) string {
+			hex, ok := cssToken(block, name)
+			if !ok || !strings.HasPrefix(hex, "#") {
+				bad("%s: %s is not an opaque hex token (%q)", theme.name, name, hex)
+				return ""
+			}
+			return hex
+		}
+		for _, surface := range []string{"--seek-panel", "--seek-inset", "--seek-soft"} {
+			if hex := surfaceHex(surface); hex != "" {
+				if r := wcagContrast(focus, hex); r < 3 {
+					bad("%s: focus ring %s vs %s %s = %.2f:1, want >= 3:1 (focus indicator vs adjacent surface)",
+						theme.name, focus, surface, hex, r)
+				}
+				// The brand cue rides the same surfaces when the row is selected…
+				if r := wcagContrast(brand, hex); r < 3 {
+					bad("%s: selection cue %s vs %s %s = %.2f:1, want >= 3:1 (UI component vs adjacent surface)",
+						theme.name, brand, surface, hex, r)
+				}
+			}
+		}
+		// …and against the UNFOCUSED state — the 1px border each input wears at
+		// rest (--seek-line over the inset field for #side-search / .dirfilter /
+		// .sess-edit, --seek-line-2 over the panel card for the composer). This
+		// is the pair the old light token failed (2.50–2.92:1) while passing
+		// every surface pair: "vs unfocused" is a separate axis, not implied.
+		for _, rest := range []struct{ line, under string }{
+			{"--seek-line", "--seek-inset"},
+			{"--seek-line-2", "--seek-panel"},
+		} {
+			lineTok, ok := cssToken(block, rest.line)
+			under := surfaceHex(rest.under)
+			if !ok || under == "" {
+				bad("%s: %s / %s missing from the token block", theme.name, rest.line, rest.under)
+				continue
+			}
+			border, err := blendOver(lineTok, under)
+			if err != nil {
+				bad("%s: %s %q does not parse: %v", theme.name, rest.line, lineTok, err)
+				continue
+			}
+			if r := wcagContrast(focus, border); r < 3 {
+				bad("%s: focus ring %s vs unfocused border %s (%s on %s) = %.2f:1, want >= 3:1 (focus indicator vs unfocused state)",
+					theme.name, focus, border, rest.line, rest.under, r)
+			}
+		}
+		// …and over the selected control's own composite fill, which is the
+		// tighter pair (--seek-sel is a translucent overlay). Rows sit on the
+		// sidebar panel and the asset panes' inset; the window buttons ride a
+		// soft card — the light soft pair is the tightest on the page (3.29:1).
+		for _, under := range []string{"--seek-panel", "--seek-inset", "--seek-soft"} {
+			if hex := surfaceHex(under); hex != "" {
+				composite, err := blendOver(sel, hex)
+				if err != nil {
+					bad("%s: --seek-sel %q does not parse: %v", theme.name, sel, err)
+					continue
+				}
+				if r := wcagContrast(brand, composite); r < 3 {
+					bad("%s: selection cue %s vs selected fill %s (sel on %s) = %.2f:1, want >= 3:1 (state indicator on its own surface)",
+						theme.name, brand, composite, under, r)
+				}
+			}
+		}
+	}
+	return probs
+}
+
+// TestWeb_PageA11yBaseline is the GOOD state: the embedded page as shipped
+// clears every group.
+func TestWeb_PageA11yBaseline(t *testing.T) {
+	if probs := a11yBaselineProblems(string(webPage)); len(probs) > 0 {
+		t.Errorf("accessibility baseline reports %d problem(s) on the shipped page (good sample must be clean):\n%s",
+			len(probs), strings.Join(probs, "\n"))
+	}
+}
+
+// TestWeb_A11yBaselineDetects proves the guard goes red on constructed
+// regressions of the real page — one transform per group, so a check that
+// silently stopped matching cannot hide behind the others' green. Each case
+// also requires the RIGHT group to fire (a problem naming its subject).
+func TestWeb_A11yBaselineDetects(t *testing.T) {
+	page := string(webPage)
+	for _, g := range []struct {
+		name    string
+		from    string
+		to      string
+		mustSay []string // at least one problem has to carry one of these
+	}{
+		{"composer ring outranks the drag-drop cue",
+			"body:not(.dropping) form:has(#input:focus-visible) {", "form:has(#input:focus-visible) {",
+			[]string{"dropping"}},
+		{"a second main landmark",
+			`<div id="list"></div>`, `<main id="list"></main>`,
+			[]string{"<main>"}},
+		{"session row left to name-from-content",
+			"row.setAttribute('aria-label', (s.archived", "row.dataset.label = (s.archived",
+			[]string{"a11y row piece"}},
+		{"selection written around setCur",
+			"setCur(row, row.dataset.name === name);", "row.classList.toggle('cur', row.dataset.name === name);",
+			[]string{"setCur"}},
+		{"focus token back under the floor",
+			"--seek-line-focus:#828fa3;", "--seek-line-focus:#4b586b;",
+			[]string{"focus ring"}},
+		{"caret back under 24px",
+			"width: 24px; height: 24px; padding: 0;", "padding: 2px;",
+			[]string{".ws-caret"}},
+		{"toggle state left colour-only",
+			"#side-arch.on, #side-find.on { background: var(--seek-sel); box-shadow: inset 0 0 0 1px var(--seek-brand); }",
+			"#side-arch.on, #side-find.on { background: var(--seek-sel); }",
+			[]string{"selected-state cue"}},
+	} {
+		t.Run(g.name, func(t *testing.T) {
+			if !strings.Contains(page, g.from) {
+				t.Fatalf("sample anchor drifted — %q no longer on the page; re-anchor this guard", g.from)
+			}
+			probs := a11yBaselineProblems(strings.Replace(page, g.from, g.to, 1))
+			if len(probs) == 0 {
+				t.Fatalf("regression not detected — this guard is vacuous for the shape %q → %q", g.from, g.to)
+			}
+			var hit bool
+			for _, p := range probs {
+				for _, want := range g.mustSay {
+					if strings.Contains(p, want) {
+						hit = true
+					}
+				}
+			}
+			if !hit {
+				t.Errorf("detected, but no problem names the broken guard (want one of %v); got:\n%s", g.mustSay, strings.Join(probs, "\n"))
+			}
+		})
+	}
+}
+
+// TestWeb_A11yContrastHelpersBite: the numeric half is only worth anything if
+// its floor can fail. The helpers are checked against WCAG's published
+// reference pairs, then the tokens this card retired go through the same
+// floor and have to come out red on exactly the pairs the review named.
+func TestWeb_A11yContrastHelpersBite(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want float64
+	}{
+		{"#000000", "#ffffff", 21.0},
+		{"#ffffff", "#000000", 21.0}, // symmetric
+		{"#767676", "#ffffff", 4.54}, // WCAG 1.4.3 understanding: the AA gray
+		{"#808080", "#808080", 1.0},
+	} {
+		if got := wcagContrast(c.a, c.b); math.Abs(got-c.want) > 0.005 {
+			t.Errorf("wcagContrast(%s, %s) = %.3f, want %.2f (WCAG reference pair)", c.a, c.b, got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		fg, bg, want string
+	}{
+		{"#1b1b1c", "#ffffff", "#1b1b1c"},               // opaque fg passes through
+		{"rgba(255,255,255,0)", "#1b1b1c", "#1b1b1c"},   // alpha 0 = the backdrop
+		{"rgba(255,255,255,.10)", "#1b1b1c", "#323233"}, // the probe's measured dark selected fill
+		{"rgba(38,49,72,.06)", "#f9fafb", "#eceef0"},    // …and the light one
+	} {
+		if got, err := blendOver(c.fg, c.bg); err != nil || got != c.want {
+			t.Errorf("blendOver(%s, %s) = %q, %v; want %q", c.fg, c.bg, got, err, c.want)
+		}
+	}
+	// The retired focus tokens miss the floor on the pairs that justified
+	// the re-tint: dark vs the panel, light vs the unfocused input border.
+	if r := wcagContrast("#4b586b", "#1b1b1c"); r >= 3 {
+		t.Errorf("floor does not bite: the retired dark focus token clears the panel (%.2f:1)", r)
+	}
+	border, err := blendOver("rgba(0,0,0,.10)", "#ffffff")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := wcagContrast("#7b8798", border); r >= 3 {
+		t.Errorf("floor does not bite: the retired light focus token clears the unfocused border %s (%.2f:1)", border, r)
+	}
+	// …while clearing every surface pair — which is why "vs unfocused" is
+	// its own axis in a11yBaselineProblems and not implied by the others.
+	if r := wcagContrast("#7b8798", "#f9fafb"); r < 3 {
+		t.Errorf("premise broke: the retired light focus token was supposed to pass the panel (%.2f:1)", r)
+	}
+}
+
+// cssToken reads a `--name: value;` declaration out of a CSS block.
+func cssToken(block, name string) (string, bool) {
+	i := strings.Index(block, name+":")
+	if i < 0 {
+		return "", false
+	}
+	rest := block[i+len(name)+1:]
+	end := strings.IndexAny(rest, ";}")
+	if end < 0 {
+		end = len(rest)
+	}
+	return strings.TrimSpace(rest[:end]), true
+}
+
+// blendOver composites a `#rrggbb` or `rgba(r,g,b,a)` token over an opaque
+// `#rrggbb` surface, so a translucent selection fill can be measured.
+func blendOver(fg, bg string) (string, error) {
+	br, bgc, bb, err := hexRGB(bg)
+	if err != nil {
+		return "", err
+	}
+	if strings.HasPrefix(fg, "#") {
+		return fg, nil
+	}
+	if !strings.HasPrefix(fg, "rgba(") && !strings.HasPrefix(fg, "rgb(") {
+		return "", fmt.Errorf("unsupported colour form %q", fg)
+	}
+	inner := fg[strings.Index(fg, "(")+1 : strings.Index(fg, ")")]
+	parts := strings.Split(inner, ",")
+	if len(parts) < 3 {
+		return "", fmt.Errorf("rgb needs three channels: %q", fg)
+	}
+	var ch [3]int
+	for i := 0; i < 3; i++ {
+		n, err := strconv.Atoi(strings.TrimSpace(parts[i]))
+		if err != nil || n < 0 || n > 255 {
+			return "", fmt.Errorf("bad channel in %q", fg)
+		}
+		ch[i] = n
+	}
+	a := 1.0
+	if len(parts) == 4 {
+		if a, err = strconv.ParseFloat(strings.TrimSpace(parts[3]), 64); err != nil {
+			return "", fmt.Errorf("bad alpha in %q", fg)
+		}
+	}
+	mix := func(c int, base int) int { return int(float64(c)*a + float64(base)*(1-a) + 0.5) }
+	return fmt.Sprintf("#%02x%02x%02x", mix(ch[0], br), mix(ch[1], bgc), mix(ch[2], bb)), nil
+}
+
+func hexRGB(h string) (int, int, int, error) {
+	if len(h) != 7 || !strings.HasPrefix(h, "#") {
+		return 0, 0, 0, fmt.Errorf("want #rrggbb, got %q", h)
+	}
+	var v [3]int
+	for i := 0; i < 3; i++ {
+		n, err := strconv.ParseUint(h[1+2*i:3+2*i], 16, 8)
+		if err != nil {
+			return 0, 0, 0, fmt.Errorf("bad hex %q", h)
+		}
+		v[i] = int(n)
+	}
+	return v[0], v[1], v[2], nil
+}
+
+// wcagContrast is the WCAG 2.x ratio between two opaque #rrggbb colours.
+func wcagContrast(a, b string) float64 {
+	la, lb := wcagLuminance(a), wcagLuminance(b)
+	hi, lo := math.Max(la, lb), math.Min(la, lb)
+	return (hi + 0.05) / (lo + 0.05)
+}
+
+func wcagLuminance(h string) float64 {
+	r, g, b, err := hexRGB(h)
+	if err != nil {
+		return 0
+	}
+	lin := func(v int) float64 {
+		s := float64(v) / 255
+		if s <= 0.03928 {
+			return s / 12.92
+		}
+		return math.Pow((s+0.055)/1.055, 2.4)
+	}
+	return 0.2126*lin(r) + 0.7152*lin(g) + 0.0722*lin(b)
 }

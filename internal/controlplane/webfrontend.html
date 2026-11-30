@@ -229,7 +229,10 @@
     --seek-primary-fg:#0f1115;
     --seek-line:  rgba(255,255,255,.12);  /* 主分隔线/边框（l2） */
     --seek-line-2:rgba(255,255,255,.06);  /* 列表行分隔线（l1，更淡一档） */
-    --seek-line-focus:#4b586b; /* 输入聚焦边框 */
+    /* 焦点环色（c_jkyu7a）：≥3:1 对 panel/inset/soft 与未聚焦边框（#828fa3：
+       5.25 / 5.56 / 4.79 / 4.43；旧的 #4b586b 只有 2.38/2.52）。本 token 另被
+       markdown 引用块左条与表头线复用（「更深一档的线」），提亮随之可见。 */
+    --seek-line-focus:#828fa3;
     --seek-fg:    #f9fafb;   /* 正文（dsh bluish-50；inset 17.5:1） */
     /* 次级/三级：dsh 暗列 bluish-300/400 档，逐对压 inset/panel/soft/accent
        均 ≥4.5:1（soft #232324 上 7.3 / 5.1）。 */
@@ -282,7 +285,8 @@
     --seek-primary-fg:#ffffff;
     --seek-line:  rgba(0,0,0,.10);
     --seek-line-2:rgba(0,0,0,.04);
-    --seek-line-focus:#7b8798;
+    --seek-line-focus:#667085;   /* 同上口径（4.76/4.97/4.27，对未聚焦边框 3.42–3.99；
+                                     旧 #7b8798 对未聚焦边框只有 2.50–2.92） */
     --seek-fg:    #0f1115;
     /* 次级取 §2 亮列 #61666b（白/panel/soft/accent 四底最低 4.98:1）。三级
        的实测值 #81858c 在四个亮底上只有 3.2–3.7（AA 正文不达标），故取
@@ -502,7 +506,16 @@
            resize: none; font: inherit; line-height: 24px;
            padding: 10px 16px 2px; min-height: 36px; max-height: 200px;
            overflow-y: auto; }
-  #input:focus { border-color: var(--seek-line-focus); }
+  /* 输入类焦点环（c_jkyu7a）：:focus-visible 2px 实环，环色 3:1 对面板与未聚焦边框
+     （基线 §焦点可见性——1px 边框换色即使 3:1 也合不上 2.4.13）。#input 自己无边框，
+     环套在 composer 卡片上：环贴着卡沿才像一个输入面，贴着 774 卡内的 textarea
+     会在卡中切出一道横线。:has 不可用时退化为无环（旧页面本来就零指示）。
+     :not(.dropping) 是给拖放让路：:has() 参数计入特异性，本规则 (1,2,2) 压过
+     body.dropping form 的 (0,1,1)——输入框聚焦时拖文件进来，W6-4 的 2px dashed
+     落点提示会被这圈实环顶掉。 */
+  body:not(.dropping) form:has(#input:focus-visible) { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }
+  #side-search:focus-visible, #menu .dirfilter:focus-visible, .sess-edit:focus-visible {
+    outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }
   .frow { display: flex; align-items: center; gap: 6px; height: 42px;
           padding: 2px 8px 6px; }
   .frow .sp { flex: 1; }
@@ -554,7 +567,7 @@
   #menu .dirfilter { width: 100%; box-sizing: border-box; padding: 4px 8px;
                      border: 1px solid var(--seek-line); border-radius: 8px;
                      background: var(--seek-inset); color: var(--seek-fg); font-size: 12px; }
-  #menu .dirfilter:focus { border-color: var(--seek-line-focus); outline: none; }
+  #menu .dirfilter:focus { border-color: var(--seek-line-focus); }   /* 环在 :focus-visible（上） */
   /* 弹层头行（c_lnsdvu 项目点选候源专用）：固定告知文案，不是可点行 */
   #menu .mh { padding: 6px 12px; color: var(--seek-fg-dim); font-size: 13px;
               line-height: 20px; border-bottom: 1px solid var(--seek-line); }
@@ -712,12 +725,14 @@
                 letter-spacing: .02em; }
   #side-sec .btn-icon { width: 22px; height: 22px; }
   #side-sec .ic { width: 14px; height: 14px; }
-  #side-arch.on, #side-find.on { background: var(--seek-sel); }  /* 开关态高亮 */
+  /* 开关态的非颜色指示（c_jkyu7a）：底色 --seek-sel 对侧栏底只有 1.11:1（亮）/
+     1.34:1（暗），状态本身要 ≥3:1（1.4.11）——补品牌蓝描边（对选中底 3.64 亮 /
+     4.82 暗）。 */
+  #side-arch.on, #side-find.on { background: var(--seek-sel); box-shadow: inset 0 0 0 1px var(--seek-brand); }
   #side-search { display: none; margin: 0 14px 8px; background: var(--seek-inset);
                  color: inherit; border: 1px solid var(--seek-line); border-radius: 8px;
                  padding: 5px 8px; font: inherit; font-size: 13px; outline: none; }
   #side.search-open #side-search { display: block; }   /* 点搜索钮才出场 */
-  #side-search:focus { border-color: var(--seek-line-focus); }
   #sess-list { flex: 1; overflow-y: auto; min-height: 0; }
   /* 侧栏脚（W6-2）：#side-nav = 五个视图钮的导航行（原 #bar 搬家，图标16+
      文字14、行高32、r8），静息透明、悬停才出一档底（dsh 的素行）；设置压底；
@@ -845,7 +860,14 @@
      钮（⤴ 取消归档）表达，不靠整体透明度。:not(.cur) 是让「归档+选中」
      仍吃选中底（.cur 与 .arch 同特异性，本规则在其后）。 */
   .sess-row.arch:not(.cur) { background: var(--seek-inset); }
-  .sess-row:focus-visible { outline: 1px solid var(--seek-line-focus); }
+  .sess-row:focus-visible { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }
+  /* 选中 / 激活态的非颜色指示（c_jkyu7a）：选中底 --seek-sel 对相邻面只有 1.11:1
+     （亮）/ 1.34:1（暗），状态指示本身要 ≥3:1（1.4.11 非文本对比）。行类补左缘
+     2px 品牌蓝竖条——W6 骨架图里「▌当前会话」画的就是它，与 .ws-head.cur 同款
+     （dsh nav-active 的 accent）；按钮类（.tbtn.on / #set-theme .on / #side-arch.on）
+     补品牌蓝 1px 描边。品牌蓝对选中底 3.64（亮）/ 4.82（暗）、对 panel 4.05 / 6.47，
+     两主题都过 3:1。--seek-accent 一字不动——它同时是用户气泡与主按钮的底。 */
+  .sess-row.cur, .mem-row.cur, .ag-row.cur { box-shadow: inset 2px 0 0 var(--seek-brand); }
   /* 悬停/聚焦才亮的行内操作组。行有了悬停层之后它不能再靠底色盖字：补丁色
      跟不了悬停层/选中层/归档底，会在提过一档的行上显出一块异色（亮偏浅、
      暗偏深）。改成行自己让位——padding 落在行上而不是 .t1/.t2 上，行内布局
@@ -859,9 +881,11 @@
   .sess-row:hover .sess-acts, .sess-row:focus-within .sess-acts { display: flex; }
   .sess-acts button { padding: 0; font-size: 12px; }
   .sess-acts .ic { width: 13px; height: 13px; }
-  /* 行内改名：编辑态下标题/操作让位给输入框（Enter 提交 / Esc 取消） */
+  /* 行内改名：编辑态下标题/操作让位给输入框（Enter 提交 / Esc 取消）。静息边框
+     取 --seek-line（与 #side-search / .dirfilter 同档）：焦点环的判据是「对未聚焦
+     态 ≥3:1」，静息边框若也用 --seek-line-focus，环与边框同色，这一对恒为 1:1。 */
   .sess-edit { display: none; width: calc(100% - 16px); background: var(--seek-inset);
-               color: inherit; border: 1px solid var(--seek-line-focus); border-radius: 8px;
+               color: inherit; border: 1px solid var(--seek-line); border-radius: 8px;
                padding: 4px 8px; font: inherit; font-size: 13px; outline: none; }
   .sess-row.editing .sess-edit { display: block; }
   .sess-row.editing .t1, .sess-row.editing .t-when,
@@ -875,7 +899,12 @@
              background: var(--seek-inset); cursor: pointer;
              border-bottom: 1px solid var(--seek-line-2); }
   .ws-head.cur { box-shadow: inset 2px 0 0 var(--seek-brand); }  /* 选中标记=品牌蓝（dsh nav-active） */
-  .ws-head .ws-caret { display: inline-flex; flex: none; padding: 2px; background: transparent; border-radius: 8px; }
+  /* 触控目标 AA 24×24（c_jkyu7a，基线 §触控目标 2.5.8）：折叠箭头原来是 2px padding +
+     13px 图标 = 17×17，嵌在本身可点的 .ws-head 行里——点歪就落到父行的「绑定到
+     这个工作区」，Spacing 例外不成立（相邻目标就是父行本身）。 */
+  .ws-head .ws-caret { display: inline-flex; flex: none; width: 24px; height: 24px; padding: 0;
+                       align-items: center; justify-content: center;
+                       background: transparent; border-radius: 8px; }
   .ws-head .ic { width: 14px; height: 14px; flex: none; color: var(--seek-fg-dim); }
   .ws-head .ws-caret .ic { width: 13px; height: 13px; }
   .ws-head .ws-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
@@ -1059,7 +1088,8 @@
   /* 窗口钮长在软底统计卡内：同 #set-theme，取 panel 一档留边界。 */
   .tbtn { color: var(--seek-fg-soft); background: var(--seek-panel);
           border-radius: 12px; padding: 2px 8px; font: inherit; font-size: 12px; }
-  .tbtn.on { color: var(--seek-fg); background: var(--seek-sel); }
+  /* 开关态的非颜色指示（c_jkyu7a，同上口径）：品牌蓝描边 1px，两主题 ≥3:1。 */
+  .tbtn.on { color: var(--seek-fg); background: var(--seek-sel); box-shadow: inset 0 0 0 1px var(--seek-brand); }
   #trend-plot { position: relative; min-height: 130px; margin-top: 8px; }
   #trend-plot svg { display: block; width: 100%; height: 130px; }
   .axis { stroke: var(--seek-line); stroke-width: 1; }
@@ -1136,13 +1166,21 @@
                       color: var(--seek-fg-soft); }
   #set-theme button .ic { width: 18px; height: 18px; }
   #set-theme button:hover { background: var(--seek-hover); }
-  #set-theme button.on { background: var(--seek-sel); color: var(--seek-fg); }
+  /* 选中态换品牌蓝描边（c_jkyu7a，口径同 .tbtn.on）：这排钮自带 1px --seek-line
+     边框，直接换边框色——inset 描边会与静息边框叠成双线。 */
+  #set-theme button.on { background: var(--seek-sel); color: var(--seek-fg);
+                         border-color: var(--seek-brand); }
 
   /* ---- hooks 审计面板（W5 c_xz2bey；W6-7 并入统一形状）：tail 行等宽 12/19，
      空态与头部的其余文字无衬线。 ---- */
   #hk-log { flex: 1; overflow-y: auto; padding: 12px max(32px, calc((100% - 768px) / 2));
             font-family: var(--seek-mono); font-size: 12px; line-height: 19px; }
   #hk-log .pane-hint { font-family: var(--seek-sans); }
+  /* #hk-pause.held 不另加样式（c_jkyu7a 复核）：main 上它本来就没有 CSS——冻结态由
+     图标形状（pause→play）+ 字标（暂停→恢复）承载，≤480px 收起字标后形状仍在，
+     本来就不是「只靠颜色」；开关态补的是 aria-pressed（标记里 + 点击处）。
+     注：样式块里只能用 slash-star——`//` 不是 CSS 注释，解析器会把它连同下一条
+     规则的选择器并成一条非法规则整条丢弃（本条注释首版就吞掉了 .hk-row）。 */
   .hk-row { display: flex; gap: 10px; white-space: nowrap; }
   .hk-row .hk-ts { color: var(--seek-fg-dim); flex: none; }
   .hk-row .hk-hook { color: var(--seek-ok); flex: none; max-width: 180px;
@@ -1295,7 +1333,7 @@
     <div id="side-sec">
       <span id="side-title">工作区</span>
       <button id="side-find" class="btn-icon" type="button" title="搜索工作区或会话标题" aria-label="搜索工作区或会话标题" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg></button>
-      <button id="side-arch" class="btn-icon" type="button" title="显示归档会话" aria-label="显示归档会话"><svg class="ic" aria-hidden="true"><use href="#i-archive"/></svg></button>
+      <button id="side-arch" class="btn-icon" type="button" title="显示归档会话" aria-label="显示归档会话" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-archive"/></svg></button>
       <button id="side-ws-new" class="btn-icon" type="button" title="新建工作区：从可浏览目录里选一个绑定（同名工作区直接切换）" aria-label="新建工作区"><svg class="ic" aria-hidden="true"><use href="#i-folder-plus"/></svg></button>
     </div>
     <input id="side-search" type="search" autocomplete="off" placeholder="搜索工作区或会话标题…" aria-label="搜索工作区或会话标题">
@@ -1311,7 +1349,11 @@
       </div>
     </div>
   </aside>
-  <div id="center">
+  <!-- 中栏 = 全页唯一 main 地标（c_jkyu7a）：会话详情 / 历史 / 四个资产面板
+       全落在它里面，六视图都有地标（旧形态的地标只有聊天面那一个，切到其余
+       视图时恰好是 display:none 的那个）。四个面板各带 aria-label（带可访问名
+       的 section 即 region），会话流与历史由本条地标覆盖。 -->
+  <main id="center">
     <div id="connbar" hidden><span>SSE 已断开——正在自动重连…</span><button id="reconn" class="btn-primary" type="button">手动重连</button></div>
     <div id="conv-head">
       <div class="ch-l">
@@ -1320,7 +1362,7 @@
       </div>
       <span id="ap-badge" hidden></span>
     </div>
-    <main id="list"></main>
+    <div id="list"></div>
     <!-- 历史视图（W6-5 点会话即进入）：只读浏览器退役，历史直接渲进
          #hist（与实时 #list 同一套四形态渲染器）；翻页脚独立。实时视图
          与历史视图互斥展示——live DOM 不销毁，切回来流式增量还在。 -->
@@ -1335,7 +1377,7 @@
     <!-- 四个资产面板同一副形状（W6-7 c_w74tuo）：.pane-bar 头（名 + 条数 | 工具 +
          关闭钮返回对话），内容进 768 阅读列；记忆 / 后台选中后详情才出场，窄屏顶上
          出「‹ 返回列表」。开合闸仍是 body 的 *-view 类与 togglePane。 -->
-    <section id="agents" class="pane">
+    <section id="agents" class="pane" aria-label="后台子代理">
       <div class="pane-bar">
         <div class="ch-l"><span class="pane-title">后台</span><span class="cnt" id="ag-cnt"></span></div>
         <div class="ch-r"><button class="btn-icon pane-x" type="button" data-pane="agents" title="返回对话" aria-label="返回对话"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
@@ -1350,7 +1392,7 @@
         </div>
       </div>
     </section>
-    <section id="memory" class="pane">
+    <section id="memory" class="pane" aria-label="记忆浏览">
       <div class="pane-bar">
         <div class="ch-l"><span class="pane-title">记忆</span><span class="cnt" id="mem-cnt"></span></div>
         <div class="ch-r"><select id="mem-proj" aria-label="项目"></select><button class="btn-icon pane-x" type="button" data-pane="memory" title="返回对话" aria-label="返回对话"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
@@ -1365,7 +1407,7 @@
         </div>
       </div>
     </section>
-    <section id="stats" class="pane">
+    <section id="stats" class="pane" aria-label="会话统计">
       <div class="pane-bar">
         <div class="ch-l"><span class="pane-title">统计</span></div>
         <div class="ch-r"><select id="stat-sess" aria-label="会话"></select><button class="btn-icon pane-x" type="button" data-pane="stats" title="返回对话" aria-label="返回对话"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
@@ -1385,13 +1427,13 @@
     <!-- hooks 审计视图（W5 c_xz2bey）：订阅先行的 tail——专用 /events 连接带
          ?topic=hooks（审计日志是全局的，无需 /bind），快照走 POST /rpc
          hooks/audit/tail；推送逐行追加，可暂停/按 hook 名过滤。 -->
-    <section id="hooks" class="pane">
+    <section id="hooks" class="pane" aria-label="hooks 审计日志">
       <div class="pane-bar">
         <div class="ch-l"><span class="pane-title">审计</span></div>
         <div class="ch-r">
           <input id="hk-filter" type="search" autocomplete="off"
                  placeholder="按 hook 名过滤…" aria-label="按 hook 名过滤审计行">
-          <button id="hk-pause" type="button" title="暂停/恢复实时追加（暂停期间仍积累，恢复时补齐）"><svg class="ic" aria-hidden="true"><use href="#i-pause"/></svg><span>暂停</span></button>
+          <button id="hk-pause" type="button" title="暂停/恢复实时追加（暂停期间仍积累，恢复时补齐）" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-pause"/></svg><span>暂停</span></button>
           <span class="cnt" id="hk-cnt" title="显示行数"></span>
           <button class="btn-icon pane-x" type="button" data-pane="hooks" title="返回对话" aria-label="返回对话"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
         </div>
@@ -1404,6 +1446,7 @@
            #menu 候选弹层仍贴卡片上沿（'/' 指令、'@' 引用与项目点选共用）。 -->
       <div id="tray"></div>
       <textarea id="input" autocomplete="off" rows="1" spellcheck="false"
+                aria-label="输入消息"
                 placeholder="直接发消息；/ 看指令，@ 引用历史会话" autofocus></textarea>
       <div id="menu" role="listbox" aria-label="候选" hidden></div>
       <input id="file" type="file" multiple hidden
@@ -1423,7 +1466,7 @@
       </div>
     </form>
     <div id="composer-meta"><span id="ctx" hidden><span id="ctx-m"></span><span class="bar"><i></i></span><span id="ctx-p"></span></span><span id="usage"></span></div>
-  </div>
+  </main>
 </div>
 <!-- 审批卡片栈（W5 卡 c_n37tnr）：悬浮层不进任何面板闸——权限决定要在
      任何视图弹出。卡片由 SSE approval 事件驱动增删（webfrontend_approval.go
@@ -3324,6 +3367,7 @@ applySide();
 const sideArch = document.getElementById('side-arch');
 function applyArchBtn() {
   sideArch.classList.toggle('on', showArchived);
+  sideArch.setAttribute('aria-pressed', String(showArchived));   // c_jkyu7a：开关态不只靠底色
   sideArch.title = showArchived ? '隐藏归档会话' : '显示归档会话';
 }
 sideArch.addEventListener('click', () => {
@@ -3523,14 +3567,21 @@ function filteredSessions() { return sortedSessions(); }
 
 // 当前项 = 主区打开的那条，退化为已绑定的会话（两者都是「你正在看的」）。
 function curSid() { return (sel && sel.sid) || boundSession; }
+// .cur 与 aria-current 同一真源（c_jkyu7a）：选中态的视觉指示是「选中底 + 左缘竖条」，
+// 读屏读 aria-current——两者出自同一个布尔，不各写各的。会话行 / 组头 / 记忆行 /
+// 后台行的每一次选中变更都走这里。
+function setCur(el, on) {
+  el.classList.toggle('cur', !!on);
+  if (on) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');
+}
 function markCur() {
   const cur = curSid();
   const boundRoot = boundProject ? cleanRoot(boundProject) : '';
   for (const row of sessList.querySelectorAll('.sess-row')) {
-    row.classList.toggle('cur', !!row.dataset.sid && row.dataset.sid === cur);
+    setCur(row, !!row.dataset.sid && row.dataset.sid === cur);
   }
   for (const head of sessList.querySelectorAll('.ws-head')) {
-    head.classList.toggle('cur', !!head.dataset.root && head.dataset.root === boundRoot);
+    setCur(head, !!head.dataset.root && head.dataset.root === boundRoot);
   }
   renderConvHead();
 }
@@ -3560,6 +3611,14 @@ function buildWsHead(g) {
   head.className = 'ws-head';
   head.dataset.root = g.root;
   head.tabIndex = 0;
+  // role=button（c_jkyu7a）：Enter/Space 早就实现了（下方 keydown），差的只是
+  // 声明——CSS 注释一直写的是 role=button，读屏却只见到一个裸 div。
+  head.setAttribute('role', 'button');
+  // 可访问名要自己给：role=button 的名字默认从内容拼，而内容第一项是折叠箭头钮的
+  // aria-label——读屏会把整行念成「收起这个工作区 proj 3」（Chrome 无障碍树实测），
+  // 行真正的作用却是「去这个工作区」。aria-label 在位，名字就不再从内容拼。
+  head.setAttribute('aria-label', (g.noBind ? '工作区 ' : '切换到工作区 ') + g.name
+    + '（' + g.sessions.length + ' 个会话）');
   const collapsed = wsClosed.has(g.root);
   const caret = document.createElement('button');
   caret.type = 'button';
@@ -3684,7 +3743,8 @@ function buildSessRow(s) {
   row.className = 'sess-row' + (s.archived ? ' arch' : '');
   row.dataset.sid = s.sid;
   row.tabIndex = 0;
-  if (s.sid === curSid()) row.classList.add('cur');
+  row.setAttribute('role', 'button');   // c_jkyu7a：键盘路径在下面（Enter/Space）
+  setCur(row, s.sid === curSid());
   const t1 = document.createElement('span');
   t1.className = 't1';
   t1.textContent = s.title || '（无标题）';
@@ -3697,9 +3757,13 @@ function buildSessRow(s) {
   if (when) bits.push(when);
   bits.push(fmtTurns(s.turns), s.model || '?', fmtUSD(s.cost_usd));
   row.title = bits.join(' · ');
+  const ago = fmtAgo(s.last_at);
+  // 可访问名自己给（理由同组头）：行聚焦时 :focus-within 让改名/归档两钮现身，
+  // 从内容拼的名字会跟着变成「标题 6天 重命名会话 归档会话」（Chrome 无障碍树实测）。
+  row.setAttribute('aria-label', (s.archived ? '已归档，' : '') + (s.title || '（无标题）') + (ago ? '，' + ago : ''));
   const tw = document.createElement('span');
   tw.className = 't-when';
-  tw.textContent = fmtAgo(s.last_at);
+  tw.textContent = ago;
   row.appendChild(t1);
   row.appendChild(tw);
   const acts = document.createElement('span');
@@ -4283,7 +4347,7 @@ function closeAgent() {
   agOpen = null; syncAgSel();
   agMeta.textContent = '';
   agFields.replaceChildren(); agLast.replaceChildren();
-  for (const row of agList.children) row.classList.remove('cur');
+  for (const row of agList.children) setCur(row, false);
 }
 
 // 列表全量重画（面板量级几十行，无所谓）；textContent-only 纪律同聊天面。
@@ -4297,7 +4361,7 @@ function renderAgList() {
     row.className = 'ag-row';
     row.dataset.sid = s.sub_sid;
     row.dataset.status = s.status || '';
-    if (agOpen === s.sub_sid) row.classList.add('cur');
+    if (agOpen === s.sub_sid) setCur(row, true);
     const t1 = document.createElement('span');
     t1.className = 't1';
     const badge = document.createElement('span');
@@ -4334,7 +4398,7 @@ function renderAgList() {
 // 索引不带 summary，子自己的 transcript 才是全文）。
 async function openAgent(sid) {
   agOpen = sid; syncAgSel();
-  for (const row of agList.children) row.classList.toggle('cur', row.dataset.sid === sid);
+  for (const row of agList.children) setCur(row, row.dataset.sid === sid);
   agMeta.textContent = '读取中…';
   agFields.replaceChildren();
   agLast.replaceChildren();
@@ -4591,11 +4655,13 @@ hkPauseBtn.addEventListener('click', () => {
     hkFreeze = null;
     setBtn(hkPauseBtn, 'pause', '暂停');
     hkPauseBtn.classList.remove('held');
+    hkPauseBtn.setAttribute('aria-pressed', 'false');   // c_jkyu7a：冻结态不只靠底色
     hkRender(true);  // 恢复：补齐到最新并回贴底
   } else {
     hkFreeze = hkRows.slice();
     setBtn(hkPauseBtn, 'play', '恢复');
     hkPauseBtn.classList.add('held');
+    hkPauseBtn.setAttribute('aria-pressed', 'true');
     hkUpdateCnt();
   }
 });
@@ -4646,7 +4712,7 @@ function setMemSel(v) { memSel = v; memoryEl.classList.toggle('has-sel', !!v); }
 function closeMem() {
   setMemSel(null);
   memMeta.textContent = ''; memTags.replaceChildren(); memContent.replaceChildren();
-  for (const row of memList.children) row.classList.remove('cur');
+  for (const row of memList.children) setCur(row, false);
 }
 
 async function loadMemPane() {
@@ -4706,7 +4772,7 @@ async function openMem(proj, name) {
   memMeta.textContent = '读取中…';
   memTags.replaceChildren();
   memContent.replaceChildren();
-  for (const row of memList.children) row.classList.toggle('cur', row.dataset.name === name);
+  for (const row of memList.children) setCur(row, row.dataset.name === name);
   try {
     const m = await rpc('memory/get', { project_id: proj, name });
     if (!memSel || memSel.proj !== proj || memSel.name !== name) return;  // 已切走：丢弃
@@ -4867,7 +4933,9 @@ function effectiveTheme() {
 function applyTheme() {
   document.documentElement.setAttribute('data-theme', effectiveTheme());
   for (const b of document.querySelectorAll('#set-theme button')) {
-    b.classList.toggle('on', b.dataset.mode === (storedTheme() || 'system'));
+    const on = b.dataset.mode === (storedTheme() || 'system');
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));   // c_jkyu7a：三选一的开关态不只靠底色
   }
   syncThemeNote();   // 说明行随每次应用翻新（面板未开/未建 note 时它自 no-op；
                      // 收在这里而非 setThemeMode，system 态的实时跟随也同步刷）
@@ -5102,6 +5170,7 @@ function renderTrendTools() {
     b.type = 'button';
     b.className = 'tbtn' + (w === trend.win ? ' on' : '');
     b.dataset.win = String(w);
+    b.setAttribute('aria-pressed', String(w === trend.win));   // c_jkyu7a：开关态不只靠底色
     b.textContent = '近 ' + w + ' 会话';
     b.addEventListener('click', () => { trend.win = w; loadTrend(); });
     seg.appendChild(b);
