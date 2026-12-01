@@ -472,15 +472,39 @@ func TestExecutorConfig_ModelTemperatureFromConfig(t *testing.T) {
 	}
 }
 
-// Card c_c2hckz: the settings panel now renders the configured default
-// model (the "（无配置项）" placeholder was the symptom). Empty stays
-// empty so the page can say "no preference — lane default".
+// Card c_c2hckz: the settings panel renders the configured default
+// model (the "（无配置项）" placeholder was the symptom); c_o4v4h7 makes
+// the row EDITABLE, so the projection also carries temperature and the
+// raw auto-compact pair. Empty stays empty so the page can say "no
+// preference — lane default", and an unset temperature stays nil (no
+// temperature key on the wire — never 0).
 func TestWebSettings_ProjectsConfigModel(t *testing.T) {
-	ss := webSettings(config.Config{Model: "cfg-model"}, nil)
+	ss := webSettings(config.Config{Model: "cfg-model"})
 	if ss.Model != "cfg-model" {
 		t.Errorf("settings model = %q, want cfg-model", ss.Model)
 	}
-	if got := webSettings(config.Config{}, nil); got.Model != "" {
-		t.Errorf("unset model must project empty, got %q", got.Model)
+	if got := webSettings(config.Config{}); got.Model != "" || got.Temperature != nil {
+		t.Errorf("unset model/temperature must project empty + nil, got %q / %v", got.Model, got.Temperature)
+	}
+
+	zero, hot := 0.0, 0.6
+	if got := webSettings(config.Config{Temperature: &zero}); got.Temperature == nil || *got.Temperature != 0 {
+		t.Errorf("explicit 0 temperature must project as 0, not nil: %v", got.Temperature)
+	}
+	got := webSettings(config.Config{
+		Model: "m", Temperature: &hot,
+		AutoCompact: &config.AutoCompactConfig{AtTokens: 350000},
+	})
+	if got.Temperature == nil || *got.Temperature != 0.6 || got.AutoCompactTokens != 350000 {
+		t.Errorf("projection = %+v, want temperature 0.6 + 350000 tokens", got)
+	}
+
+	// The --listen fold is a startup flag, not a persisted value: it must
+	// NOT override an editable row (a web_addr write would read back
+	// stale). eff's address is the listen's business, not the panel's.
+	eff := &config.ServeConfig{WebAddr: "127.0.0.1:19999", Projects: []string{"/tmp/x"}}
+	got = webSettings(config.Config{Serve: eff})
+	if got.WebAddr != "127.0.0.1:19999" || len(got.Projects) != 1 {
+		t.Errorf("serve section projection = %q / %v, want the file's values", got.WebAddr, got.Projects)
 	}
 }

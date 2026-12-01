@@ -3,15 +3,18 @@
 package controlplane
 
 // Serve-side settings: the read snapshot (W5 card c_ni7mzw, feature-
-// web-frontend §13.1 "设置面板") and, since c_rek5gq, the WRITE face
-// (`settings/set`).
+// web-frontend §13.1 "设置面板"), the WRITE face (c_rek5gq) and the
+// credentialed model menu (c_o4v4h7).
 //
-// READ-ONLY → WRITABLE (c_rek5gq). The panel shipped read-only because
-// every knob it shows is a startup-time read of ~/.seek/config.json
-// (`serve` / `default_provider` / model / `auto_compact`) that the serve
-// process consumed once — an in-page write face needs a config writer,
-// a restart path and a validation story, which the W5 card scoped out.
-// c_rek5gq delivers the SERVER half only (the panel UI is its own card):
+// READ-ONLY → WRITABLE (c_rek5gq server half, c_o4v4h7 panel UI). The
+// panel shipped showing text only because every knob it displays is a
+// startup-time read of ~/.seek/config.json (`serve` / `default_provider`
+// / model / `auto_compact`) that the serve process consumed once — an
+// in-page write face needs a config writer, a restart path and a
+// validation story, which the W5 card scoped out. c_rek5gq delivered
+// the SERVER half; c_o4v4h7 turned the eight rows into controls, one
+// write per control, and gave the panel the two-line live/restart hint
+// that keeps it from claiming "改了就生效".
 //
 //	settings/set {<whitelist keys>} → {applied, live, restart}
 //
@@ -59,25 +62,62 @@ import (
 	"github.com/whyiyhw/seek/internal/rpc"
 )
 
-// ServeSettings is the read-only snapshot servecli hands the frontend
-// at construction. Pointer-nil in WebConfig = "settings unavailable"
-// (a bare frontend built by a test or an embedder), which the page
-// renders as a hint rather than an error.
+// ServeSettings is the snapshot servecli hands the frontend at
+// construction; since c_o4v4h7 it is the panel's EDITABLE model (the
+// write face is settings/set). Pointer-nil in WebConfig = "settings
+// unavailable" (a bare frontend built by a test or an embedder), which
+// the page renders as a hint rather than an error.
 //
 // Empty strings are meaningful: DefaultProvider empty = the child seek
 // resolves the provider from the keys present (cmd/seek's auto ladder);
 // Model empty = no `model` key in the config file, the subprocess uses
 // its lane default (config `model` is projected since c_c2hckz). The
 // page spells both out instead of inventing values.
+//
+// Temperature is a pointer for the prefix-cache contract: nil = no
+// `temperature` key in the config file, and the child sends no
+// temperature field — NOT zero. The page's empty input round-trips as
+// null into settings/set, which deletes the key.
+//
+// Auto-compact is projected raw (the two config sub-keys, both zero =
+// off) rather than as a prose string: the panel edits them, and a
+// display string would be a second representation to keep in step.
 type ServeSettings struct {
-	Version         string   `json:"version"`
-	DefaultProvider string   `json:"default_provider"`
-	Model           string   `json:"model"`
-	MaxConcurrency  int      `json:"max_concurrency"`
-	Yolo            bool     `json:"yolo"`
-	WebAddr         string   `json:"web_addr"`
-	Projects        []string `json:"projects"`
-	AutoCompact     string   `json:"auto_compact"` // human form; "" = off
+	Version             string   `json:"version"`
+	DefaultProvider     string   `json:"default_provider"`
+	Model               string   `json:"model"`
+	Temperature         *float64 `json:"temperature,omitempty"`
+	MaxConcurrency      int      `json:"max_concurrency"`
+	Yolo                bool     `json:"yolo"`
+	WebAddr             string   `json:"web_addr"`
+	Projects            []string `json:"projects"`
+	AutoCompactTokens   int      `json:"auto_compact_tokens"`   // at_tokens; 0 = unset
+	AutoCompactFraction float64  `json:"auto_compact_fraction"` // at_fraction; 0 = unset
+}
+
+// LaneCatalogModel is one row of the settings panel's model dropdown:
+// the wire model id plus its short human label.
+type LaneCatalogModel struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// LaneCatalog is one credentialed lane's dropdown rows
+// (settings/models). servecli builds it from modelcap's curated menus —
+// the SAME table the ACP dropdown renders — filtered by credential
+// presence, so the page never invents a lane or a model.
+type LaneCatalog struct {
+	Lane   string             `json:"lane"`
+	Label  string             `json:"label"`
+	Models []LaneCatalogModel `json:"models"`
+}
+
+// SettingsCatalog is the read half behind settings/models: which lanes
+// have credentials, and which model ids each offers. Injected by
+// servecli for the same reason the writer is — this package never reads
+// config.json or the credential store.
+type SettingsCatalog interface {
+	LaneCatalog() []LaneCatalog
 }
 
 // tokenTailLen is how much of the token the about block shows. Enough
@@ -105,6 +145,14 @@ func (f *WebFrontend) tokenTail() string {
 // buildFrontends' signature — and every test that drives it — stays
 // untouched.
 func (f *WebFrontend) SetSettings(s ServeSettings) { f.cfg.Settings = &s }
+
+// SetSettingsProjector installs the live re-projection behind
+// settings/get (c_o4v4h7): servecli points it at config.json so a
+// settings/set is visible on the next read. Supersedes SetSettings'
+// snapshot where both are installed; a bare frontend keeps the snapshot.
+func (f *WebFrontend) SetSettingsProjector(p func() (ServeSettings, error)) {
+	f.cfg.SettingsProjector = p
+}
 
 // SettingsWriter is the write half of the settings pair (c_rek5gq),
 // injected by servecli because this package never touches config.json.
@@ -138,19 +186,27 @@ type SettingsWriteResult struct {
 // settings/set -32603 instead of pretending it can write.
 func (f *WebFrontend) SetSettingsWriter(w SettingsWriter) { f.cfg.SettingsWriter = w }
 
-// RegisterSettingsMethods hangs the settings pair on reg (servecli
+// SetSettingsCatalog injects the credentialed-lane/model menu behind
+// settings/models (c_o4v4h7). Same pre-Run shape and nil contract.
+func (f *WebFrontend) SetSettingsCatalog(c SettingsCatalog) { f.cfg.SettingsCatalog = c }
+
+// RegisterSettingsMethods hangs the settings trio on reg (servecli
 // calls it pre-Run — the §3.2 phase contract, same as the asset
 // families and approval/*).
 //
 //	settings/get {} → {version, token_tail, default_provider, model,
-//		           max_concurrency, yolo, web_addr, projects,
-//	                   auto_compact}
+//		           temperature, max_concurrency, yolo, web_addr,
+//	                   projects, auto_compact_tokens,
+//	                   auto_compact_fraction}
 //	settings/set {<whitelist keys>} → {applied, live, restart}
+//	settings/models {} → {lanes: [{lane, label, models: [{id,label}]}]}
 //
 // settings/set's params are FLAT, dotted for nesting:
 // {"model": "...", "auto_compact.at_tokens": 350000,
 // "serve.max_concurrency": 6}. The whitelist and validation live in
 // servecli (the config writer); this method is transport + injection.
+// settings/models is read-only: the rows come from servecli's
+// modelcap-backed catalog, never from the page.
 func (f *WebFrontend) RegisterSettingsMethods(reg *rpc.Registry) {
 	reg.Register("settings/get", func(_ context.Context, params json.RawMessage) (any, error) {
 		// No params today; a body that is not an object is still a
@@ -160,6 +216,20 @@ func (f *WebFrontend) RegisterSettingsMethods(reg *rpc.Registry) {
 			if err := json.Unmarshal(params, &probe); err != nil {
 				return nil, rpc.Errorf(rpc.CodeInvalidParams, "invalid params: %v", err)
 			}
+		}
+		if f.cfg.SettingsProjector != nil {
+			// Production path: project the config file NOW, so a settings/set
+			// that just landed is visible on the next read (c_o4v4h7). This
+			// is the "write then read back" honesty the panel's rollback
+			// check rides; a cached snapshot would answer the stale value.
+			s, err := f.cfg.SettingsProjector()
+			if err != nil {
+				return nil, rpc.Errorf(rpc.CodeInternalError, "read serve settings: %v", err)
+			}
+			return struct {
+				ServeSettings
+				TokenTail string `json:"token_tail"`
+			}{ServeSettings: s, TokenTail: f.tokenTail()}, nil
 		}
 		if f.cfg.Settings == nil {
 			return nil, rpc.Errorf(rpc.CodeInternalError, "serve settings unavailable on this frontend")
@@ -173,10 +243,34 @@ func (f *WebFrontend) RegisterSettingsMethods(reg *rpc.Registry) {
 	reg.Register("settings/set", func(_ context.Context, params json.RawMessage) (any, error) {
 		if f.cfg.SettingsWriter == nil {
 			// A frontend without the writer (a bare test/embedder frontend)
-			// must say so, not half-succeed: the page then keeps its
-			// read-only rendering instead of claiming a write landed.
+			// must say so, not half-succeed: the page surfaces the failure on
+			// its "没保存" line and repaints from the last good snapshot,
+			// never claiming a write landed.
 			return nil, rpc.Errorf(rpc.CodeInternalError, "settings write unavailable on this frontend")
 		}
 		return f.cfg.SettingsWriter.WriteSettings(params)
+	})
+	// settings/models {} → {lanes: [{lane, label, models: [{id, label}]}]}
+	// A pure read method, and the ONLY place the panel learns model ids: the
+	// rows come from modelcap's curated menus filtered by credential presence,
+	// so the page never carries its own table (three copies of a model
+	// list is exactly what this card exists to avoid).
+	reg.Register("settings/models", func(_ context.Context, params json.RawMessage) (any, error) {
+		if len(strings.TrimSpace(string(params))) > 0 && string(params) != "null" {
+			var probe map[string]any
+			if err := json.Unmarshal(params, &probe); err != nil {
+				return nil, rpc.Errorf(rpc.CodeInvalidParams, "invalid params: %v", err)
+			}
+		}
+		if f.cfg.SettingsCatalog == nil {
+			return nil, rpc.Errorf(rpc.CodeInternalError, "settings catalog unavailable on this frontend")
+		}
+		lanes := f.cfg.SettingsCatalog.LaneCatalog()
+		if lanes == nil {
+			lanes = []LaneCatalog{}
+		}
+		return struct {
+			Lanes []LaneCatalog `json:"lanes"`
+		}{Lanes: lanes}, nil
 	})
 }

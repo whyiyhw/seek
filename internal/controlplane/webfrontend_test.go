@@ -533,8 +533,10 @@ func TestWeb_PageSessionSidebar(t *testing.T) {
 // the two token blocks and the single-attribute switch, the head
 // bootstrap that runs BEFORE the stylesheet (that ordering is the whole
 // anti-FOUC mechanism — a <script> after <style> would flash), the
-// three-state runtime, and the read-only settings panel that consumes
-// the `settings/get` method. Also pins the no-naked-colour rule: the
+// three-state runtime, and the settings panel that consumes the
+// `settings/get` snapshot and EDITS it through `settings/set`
+// (c_o4v4h7 — every control writes on change, the model menu comes from
+// `settings/models`). Also pins the no-naked-colour rule: the
 // style block must not carry raw hex outside the two token blocks, or a
 // new component would silently stop following the theme.
 func TestWeb_PageThemeSettings(t *testing.T) {
@@ -1670,10 +1672,35 @@ func TestWeb_PageSettingsModalW66(t *testing.T) {
 		"function modalKeys(ev)",
 		"if (ev.key !== 'Tab') return;",
 		"(ev.shiftKey ? f[f.length - 1] : f[0]).focus();",
-		"setScrim.addEventListener('click'",   // overlay click closes
-		"back.focus();",                       // focus returns to #set-btn
-		"settings/get",                        // the read-only snapshot
-		`setRow('路径', p, '', { mono: true })`, // candidate sub-rows: real label, no "·" orphan
+		"setScrim.addEventListener('click'", // overlay click closes
+		"back.focus();",                     // focus returns to #set-btn
+		"settings/get",                      // the snapshot the form is built from
+		// Editable service tab (c_o4v4h7): per-control immediate write, the
+		// model menu comes from settings/models, and the save result is
+		// reported in TWO lines (live / restart) — never "改了就生效".
+		"rpc('settings/set', patch)",
+		"rpc('settings/models', {})",
+		`id: 'set-provider'`,
+		`id: 'set-model'`,
+		`id: 'set-temp'`,
+		`placeholder: '留空 = 车道默认，不发行该键'`,
+		`id: 'set-conc'`,
+		`id: 'set-yolo'`,
+		`id: 'set-addr'`,
+		`id: 'set-compact'`,
+		`id: 'set-compact-mode'`,
+		`id: 'set-compact-val'`,
+		`id: 'set-proj-add'`,
+		`live.id = 'set-live-note'`,
+		`err.id = 'set-save-err'`,
+		"setData = null;             // 快照作废",
+		// The focus trap's focusable set must name only things that really
+		// take focus: the form controls plus a[href]. A bare [href] also
+		// matches the sprite's <use href="#i-x"> and those sort LAST, so
+		// the "wrap at the end" edge never matches (headless 3c caught it;
+		// forward Tab red, Shift+Tab falsely green — c_o4v4h7 rework 1).
+		"textarea:not(:disabled), a[href]",
+
 		// 「跟随系统」 is 52px wide; the inherited 16px button padding left
 		// exactly 52px of content box and wrapped it onto two lines.
 		"padding: 0 2px; white-space: nowrap;",
@@ -1703,9 +1730,12 @@ func TestWeb_PageSettingsModalW66(t *testing.T) {
 		}
 	}
 	// Dispatch-internal wording must never reach users.
-	for _, banned := range []string{"卡面口径", "本卡配额"} {
+	// W6-6's read-only panel is retired (c_o4v4h7): the old "these values
+	// are read-only, edit config.json and restart" note must NOT survive —
+	// it would tell the user the opposite of what the controls do.
+	for _, banned := range []string{"卡面口径", "本卡配额", "这些值只读"} {
 		if strings.Contains(page, banned) {
-			t.Errorf("page exposes dispatch-internal wording %q — write the read-only note in user language", banned)
+			t.Errorf("page exposes dispatch-internal or retired wording %q — user language, editable since c_o4v4h7", banned)
 		}
 	}
 }

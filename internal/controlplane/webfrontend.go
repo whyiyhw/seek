@@ -154,20 +154,37 @@ type WebConfig struct {
 	StorePath string    // binding store path; "" → <ServeDir>/bindings.json
 	Banner    io.Writer // startup line ("web up: <url>"); nil → os.Stderr
 
-	// Settings is the read-only serve-side snapshot the page's settings
-	// panel renders (W5 c_ni7mzw, webfrontend_settings.go). servecli
-	// fills it from the same config.Load result the plane runs off;
-	// nil = a bare frontend (tests/embedders) whose settings/get
-	// answers -32603 and whose page shows "settings unavailable".
-	// controlplane deliberately never reads config.json itself.
+	// Settings is the serve-side settings snapshot the page's settings
+	// panel falls back to (W5 c_ni7mzw, webfrontend_settings.go; editable
+	// since c_o4v4h7). In production servecli installs SettingsProjector
+	// instead — the panel re-projects from config.json on every
+	// settings/get, so a write is visible on the next read. This field is
+	// the fallback for a bare frontend (tests/embedders):
+	// nil = settings/get answers -32603 and the page shows
+	// "settings unavailable". controlplane deliberately never reads
+	// config.json itself.
 	Settings *ServeSettings
+
+	// SettingsProjector, when set, supersedes Settings: settings/get
+	// calls it to project the CURRENT config file (an error answers
+	// -32603). servecli installs it at Run start, which is what makes
+	// "write then read back" honest without mirroring written values in
+	// memory.
+	SettingsProjector func() (ServeSettings, error)
 
 	// SettingsWriter is the write half (c_rek5gq): settings/set hands
 	// the raw params object to it. servecli injects a config-backed
 	// writer; nil = a bare frontend whose settings/set answers -32603
-	// (the page keeps its read-only rendering instead of claiming a
-	// write landed).
+	// (the page shows "没保存" and repaints from the last good snapshot
+	// instead of claiming a write landed).
 	SettingsWriter SettingsWriter
+
+	// SettingsCatalog is the dropdown menu half (c_o4v4h7,
+	// settings/models): which lanes have credentials and which model ids
+	// each offers, built from modelcap's curated menus. nil = a bare
+	// frontend whose settings/models answers -32603 and whose panel
+	// falls back to a freeform model input.
+	SettingsCatalog SettingsCatalog
 }
 
 // WebFrontend is the browser-chat Frontend. Safe for concurrent use:

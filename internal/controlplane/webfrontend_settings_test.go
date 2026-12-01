@@ -23,14 +23,17 @@ import (
 
 func TestWeb_SettingsGet(t *testing.T) {
 	fe, _, _ := newTestWeb(t)
+	hot := 0.7
 	fe.SetSettings(ServeSettings{
-		Version:         "v0.9.0 · abc1234",
-		DefaultProvider: "deepseek",
-		MaxConcurrency:  6,
-		Yolo:            true,
-		WebAddr:         "127.0.0.1:18790",
-		Projects:        []string{"/tmp/alpha", "/tmp/beta"},
-		AutoCompact:     "350000 tokens",
+		Version:           "v0.9.0 · abc1234",
+		DefaultProvider:   "deepseek",
+		Model:             "deepseek-flash",
+		Temperature:       &hot,
+		MaxConcurrency:    6,
+		Yolo:              true,
+		WebAddr:           "127.0.0.1:18790",
+		Projects:          []string{"/tmp/alpha", "/tmp/beta"},
+		AutoCompactTokens: 350000,
 	})
 	fe.RegisterSettingsMethods(fe.RPCRegistry())
 
@@ -48,14 +51,17 @@ func TestWeb_SettingsGet(t *testing.T) {
 	}
 	var env struct {
 		Result struct {
-			Version         string   `json:"version"`
-			TokenTail       string   `json:"token_tail"`
-			DefaultProvider string   `json:"default_provider"`
-			MaxConcurrency  int      `json:"max_concurrency"`
-			Yolo            bool     `json:"yolo"`
-			WebAddr         string   `json:"web_addr"`
-			Projects        []string `json:"projects"`
-			AutoCompact     string   `json:"auto_compact"`
+			Version             string   `json:"version"`
+			TokenTail           string   `json:"token_tail"`
+			DefaultProvider     string   `json:"default_provider"`
+			Model               string   `json:"model"`
+			Temperature         *float64 `json:"temperature"`
+			MaxConcurrency      int      `json:"max_concurrency"`
+			Yolo                bool     `json:"yolo"`
+			WebAddr             string   `json:"web_addr"`
+			Projects            []string `json:"projects"`
+			AutoCompactTokens   int      `json:"auto_compact_tokens"`
+			AutoCompactFraction float64  `json:"auto_compact_fraction"`
 		} `json:"result"`
 		Error *struct {
 			Code int `json:"code"`
@@ -69,8 +75,9 @@ func TestWeb_SettingsGet(t *testing.T) {
 	}
 	r := env.Result
 	if r.Version != "v0.9.0 · abc1234" || r.DefaultProvider != "deepseek" ||
+		r.Model != "deepseek-flash" || r.Temperature == nil || *r.Temperature != 0.7 ||
 		r.MaxConcurrency != 6 || !r.Yolo || r.WebAddr != "127.0.0.1:18790" ||
-		r.AutoCompact != "350000 tokens" || len(r.Projects) != 2 {
+		r.AutoCompactTokens != 350000 || len(r.Projects) != 2 {
 		t.Errorf("settings snapshot drifted: %+v", r)
 	}
 	// About block: the token's LAST 6 chars only — never the whole
@@ -201,6 +208,112 @@ func TestWeb_SettingsSet(t *testing.T) {
 	}
 	if rerr.Code != rpc.CodeInvalidParams || !strings.Contains(rerr.Message, "out of range") {
 		t.Errorf("error = %d %q, want -32602 with the writer's message", rerr.Code, rerr.Message)
+	}
+}
+
+// settings/models (c_o4v4h7) is the page's ONE source of model ids: the
+// reply is whatever the injected catalog says, and a bare frontend says
+// so rather than rendering an empty dropdown that looks like "no model".
+func TestWeb_SettingsModels(t *testing.T) {
+	fe, _, _ := newTestWeb(t)
+	fe.RegisterSettingsMethods(fe.RPCRegistry())
+
+	// No catalog: -32603 with an explicit message.
+	_, err := fe.RPCRegistry().Dispatch(t.Context(), "settings/models", json.RawMessage(`{}`))
+	var rerr *rpc.Error
+	if !errors.As(err, &rerr) || rerr.Code != rpc.CodeInternalError ||
+		!strings.Contains(rerr.Message, "catalog unavailable") {
+		t.Errorf("catalog-less settings/models = %v, want -32603 'catalog unavailable'", err)
+	}
+
+	// With a catalog: rows pass through, nil marshals as [] (the page
+	// iterates without nil checks), and non-object params are -32602.
+	fe.SetSettingsCatalog(&recordingCatalog{lanes: []LaneCatalog{
+		{Lane: "deepseek", Label: "DeepSeek 直连", Models: []LaneCatalogModel{{ID: "deepseek-flash", Label: "deepseek-flash (V4.1-Flash)"}}},
+		{Lane: "opencode", Label: "OpenCode 网关", Models: []LaneCatalogModel{{ID: "kimi-k3", Label: "kimi-k3 (OpenCode Go)"}}},
+	}})
+	got, err := fe.RPCRegistry().Dispatch(t.Context(), "settings/models", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("settings/models with a catalog: %v", err)
+	}
+	raw, err := json.Marshal(got) // the wire shape is what the page sees
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct{ Lanes []LaneCatalog }
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if len(wire.Lanes) != 2 || wire.Lanes[0].Lane != "deepseek" || len(wire.Lanes[1].Models) != 1 {
+		t.Errorf("settings/models wire = %s, want the catalog's lanes verbatim", raw)
+	}
+
+	fe.SetSettingsCatalog(&recordingCatalog{})
+	got, err = fe.RPCRegistry().Dispatch(t.Context(), "settings/models", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("empty catalog: %v", err)
+	}
+	raw, _ = json.Marshal(got)
+	if string(raw) != `{"lanes":[]}` {
+		t.Errorf("empty catalog must marshal an empty array, got %s", raw)
+	}
+
+	_, err = fe.RPCRegistry().Dispatch(t.Context(), "settings/models", json.RawMessage(`"nope"`))
+	if !errors.As(err, &rerr) || rerr.Code != rpc.CodeInvalidParams {
+		t.Errorf("scalar params = %v, want -32602", err)
+	}
+}
+
+// recordingCatalog is the settings/models injection fake.
+type recordingCatalog struct{ lanes []LaneCatalog }
+
+func (r *recordingCatalog) LaneCatalog() []LaneCatalog {
+	if r.lanes == nil {
+		return nil
+	}
+	return r.lanes
+}
+
+// settings/get with a projector reads the PROJECTOR's answer, not the
+// startup snapshot: that is what makes "write then read back" work
+// (c_o4v4h7). A projector error answers -32603 instead of a stale card.
+func TestWeb_SettingsProjector(t *testing.T) {
+	fe, _, _ := newTestWeb(t)
+	fe.RegisterSettingsMethods(fe.RPCRegistry())
+	fe.SetSettings(ServeSettings{Version: "stale", Model: "old-model"})
+
+	var projected ServeSettings
+	fe.SetSettingsProjector(func() (ServeSettings, error) {
+		return projected, nil
+	})
+
+	_, err := fe.RPCRegistry().Dispatch(t.Context(), "settings/get", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("settings/get with a projector: %v", err)
+	}
+
+	projected = ServeSettings{Version: "fresh", Model: "new-model", WebAddr: "127.0.0.1:18790"}
+	got, err := fe.RPCRegistry().Dispatch(t.Context(), "settings/get", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, ok := got.(struct {
+		ServeSettings
+		TokenTail string `json:"token_tail"`
+	})
+	if !ok {
+		t.Fatalf("settings/get result type = %T", got)
+	}
+	if snap.Model != "new-model" {
+		t.Errorf("model = %q, want the projector's fresh value (a stale snapshot would say old-model)", snap.Model)
+	}
+
+	errProjector := errors.New("config unreadable")
+	fe.SetSettingsProjector(func() (ServeSettings, error) { return ServeSettings{}, errProjector })
+	_, err = fe.RPCRegistry().Dispatch(t.Context(), "settings/get", json.RawMessage(`{}`))
+	var rerr *rpc.Error
+	if !errors.As(err, &rerr) || rerr.Code != rpc.CodeInternalError || !strings.Contains(rerr.Message, "config unreadable") {
+		t.Errorf("projector error = %v, want -32603 naming the cause", err)
 	}
 }
 

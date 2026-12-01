@@ -52,6 +52,7 @@ import (
 	"github.com/whyiyhw/seek/internal/mcpconfig"
 	"github.com/whyiyhw/seek/internal/memory"
 	"github.com/whyiyhw/seek/internal/memorycli"
+	"github.com/whyiyhw/seek/internal/modelcap"
 	"github.com/whyiyhw/seek/internal/opencatalog"
 	"github.com/whyiyhw/seek/internal/opencodeauth"
 	"github.com/whyiyhw/seek/internal/paths"
@@ -3720,73 +3721,14 @@ func acpSessionModes(w permission.Workflow) *acp.SessionModeState {
 	}
 }
 
-// acpLaneModels is the ACP model dropdown's curated table — the
-// multi-provider analogue of the TUI /model picker's list (internal/tui
-// commands.go knownModelsForProvider). Deliberately a separate table,
-// same decoupling as the TUI's: dropdown rows and terminal picker rows
-// serve different surfaces and evolve at their own pace. Keep the model
-// IDs in lockstep with that list (and pricing's constants) when either
-// changes — the dropdown must never offer an id the lane can't serve.
-var acpLaneModels = []struct {
-	provider string
-	models   []struct{ id, label string }
-}{
-	{"deepseek", []struct{ id, label string }{
-		{deepseek.ModelV41Flash, "deepseek-flash (V4.1-Flash)"},
-	}},
-	{"anthropic", []struct{ id, label string }{
-		{"claude-sonnet-4-20250514", "claude-sonnet-4 (Anthropic)"},
-		{"claude-3-5-sonnet-20241022", "claude-3.5-sonnet (Anthropic)"},
-	}},
-	{"openai", []struct{ id, label string }{
-		{"gpt-4o", "gpt-4o (OpenAI)"},
-		{"gpt-4o-mini", "gpt-4o-mini (OpenAI)"},
-	}},
-	{"gemini", []struct{ id, label string }{
-		{"gemini-2.0-flash", "gemini-2.0-flash (Gemini)"},
-		{"gemini-1.5-pro", "gemini-1.5-pro (Gemini)"},
-	}},
-	{"glm", []struct{ id, label string }{
-		{pricing.ModelGLM53, "glm-5.3 (GLM)"},
-	}},
-	{"opencode", opencodeACPMenuModels(pricing.OpenCodeGoModels, "OpenCode Go")},
-	{"opendesign", opencodeACPMenuModels(pricing.OpenDesignModels, "OpenDesign")},
-}
-
-// laneHasCredential reports whether a curated lane has anything to
-// authenticate with: a static key for any lane, or — for opencode — a
-// stored browser login. Same presence gate as buildProvider, so a lane
-// never appears in the ACP dropdown and then fails on the first prompt.
+// laneHasCredential is modelcap.HasCredential under its old name — the
+// ACP dropdown's presence gate. The table and the gate both moved to
+// internal/modelcap (card c_o4v4h7) because the web settings panel needs
+// the SAME menu, and a second copy would drift the first time a lane
+// gained a model. Kept as a thin alias so this file's call sites (and
+// their tests) read unchanged.
 func laneHasCredential(cfg config.Config, provider string) bool {
-	if config.KeyFor(cfg, provider) != "" {
-		return true
-	}
-	if provider == "opencode" {
-		if cred, ok := opencodeauth.Load(); ok && cred.Valid() {
-			return true
-		}
-	}
-	return false
-}
-
-// opencodeACPMenuModels expands a Go-lane catalogue into dropdown rows.
-// The ACP label keeps the pre-existing "<id> (OpenCode Go)" shape — the
-// dropdown's job is picking an id, and the same ids appear on other
-// lanes' labels the same way. Callers pass the live rows when the
-// catalogue has refreshed (see acpModelMenu) or pricing.OpenCodeGoModels
-// for the compiled baseline.
-//
-// suffix is the lane's display name in parentheses. It became a
-// parameter when the second subscription lane (opendesign) landed with
-// the SAME rows: two dropdown entries reading "(OpenCode Go)" for an
-// OpenDesign model would be actively misleading, and the value prefix
-// ("opendesign:<id>") already differs, so the label must too.
-func opencodeACPMenuModels(rows []pricing.LaneModel, suffix string) []struct{ id, label string } {
-	out := make([]struct{ id, label string }, 0, len(rows))
-	for _, m := range rows {
-		out = append(out, struct{ id, label string }{m.ID, m.ID + " (" + suffix + ")"})
-	}
-	return out
+	return modelcap.HasCredential(cfg, provider)
 }
 
 // acpModelMenu builds the session/new configOptions model select.
@@ -3810,21 +3752,21 @@ func acpModelMenu(currentModel string, openCodeRows []pricing.OpenCodeGoModel) [
 	cfg, _ := config.Load()
 	var opts []acp.ConfigSelectOption
 	current := ""
-	for _, lane := range acpLaneModels {
-		if !laneHasCredential(cfg, lane.provider) {
+	for _, lane := range modelcap.Menus() {
+		if !modelcap.HasCredential(cfg, lane.Lane) {
 			continue
 		}
-		models := lane.models
-		if lane.provider == "opencode" && len(openCodeRows) > 0 {
-			models = opencodeACPMenuModels(openCodeRows, "OpenCode Go")
+		models := lane.Rows
+		if lane.Lane == modelcap.LaneOpenCode && len(openCodeRows) > 0 {
+			models = modelcap.MenuRows(openCodeRows, "OpenCode Go")
 		}
 		for _, m := range models {
 			opts = append(opts, acp.ConfigSelectOption{
-				Value: lane.provider + ":" + m.id,
-				Name:  m.label,
+				Value: lane.Lane + ":" + m.ID,
+				Name:  m.Label,
 			})
-			if m.id == currentModel {
-				current = lane.provider + ":" + m.id
+			if m.ID == currentModel {
+				current = lane.Lane + ":" + m.ID
 			}
 		}
 	}
