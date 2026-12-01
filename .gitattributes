@@ -13,3 +13,11 @@ internal/controlplane/webfrontend.html text eol=lf
 # and asserted byte-identical in TestWeb_StaticAsset — same autocrlf
 # exposure as the page above, same rule.
 internal/controlplane/static/* text eol=lf
+# Go sources too: CI's first gate is `test -z "$(gofmt -l .)"`, and a
+# Windows runner with core.autocrlf rewrites EVERY .go file to CRLF on
+# checkout — all 742 of them then "fail" gofmt, so the gate has been red
+# on windows-latest every night since it was added (2026-11-25). The
+# repository's own blobs are LF (verified: zero .go files carry CR); the
+# rewrite is the checkout's, and eol=lf is what pins it. Same class as
+# the two rules above, discovered the same way.
+*.go text eol=lf

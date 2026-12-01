@@ -196,11 +196,17 @@ func (f *WebFrontend) decideApproval(id, decision string) (approvalView, bool, e
 	f.retainTerminal(e)
 	f.mu.Unlock()
 
+	// Receipt frame BEFORE the delivery callback. The callback is the
+	// executor's stdin write; the child answers it with its own output,
+	// and an unstructured delta that overtakes the receipt is a frame
+	// order no client can reason about (TestWeb_ApprovalChildRoundTrip
+	// asserts the receipt comes first). Ordering here is cheap because
+	// broadcast only enqueues on the SSE channel.
+	v := e.view()
+	f.broadcastApproval(e)
 	if decide != nil {
 		decide(decision) // outside the lock: the callback may re-enter
 	}
-	v := e.view()
-	f.broadcastApproval(e)
 	return v, true, nil
 }
 
