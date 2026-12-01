@@ -95,7 +95,7 @@ DeepSeek 价格（源 [`internal/pricing/pricing.go`](internal/pricing/pricing.g
 | **`/goal`** | 跨多轮循环，直到一个便宜模型判定条件满足——TUI / headless / cron。[📘](docs/guide-goal.md) |
 | **操作系统沙箱** | seatbelt（macOS）/ landlock（Linux）——内核级隔离，零运行时依赖。[📘](docs/guide-sandbox.md) |
 | **ACP / Zed** | 通过 Agent Client Protocol 把 seek 当编辑器 agent 跑。[📘](docs/guide-zed.md) |
-| **远程控制平面** | `seek serve` ——常驻单进程；浏览器即可驱动（内置 web 工作台：流式聊天 + 会话/记忆/统计浏览器，token 认证），任何聊天渠道经 `Frontend` 端口接入。默认只听 loopback；`serve.web_addr` 可绑 tailnet IP（仅放行 loopback 与 CGNAT `100.64.0.0/10`——`0.0.0.0` 一律拒启），或由 `tailscale serve --tcp=8790` 转发 loopback。[📘](docs/guide-serve.md) |
+| **远程控制平面** | `seek serve` ——常驻单进程；浏览器即可驱动（内置 web 工作台已按 dsh 骨架重做：280px 侧栏 → 56px 图标轨、768 阅读列、composer 卡片、居中设置模态、y/n/a 审批卡），任何聊天渠道经 `Frontend` 端口接入。默认只听 loopback；`serve.web_addr` 可绑 tailnet IP（仅放行 loopback 与 CGNAT `100.64.0.0/10`——`0.0.0.0` 一律拒启），或由 `tailscale serve --tcp=8790` 转发 loopback。[📘](docs/guide-serve.md) |
 | **可移植 skill** | Anthropic Agent Skills 格式——任何 Claude Code skill 零修改安装；`/distill` 可从你自己的会话蒸馏新 skill 草稿。[📘](docs/guide-skills.md) |
 | **三层记忆** | 会话 · 项目（衰减分 GC）· 跨项目「soul」（`seek -dream`）。[📘](docs/guide-memory.md) |
 | **Checkpoint** | 每 turn git 快照 + 文件级 `/undo` `/redo` `/restore`。[📘](docs/guide-checkpoint.md) |
@@ -104,6 +104,7 @@ DeepSeek 价格（源 [`internal/pricing/pricing.go`](internal/pricing/pricing.g
 | **原生视觉输入** | 粘贴或 `@img.png` → 图片字节原生直发任意支持视觉的模型，各条车道通用（DeepSeek / GLM / OpenAI 兼容 / Anthropic / Gemini / OpenCode Go）。[📘](docs/guide-vision.md) |
 | **文档输入** | `@report.pdf` → DeepSeek 车道走 Files API 服务端解析（`@rich:` 看图文混排），二线车道按 PDF 原生透传；本地资产库存唯一副本。[📘](docs/guide-files.md) |
 | **代码审查** | 分档深度的 diff 审查，支持 `--fix` 和 `--comment`。[📘](docs/guide-code-review.md) |
+| **批量判读** | `seek judge --rubric f.md` ——JSONL 进出、有界并发、`--max-cost` 硬顶、退出码 0/1/2/3，给程序消费者用。[📘](docs/guide-commands.md) |
 | **MCP client** | 透传任意 MCP server 的工具。[📘](docs/guide-mcp.md) |
 | **Web 搜索** | 内置 `web_search` 工具，走 DeepSeek Search API——查新文档不用跳出循环。 |
 | **子代理模型路由** | `agent` 工具带 `provider` / `model` 参数——探索走便宜车道、写作走强车道。 |

@@ -22,6 +22,29 @@ seek --resume 20240522-143201-abc
 seek --no-save -p "scratch work"
 ```
 
+## Session titles
+
+`seek --list` prints a `TITLE` column. Three sources feed it, in this order:
+
+1. **a human rename** (stored by the serve process in `~/.seek/serve/sessions-meta.json`) — a name you typed always wins;
+2. **the generated title** — after the first turn settles naturally, one cheap Flash call names the conversation and the result is written into the transcript's own header (an additive field; `schema_version` stays 3, older readers ignore it);
+3. **the derived first user line** — the historical behaviour, used when neither of the above exists.
+
+So an old session, or one where naming failed, reads exactly as it did before — the fallback degrades to the pre-existing derivation byte-for-byte.
+
+```bash
+seek --no-title                  # disable naming for this launch
+```
+```json
+{ "auto_title": false }
+```
+
+- `auto_title` is a pointer with **default on**: a config written before the key existed keeps the feature on.
+- Naming is best-effort: a cancelled, timed-out, failed or empty call collapses to "no title" and leaves the derived line in place. One session is named at most once.
+- The request is bounded (opening ≤6 messages / ≤4 KiB, thinking disabled, ≤40 output tokens) so a 100K-token transcript is never replayed just to give it a name.
+- Naming only runs on the DeepSeek lane — the side-channel call reuses the DeepSeek client.
+- The same resolution function (`session.ResolveTitle`) serves serve `/rpc session/list`, ACP `session/list` and `seek --list`, so the three surfaces cannot disagree.
+
 ## In-session commands
 
 | Command | What it does |

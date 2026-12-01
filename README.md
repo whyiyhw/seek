@@ -97,7 +97,7 @@ Measured **95–97% prefix-cache hit** — discipline, not luck: tool schemas ar
 | **`/goal`** | loop across turns until a cheap model judges a condition met — TUI / headless / cron. [📘](docs/guide-goal.md) |
 | **OS sandbox** | seatbelt (macOS) / landlock (Linux) — kernel-level confinement, zero runtime deps. [📘](docs/guide-sandbox.md) |
 | **ACP / Zed** | run seek as an editor agent via the Agent Client Protocol. [📘](docs/guide-zed.md) |
-| **Remote control plane** | `seek serve` — one resident process; drive seek from a browser (bundled web workbench: streaming chat + sessions/memory/stats browsers, token auth) or any chat channel via the `Frontend` port. Loopback by default; `serve.web_addr` binds a tailnet IP (loopback + CGNAT 100.64.0.0/10 only — 0.0.0.0 refused), or `tailscale serve --tcp=8790` forwards the loopback. [📘](docs/guide-serve.md) |
+| **Remote control plane** | `seek serve` — one resident process; drive seek from a browser (bundled web workbench, rebuilt on a dsh-shaped shell: 280px sidebar → 56px icon rail, 768px reading column, composer card, centred settings modal, approval cards with y/n/a) or any chat channel via the `Frontend` port. Loopback by default; `serve.web_addr` binds a tailnet IP (loopback + CGNAT 100.64.0.0/10 only — 0.0.0.0 refused), or `tailscale serve --tcp=8790` forwards the loopback. [📘](docs/guide-serve.md) |
 | **Portable skills** | Anthropic Agent Skills format — any Claude Code skill installs unmodified; `/distill` drafts new skills from your own sessions. [📘](docs/guide-skills.md) |
 | **Three-tier memory** | session · project (decay-score GC) · cross-project "soul" (`seek -dream`). [📘](docs/guide-memory.md) |
 | **Checkpoints** | per-turn git snapshot + file-level `/undo` `/redo` `/restore`. [📘](docs/guide-checkpoint.md) |
@@ -106,6 +106,7 @@ Measured **95–97% prefix-cache hit** — discipline, not luck: tool schemas ar
 | **Native vision input** | paste or `@img.png` → image bytes sent natively to any vision-capable model, on every lane (DeepSeek, GLM, OpenAI-compatible, Anthropic, Gemini, OpenCode Go). [📘](docs/guide-vision.md) |
 | **Document input** | `@report.pdf` → parsed server-side via the DeepSeek Files API (`@rich:` for layout), or carried natively as PDF on every second-tier lane; the local asset library keeps the only copy. [📘](docs/guide-files.md) |
 | **Code review** | effort-graded diff review with `--fix` and `--comment`. [📘](docs/guide-code-review.md) |
+| **Batch judging** | `seek judge --rubric f.md` — JSONL in/out, bounded concurrency, `--max-cost` hard stop, exit codes 0/1/2/3 for program consumers. [📘](docs/guide-commands.md) |
 | **MCP client** | pass through any MCP server's tools. [📘](docs/guide-mcp.md) |
 | **Web search** | built-in `web_search` tool over the DeepSeek Search API — fresh docs without leaving the loop. |
 | **Per-agent model routing** | the `agent` tool takes `provider` / `model` — explore on the cheap lane, write on the strong one. |

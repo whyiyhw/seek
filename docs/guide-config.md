@@ -41,9 +41,10 @@ API 密钥的查找优先级从高到低：
 | `default_provider` | string | 默认使用的 provider（`deepseek` / `anthropic` / `openai` / `gemini` / `glm` / `opencode` / `opendesign`）。**显式声明压过 key 存在性自动检测**（c_tnujb6）：设了就走这条车道，`--provider` 旗标仍最高；空字符串 = 不指定，走自动检测（有哪个 key 就用哪个，deepseek 最先）。声明的 provider 缺 key 会在启动时报错，而不是悄悄换车道 |
 | `providers` | object | 各 provider 的凭证配置，key 为 provider 名 |
 | `providers.<name>.api_key` | string | API 密钥 |
-| `providers.<name>.base_url` | string | 可选端点覆盖（**完整 POST URL**，不会自动补 `/chat/completions`）。当前用于 `glm`：Coding Plan 订阅必须指向 `/api/coding/paas/v4`，见 §3 |
+| `providers.<name>.base_url` | string | 可选端点覆盖（**完整 POST URL**，不会自动补 `/chat/completions`）。用于 `glm`（Coding Plan 订阅必须指向 `/api/coding/paas/v4`）、`opencode` / `opendesign`（订阅网关镜像）、以及 `memory`（后台记忆车道，见 §3 末节）；优先级一律 env > config > `--base-url`（memory 车道无 env 端点以外的 config model 字段） |
 | `path_prompt_done` | bool | Windows 上"添加到 PATH"提示是否已显示过 |
 | `suggest_reply` | bool | 启用/禁用建议回复（suggested reply）功能。指针类型，缺省 = 启用 |
+| `auto_title` | bool | 启用/禁用自动会话命名（首轮自然结束后用一次 Flash 调用命名，结果落 transcript header）。指针类型，**缺省 = 启用**；`false` 与 `seek --no-title` 等价。解析序：人工改名 > 生成的 header > 派生首行 |
 | `push_webhooks` | array | 推送通知 webhook 配置（见 [guide-webhooks.md](guide-webhooks.md)）|
 | `session_notify_seconds` | int | 交互回合持续超过此秒数时触发推送通知。缺省 = 60s，设为 0 禁用 |
 | `safety_check` | string | DeepSeek 模型安全校验（只认 `"high"` 一档；缺省/空 = 关）。命中拒答时回合内记 `[safety: 拒答（safety_check 命中）]`。**会话启动读一次**，不支持对话中切换（见下文「模型安全校验」）|
@@ -150,6 +151,33 @@ seek --provider glm
 | 回 200 但模型答"没有附件"/忽略图片 | PDF `file` part 在 `deepseek-v4.1-flash` 上被网关静默丢弃 | 换 `claude-haiku-5.5` / `gpt-6-luna` / `glm-5.3-flashx` 处理文档 |
 | 403/404 且响应里像 HTML | 打到 `open-design.ai` 官网或 `amr-api` 控制面了 | 端点必须是 `amr-link.open-design.ai/v1/chat/completions` |
 | 额度消耗比预期快 | 0.5× 倍率是按**牌价等值**扣的，$120 额度 ≈ $240 牌价用量 | 换 `deepseek-v4.1-flash-eco`（0.27×）做批处理 |
+
+### 后台记忆车道（`providers.memory`）
+
+写侧记忆管线——自动 dream、`memory_observe` / `/distill` 的落盘、skill 蒸馏（自动路径与 `/distill`）、以及 CLI 的 `seek -dream`——**默认不走自有 DeepSeek 的按 token 计费 key**，而是走 OpenDesign 订阅网关（默认 `deepseek-v4.1-flash-eco`）。理由与无人值守 eval 同一条常设规则：后台无人看着的活儿不该偷偷烧计量 key。聊天车道用哪个 provider 都不影响它——管线不再依附 `dsClient`。
+
+解析优先级（与 GLM/OpenCode/OpenDesign 的端点先例同形：env > config > 编译期默认）：
+
+| 项 | 优先级（高 → 低） |
+|---|---|
+| base | `SEEK_MEMORY_BASE_URL` > `providers.memory.base_url` > OpenDesign 网关 |
+| key | `providers.memory.api_key` > `providers.opendesign.api_key` |
+| model | `SEEK_MEMORY_MODEL` > `deepseek-v4.1-flash-eco` |
+
+```json
+{
+  "providers": {
+    "memory": {
+      "api_key": "<可选：与聊天车道分开计费时填>",
+      "base_url": "<可选：指向任意 OpenAI 兼容网关>"
+    }
+  }
+}
+```
+
+- 默认模型刻意**不是** `deepseek.ModelV41Flash`——它的 id 不在 V4.1 的 thinking 名单里，wire 上是一个干净的 OpenAI chat-completions POST，没有网关需要对账的 `thinking` 字段。
+- **ACP 会话刻意排除**（写静默）：bot/嵌入式会话不得把偏好蒸馏进用户的 `soul.md`。
+- 换回自有 key 也行：`providers.memory.base_url` 指到 DeepSeek、`SEEK_MEMORY_MODEL` 设成 Flash（model 只有 env 覆盖，没有 config 字段），但那就等于放弃这条常设规则。
 
 ### 切换默认 Provider
 

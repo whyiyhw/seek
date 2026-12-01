@@ -79,9 +79,19 @@ seek serve --frontend=web --frontend=<chat>        # 多 frontend 扇入同一�
 
 ## 5. Web frontend：启动、token、tailnet 与安全清单 / The bundled web frontend
 
-内置浏览器工作台，单文件 vanilla JS 经 `go:embed` 进单二进制（零构建链，repo 无 package.json；体积由 CI `web-gate` 对 baseline 钉死）。布局是**左栏两级工作区树 + 中栏内容**：组头 = 工作区（`project/list` ∪ `serve.projects` ∪ 本机 session 的 cwd），组内是会话行（updated 倒序、标题/组名子串搜索、30 行一页「加载更多」）；当前绑定工作区恒在最顶且左缘高亮，组头可折叠（折叠位记 localStorage）；点组头 = 去那个工作区（已在该组 → 空操作；该组有会话 → `/resume` 最新一条，绑定跟着会话自记的 cwd 走；空组 → `/bind`），组头的 ＋ = 在该工作区开新会话；侧栏头的「新建」钮开 `fs/list` 目录浏览器，绑一个候选列表之外的目录；侧栏可收成 44px 图标轨且收起状态记在 localStorage（窄屏 <1024px 默认收起）；点一条把中栏切成会话正文（元信息行 + 消息 cursor 分页浏览，50/页），「聊天」收回；正文头的「继续此会话」发 `/resume`（浏览与接续是两个动作——随便翻一眼历史不该换掉正在进行的对话）。聊天面本身：SSE 流式气泡（delta 累积→reply 收口）、工具行折叠、状态栏实时 tokens/$（turn_end 累积 + session id 短显）、生成中发送键变**⏹ 停止**键（点击发 `/cancel` 同款指令、草稿不动；中断后半截气泡保留 + 「—— 已中断 ——」标注，收口即键态复位；SSE 不回放，收口帧若落在断连窗口，键态靠「本页发过 /cancel 却收到 run-less 应答」这一信号自愈，不会永久卡在 ⏹）、顶栏不再有斜杠指令钮（工作区树接管了项目/会话导航）、绑定状态常显；顶栏另有三个资产视图——**🧠 记忆**（memory 项目/条目/详情）、**📊 统计**（近 N 会话的 tokens/$/cache 命中趋势折线——手绘 SVG、悬停读数、10/20/50 会话窗口切换；下方单会话 cache 命中率 + cost 快照，服务端计价，客户端不算钱）、**🤖 后台**（子代理列表 + transcript 尾读）。
+内置浏览器工作台，单文件 vanilla JS 经 `go:embed` 进单二进制（零构建链，repo 无 package.json；体积由 CI `web-gate` 对 baseline 钉死）。**布局（W6 换骨架，2026-11-28 完工）**：仿 dsh 的双栏——侧栏 280px + 主栏，页面顶部没有第二条横栏。
 
-API 面（一律过 §5.2 的 token 认证）：`POST /msg`（发消息）、`GET /state`（本会话绑定状态）、`GET /events`（SSE 流）、`POST /rpc`（JSON-RPC 2.0 方法集：`session/list|get|messages`、`memory/list|get|projects`、`project/list|get`、`stats/cache|friction|trend`、`hooks/list`、`hooks/audit/tail`）、`GET /subagents`（后台子代理只读投影）。
+**侧栏**（`#side`）自上而下：品牌行（含收起钮）→ 满宽「＋ 新会话」→「工作区」小节头（搜索 / 归档 / 新建工作区三枚图标钮）→ 两级工作区树 → 底部导航行（记忆 / 统计 / 后台 / 审计 / 设置）。工作区组头 = `project/list` ∪ `serve.projects` ∪ 本机 session 的 cwd；组内是会话行（updated 倒序、标题/组名子串搜索、30 行一页「加载更多」）。当前绑定工作区恒在最顶且左缘高亮，组头可折叠（折叠位记 localStorage）。点组头 = 去那个工作区（已在该组 → 空操作；该组有会话 → `/resume` 最新一条，绑定跟着会话自记的 cwd 走；空组 → `/bind`）；组头的 ＋ = 在该工作区开新会话。侧栏可收成 **56px 图标轨**（`<1024px` 默认收起；`≤480px` 轨常驻，点品牌标识开抽屉），收起状态记在 localStorage。
+
+**主栏**（`#center`）只留一条会话头（`#conv-head`：会话标题 + 项目芯片 + 待审批角标），下面是三条互斥的视图：实时转录（`#list`）、历史转录（`#hist`，带独立翻页脚 `#hist-foot`）、空态 Hero（`#fresh-hero`）。**只读浏览器已退役**：点一条会话 = 直接进入该对话，历史以与实时完全相同的四形态渲染，第一条消息发出时才懒发 `/resume`——「随便翻一眼」不换掉正在进行的对话（`body.browsing` 类即「正在看历史」）。聊天面：SSE 流式气泡（delta 累积 → reply 收口）、工具行折叠、生成中发送键变 **⏹ 停止**键（点击发 `/cancel` 同款指令、草稿不动；中断后半截气泡保留 +「—— 已中断 ——」标注，收口即键态复位；SSE 不回放，收口帧若落在断连窗口，键态靠「本页发过 /cancel 却收到 run-less 应答」这一信号自愈，不会永久卡在 ⏹）。计量（tokens / $ / 上下文占比）在输入卡下方的元信息行 `#composer-meta`，不在顶栏。
+
+四个资产视图（记忆 / 统计 / 后台 / 审计）仍是主栏内的面板，只是统一成同一副形状：`.pane-bar` 头（标题 + 条数 | 工具 + 关闭钮返回对话）+ 内容进 768 阅读列；记忆与后台选中后详情才出场，窄屏顶上出「‹ 返回列表」。**设置是居中模态框**（`body.settings-view` 是唯一真源）：宽 `min(800px, 100vw−32px)`，左 tab（通用 / 服务配置 / 关于）+ 右行式表单，Esc 或遮罩关闭。统计面板：近 N 会话的 tokens/$/cache 命中趋势折线——手绘 SVG、悬停读数、10/20/50 会话窗口切换；下方单会话 cache 命中率 + cost 快照，服务端计价，客户端不算钱。后台面板：子代理列表 + transcript 尾读。
+
+视觉口径（字族、token 值、字号档）来自 [`docs/notes-web-w6-dsh-shell.md`](notes-web-w6-dsh-shell.md) §2；终验对照包可一条命令复现：`OUT_DIR=out/w6-final W6_FINAL=1 bash scripts/web-page-review.sh`。
+
+API 面（一律过 §5.2 的 token 认证）：`POST /msg`（发消息）、`GET /state`（本会话绑定状态）、`GET /events`（SSE 流）、`POST /rpc`（JSON-RPC 2.0 方法集：`session/list|get|messages`、`memory/list|get|projects`、`project/list|get`、`stats/cache|friction|trend`、`hooks/list`、`hooks/audit/tail`、`approval/list|decide`）、`GET /subagents`（后台子代理只读投影）。
+
+**审批卡片**（W5，`approval/*` 两个方法由 `WebFrontend` 自己注册，不在 `internal/rpc/methods`）：子进程经 `--approval-stdin` 把权限请求打成 `approval_request` JSONL 行，平面文件成卡并广播 `approval` SSE 帧（`state: pending`）；浏览器点 y/n/a → `approval/decide` → 平面把决定行写回子进程 stdin → 广播 `state: resolved` 回执。**回执帧先于投递**：决定写进 stdin 后子进程会立刻产出输出，两条写同一条 SSE 通道没有先后保证，所以广播必须在投递之前。断线重连用 `approval/list` 重同步（只列 pending）；run 结束仍没人答的卡由生产者 `CancelApproval` 撤成 `cancelled`，迟到的 decide 读到 `applied:false` 幂等返回。
 
 ### 5.1 启动 / Startup
 
