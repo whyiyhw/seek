@@ -1,5 +1,9 @@
 # 更新日志（CHANGELOG）
 
+## 已进 main、未部署
+
+- c_c2hckz：seek: config 增顶层 model / temperature 键，贯穿 TUI 默认与 serve 子进程
+
 ## v0.14.0（2026-12-01）
 
 v0.14.0 — 把三件半成品结账的次版本。**web 换骨架**：不往旧骨架上叠能力，照 dsh 的整体结构重做——删掉两条顶部横栏、主区只留一条会话头、对话流收进 768 阅读列、输入区变 composer 卡片、设置改居中模态、只读浏览器退役；九张卡串行换完，五场景（亮/暗 × 1440/1024/390）并排对照 + computed-style 探针留证。**判读引擎走到命令行**：`seek judge` 有了 JSONL 进出、有界并发、四个退出码与 `--max-cost` 硬顶，配套的零工具面、记忆三态、`--effort low`、`--temperature` 一并到位。**ACP 补上第二条问句通道**：没申报 `elicitation.form` 的客户端退到 `session/request_permission`，同时把「模型 id 与会话车道错配」从静默 400 变成启动闸。

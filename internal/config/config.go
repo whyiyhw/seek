@@ -53,6 +53,24 @@ type Config struct {
 	// its stored credentials. Nil map = no providers configured yet.
 	Providers map[string]ProviderConfig `json:"providers,omitempty"`
 
+	// Model is the default model id used when no --model flag is
+	// passed. Priority, highest first: an explicit --model (binding
+	// level in serve, a TUI /model switch) > this key > the lane's own
+	// default (buildProvider's modelDefault). The flag always wins; a
+	// resumed session's saved model sits between the two (a session is
+	// sticky, and the flag is what overrides it). Empty = no
+	// preference, the lane default applies.
+	Model string `json:"model,omitempty"`
+
+	// Temperature is the default sampling temperature for runs that
+	// pass no --temperature flag. A POINTER on purpose: absent means
+	// "no temperature key on the wire" (byte-identical to a pre-knob
+	// request, so the prefix cache keeps hitting), while an explicit 0
+	// is a real, different request — the determinism pin. Same
+	// discipline as the --temperature flag; use TemperatureValue so the
+	// distinction survives every consumer.
+	Temperature *float64 `json:"temperature,omitempty"`
+
 	// PathPromptDone is set to true after the first-run "add to PATH?"
 	// prompt has been shown (or dismissed) on Windows. Prevents
 	// nagging on every startup.
@@ -298,6 +316,31 @@ type ServeConfig struct {
 // Nil-safe: no serve section = the safe default (false).
 func (c Config) ServeYolo() bool {
 	return c.Serve != nil && c.Serve.Yolo
+}
+
+// ModelOr returns the configured default model id, or def when the
+// config sets none. Use this so the "config > lane default" fallback
+// reads the same at every consumer (cmd/seek startup, servecli's
+// child-argv wiring).
+func (c Config) ModelOr(def string) string {
+	if strings.TrimSpace(c.Model) != "" {
+		return strings.TrimSpace(c.Model)
+	}
+	return def
+}
+
+// TemperatureValue returns the configured default sampling temperature
+// as the pointer the request builders want: nil when unset (no
+// temperature key on the wire), a pointer to the explicit value
+// otherwise — including 0, which is a real, different request. The
+// returned pointer is a copy, so a caller can't mutate the loaded
+// Config through it.
+func (c Config) TemperatureValue() *float64 {
+	if c.Temperature == nil {
+		return nil
+	}
+	v := *c.Temperature
+	return &v
 }
 
 // ReadConfig configures the read tool (internal/tools/read). All fields

@@ -215,14 +215,17 @@ func Run(args []string, stdout, stderr io.Writer) error {
 //   - auto_compact 0 → "off"; otherwise the human "at_tokens"/"fraction"
 //     form (the resolver needs a model, so the display stays raw).
 //
-// Model / temperature are deliberately absent: seek has no config knob
-// for either (the serve child runs the lane default the provider picks —
-// cmd/seek's --model is per-invocation, not file config). The page says
-// so in words instead of inventing a value.
+// Model / temperature have config knobs as of card c_c2hckz (top-level
+// `model` / `temperature`), so the panel now renders the configured
+// value; Model is projected below, and the temperature row follows with
+// the panel-UI card (this snapshot carries no temperature field yet).
+// Empty Model still means "no preference" — the child resolves the lane
+// default.
 func webSettings(cfg config.Config, eff *config.ServeConfig) controlplane.ServeSettings {
 	ss := controlplane.ServeSettings{
 		Version:         buildinfo.Version(),
 		DefaultProvider: cfg.DefaultProvider,
+		Model:           cfg.ModelOr(""),
 		MaxConcurrency:  controlplane.NewExecutor(controlplane.ExecutorConfig{}).MaxParallel(),
 		Yolo:            cfg.ServeYolo(),
 		WebAddr:         controlplane.DefaultWebAddr,
@@ -315,6 +318,24 @@ func registeredNames() string {
 	return strings.Join(names, ", ")
 }
 
+// executorConfig maps the loaded config onto the executor's config —
+// the plane's single child-argv surface, extracted so a test can
+// assert the wiring without booting a plane.
+//
+// Model / temperature defaults ride the child argv (config `model` /
+// `temperature` → --model / --temperature). Priority, highest first: a
+// binding-level override (another card) > config > the child's own
+// lane default; a flag always wins where it exists. Unset stays unset —
+// no flag, so the child keeps its lane default and no temperature key
+// on the wire.
+func executorConfig(cfg config.Config, maxParallel int) controlplane.ExecutorConfig {
+	return controlplane.ExecutorConfig{
+		MaxParallel: maxParallel,
+		Model:       cfg.ModelOr(""),
+		Temperature: cfg.TemperatureValue(),
+	}
+}
+
 // servePlane runs the plane to completion: frontends fan into the
 // Serve supervisor, the Router answers each inbound (commands, bound
 // prompts via the executor), ctx cancellation (signal or test)
@@ -330,7 +351,7 @@ func servePlane(ctx context.Context, fes []controlplane.Frontend, cfg config.Con
 		maxParallel = cfg.Serve.MaxConcurrency
 		projects = cfg.Serve.Projects
 	}
-	exec := controlplane.NewExecutor(controlplane.ExecutorConfig{MaxParallel: maxParallel})
+	exec := controlplane.NewExecutor(executorConfig(cfg, maxParallel))
 
 	store, err := controlplane.OpenBindingStore()
 	if err != nil {
@@ -440,6 +461,8 @@ Usage:
 
       Config: the optional "serve" section of ~/.seek/config.json
       (projects / max_concurrency / yolo / web_addr — default
-      yolo=false, web_addr=127.0.0.1:8790).
+      yolo=false, web_addr=127.0.0.1:8790). The top-level "model" /
+      "temperature" keys are passed to every child run as
+      --model / --temperature.
       Older configs without the section work unchanged.`)
 }

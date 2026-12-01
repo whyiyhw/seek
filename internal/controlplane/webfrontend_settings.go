@@ -39,8 +39,9 @@ import (
 //
 // Empty strings are meaningful: DefaultProvider empty = the child seek
 // resolves the provider from the keys present (cmd/seek's auto ladder);
-// Model empty = no config knob exists today, the subprocess uses its
-// lane default. The page spells both out instead of inventing values.
+// Model empty = no `model` key in the config file, the subprocess uses
+// its lane default (config `model` is projected since c_c2hckz). The
+// page spells both out instead of inventing values.
 type ServeSettings struct {
 	Version         string   `json:"version"`
 	DefaultProvider string   `json:"default_provider"`

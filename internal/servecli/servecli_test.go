@@ -440,3 +440,47 @@ func TestRun_ListenFlag_WinsOverConfig(t *testing.T) {
 		t.Errorf("busy --listen exit code = %d, want 2 (err %v)", code, err)
 	}
 }
+
+// Card c_c2hckz: the config `model` / `temperature` keys reach the
+// plane's executor — the seam that turns them into child argv
+// (--model / --temperature). Unset must stay unset (no flag: the child
+// keeps its lane default and sends no temperature key), and an
+// explicit 0 temperature must survive as a real value.
+func TestExecutorConfig_ModelTemperatureFromConfig(t *testing.T) {
+	zero := 0.0
+	hot := 0.9
+
+	got := executorConfig(config.Config{}, 3)
+	if got.Model != "" || got.Temperature != nil {
+		t.Errorf("unset config must leave both unset: %+v", got)
+	}
+	if got.MaxParallel != 3 {
+		t.Errorf("max_parallel passthrough: %d, want 3", got.MaxParallel)
+	}
+
+	got = executorConfig(config.Config{Model: "cfg-model", Temperature: &hot}, 0)
+	if got.Model != "cfg-model" {
+		t.Errorf("model = %q, want cfg-model", got.Model)
+	}
+	if got.Temperature == nil || *got.Temperature != 0.9 {
+		t.Errorf("temperature = %v, want 0.9", got.Temperature)
+	}
+
+	got = executorConfig(config.Config{Temperature: &zero}, 0)
+	if got.Temperature == nil || *got.Temperature != 0 {
+		t.Errorf("explicit 0 temperature must not collapse into unset: %v", got.Temperature)
+	}
+}
+
+// Card c_c2hckz: the settings panel now renders the configured default
+// model (the "（无配置项）" placeholder was the symptom). Empty stays
+// empty so the page can say "no preference — lane default".
+func TestWebSettings_ProjectsConfigModel(t *testing.T) {
+	ss := webSettings(config.Config{Model: "cfg-model"}, nil)
+	if ss.Model != "cfg-model" {
+		t.Errorf("settings model = %q, want cfg-model", ss.Model)
+	}
+	if got := webSettings(config.Config{}, nil); got.Model != "" {
+		t.Errorf("unset model must project empty, got %q", got.Model)
+	}
+}

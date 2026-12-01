@@ -520,6 +520,53 @@ func TestExecutor_YoloFlagPassed(t *testing.T) {
 	}
 }
 
+// Card c_c2hckz: config `model` / `temperature` reach the child argv.
+// Unset must add NEITHER flag (the child keeps its lane default and
+// sends no temperature key — the prefix-cache contract); set values
+// ride as explicit flags; a temperature of 0 is a real value, not
+// "unset".
+func TestExecutor_ConfigModelTemperatureArgs(t *testing.T) {
+	zero := 0.0
+	hot := 0.9
+	cases := []struct {
+		name      string
+		mutate    func(*ExecutorConfig)
+		wantModel string // "" = flag must be absent
+		wantTemp  string // "" = flag must be absent
+	}{
+		{"both unset → no flags", nil, "", ""},
+		{"model only", func(c *ExecutorConfig) { c.Model = "cfg-model" }, "cfg-model", ""},
+		{"temperature only", func(c *ExecutorConfig) { c.Temperature = &hot }, "", "0.9"},
+		{"both set", func(c *ExecutorConfig) { c.Model = "cfg-model"; c.Temperature = &hot }, "cfg-model", "0.9"},
+		{"explicit zero temperature is a flag", func(c *ExecutorConfig) { c.Temperature = &zero }, "", "0"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ex, dir := newStubExecutor(t, c.mutate)
+			if _, err := ex.Run(context.Background(), ExecRequest{
+				Conv: "feishu:oc_1", Dir: t.TempDir(), Message: "m",
+			}); err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			inv := readInvocations(t, dir)[0]
+			if c.wantModel == "" {
+				if argvHas(inv, "--model", "") {
+					t.Errorf("unset model must not add --model: %q", inv.Argv)
+				}
+			} else if !argvHas(inv, "--model", c.wantModel) {
+				t.Errorf("--model %q not passed: %q", c.wantModel, inv.Argv)
+			}
+			if c.wantTemp == "" {
+				if argvHas(inv, "--temperature", "") {
+					t.Errorf("unset temperature must not add --temperature: %q", inv.Argv)
+				}
+			} else if !argvHas(inv, "--temperature", c.wantTemp) {
+				t.Errorf("--temperature %q not passed: %q", c.wantTemp, inv.Argv)
+			}
+		})
+	}
+}
+
 // State 2: bad id — resume exits 1 with EMPTY stdout; the executor
 // degrades to a first-turn rerun and reports the NEW id.
 func TestExecutor_BadIDSelfHeals(t *testing.T) {
