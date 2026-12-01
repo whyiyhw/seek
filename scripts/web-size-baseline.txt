@@ -161,7 +161,7 @@
 #（+246941B）不是 main，勿混。web-gate 不带 -trimpath，绝对路径进产物，换
 # 目录重编有 ±9KB 量级抖动（实测两处独立 clone 分别 −8960B / +72B）——远在
 # 200KB 预算余量内，不改闸判据；主会话在自己检出重跑复核即同线。
-31832005
+31895229
 # 2026-11-28 c_lf2qrc 390px 审计行结论可见（本卡 delta +4120B，DELTA-added）：
 # 同路径非 -trimpath 实测（linux/amd64 CGO_ENABLED=0，同 worktree stash 往返）：
 # 32024673B → 32028793B；-trimpath 交叉核：31948663B → 31952847B（+4184B）。
@@ -256,3 +256,11 @@
 # 抬 pin 而非 --update-baseline 绝对值：本卡只认自己的 delta（31827957 →
 # 31832005；首测 +4192B 是改定前的读数，embed 段 ~4KB 台阶内的抖动），不吸收
 # 既有未棘轮漂移（同 c_lf2qrc 归因口径）。
+# 2026-12-01 c_rek5gq 设置写口 settings/set（本卡 delta +63224B，DELTA-added）：
+# 同路径实测（linux/amd64 CGO_ENABLED=0，基线 = main 50e5a072）：非 -trimpath
+# 32021303B → 32084529B（+63224B）；-trimpath 交叉核 31957869B → 32007515B
+# （+49646B，两步 -trimpath 实测稳定）。增量是服务端配置写面：`config.UpdateRaw` 的 map[string]json.RawMessage
+# 读改写 + `writeAtomic` 收敛、servecli 的白名单/校验/生效面分类表、两套表驱动
+# 单测，以及 web 面板文件里的 SettingsWriter 注入形状——**没有页面资产改动**
+#（webfrontend.html / static/ 零字节，视觉过目条款不适用）。抬 pin 只认本卡
+# delta（31832005 → 31895229），不吸收既有未棘轮漂移（同 c_lf2qrc 归因口径）。

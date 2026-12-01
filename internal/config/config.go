@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -201,11 +202,14 @@ type AutoCompactConfig struct {
 	AtFraction float64 `json:"at_fraction,omitempty"`
 }
 
-// minAutoCompactTokens is the floor under any configured trigger. The
+// MinAutoCompactTokens is the floor under any configured trigger. The
 // summariser request re-sends the whole history, so compacting a
 // handful of tokens is a net loss; 1k is well under any useful working
-// set and well over the cost of the call.
-const minAutoCompactTokens = 1000
+// set and well over the cost of the call. Exported so a SECOND reader
+// of this floor (the settings write face in servecli, which validates
+// before persisting) uses the same number as the resolver below instead
+// of carrying a lookalike.
+const MinAutoCompactTokens = 1000
 
 // AutoCompactThreshold returns the configured trigger in tokens for the
 // given model, or 0 when auto-compact is off. Nil-safe. The fraction
@@ -239,7 +243,7 @@ func (c Config) AutoCompactThreshold(model string) int {
 		}
 	}
 	at := budget.AutoCompactAt(model, tokens, fraction)
-	if at < minAutoCompactTokens {
+	if at < MinAutoCompactTokens {
 		return 0
 	}
 	return at
@@ -475,27 +479,53 @@ type ProviderConfig struct {
 	BaseURL string `json:"base_url,omitempty"`
 }
 
+// laneEnvVars is THE lane-name table: every provider lane id
+// (~/.seek/config.json's `default_provider` values, i.e. --provider
+// names) with its canonical API-key env var. One table, two readers —
+// envVarFor and ProviderLanes — because a settings write surface
+// validates `default_provider` against "the lane set" and a second
+// hand-maintained list would drift from this switch the first time a
+// lane is added.
+var laneEnvVars = map[string]string{
+	"deepseek":   "DEEPSEEK_API_KEY",
+	"anthropic":  "ANTHROPIC_API_KEY",
+	"openai":     "OPENAI_API_KEY",
+	"gemini":     "GEMINI_API_KEY",
+	"glm":        "GLM_API_KEY",
+	"opencode":   "OPENCODE_API_KEY",
+	"opendesign": "OPENDESIGN_API_KEY",
+}
+
+// ProviderLanes lists the provider lane ids a config file may name
+// (`default_provider`, and the --provider flag's named lanes). The
+// settings panel's write face validates against this; laneEnvVars is
+// the source, so a new lane appears in both at once. Treat the value
+// as read-only.
+var ProviderLanes = laneIDs()
+
+// laneIDs renders laneEnvVars as a stable, sorted slice.
+func laneIDs() []string {
+	out := make([]string, 0, len(laneEnvVars))
+	for id := range laneEnvVars {
+		out = append(out, id)
+	}
+	sort.Strings(out) // map iteration order is randomised; the public list must not be
+	return out
+}
+
 // envVarFor returns the canonical environment variable a provider
 // uses for its API key. Empty string for unknown providers (the
 // `compatible` adapter, custom names) — callers handle absence.
 func envVarFor(providerName string) string {
-	switch providerName {
-	case "deepseek":
-		return "DEEPSEEK_API_KEY"
-	case "anthropic":
-		return "ANTHROPIC_API_KEY"
-	case "openai":
-		return "OPENAI_API_KEY"
-	case "gemini":
-		return "GEMINI_API_KEY"
-	case "glm":
-		return "GLM_API_KEY"
-	case "opencode":
-		return "OPENCODE_API_KEY"
-	case "opendesign":
-		return "OPENDESIGN_API_KEY"
-	}
-	return ""
+	return laneEnvVars[providerName]
+}
+
+// IsProviderLane reports whether name is one of the provider lanes a
+// config file may name (`default_provider`). Same table envVarFor
+// reads, so "known lane" and "has an env var" cannot disagree.
+func IsProviderLane(name string) bool {
+	_, ok := laneEnvVars[name]
+	return ok
 }
 
 // Path returns the resolved config file path. Returns the path even
@@ -555,15 +585,10 @@ func Save(cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("config: encode: %w", err)
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return fmt.Errorf("config: write tmp %s: %w", tmp, err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("config: rename %s: %w", path, err)
-	}
-	return nil
+	// One atomic-write body for the whole package: rawwrite.go's
+	// writeAtomic (tmp at 0600 + rename). The write FACE added later
+	// (UpdateRaw) must not grow a second one.
+	return writeAtomic(path, data)
 }
 
 // KeyFor resolves the API key for a provider using the documented

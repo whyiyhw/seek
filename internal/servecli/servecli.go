@@ -94,7 +94,12 @@ var frontends = map[string]func(*config.ServeConfig) controlplane.Frontend{
 		// W5 c_ni7mzw: the settings panel's method is registered here
 		// (frontend-native, like approval/*); its PAYLOAD is filled in
 		// Run via SetSettings once config.Load has produced the snapshot.
+		// c_rek5gq adds the write half: settings/set gets its config
+		// writer here (the whitelist + validation + unknown-key-preserving
+		// file write live in settings_write.go — controlplane never
+		// touches config.json).
 		fe.RegisterSettingsMethods(reg)
+		fe.SetSettingsWriter(newSettingsWriter())
 		return fe
 	},
 	// Voice v2 push-to-talk (feature-deepseek-app-api §4.3 V2): rides

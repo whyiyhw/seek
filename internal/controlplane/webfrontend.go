@@ -119,7 +119,18 @@ var tailnetCGNAT = net.IPNet{
 // typo away. Syntax stays the listen's business: an address
 // net.SplitHostPort cannot cut falls through and dies at Run's listen
 // with its own (authoritative) error.
-func checkWebAddr(addr string) error {
+//
+// Exported as CheckWebAddr too: the settings write face validates
+// serve.web_addr before persisting it (c_rek5gq), and that gate must be
+// THIS one — a second copy would let a write accept an address the
+// listen later refuses, or vice versa.
+func checkWebAddr(addr string) error { return CheckWebAddr(addr) }
+
+// CheckWebAddr is checkWebAddr's exported face for callers outside this
+// package (the settings write path). One body, two names: the unexported
+// spelling predates the export and every internal call site plus the
+// tests use it.
+func CheckWebAddr(addr string) error {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil // unparseable: Run's listen is the syntax authority
@@ -150,6 +161,13 @@ type WebConfig struct {
 	// answers -32603 and whose page shows "settings unavailable".
 	// controlplane deliberately never reads config.json itself.
 	Settings *ServeSettings
+
+	// SettingsWriter is the write half (c_rek5gq): settings/set hands
+	// the raw params object to it. servecli injects a config-backed
+	// writer; nil = a bare frontend whose settings/set answers -32603
+	// (the page keeps its read-only rendering instead of claiming a
+	// write landed).
+	SettingsWriter SettingsWriter
 }
 
 // WebFrontend is the browser-chat Frontend. Safe for concurrent use:
