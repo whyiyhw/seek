@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -108,6 +109,21 @@ type ExecutorConfig struct {
 	SeekPath    string        // seek binary; "" → "seek" (PATH lookup)
 	Timeout     time.Duration // per attempt; <=0 → defaultExecTimeout
 	MaxParallel int           // global concurrent runs; <=0 → default
+
+	// Model is the default model id appended as `--model` to every
+	// child argv (config `model` — servecli threads it in). Empty = no
+	// flag, so the child resolves its own lane default.
+	//
+	// Priority, highest first: a binding-level override (future work)
+	// > this config value > the child's lane default. The flag always
+	// wins where it exists.
+	Model string
+	// Temperature is the default sampling temperature appended as
+	// `--temperature` to every child argv. Pointer so "unset" (no flag
+	// — the child sends no temperature key, keeping its request bytes
+	// byte-identical to a pre-knob build) stays distinct from an
+	// explicit 0 (the determinism pin).
+	Temperature *float64
 }
 
 // Executor runs seek subprocesses for the plane: same conversation
@@ -362,6 +378,17 @@ func (e *Executor) attempt(ctx context.Context, req ExecRequest, resume bool, em
 	args := []string{"-p", req.Message, "--json", "--no-cron-tick"}
 	if resume && req.SessionID != "" {
 		args = append(args, "-resume", req.SessionID)
+	}
+	// Config-level defaults (config `model` / `temperature`), passed as
+	// explicit flags so the child never has to re-resolve them and a
+	// binding-level override (future work) has a slot to win over.
+	// Unset stays unset: no flag at all, so the child keeps its lane
+	// default / no temperature key on the wire.
+	if e.cfg.Model != "" {
+		args = append(args, "--model", e.cfg.Model)
+	}
+	if e.cfg.Temperature != nil {
+		args = append(args, "--temperature", strconv.FormatFloat(*e.cfg.Temperature, 'g', -1, 64))
 	}
 	if req.Yolo {
 		args = append(args, "--yolo")

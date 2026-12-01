@@ -39,6 +39,8 @@ API 密钥的查找优先级从高到低：
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `default_provider` | string | 默认使用的 provider（`deepseek` / `anthropic` / `openai` / `gemini` / `glm` / `opencode` / `opendesign`）。**显式声明压过 key 存在性自动检测**（c_tnujb6）：设了就走这条车道，`--provider` 旗标仍最高；空字符串 = 不指定，走自动检测（有哪个 key 就用哪个，deepseek 最先）。声明的 provider 缺 key 会在启动时报错，而不是悄悄换车道 |
+| `model` | string | 默认模型 id，`--model` 缺席时生效（c_c2hckz）。优先级从高到低：**显式 `--model`（serve 里是 binding 级覆盖，TUI 里是 `/model` 切换）> config `model` > 车道默认**；`-resume` 载入的会话模型排在 flag 之后、config 之前（会话粘性，只有显式 flag 能压过它）。`seek serve` 会把它作为 `--model` 传给每个子进程。缺省 = 不指定，走车道默认 |
+| `temperature` | number | 默认采样温度 0..2，`--temperature` 缺席时生效（c_c2hckz）。**缺省与显式 `0` 不同**：缺省 = 请求体里根本不发 `temperature` 键（与没有这个旋钮之前的字节完全一致，前缀缓存照常命中）；显式 `0` 是一次真实不同的请求（判题车道的确定性钉）。显式 `--temperature`（含 `0`）永远压过它 |
 | `providers` | object | 各 provider 的凭证配置，key 为 provider 名 |
 | `providers.<name>.api_key` | string | API 密钥 |
 | `providers.<name>.base_url` | string | 可选端点覆盖（**完整 POST URL**，不会自动补 `/chat/completions`）。用于 `glm`（Coding Plan 订阅必须指向 `/api/coding/paas/v4`）、`opencode` / `opendesign`（订阅网关镜像）、以及 `memory`（后台记忆车道，见 §3 末节）；优先级一律 env > config > `--base-url`（memory 车道无 env 端点以外的 config model 字段） |

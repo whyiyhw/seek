@@ -415,12 +415,12 @@ func run() error {
 
 	var (
 		prompt        = flag.String("p", "", "prompt text; if non-empty (or stdin is piped) seek runs in print mode and exits")
-		model         = flag.String("model", "", "model id; default depends on provider (deepseek-flash for DeepSeek, etc.)")
+		model         = flag.String("model", "", "model id; absent → the config file's `model`, then the provider default (deepseek-flash for DeepSeek, etc.)")
 		maxTurns      = flag.Int("max-turns", 200, "safety bound on agent loop iterations")
 		maxTokens     = flag.Int("max-tokens", 0, "completion token cap per call; 0 → effort-linked default (16k; 64k under /effort max), clamped to the model's own output ceiling")
 		autoContinue  = flag.Bool("auto-continue", false, "inject 'continue' on text-only turns so the model resumes mid-task without user input")
 		effortFlag    = flag.String("effort", "", "reasoning effort for this session: off | low | high | max; absent keeps the built-in default (max). 'max' also raises the derived completion cap to 64k (clamped to the model); an explicit --max-tokens still wins")
-		temperature   = flag.String("temperature", "", "sampling temperature, 0..2 (e.g. 0 for the judge lane's determinism pin). Absent = the provider's own default and NO temperature key on the wire, i.e. byte-identical to a pre-knob request (prefix-cache discipline)")
+		temperature   = flag.String("temperature", "", "sampling temperature, 0..2 (e.g. 0 for the judge lane's determinism pin). Absent → the config file's `temperature`; unset in both = the provider's own default and NO temperature key on the wire, i.e. byte-identical to a pre-knob request (prefix-cache discipline)")
 		yolo          = flag.Bool("yolo", false, "allow bash + writes outside CWD without prompting")
 		plan          = flag.Bool("plan", false, "read-only exploration: no bash/writes/edits; produce a plan to review before executing")
 		jsonOut       = flag.Bool("json", false, "emit agent events as JSONL on stdout (implies print mode)")
@@ -504,6 +504,20 @@ func run() error {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "seek:", err)
 		return errFlagUsage
+	}
+	// File-level defaults (config `model` / `temperature`), read once
+	// here so the temperature fallback just below and the model fallback
+	// after provider detection share one snapshot. A parse error is
+	// ignored, the same posture as buildProvider: a corrupt file must not
+	// block a startup that env vars can carry.
+	runCfg, _ := config.Load()
+	// config `temperature` is the fallback for an ABSENT flag (an
+	// explicitly empty `--temperature ""` already reads as absent above);
+	// an explicit value — 0 included — always wins. The pointer contract
+	// survives: unset stays nil, so no temperature key goes on the wire
+	// and the prefix-cache bytes don't move.
+	if temperatureValue == nil {
+		temperatureValue = runCfg.TemperatureValue()
 	}
 	// An explicitly-passed EMPTY value (`--effort=` / `--effort ""`) is
 	// "absent", not "off" — the same contract `-tools ""` already keeps
@@ -887,7 +901,14 @@ func run() error {
 	}
 
 	if *model == "" {
-		*model = modelDefault
+		// Model resolution, highest first: an explicit --model (the TUI
+		// /model switch, a serve binding's chip — the binding-level
+		// override is another card) > config `model` > the lane default
+		// (modelDefault). The resumed session's saved model already won
+		// above (that branch runs only when the flag was absent), which
+		// is the historical sticky-session rule; the flag is what beats
+		// it.
+		*model = runCfg.ModelOr(modelDefault)
 	}
 	sessionModel := *model
 	// sessionEffort mirrors session.Effort: "" (model default) | "high" |

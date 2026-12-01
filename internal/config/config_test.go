@@ -640,3 +640,95 @@ func TestAutoCompact_RoundTrip(t *testing.T) {
 		t.Errorf("auto_compact = %+v, want {350000 0.35}", *got.AutoCompact)
 	}
 }
+
+// ---- model / temperature (card c_c2hckz) ----
+
+// TestModelOr_AbsentMeansLaneDefault: the `model` key is a fallback,
+// never a force — absent (or blank) returns the caller's default, so a
+// config written before the key existed keeps the lane default.
+func TestModelOr_AbsentMeansLaneDefault(t *testing.T) {
+	if got := (Config{}).ModelOr("lane-default"); got != "lane-default" {
+		t.Errorf("absent model = %q, want the lane default", got)
+	}
+	if got := (Config{Model: "   "}).ModelOr("lane-default"); got != "lane-default" {
+		t.Errorf("blank model = %q, want the lane default", got)
+	}
+	if got := (Config{Model: " cfg-model "}).ModelOr("lane-default"); got != "cfg-model" {
+		t.Errorf("configured model = %q, want cfg-model (trimmed)", got)
+	}
+}
+
+// TestTemperatureValue_AbsentVsExplicitZero: the pointer contract the
+// prefix cache turns on — absent = nil (no temperature key on the
+// wire), an explicit 0 = a pointer to 0 (a real, different request).
+func TestTemperatureValue_AbsentVsExplicitZero(t *testing.T) {
+	if got := (Config{}).TemperatureValue(); got != nil {
+		t.Errorf("absent temperature = %v, want nil (no wire key)", *got)
+	}
+	zero := 0.0
+	if got := (Config{Temperature: &zero}).TemperatureValue(); got == nil || *got != 0 {
+		t.Errorf("explicit 0 temperature = %v, want a pointer to 0", got)
+	}
+	// The getter must hand out a copy: mutating it can't rewrite the
+	// loaded config (a later read would otherwise see a stray value).
+	half := 0.5
+	cfg := Config{Temperature: &half}
+	got := cfg.TemperatureValue()
+	*got = 1.5
+	if cfg.Temperature == nil || *cfg.Temperature != 0.5 {
+		t.Errorf("TemperatureValue leaked a mutable alias: %v", *cfg.Temperature)
+	}
+}
+
+// TestModelTemperature_RoundTrip: both hand-editable keys survive
+// Save → Load, and a config written before them loads as "unset" —
+// top-level backward compat is the file-format contract.
+func TestModelTemperature_RoundTrip(t *testing.T) {
+	withSeekHome(t)
+	temp := 0.7
+	if err := Save(Config{Model: "deepseek-v4-pro", Temperature: &temp}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Model != "deepseek-v4-pro" {
+		t.Errorf("model round-trip: %q", got.Model)
+	}
+	if got.Temperature == nil || *got.Temperature != 0.7 {
+		t.Fatalf("temperature round-trip: %v", got.Temperature)
+	}
+
+	// Explicit 0 must round-trip as a present key, not vanish into
+	// "unset" (omitempty on a pointer only omits nil).
+	withSeekHome(t)
+	zero := 0.0
+	if err := Save(Config{Temperature: &zero}); err != nil {
+		t.Fatal(err)
+	}
+	z, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if z.Temperature == nil || *z.Temperature != 0 {
+		t.Errorf("explicit 0 temperature round-trip: %v", z.Temperature)
+	}
+
+	// A pre-c_c2hckz config (no keys at all) loads clean as unset.
+	dir := withSeekHome(t)
+	pre := `{"default_provider": "deepseek", "providers": {"deepseek": {"api_key": "sk-x"}}}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(pre), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old, err := Load()
+	if err != nil {
+		t.Fatalf("pre-c_c2hckz config must load clean: %v", err)
+	}
+	if old.Model != "" || old.Temperature != nil {
+		t.Errorf("absent keys must read as unset: model=%q temp=%v", old.Model, old.Temperature)
+	}
+	if got := old.ModelOr("lane-default"); got != "lane-default" {
+		t.Errorf("absent model must fall back to the lane default, got %q", got)
+	}
+}
