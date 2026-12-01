@@ -80,6 +80,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/whyiyhw/seek/internal/modelcap"
 	"github.com/whyiyhw/seek/internal/paths"
 	"github.com/whyiyhw/seek/internal/rpc"
 )
@@ -484,11 +485,19 @@ func (f *WebFrontend) handleState(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		projectID = paths.ProjectID(b.ProjectPath)
 	}
+	// Model / lane (c_sbiect): the composer's chips draws the
+	// conversation's current model from the binding, so a page refresh
+	// restores it without waiting for a usage frame (which only arrives
+	// after a run). Empty model = no per-conversation override — the
+	// page then falls back to whatever the last usage frame reported.
+	_, lane := modelcap.LaneOf(b.Model)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"bound":      err == nil,
 		"project":    b.ProjectPath,
 		"project_id": projectID,
 		"session":    b.SessionID,
+		"model":      b.Model,
+		"lane":       lane,
 	})
 }
 
