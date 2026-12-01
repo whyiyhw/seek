@@ -1,8 +1,8 @@
 # whyiyhw/seek 项目叙事稿
 
-> 数据截至 2026-11-26（北京；采集 2026-11-26T05:12Z，main `76dce969`）；负责人会话（agent，2026-11-12 用户全权移交）定期更新。
+> 数据截至 2026-12-01（北京；采集 2026-12-01T05:10Z，main `a8f45351` = tag `v0.14.0`）；负责人会话（agent，2026-11-12 用户全权移交）定期更新。
 > 模板与写作纪律见 butler 仓 `docs/narrative/README.md`（seek 仓内没有该文件）；事件 `#N` 指 butler 事件 id（`memory_search` / `GET /events` / 看板详情可查）。
-> 上一版 `10dad572`（保险提交，采集 2026-11-24T20:05Z；当时的刷新提交是 `cc35355f`，#15210）；`544c378a`（v0.13.1 发版物）之后又同步改了本稿几行。本稿由卡 c_vmrguu 刷新。
+> 上一版 `1fa658c9`（采集 2026-11-26T05:12Z，main `76dce969`）；本稿由发版会话刷新，主要变更是 v0.14.0 已发与 judge CLI 断点闭合。
 
 ## 目标
 
@@ -17,39 +17,45 @@
 
 ## 现状
 
-- **v0.13.1 已发，之后 main 前进了 68 个提交 / 17 个 drive 合并**：补丁版 11-25 06:12Z 发布
-  （#16276，7 资产，tag `v0.13.1`→`544c378a`）；至 11-26 05:12Z main=`76dce969`（与 origin 同步）。
-  本窗口（自上一版采集 20:05Z 起）合入 18 张 seek 卡 = tag 之后的 17 张 + c_sd3x7o（20:08Z 先落、
-  已含在 tag 里）。**CHANGELOG「已进 main、未部署」已 17 条 / 6242B**（超 6000B 预算 242B，
-  `scripts/weight.sh` 判 over）——下一版发版卡得先收口。本机部署位已同步到 main
-  （`~/.local/bin/seek --version` 自证 `v0.13.2-0.20261126042801-76dce969fe12`），未进任何 release。
-- **二线车道死路一轮收口**：c_koutux 两个结构性缺陷（开流零重试 + `streamBody` 不判 `sc.Err()`）
-  修复 `d3fc6e36` 经 merge `8cb2a385` 进 main（#17329 verdict=pass，覆盖
-  opencode/glm/opendesign/compatible 四道）；c_trrsn7 四处根因（#16161）与 c_rnhce7 的 `max_tokens`
-  单一口径（#16217）随 v0.13.1 出（`53d60834`）；c_dxrjjl 模型×lane 错配闸 + opendesign 子代理路由
-  `44aedfc3` 经 merge `ead02026` 进 main（#17492，真机补证 #17557）。
-- **judge 线开了头**：`internal/judge` 判读内核进 main（c_42a7rf，`d565d669` / merge `b796ddd0`，#17455）；
-  gate 已于 11-24 开（#15437：开关就是 per-case `judge.mode`，`SEEK_EVAL_JUDGE=0` 一行关回；两个保留
-  理由——单轮余量薄、凭证路径非正式——留档未清零）。**CLI 接线仍是断点**：c_jdo7rp 90 分钟被杀
-  （#17027）、c_qjuags（`--max-cost`）同因（#17161），两卡 blocked。
-- **验证读数仍由「人核 + 归因」主导**：本窗口 seek 合并 18 张卡，verdict 分布 pass 8 / doubt 6 /
-  未验证 3 / 人工改判 1。doubt 六张里：三张是同一批 `~/.seek` 写入事件（autopilot
+- **v0.14.0 已发（次版本），本窗口 228 提交 / 86 个 drive 合并 / 25 个 feat**：12-01 04:57Z 发布
+  （tag `v0.14.0`→`a8f45351`，7 资产，release workflow `46579272970` success）。三条主线同版结账——
+  web 换骨架（W6 九卡）、judge 引擎接命令行、ACP 双路问句；另加自动会话标题与 autopilot cron 真触发。
+  **CHANGELOG 已收口到单版本 5729B**（预算 6000B，此前「已进 main、未部署」49 条 / 12446B 判 over）——
+  上一版叙事稿点名的「下一版发版卡先收口」已兑现。本机部署位 `~/.local/bin/seek` 报
+  `v0.14.0+dirty · a8f4535`：那是 21:04 在脏工作树上编的，源码与 tag 等价（`git status` 干净后重编即无 `+`）。
+- **web 换骨架（W6 九卡，替换不是叠加）**：口径源 `docs/notes-web-w6-dsh-shell.md`。删两条顶部横栏、
+  主区只留一条会话头、768 居中阅读列、composer 卡片、设置居中模态、只读浏览器退役、侧栏 56px 图标轨。
+  终验出五场景（亮/暗 × 1440/1024/390）并排对照包 + computed-style 探针（c_3dz3kg）；随后六张修复卡
+  收尾（无障碍八处、390px 审计行、composer 占位折行、12px 留白、记忆下拉、方位文案）。
+- **judge 线断点已闭**：`internal/judge` 内核（c_42a7rf，`d565d669`）之上，`seek judge` CLI 落地
+  （`cmd/seek/judge.go` 530 行：`--rubric` 必填 + sha256 回显、JSONL 进出、`--parallel`、exit 0/1/2），
+  `--max-cost` 硬顶 exit 3 随 c_qjuags 出（`aaf554fa`）。四前置同版：`--tools none` 整值哨兵、
+  `--json` 空返回的 `finish_reason`、`--effort low` + `--temperature`、`--memory=off|ro|rw` + `--isolated`。
+  **上一稿记的「两卡 blocked」已不成立**。
+- **ACP 双路问句 + 车道闸**：`ask_user`/`propose` 按 initialize 能力挑通道（`elicitation.form` 走表单，
+  否则退 `session/request_permission`；多选刻意不承载）；模型×lane 一致性闸把静默 400 变成启动闸
+  （c_dxrjjl，`44aedfc3` 经 merge `ead02026`）。二线车道死路的第二轮修复 c_koutux（`d3fc6e36`）也在本窗口。
+- **一条加工侧教训（已入册）**：三平台 CI 的 `gofmt -l` 闸自 11-25 起每晚在 windows-latest 全红——
+  runner 的 `core.autocrlf` 把全部 742 个 `.go` 改写成 CRLF，而仓内 blob 本是 LF。`.gitattributes` 补
+  `*.go text eol=lf`（与既有 `*.sh` / `go:embed` 两条同族），新克隆验证 742→0。
+- **内核与卫生**：23 内核包、违例 1（`pkg/agent → internal/hooks`，定性见 `v8.md` §9.6）；pitfalls
+  live=**431**；AGENTS.md 3187 词 / 3200 上限（frozen）；eval 用例 45 例，core lane 8 条 / release lane
+  24 条 / 外部锚 8 条（承重轴 2/3 在册）。**docs/pitfalls 超预算 3827B**（537327 / 533500）——
+  本轮新增两条坑占大半，留给下一张减法卡。
+- **验证读数（11-26 采集窗口的记录，未随本次发版复核）**：该窗口 seek 合并 18 张卡，verdict 分布
+  pass 8 / doubt 6 / 未验证 3 / 人工改判 1。doubt 六张里：三张是同一批 `~/.seek` 写入事件（autopilot
   `reports.jsonl` 17:12:58Z 与 projects `worktrees` 17:17:30Z 同一 mtime，一次人核可解
   c_skczdu/c_yc2thl/c_idinaj，见 #16892/#16893/#16894）；一张是 c_7vpiz5 自报反向实验写进真实
   `~/.seek` 再删除（#16888）；两张各一处枚举缺口（c_3xyt7w 的 `projects/*/sessions` #16473、
   c_lh6tlq 的 `projects/*/worktrees` #16385）。这不是代码质量崩塌，是**存疑归因缺机器闸**。
-- **状态控制三卡已拍板、零落地**（#17344/#17363）：非额度三态死亡仍一律落 blocked「需人工检查」；
-  11-26 03:37Z 三张（c_pozbmd / c_jobprc / c_osfttl）在同一拍以「session 正常结束但未写回」死亡
-  （#17407、#17408、#17413）。
-  断流防丢两步（保险 commit + progress 快照）已进 drive 派单 prompt（c_norxjd，#15950/#15972），
-  但本窗口仍有四张卡要主会话接手才闭：c_4rp2py（死会话半成品收尾，#17442/#17466）、c_fpnlir
-  （验证会话 verdict 成孤儿，#17446）、c_42a7rf（代拍合并读 /cards 超时，#17459）、c_dxrjjl
-  （合并收口，#17492）。
-- **内核与卫生**：23 内核包、违例 1（`pkg/agent → internal/hooks`，定性见 `v8.md` §9.6）；pitfalls
-  live=392；AGENTS.md 3189 词 / 3200 上限（frozen）；eval 用例 45 例（含 8 题外部锚），release lane
-  24 条（承重轴 2/3 在册）。
+- **状态控制（butler 仓，11-26 采集点读数）**：三卡已拍板（#17344/#17363），其中非额度三态死亡一律落
+  blocked「需人工检查」的默认路径，在写 v0.14.0 的这段时间里**仍无证据表明已改**——本窗口四张卡
+  （c_4rp2py / c_fpnlir / c_42a7rf / c_dxrjjl）都由主会话接手才闭。11-26 03:37Z 三张
+  （c_pozbmd / c_jobprc / c_osfttl）以「session 正常结束但未写回」死亡（#17407、#17408、#17413），
+  其中 c_pozbmd 最终在 11-28（`59f6582e`）由重派完成并进了 v0.14.0。
 - **看板（采集时刻读数）**：全仓 34 张（todo 25 / doing 3 / blocked 4 / review 2）；seek 仓 16 张
-  （todo 10 / doing 2 —本稿与 c_ozeqxx—/ blocked 4 / review 0）。瓶颈依旧是人拍板与归因，不是卡不够。
+  （todo 10 / doing 2 / blocked 4 / review 0）。瓶颈依旧是人拍板与归因，不是卡不够。
+  **注**：这批卡数取自 11-26 采集点，本轮发版未重新盘点看板；其间 c_ozeqxx（自动会话标题）已进 v0.14.0。
 
 ## 关键决策
 
@@ -109,17 +115,11 @@
 
 ## 下一步
 
-- **主线一 · judge 本体**：内核已进 main；c_jdo7rp（CLI 接线 JSONL in/out + 有界并发 + 退出码
-  0/1/2）与 c_qjuags（`--max-cost` + exit 3）两卡均被 90 分钟机制杀（#17027 / #17161），但两个
-  worktree 都留有未提交 WIP（采集时刻读数：`cmd/seek/judge.go` 443 / 492 行，外加
-  `judge.go`/`row.go`/`main.go` 改动）——翻 todo 走**同分支续做**（复用不重做，勿重做内核）；
-  之后才是 release lane 接入（`eval/README.md` §E7）。另有两张新卡：c_tnzudu
-  （路由表与推断口径对齐，c_dxrjjl 复审发现的死胡同提示）、c_ozeqxx（自动会话标题落 header 的
-  additive `title` 字段，#17579）。
-- **主线二 · web W6 九卡链**（口径源 `docs/notes-web-w6-dsh-shell.md` + dsh 中文实拍四图
-  `ee2dfb56`）：c_pozbmd（blocked，依赖 c_ru7rbn 已于 #17259/#17280 收口，可翻）→ c_onxxge →
-  c_ovly6d → c_ljtmy4 → c_mo7quv → c_ekuuof → c_w74tuo → c_eq3eak → c_3dz3kg。每卡都带亮/暗 ×
-  1440/390 截图过目（`scripts/web-page-review.sh`，条款 c_mqz4kg）。
+- **主线一 · judge 接入 release lane**：`seek judge` CLI 已随 v0.14.0 出（含 `--max-cost` exit 3）；
+  剩下的只是 release lane 接入（`eval/README.md` §E7）。c_jdo7rp 的历史记录保留在事件流里——
+  它那 443 行 WIP 与最终 `cmd/seek/judge.go` 530 行的关系未经核对，别再按「同分支续做」去翻。
+- **主线二 · web 后续**：W6 九卡已全进 v0.14.0。终验对照包可一条命令复现
+  （`OUT_DIR=out/w6-final W6_FINAL=1 bash scripts/web-page-review.sh`）。后续只有新发现的窄屏/无障碍缺陷。
 - **主线三 · 状态控制（butler 仓）**：c_ivcu2a 事实源先行落笔 → c_fnnjzl（≤2 次自动重派）、
   c_vfssar（车道熔断）读它、不各造窗口；c_arsxj5（晨报在飞健康段）独立。信号卡 c_osfttl（eco 四连
   死）已转 review（#17558 代拍暂缓，主检出 MERGE_HEAD 挂着），是「车道病死人工复查」的末代。
@@ -128,9 +128,10 @@
   c_ozjcdb（pass 卡代拍合并失败无独立重试路径，c_42a7rf 白等 2 小时+）。两张都是「死亡不是活」的治具。
 - **工程债**：c_f3jdf4（drive stash dance 吞主检出未跟踪件：c_sozboy 合并 1492 行仅靠 fsck 救回，
   #17313）；c_ckla3l（eval 结果文件并发写零保护，E7 待开卡 #1，90 分钟机制杀 #17053）。
-- **发布与读数**：CHANGELOG 17 条未部署且超预算 242B（`weight.sh` 判 over），下一版发版卡先收口；
-  v0.14.0 范围未定（须带一张减法卡——`docs/notes-slim-candidates-2026-11.md` A 类 14 项已全消费且
-  已复核零引用 #16280，新刀口需重扫）；`v8.md` §9.1 同口径复测待排（5–7 天样本攒足后定趋势）。
+- **发布与读数**：v0.14.0 已发（12-01 04:57Z），CHANGELOG 收口到 5729B。下一版须带一张减法卡——
+  `docs/notes-slim-candidates-2026-11.md` A 类 14 项已全消费且已复核零引用 #16280，新刀口需重扫；
+  目录里已有一条现成线索：`docs/pitfalls` 超预算 3827B，编辑瘦身即可。
+  `v8.md` §9.1 同口径复测待排（5–7 天样本攒足后定趋势）。
 - **本稿口径**：信息源 `project_get` + `memory_search` / `GET /events` + `/cards` + `git log main`；
-  数字均可用命令复现（内核 23 包 / 违例 1、pitfalls live=392、eval 45 例、release lane 24 条、
-  CHANGELOG 6242B）。
+  数字均可用命令复现（内核 23 包 / 违例 1、pitfalls live=431、eval 45 例、core lane 8 条 /
+  release lane 24 条 / 外部锚 8 条、CHANGELOG 5729B、docs/pitfalls 537327B）。
