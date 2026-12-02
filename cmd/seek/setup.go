@@ -54,13 +54,32 @@ func runSetupWizard(ctx context.Context, in io.Reader, out io.Writer) (provider 
 		return "", err
 	}
 
-	// ── Step 3: optional live validation ──
-	// We only run this for DeepSeek today; the second-tier providers
-	// each have their own auth shape (Anthropic anthropic-version
-	// header, OpenAI 401-on-list-models, Gemini API-key query param)
-	// and a unified "validate" function would be three implementations
-	// in a trench coat. Better to defer: if the key is wrong the user
-	// will see a clean 401 on first chat call.
+	// ── Step 3+4: verify (DeepSeek only) and persist ──
+	if err := verifyAndSaveKey(ctx, provider, key, scanner, out, true); err != nil {
+		return "", err
+	}
+	return provider, nil
+}
+
+// verifyAndSaveKey is the wizard's steps 3–4 factored out so every key
+// entry point writes the same way: the first-run wizard, the in-place
+// key-gap prompt (promptMissingKey) and `seek auth <provider>`. One Save
+// path also means one tips block — the OpenDesign allowance notice and
+// the GLM Coding Plan warning are facts a fresh key holder needs no
+// matter where the key was pasted.
+//
+// setDefault: ONLY the first-run wizard fills default_provider (it is
+// choosing this machine's lane from scratch). A targeted refill must not
+// silently move the default lane — `seek --provider=X` is a one-off
+// selection and `seek auth X` means "add/replace this key", not "make it
+// the default" (c_rg4nl2's invariant).
+func verifyAndSaveKey(ctx context.Context, provider, key string, scanner *bufio.Scanner, out io.Writer, setDefault bool) error {
+	// Optional live validation. We only run this for DeepSeek today; the
+	// second-tier providers each have their own auth shape (Anthropic
+	// anthropic-version header, OpenAI 401-on-list-models, Gemini API-key
+	// query param) and a unified "validate" function would be three
+	// implementations in a trench coat. Better to defer: if the key is
+	// wrong the user will see a clean 401 on first chat call.
 	if provider == "deepseek" {
 		fmt.Fprint(out, "  Verifying with a 1-token ping... ")
 		vctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -72,24 +91,23 @@ func runSetupWizard(ctx context.Context, in io.Reader, out io.Writer) (provider 
 			fmt.Fprintln(out, "  The key will still be saved — fix it later by re-running the wizard or")
 			fmt.Fprintln(out, "  editing ~/.seek/config.json. Press Enter to continue, Ctrl+C to abort.")
 			if !scanner.Scan() {
-				return "", fmt.Errorf("setup: aborted at verification")
+				return fmt.Errorf("setup: aborted at verification")
 			}
 		} else {
 			fmt.Fprintln(out, "ok.")
 		}
 	}
 
-	// ── Step 4: persist ──
 	cfg, err := config.Load()
 	if err != nil {
-		return "", fmt.Errorf("setup: load existing config: %w", err)
+		return fmt.Errorf("setup: load existing config: %w", err)
 	}
 	config.SetKey(&cfg, provider, key)
-	if cfg.DefaultProvider == "" {
+	if setDefault && cfg.DefaultProvider == "" {
 		cfg.DefaultProvider = provider
 	}
 	if err := config.Save(cfg); err != nil {
-		return "", fmt.Errorf("setup: save config: %w", err)
+		return fmt.Errorf("setup: save config: %w", err)
 	}
 
 	path, _ := config.Path()
@@ -119,7 +137,7 @@ func runSetupWizard(ctx context.Context, in io.Reader, out io.Writer) (provider 
 		fmt.Fprintln(out, "  switch with /model (deepseek-v4.1-flash-eco is 0.27×, for batch work).")
 	}
 	fmt.Fprintln(out, "")
-	return provider, nil
+	return nil
 }
 
 // providerOption is one row in the wizard's provider menu.

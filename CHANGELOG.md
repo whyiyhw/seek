@@ -4,6 +4,7 @@
 
 - c_c2hckz：seek: config 增顶层 model / temperature 键，贯穿 TUI 默认与 serve 子进程
 - c_sbiect：seek: composer 模型 chip 可点选 —— 按会话切模型（binding.Model → --model）
+- c_rg4nl2：seek: 缺 key 时有了可达的引导入口 —— `seek --provider=X` 交互式就地粘贴并继续、`seek auth <车道>` 可重入补/换 key（无参数印凭证来源表），非交互车道照旧单行报错
 
 ## v0.14.0（2026-12-01）
 
