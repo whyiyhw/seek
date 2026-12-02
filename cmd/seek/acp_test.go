@@ -748,3 +748,26 @@ func TestACPModelMenu(t *testing.T) {
 		t.Fatalf("freeform startup model must yield nil menu, got %+v", menu)
 	}
 }
+
+// TestACPUpdate_ModelMigrated: the provider-forced model swap rides the
+// "_seek_*" extension channel (same shape as _seek_turn_stop). A client
+// that ignores unknown sessionUpdate variants loses only the notice —
+// the turn keeps streaming, so this is never an error frame.
+func TestACPUpdate_ModelMigrated(t *testing.T) {
+	u, ok := acpUpdate("s1", "/proj", agent.ModelMigrated{
+		From: "longcat-2.5-free", To: "longcat-2.5", Reason: "deprecated",
+	})
+	if !ok {
+		t.Fatal("ModelMigrated must surface (clients need to re-point the dropdown)")
+	}
+	m := u.Update.(map[string]any)
+	if m["sessionUpdate"] != "_seek_model_migrated" {
+		t.Fatalf("sessionUpdate = %v, want _seek_model_migrated", m["sessionUpdate"])
+	}
+	if m["from"] != "longcat-2.5-free" || m["to"] != "longcat-2.5" || m["reason"] != "deprecated" {
+		t.Fatalf("frame = %v, want from/to/reason carried verbatim", m)
+	}
+	if u.SessionID != "s1" {
+		t.Fatalf("sessionId = %q", u.SessionID)
+	}
+}

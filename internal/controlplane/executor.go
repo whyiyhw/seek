@@ -285,6 +285,14 @@ type RunEvent struct {
 	Summary string `json:"summary,omitempty"`
 	Command string `json:"command,omitempty"`
 	Diff    string `json:"diff,omitempty"`
+	// model_migrated only: the id the provider retired and its own
+	// wording ("" when it sent none). `model` carries the replacement.
+	// Additive to the jsonLine contract; a frontend that ignores the
+	// type still sees the correct model from the next agent_start and
+	// from every turn_end's pricing inputs (which is why the web plane
+	// re-points its run model on this event, not merely displays it).
+	FromModel string `json:"from_model,omitempty"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 // RunStream is Run with an optional per-line observer: emit sees each

@@ -6,7 +6,7 @@ package main
 // when the process LAUNCHED on the OpenCode lane, yet Snapshot.Install
 // is what pushes the gateway's `modalities.input` into modelcap's
 // vision/files grants. Launch on deepseek, switch the session onto
-// `opencode:hy4-flash-free` (what an ACP host does through
+// `opencode:<catalogue-only id>` (what an ACP host does through
 // session/set_config_option), paste a screenshot → modelcap answered
 // deny-by-default and the image became a "当前模型不支持图片输入" note.
 //
@@ -32,8 +32,14 @@ import (
 // budget / modelcap tables have never heard of them, so a true answer
 // from modelcap can only come from the installed grants.
 const (
-	grantVisionID = "hy4-flash-free" // catalogue: vision, no files
-	grantFilesID  = "longcat-2.5"    // catalogue: vision + application/pdf
+	// Both are ids the COMPILED tables have never heard of, so a true
+	// answer from modelcap can only come from the installed grants. The
+	// vision one used to be hy4-flash-free, which the 2026-12-01 pool
+	// sweep retired (hy4-flash replaced it) — the fixture follows the
+	// live catalogue so it keeps proving the grant path rather than a
+	// dead id.
+	grantVisionID = "step-5"      // catalogue: vision, no files
+	grantFilesID  = "longcat-2.5" // catalogue: vision (the fixture adds files)
 )
 
 // resetCatalogueLayers clears the runtime override layers the install

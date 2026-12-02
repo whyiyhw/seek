@@ -105,37 +105,43 @@ type LaneModel = OpenCodeGoModel
 //   - claude-haiku-5-5, minimax-m3, qwen3.7-plus, qwen3.8-max,
 //     qwen3.8-flash, qwen4-max: Anthropic messages wire;
 //   - gemini-4-argon: generate-content wire;
-//   - nothing else: the four *-Free ids (beam-free, iceman-contributor-free,
-//     longcat-2.5-free, hy4-flash-free) ARE part of this provider's
-//     catalogue. "Free" is defined by the docs as an opencode /
-//     opencode-go model with no input price: same gateway, same key,
-//     just not metered against the Go allowance (their
+//   - kimi-k2.7-code: removed from the Go pool (2026-12-01 check) — it
+//     survives on the OpenDesign lane's menu, which is why its rate card
+//     stays in standardRates;
+//   - nothing else: the *-Free ids (beam-free, iceman-contributor-free)
+//     ARE part of this provider's catalogue. "Free" is defined by the
+//     docs as an opencode / opencode-go model with no input price: same
+//     gateway, same key, just not metered against the Go allowance (their
 //     go.monthly_usage is null and their cost block is all zeros).
 //     They only become unavailable when a workspace sets
 //     OPENCODE_DISABLE_FREE_MODELS — the gateway then answers "Model
 //     unavailable" in-band, which is an honest error rather than a
 //     silent fallback.
+//
+// The pool churns on a days-long cadence, and a RETIRED id answers HTTP
+// 410 (ModelDeprecated) rather than falling back — so a saved session
+// pinning one used to die on its first turn. Two defences: this table is
+// refreshed from the gateway's own catalogue at session start
+// (internal/opencatalog), and pkg/agent migrates a live session onto the
+// replacement the 410 names (agent.ModelMigrated).
 var OpenCodeGoModels = []OpenCodeGoModel{
 	{ModelOpenCodeV41Flash, "1M ctx · vision · lane default"},
 	{ModelV4Pro, "1M ctx · pro"},
 	{ModelGLM53, "1M ctx · top GLM"},
-	{"glm-5.2", "1M ctx · previous GLM"},
 	{"glm-5.3-flash", "1M ctx · fast GLM"},
 	{"kimi-k3", "1M ctx · long output"},
 	{"kimi-k3.1-pro", "1M ctx · top Kimi"},
-	{"kimi-k2.7-code", "256K ctx · code-tuned"},
 	{"minimax-m3.1-flash", "1M ctx · fast"},
 	{"mimo-v2.6-flash", "1M ctx · fast"},
 	{"mimo-v2.6-pro", "1M ctx"},
-	{"longcat-2.0", "1M ctx"},
-	{"hy4", "1M ctx"},
+	{"longcat-2.5", "1M ctx · vision"},
+	{"hy4", "1M ctx · vision"},
 	{"hy4-preview", "1M ctx · preview"},
+	{"hy4-flash", "1M ctx · fast"},
 	{"hy3", "256K ctx"},
-	{"step-5-preview", "1M ctx · preview"},
+	{"step-5", "1M ctx · vision"},
 	// Free (time-limited) rows — $0 cards, no monthly allowance.
 	{"beam-free", "free · 1M ctx"},
-	{"hy4-flash-free", "free · 1M ctx · vision"},
-	{"longcat-2.5-free", "free · 1M ctx · 100/day"},
 	{"iceman-contributor-free", "free · 256K ctx"},
 }
 
@@ -279,12 +285,6 @@ var standardRates = map[string]ModelPricing{
 		OutputPerMTok:     1.20,
 		NoOffPeakDiscount: true,
 	},
-	"glm-5.2": {
-		InputMissPerMTok:  1.40,
-		InputHitPerMTok:   0.26,
-		OutputPerMTok:     4.40,
-		NoOffPeakDiscount: true,
-	},
 	"glm-5.3-flash": {
 		InputMissPerMTok:  0.15,
 		InputHitPerMTok:   0.03,
@@ -327,10 +327,16 @@ var standardRates = map[string]ModelPricing{
 		OutputPerMTok:     0.87,
 		NoOffPeakDiscount: true,
 	},
-	"longcat-2.0": {
+	"longcat-2.5": {
 		InputMissPerMTok:  0.30,
 		InputHitPerMTok:   0.006,
 		OutputPerMTok:     1.20,
+		NoOffPeakDiscount: true,
+	},
+	"hy4-flash": {
+		InputMissPerMTok:  0.07,
+		InputHitPerMTok:   0.003,
+		OutputPerMTok:     0.281,
 		NoOffPeakDiscount: true,
 	},
 	"hy4": {
@@ -351,7 +357,7 @@ var standardRates = map[string]ModelPricing{
 		OutputPerMTok:     0.58,
 		NoOffPeakDiscount: true,
 	},
-	"step-5-preview": {
+	"step-5": {
 		InputMissPerMTok:  1.00,
 		InputHitPerMTok:   0.10,
 		OutputPerMTok:     2.70,
@@ -363,12 +369,6 @@ var standardRates = map[string]ModelPricing{
 	// unknown-model fallback price them as Flash) keeps a free model from
 	// showing a non-zero estimate.
 	"beam-free": {
-		NoOffPeakDiscount: true,
-	},
-	"hy4-flash-free": {
-		NoOffPeakDiscount: true,
-	},
-	"longcat-2.5-free": {
 		NoOffPeakDiscount: true,
 	},
 	"iceman-contributor-free": {

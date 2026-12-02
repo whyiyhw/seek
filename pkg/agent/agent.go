@@ -818,6 +818,10 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				// below and read by the settle branch, so the nudge can
 				// name how many calls were dropped.
 				truncatedCalls int
+				// migrations counts model-retirement swaps applied to THIS
+				// turn. One is the budget: a gateway answering 410 for the
+				// id it just named must surface the error, not spin.
+				migrations int
 			)
 
 			for attempt := 0; attempt <= agentStreamRetries; attempt++ {
@@ -837,6 +841,43 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 							strings.HasPrefix(finish, "decode_error:"))
 				}
 				canRetry = canRetry && attempt < agentStreamRetries && ctx.Err() == nil
+
+				// Model retirement (HTTP 410, llm.ModelDeprecatedError):
+				// the provider renamed the id out from under a saved
+				// session. The gateway names its replacement, so migrate
+				// the session onto it and re-issue the SAME turn — without
+				// spending the stream-retry budget, because the request
+				// being re-issued is a DIFFERENT one (a new model id, not
+				// a second attempt at the id that just failed).
+				//
+				// Only the VENDOR's own instruction is followed. A 410
+				// that names no replacement is surfaced, not guessed at:
+				// silently swapping the user's model for "whatever this
+				// lane defaults to" would answer a question nobody asked.
+				//
+				// Bounded by migrations (one per turn): a gateway that
+				// answers 410 for the id it just told us to use must
+				// surface the error rather than spin.
+				if dep, ok := asModelDeprecated(err); ok {
+					// The envelope often omits metadata.model (only the
+					// replacement is named). Fill it from the request so
+					// the surfaced error names the id the user was on.
+					if dep.Model == "" {
+						dep.Model = a.cfg.Model
+					}
+					if dep.Replacement != "" && dep.Replacement != a.cfg.Model &&
+						migrations == 0 && ctx.Err() == nil {
+						from := a.cfg.Model
+						a.cfg.Model = dep.Replacement
+						migrations++
+						out <- ModelMigrated{From: from, To: dep.Replacement, Reason: dep.Detail}
+						// Same attempt slot: the loop's post statement
+						// restores it, so this re-issue costs no retry
+						// budget.
+						attempt--
+						continue
+					}
+				}
 
 				if !canRetry {
 					break
@@ -1213,6 +1254,19 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 	}()
 
 	return out
+}
+
+// asModelDeprecated reports whether err is the provider's "this model id
+// is retired" answer, and if so, which id it says to use. Kept as one
+// helper so the migration branch in Prompt reads as one condition and a
+// future lane (a gateway that keeps the detail somewhere else in its
+// envelope) only has to change this.
+func asModelDeprecated(err error) (*llm.ModelDeprecatedError, bool) {
+	var dep *llm.ModelDeprecatedError
+	if err != nil && errors.As(err, &dep) {
+		return dep, true
+	}
+	return nil, false
 }
 
 // errEmptyResponse marks a completed stream that carried no content and

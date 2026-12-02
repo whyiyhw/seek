@@ -461,12 +461,60 @@ func (c *Client) openStream(ctx context.Context, newRequest func() (*http.Reques
 		}
 		raw, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
+		if resp.StatusCode == http.StatusGone {
+			// 410 is the subscription gateways' "this model id is gone"
+			// answer. Typed so the caller can migrate to the replacement
+			// the vendor named instead of surfacing raw JSON — see
+			// llm.ModelDeprecatedError. Never retried: the same id would
+			// answer 410 again.
+			return nil, modelDeprecatedErr(raw)
+		}
 		lastErr = fmt.Errorf("openai: status %d: %s", resp.StatusCode, raw)
 		if resp.StatusCode/100 != 5 && resp.StatusCode != 429 {
 			return nil, lastErr // 4xx (other than 429) is not a transient
 		}
 	}
 	return nil, fmt.Errorf("%w (after %d attempts)", lastErr, attempts)
+}
+
+// modelDeprecatedWire is the 410 envelope both subscription gateways
+// send. Only the three fields seek acts on are modelled; everything else
+// is ignored so a richer envelope can't break the parse.
+//
+//	{"type":"error",
+//	 "error":{"type":"ModelDeprecated","message":"…"},
+//	 "metadata":{"model":"<id>","replacement":"<id>"}}
+type modelDeprecatedWire struct {
+	Error struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	} `json:"error"`
+	Metadata struct {
+		Model       string `json:"model"`
+		Replacement string `json:"replacement"`
+	} `json:"metadata"`
+}
+
+// modelDeprecatedErr turns a 410 body into a typed model-retired error.
+// The body is best-effort: a gateway (or proxy) that answers 410 with
+// plain text still yields the typed error, just without a replacement —
+// the caller then reports the fact instead of migrating.
+//
+// requestedModel is filled in by the caller afterwards (openStream has
+// no view of the request body); without metadata.model the error's Model
+// is left empty for that fill.
+func modelDeprecatedErr(raw []byte) error {
+	var w modelDeprecatedWire
+	_ = json.Unmarshal(raw, &w)
+	detail := strings.TrimSpace(w.Error.Message)
+	if detail == "" {
+		detail = truncate(strings.TrimSpace(string(raw)), 200)
+	}
+	return &llm.ModelDeprecatedError{
+		Model:       w.Metadata.Model,
+		Replacement: w.Metadata.Replacement,
+		Detail:      detail,
+	}
 }
 
 // pumpStream owns the response body and drives one or more read passes.
