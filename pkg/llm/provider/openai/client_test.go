@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1057,5 +1058,68 @@ func TestChatStream_RetryBodyByteIdentical(t *testing.T) {
 	}
 	if !bytes.Equal(bodies[0], bodies[1]) {
 		t.Errorf("retry body drifted from the first attempt:\n got %s\nwant %s", bodies[1], bodies[0])
+	}
+}
+
+// TestChatStream_410_ModelDeprecated: a subscription gateway's
+// "this id is retired" answer arrives as a TYPED error, not a
+// "status 410: {raw json}" string. The replacement the vendor names must
+// survive the parse — it is what pkg/agent migrates the session onto —
+// and 410 must never be retried (the same id would answer 410 again).
+func TestChatStream_410_ModelDeprecated(t *testing.T) {
+	const body = `{"type":"error","error":{"type":"ModelDeprecated",` +
+		`"message":"Model longcat-2.5-free has been deprecated. Use longcat-2.5 instead."},` +
+		`"metadata":{"model":"longcat-2.5-free","replacement":"longcat-2.5"}}`
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusGone)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	_, err := NewCompatible("k", srv.URL).ChatStream(context.Background(), llm.ChatRequest{Model: "longcat-2.5-free"})
+	if err == nil {
+		t.Fatal("410 must be an error")
+	}
+	var dep *llm.ModelDeprecatedError
+	if !errors.As(err, &dep) {
+		t.Fatalf("error = %T %v, want *llm.ModelDeprecatedError", err, err)
+	}
+	if dep.Model != "longcat-2.5-free" || dep.Replacement != "longcat-2.5" {
+		t.Errorf("parsed = {model:%q replacement:%q}, want the envelope's ids", dep.Model, dep.Replacement)
+	}
+	if !strings.Contains(dep.Detail, "has been deprecated") {
+		t.Errorf("detail = %q, want the vendor's message", dep.Detail)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Errorf("410 was retried: %d attempts, want 1", got)
+	}
+	// The rendered line is human prose; the raw envelope must not leak.
+	if msg := dep.Error(); strings.Contains(msg, "metadata") || !strings.Contains(msg, "longcat-2.5") {
+		t.Errorf("Error() = %q, want a readable sentence naming the replacement", msg)
+	}
+}
+
+// TestChatStream_410_UnparseableBody: a proxy (or a gateway having a bad
+// day) can answer 410 with plain text. The typed error still results, just
+// without a replacement — the caller then reports instead of migrating.
+func TestChatStream_410_UnparseableBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusGone)
+		_, _ = w.Write([]byte("gone\n"))
+	}))
+	defer srv.Close()
+
+	_, err := NewCompatible("k", srv.URL).ChatStream(context.Background(), llm.ChatRequest{Model: "x"})
+	var dep *llm.ModelDeprecatedError
+	if !errors.As(err, &dep) {
+		t.Fatalf("error = %T %v, want *llm.ModelDeprecatedError", err, err)
+	}
+	if dep.Replacement != "" {
+		t.Errorf("replacement = %q, want empty for a non-JSON body", dep.Replacement)
+	}
+	if !strings.Contains(dep.Error(), "no replacement") {
+		t.Errorf("Error() = %q, want it to say no replacement was named", dep.Error())
 	}
 }

@@ -880,14 +880,19 @@ func TestTool_Execute_OpenCodeMenuRoutable(t *testing.T) {
 
 	// The menu is big; one id per family is enough to prove the entry is
 	// the menu rather than a hand-picked few (the exhaustive sweep lives
-	// in internal/subagent's TestResolveRoute_MenusAreRoutable).
-	for _, id := range []string{
-		"kimi-k2.7-code",
-		"glm-5.2",
-		"hy4-flash-free",
-		"step-5-preview",
-		"mimo-v2.6-pro",
-	} {
+	// in internal/subagent's TestResolveRoute_MenusAreRoutable). Ids are
+	// read off the live slice rather than hand-copied, so a pool refresh
+	// (a row added, renamed or retired — the 2026-12-01 sweep dropped
+	// four) can never leave this assertion pointing at an id the menu no
+	// longer carries.
+	var ids []string
+	for i := 1; i < len(pricing.OpenCodeGoModels); i += 3 {
+		ids = append(ids, pricing.OpenCodeGoModels[i].ID)
+	}
+	if len(ids) < 3 {
+		t.Fatalf("menu sweep sampled only %d ids — the menu shrank below the test's assumptions", len(ids))
+	}
+	for _, id := range ids {
 		out, err := tl.Execute(context.Background(), json.RawMessage(
 			`{"description": "routed", "prompt": "p", "provider": "opencode", "model": "`+id+`"}`))
 		if err != nil {

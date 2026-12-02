@@ -200,6 +200,15 @@ func (s *Server) handlePrompt(ctx context.Context, req rpcRequest) {
 			})
 			s.saveSession(turns, toolCalls)
 
+		case agent.ModelMigrated:
+			// The provider retired this session's model mid-run (HTTP 410)
+			// and the agent re-issued the turn on the id it named. Follow
+			// it locally so agent/info and the per-turn cost accounting
+			// name the model that actually ran. No wire addition: the
+			// frozen --rpc surface keeps its three methods and its event
+			// shape — the swap simply shows up in the NEXT agent/info.
+			s.model = e.To
+
 		case agent.ErrorEvent:
 			s.sendError(req.ID, codeInternalError, e.Err.Error())
 			return

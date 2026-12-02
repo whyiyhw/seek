@@ -99,6 +99,15 @@ func (f *WebFrontend) SendStream(ctx context.Context, conv ConvID, ev RunEvent) 
 	switch ev.Type {
 	case "agent_start":
 		run.model = ev.Model
+	case "model_migrated":
+		// The provider retired the model mid-run (HTTP 410) and the child
+		// re-issued the turn on the id it named. Re-point the run's model
+		// so the ContextMeter's lane chip and every later turn_end's $
+		// pricing follow the model that is actually running — the
+		// agent_start value is stale from here on.
+		if ev.Model != "" {
+			run.model = ev.Model
+		}
 	case "agent_end":
 		run.sessionID = ev.SessionID
 	}
@@ -106,6 +115,13 @@ func (f *WebFrontend) SendStream(ctx context.Context, conv ConvID, ev RunEvent) 
 
 	var fr sseFrame
 	switch ev.Type {
+	case "model_migrated":
+		// Notice frame, not an error: the turn keeps streaming. Mirrors
+		// the seek-side ModelMigrated event (from/to + the provider's
+		// own wording, empty when it sent none).
+		fr = sseFrame{name: "model_migrated", data: webJSON(webModelMigratedEvent{
+			Run: run.id, From: ev.FromModel, To: ev.Model, Reason: ev.Reason,
+		})}
 	case "text_delta":
 		if ev.Reasoning {
 			return nil // reasoning stays out of the MVP UI (§2.5)
@@ -205,6 +221,17 @@ type webToolEvent struct {
 	Name  string `json:"name"`
 	Phase string `json:"phase"`        // start | end
 	OK    bool   `json:"ok,omitempty"` // end only
+}
+
+// webModelMigratedEvent is the model-retirement notice: the provider
+// retired `from` mid-run and the child re-issued the turn on `to`. A
+// notice, not an error — the run keeps streaming. reason is the
+// provider's own wording ("" when it sent none).
+type webModelMigratedEvent struct {
+	Run    string `json:"run"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // webUsageEvent is the turn_end token/cost row. cost_usd is computed

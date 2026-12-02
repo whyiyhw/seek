@@ -2469,6 +2469,16 @@ function listen() {
       renderCtx();
     } catch (e) { /* 坏帧跳过——计量不因单帧畸形中断 */ }
   });
+  es.addEventListener('model_migrated', ev => {
+    // 网关把本会话的模型下线了（HTTP 410），子进程按网关给的替换 id 重发
+    // 同一回合——回合继续流式，所以这是一条提示而不是错误。服务端已在同帧
+    // 之前把 run.model 重指到新 id，后续 usage 帧带的 model/lane/ctx_limit
+    // 自然是新值；这里只是让用户看见"为什么换了模型"。
+    try {
+      const d = JSON.parse(ev.data);
+      addMsg('hint', '（模型已被下线：' + d.from + ' → ' + d.to + (d.reason ? ' — ' + d.reason : '') + '）');
+    } catch (e) { /* 坏帧跳过 */ }
+  });
   es.onerror = () => connSet(false);   // 灯转黄+提示条；EventSource 自带 3s 重试
   // push-to-talk（voice V2）：转写回显与失败面。命名事件不进 onmessage
   // （SSE 设计，旧页面零感知）；voice conv 的 seek 回复走上面的默认事件
