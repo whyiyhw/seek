@@ -529,8 +529,20 @@
   #ws-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #ws-chip .caret { width: 12px; height: 12px; flex: none; }
   #ws-chip.pick { color: var(--seek-cta); box-shadow: inset 0 0 0 1px var(--seek-cta); }
-  #model-tag { color: var(--seek-fg-soft); font-size: 13px; font-weight: 500;
-               white-space: nowrap; }
+  /* 模型 chip（c_sbiect）：原 #model-tag 只是 ContextMeter 的显示位；改成
+     可点 chip = 当前会话的模型 + 车道标签（省略号截断 + 下拉箭头）。点开
+     复用 #menu 候选弹层（第三种用法：'/ 指令'、'@ 引用' 之外的模型行），
+     不新增第四个弹层。编辑态沿用 #ws-chip.pick 的同一口径（提示「还没
+     选」/未绑定）。 */
+  #model-tag { display: inline-flex; align-items: center; gap: 5px;
+               padding: 3px 10px; border-radius: 999px; background: var(--seek-soft);
+               color: var(--seek-fg-soft); font-size: 13px; font-weight: 500;
+               max-width: 46%; min-width: 0; white-space: nowrap; }
+  #model-tag:disabled { opacity: .55; cursor: default; }
+  #model-tag[hidden] { display: none; }   /* 作者样式压过 UA 的 [hidden]，得显式让位 */
+  #model-tag > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  #model-tag .caret { width: 12px; height: 12px; flex: none; }
+  #model-tag.pick { color: var(--seek-cta); box-shadow: inset 0 0 0 1px var(--seek-cta); }
   #send { width: 34px; height: 34px; border-radius: 999px; padding: 0;
           display: inline-flex; align-items: center; justify-content: center; }
   #send .ic { width: 16px; height: 16px; }
@@ -1205,7 +1217,10 @@
        问题；计量行在窄屏给 composer 让位（padding 收窄）。 */
     #composer-meta { padding: 4px 16px 8px 12px; }
     #ws-chip { max-width: 44vw; }
-    #model-tag { display: none; }
+    /* 模型 chip 在窄屏常驻（c_sbiect）：原先整枚藏起，等于把「在页面上换
+       模型」的入口在手机上删掉——本轮改使命名目标，收窄到可用宽度、保留
+       省略号截断即可（390px 下工作区 chip 已在让位）。 */
+    #model-tag { max-width: 38vw; }
     /* composer 左右各留 12px：宽度要减掉边距——基线是 width:100%，只加 margin 的话
        盒子占满整列、边距被吃掉（W6-8 返工实测 56→390，一条边距都不剩）。 */
     form { width: calc(100% - 24px); margin: 4px 12px 8px; }
@@ -1456,7 +1471,8 @@
         <button id="mic" type="button" title="按住说话，松开发送（≤120 秒）" aria-label="按住说话"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg></button>
         <button id="ws-chip" type="button" title="选择/切换工作区"><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg><span id="ws-chip-n">选择工作区</span><svg class="ic caret" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
         <span class="sp"></span>
-        <span id="model-tag" hidden></span>
+        <button id="model-tag" type="button" aria-haspopup="listbox"
+                aria-expanded="false" title="切换本会话的模型" disabled><span>模型</span></button>
         <!-- 发送键缺省禁用（c_jf3grt）：空草稿无可发送——禁用属性写在
              静态标记上，首帧就不会出现「可点的空发送」；syncSend 随
              输入/附件/流态改写。生成中它是停止键，恒可点（W6-4 起圆形
@@ -1642,22 +1658,114 @@ const ctxM = document.getElementById('ctx-m');
 const ctxFill = ctxEl.querySelector('.bar i');
 const ctxP = document.getElementById('ctx-p');
 const ctx = { used: 0, limit: 0, model: '', lane: '' };
+
+// ---- 模型 chip（c_sbiect）：composer 右下角，点开换本会话的模型 ----
+// 数据两路：binding.Model（/state，刷新即回读——重连/刷新后仍是它）+ 最近
+// 一次 usage 帧的 model/lane（服务端按 agent_start.model 判；换完模型后新
+// 帧到达即校正）。显示优先级：binding 的显式覆盖 > 最近一次 usage > 空。
+// 点开复用 #menu 的第三种用法（模型行），不新增弹层。
+const modelTag = document.getElementById('model-tag');
+// model.current = 服务端回读的 Binding.Model（用于给菜单「当前项」打勾——
+// 本地乐观值可能比它先到）。
+const model = { binding: '', bindingLane: '', seen: '', seenLane: '', list: null, current: '', pending: false };
+
+function modelChipText() {
+  const id = model.binding || model.seen;
+  const lane = model.binding ? model.bindingLane : model.seenLane;
+  if (!id) return '模型';
+  return lane ? id + ' · ' + lane : id;
+}
+function renderModelChip() {
+  const id = model.binding || model.seen;
+  modelTag.replaceChildren();
+  const t = document.createElement('span');
+  t.textContent = modelChipText();
+  modelTag.appendChild(t);
+  modelTag.appendChild(iconEl('chevron-down'));
+  modelTag.lastChild.classList.add('caret');
+  modelTag.disabled = !id && !boundProject;   // 未绑定且没跑过：没东西可切
+  modelTag.hidden = false;
+  modelTag.title = id
+    ? '本会话运行在 ' + (model.binding || id) + '；点选切换模型'
+    : '为这个工作区挑一个模型（绑定工作区后生效）';
+  modelTag.classList.toggle('pick', !id);
+}
+// 只在需要时拉一次菜单（点 chip 时）；失败给一行提示行、不静默。
+async function loadModelMenu() {
+  if (model.list) return model.list;
+  if (model.pending) return null;
+  model.pending = true;
+  try {
+    const r = await rpc('conv/models', { conv: CONV });
+    model.list = r.models || [];
+    model.current = r.current || '';
+  } catch (e) {
+    model.list = [{ id: '', desc: '模型列表取不到：' + e.message, apply: () => {} }];
+  }
+  model.pending = false;
+  return model.list;
+}
+// 写：conv/model 落到 Binding.Model；先乐观更新 chip 文本，再以响应里
+// 服务端回读的 model/lane 校正（失败回滚并提示）。
+async function applyModel(id) {
+  const prev = model.binding;
+  model.binding = id;
+  const row = (model.list || []).find(r => r.id === id);
+  model.bindingLane = row ? (row.lane || '') : '';
+  renderModelChip();
+  try {
+    const r = await rpc('conv/model', { conv: CONV, model: id });
+    model.binding = r.model || id;
+    model.bindingLane = r.lane || '';
+    renderModelChip();
+  } catch (e) {
+    model.binding = prev;
+    renderModelChip();
+    addMsg('hint', '（切换模型失败：' + e.message + '）');
+  }
+}
+function openModelPicker() {
+  dirMode = null;
+  loadModelMenu().then(rows => {
+    if (!rows) return;
+    menuCtx = 'models';   // 作废 '/' '@' 的 ctx 闸：模型层独占弹层
+    menuItems = rows.map(r => ({
+      label: r.id || '（空）',
+      desc: r.desc || '',
+      icon: (r.id && r.id === (model.binding || model.current)) ? 'check' : null,
+      apply: () => { if (r.id) applyModel(r.id); },
+    }));
+    menuHl = menuItems.findIndex(it => it.icon === 'check');
+    if (menuHl < 0) menuHl = 0;
+    // 上一个层可能是目录浏览器（层头 .dirhead + 行容器 .dirrows）：模型行要
+    // 落到根容器上，先把旧层拆干净。
+    if (menu.querySelector('.dirhead')) menu.replaceChildren();
+    renderMenu();
+    menu.hidden = false;
+    modelTag.setAttribute('aria-expanded', 'true');
+  });
+}
 function fmtTok(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
   if (n >= 1e3) return Math.round(n / 1e3) + 'K';
   return String(n);
 }
 function renderCtx() {
-  if (!ctx.model || !ctx.limit) { ctxEl.hidden = true; return; }
+  if (!ctx.model || !ctx.limit) {
+    ctxEl.hidden = true;
+    // 计量条藏着不等于模型 chip 也藏着（c_sbiect）：chip 由 binding.Model
+    // 与 usage 帧两路驱动，自己的渲染在 renderModelChip。
+    renderModelChip();
+    return;
+  }
   ctxEl.hidden = false;
-  modelTag.textContent = ctx.model || '';
-  modelTag.hidden = !ctx.model;
   ctxM.textContent = ctx.model + (ctx.lane ? ' · ' + ctx.lane : '');
   const frac = Math.min(ctx.used / ctx.limit, 1);
   ctxFill.style.width = (frac * 100).toFixed(1) + '%';
   ctxP.textContent = Math.round(frac * 100) + '% · 余 ' + fmtTok(Math.max(ctx.limit - ctx.used, 0));
   ctxEl.title = '上下文 ~' + fmtTok(ctx.used) + ' / ' + fmtTok(ctx.limit);
   ctxEl.className = frac >= 0.75 ? 'crit' : frac >= 0.6 ? 'warn' : '';
+  renderModelChip();
 }
 // 连接灯：绿=已连、黄=断线重连中；断线提示条 #connbar 与灯同源开合。
 // 首连成功前的「连接中」不算断线（不弹提示条）；绑定状态行不再被断线
@@ -2023,6 +2131,11 @@ async function refreshState() {
     // 否则刚绑的目录第一次只能靠 boundProject 兜底、且没有 last_active_at。
     if (lastSeenProject !== undefined && lastSeenProject !== boundProject) { bindData = null; loadProjects(); }
     lastSeenProject = boundProject;
+    // 模型 chip 跟随绑定（c_sbiect）：binding.Model 是刷新后的唯一回读源；
+    // 没覆盖时退回「最近一次 usage 报出的模型」。
+    model.binding = s.model || '';
+    model.bindingLane = s.lane || '';
+    renderModelChip();
     renderChatEmpty();               // 空态跟随绑定态（未绑定 / 已绑定欢迎语）
     applyWsChip();                   // composer 芯片/占位符跟随绑定态（W6-4）
     return true;
@@ -2464,6 +2577,12 @@ function listen() {
         ctx.model = u.model;
         ctx.lane = u.lane || '';
         ctx.limit = u.ctx_limit || 0;
+        // 模型 chip 的第二路（c_sbiect）：服务端按 agent_start.model 报的
+        // 实际运行模型——绑定覆盖时 chip 显示覆盖值（就是它跑的那只），
+        // 无覆盖时它是唯一可信来源。
+        model.seen = u.model;
+        model.seenLane = u.lane || '';
+        renderModelChip();
       }
       ctx.used = (u.prompt || 0) + (u.completion || 0);  // 占用代理：末轮口径
       renderCtx();
@@ -2656,6 +2775,7 @@ function closeMenu() {
   menuItems = [];
   menuHl = -1;
   dirMode = null;     // 目录模式随层一起关（c_heffj3）
+  modelTag.setAttribute('aria-expanded', 'false');   // 模型层也随层一起关（c_sbiect）
 }
 
 function renderMenu() {
@@ -3004,6 +3124,9 @@ function ctxNow() {
 
 function updateMenu() {
   if (dirMode) return;   // 目录模式独占弹层：'/' '@' 触发不抢；Esc/点别处照旧关
+  // 模型层（c_sbiect）同样独占：打字期间不抢走候选行，也不把它当 '/' '@'
+  // 的上下文重算——下一次真触发（ctx 变化）时才换回普通候选。
+  if (menuCtx === 'models' && !menu.hidden) return;
   let items = slashHits();
   if (items === null) items = atToken() ? atHits() : null;
   const ctx = items ? ctxNow() : '';
@@ -3024,6 +3147,7 @@ input.addEventListener('click', () => updateMenu());
 input.addEventListener('blur', ev => {
   // 焦点移进弹层内（目录过滤框/层头按钮，c_heffj3）不关层；点别处的旧语义不变
   if (ev.relatedTarget && menu.contains(ev.relatedTarget)) return;
+  if (ev.relatedTarget === modelTag) return;   // chip 点开模型层：别在它自己弹层前先关掉
   setTimeout(closeMenu, 0);
 });
 
@@ -3414,7 +3538,6 @@ sideFind.addEventListener('click', () => {
 // 「选择工作区」高亮；点击开目录浏览器（换绑/首绑同一条路）。
 const wsChip = document.getElementById('ws-chip');
 const wsChipN = document.getElementById('ws-chip-n');
-const modelTag = document.getElementById('model-tag');
 // 窄屏占位（c_xhwykc）：≤640px 字号 16px 下 390px 内容宽仅 260px，长占位折行后
 // 被 rows=1 的 24px 整行裁掉——窄屏换短文案，桌面保留完整提示。
 const inputNarrowMQ = window.matchMedia ? window.matchMedia('(max-width: 640px)') : null;
@@ -3435,6 +3558,11 @@ function applyWsChip() {
   if (gatedNow()) input.placeholder = GATE_TEXT;   // 看历史 + 生成中：占位说明（W6-5 做③）
 }
 wsChip.addEventListener('click', () => { openDirPicker(); drawerClose(); });
+// 模型 chip（c_sbiect）：点开候选 = #menu 的模型行（第三种用法：'/' 指令、
+// '@ 引用之外），不新增弹层。输入框的 blur 会 closeMenu，所以 chip 的点击
+// 必须在 input 失焦前把层留住——chip 不是 input，mousedown 已 preventDefault
+// 的约定只对层内行成立；这里直接 openModelPicker，层内行照旧走 pick()。
+modelTag.addEventListener('click', () => { openModelPicker(); drawerClose(); });
 // 跨 640px（转屏 / 拖窗）即时换占位——不重绘的话窄屏转宽会留着短文案。
 if (inputNarrowMQ) inputNarrowMQ.addEventListener('change', applyWsChip);
 applyWsChip();   // 初渲染（W6-4；refreshState 会随后纠正）——放在声明后防 TDZ

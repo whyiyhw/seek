@@ -58,6 +58,14 @@ type ExecRequest struct {
 	Message   string
 	Yolo      bool
 
+	// Model is the per-binding override (the web composer's model chip,
+	// card c_sbiect). Non-empty → the child gets `--model <Model>`,
+	// beating ExecutorConfig.Model (config `model`) and the resumed
+	// session's saved model. Priority, pinned as one line:
+	//   explicit --model (this field) > config.model > resumed session.Model > lane default.
+	// Empty keeps the pre-chip argv shape byte-for-byte (no flag).
+	Model string
+
 	// Approval, when non-nil, turns on the child's --approval-stdin
 	// channel (W5 card c_n37tnr): every approval_request line the child
 	// emits is registered here with a delivery handle, and the plane
@@ -114,9 +122,10 @@ type ExecutorConfig struct {
 	// child argv (config `model` — servecli threads it in). Empty = no
 	// flag, so the child resolves its own lane default.
 	//
-	// Priority, highest first: a binding-level override (future work)
-	// > this config value > the child's lane default. The flag always
-	// wins where it exists.
+	// Priority, highest first: a binding-level override (ExecRequest.Model,
+	// the web composer's chip — card c_sbiect) > this config value > the
+	// resumed session's saved model > the child's lane default. The flag
+	// always wins where it exists.
 	Model string
 	// Temperature is the default sampling temperature appended as
 	// `--temperature` to every child argv. Pointer so "unset" (no flag
@@ -387,13 +396,19 @@ func (e *Executor) attempt(ctx context.Context, req ExecRequest, resume bool, em
 	if resume && req.SessionID != "" {
 		args = append(args, "-resume", req.SessionID)
 	}
-	// Config-level defaults (config `model` / `temperature`), passed as
-	// explicit flags so the child never has to re-resolve them and a
-	// binding-level override (future work) has a slot to win over.
-	// Unset stays unset: no flag at all, so the child keeps its lane
-	// default / no temperature key on the wire.
-	if e.cfg.Model != "" {
-		args = append(args, "--model", e.cfg.Model)
+	// Model: the per-binding override (request) first, the config default
+	// second. Explicit --model wins wherever it exists (card c_sbiect's
+	// pinned priority: binding > config > resumed session.Model > lane
+	// default — and the child's own rule makes the flag beat a resumed
+	// session's saved model, which is exactly what "switch model from this
+	// page" should do). Unset stays unset: no flag at all, so the child
+	// keeps its lane default.
+	modelFlag := req.Model
+	if modelFlag == "" {
+		modelFlag = e.cfg.Model
+	}
+	if modelFlag != "" {
+		args = append(args, "--model", modelFlag)
 	}
 	if e.cfg.Temperature != nil {
 		args = append(args, "--temperature", strconv.FormatFloat(*e.cfg.Temperature, 'g', -1, 64))
