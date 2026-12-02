@@ -3,6 +3,7 @@
 ## 已进 main、未部署
 
 - c_c2hckz：seek: config 增顶层 model / temperature 键，贯穿 TUI 默认与 serve 子进程
+- c_sbiect：seek: composer 模型 chip 可点选 —— 按会话切模型（binding.Model → --model）
 
 ## v0.14.0（2026-12-01）
 
