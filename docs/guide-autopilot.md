@@ -93,7 +93,7 @@ seek autopilot run "g" --yolo     # ✗ 报错「"--yolo" is a flag… put it BE
 
 错误信息会点名出错的那个 flag，并给出该 flag 的正确位置，不是一律提示 `--yolo`。
 
-**权限姿态**：autopilot 车道**自动升到 yolo**（无人可问，且 no-remote 堡 `LaneAutopilot` 仍拒 `git push` / PR 类远程变更，只放行本地 edit/bash）。所以 worker 能跑 `go test ./...`，「done」才可能是"自己验过"的 done。`--yolo` 在这个车道可写可不写——它只是显式确认，不会让车道更松。历史缺陷（pref 停在 deny，worker bash 全拒）见 [`docs/pitfalls/typed-agents-orchestration/autopilot-lane-never-elevates-preference…`](pitfalls/typed-agents-orchestration/autopilot-lane-never-elevates-preference-so-every-worker-bash-is-denied-and-yolo-has-nowhere-to-go.md)。
+**权限姿态**：autopilot 车道**自动升到 yolo**（无人可问，且 no-remote 堡 `LaneAutopilot` 仍拒 `git push` / PR 类远程变更，只放行本地 edit/bash——这是车道默认，可用 `remote_guard.lanes.autopilot` / `$SEEK_REMOTE_GUARD` 关掉，见 [guide-config.md](guide-config.md) 「No-remote 守卫」）。所以 worker 能跑 `go test ./...`，「done」才可能是"自己验过"的 done。`--yolo` 在这个车道可写可不写——它只是显式确认，不会让车道更松。历史缺陷（pref 停在 deny，worker bash 全拒）见 [`docs/pitfalls/typed-agents-orchestration/autopilot-lane-never-elevates-preference…`](pitfalls/typed-agents-orchestration/autopilot-lane-never-elevates-preference-so-every-worker-bash-is-denied-and-yolo-has-nowhere-to-go.md)。
 
 **cron 计费闸**：cron 触发的 run（`SEEK_AUTOPILOT_CRON` 非空）在 metered 车道上若无 `SEEK_AUTOPILOT_ALLOW_METERED` 会直接拒跑（v8 §9.1，见 [`guide-cron.md`](guide-cron.md)）。这道闸也是按**解析出来的车道**判定的，所以 `seek --yolo autopilot run` 这种 flag 在前的新形状同样绕不过去。
 

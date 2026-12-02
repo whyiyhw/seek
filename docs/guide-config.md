@@ -52,6 +52,7 @@ API 密钥的查找优先级从高到低：
 | `safety_check` | string | DeepSeek 模型安全校验（只认 `"high"` 一档；缺省/空 = 关）。命中拒答时回合内记 `[safety: 拒答（safety_check 命中）]`。**会话启动读一次**，不支持对话中切换（见下文「模型安全校验」）|
 | `auto_compact` | object | 自动压缩触发点（`at_tokens` 绝对 token 数 / `at_fraction` 占模型窗口的比例；缺省 = 关）。见 [guide-budget.md](guide-budget.md) §2.5 |
 | `agents` | object | 子代理类型的默认路由覆写（见下节；键 = 类型名，值 = 仅路由旋钮）|
+| `remote_guard` | object | No-remote 守卫的按车道开关 + 追加正则（`lanes` / `append`；缺省 = 车道默认：acp 不拦，goal/autopilot 拦）。见下节「No-remote 守卫」|
 
 ---
 
@@ -257,6 +258,36 @@ seek --provider anthropic
 - **config 只换脑子不换权限**：工具集、prompt、workflow 不能在这里改——那些属于 `agents/*.md` 定义文件（见 [guide-subagent.md](guide-subagent.md)）。
 - 优先级：内置默认 < config 段 < `agents/*.md`（同名时文件层直接压过 config）。未知键名启动时警告并忽略（前向兼容）。
 - `seek agents list` 可查看合并后的注册表（project > user > config > builtin）。
+
+### No-remote 守卫（`remote_guard` 段）
+
+`remote_guard` 控制「no-remote 守卫」——那条拒绝 `git push` / `gh pr create` 这类**远程变更**的 bash 命令闸（`internal/autopilot/guard.go`，best-effort 字符串匹配，不是安全边界）。守卫的**默认姿态属于车道**，因为「有没有人在场」是车道的属性，不是某张正则表的属性（c_wi7hzl）：
+
+| 车道 | 默认 | 为什么 |
+|---|---|---|
+| `acp`（`seek acp` + `SEEK_ACP_YOLO=1`） | **不拦** | 人就在编辑器里，push 往往是用户当场的下一步；拦下来只会教模型绕过闸（2026-11-19 / c_wi7hzl 两轮同族摩擦） |
+| `goal`（`seek goal run`） | 拦 | 无人值守，只产出本地 commit 等人 review |
+| `autopilot`（`seek autopilot run`） | 拦 | 同上（PRD §4 D2） |
+| 其它/未知车道 | 拦 | fail closed：没听说过的车道不能悄悄继承最松姿态 |
+
+要改：在 `~/.seek/config.json` 里按车道开关，或追加自定义正则（企业 CA / 自建 git 网关）：
+
+```json
+{
+  "remote_guard": {
+    "lanes":  { "acp": true, "autopilot": true },
+    "append": [
+      { "pattern": "git\\s+lab-push", "refusal": "does not push to the corporate GitLab" }
+    ]
+  }
+}
+```
+
+- `lanes` 的键是车道标签（`acp` / `goal` / `autopilot`）；**只写你要改的车道**，没写的车道保持上表默认。`false` = 该车道不挂守卫。想恢复 ACP 车道旧行为，写 `"acp": true` 即可。
+- `append` 是**纯追加**：内置四条正则不能被配置文件删掉——「守卫不再拦 git push」永远意味着车道被关了，而不是表被截断。`pattern` 是 Go/RE2 正则，`refusal` 会拼进拒绝文案（空 = 一句通用话）。写坏的正则启动时报警并跳过，不会让 bash 瘫痪。
+- `$SEEK_REMOTE_GUARD` 为一次性覆盖（CI / 临时启动用），格式 `<lane>=<on|off>` 逗号分隔，例如 `SEEK_REMOTE_GUARD=autopilot=off,acp=on`；优先级 **env > config > 编译期默认**。无法解析的 token 报警并忽略，不回退猜测。
+- 守卫是**启动期姿态**，会话中不翻转（与 `SEEK_ACP_YOLO` / `safety_check` 同纪律）；改配置后要新开进程。
+- 拒绝文案本身不随配置变（三要素：best-effort 非安全边界、点名的车道、授权由人自己执行——c_ajza7r 定稿）。被拒时模型该做的是把命令交回终端/脚本，而不是换个写法躲匹配。
 
 ### 跨机器可复现（`--isolated` / `--memory`）
 
