@@ -7,8 +7,11 @@
 # the `web` build tag (feishu D-F1 precedent) — never a tarball.
 #
 # Update this number IN THE SAME COMMIT that intentionally grows the
-# binary: scripts/web-gate.sh --update-baseline (re-measures, rewrites
-# the number, keeps these comments).
+# binary, and BY DELTA ONLY: scripts/web-gate.sh --ratchet +<bytes>
+# (shifts the pin; these comments survive). The old --update-baseline
+# (re-measure the ABSOLUTE size and write it) is RETIRED as of
+# 2026-12-01 (c_scmwbi) — it recorded whichever checkout happened to run
+# it, not the code's growth; see the 2026-12-01 entry near the pin line.
 #
 # Measuring line (2026-11-20 c_o3osoh 方案 B migration): ONE line —
 # go.mod `go 1.27.3` + CI setup-go pinned '1.27.3' (exact patch, no
