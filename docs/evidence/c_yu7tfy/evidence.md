@@ -11,7 +11,8 @@
 | 收尾前一轮 | 518003 | 2793 | ok |
 | 补回被压掉的承重句 + 1 条新条目 | 520728 | 2799 | ok |
 | 收工（再补 3 处 Ref/Reason 回补） | 521052 | 2799 | ok |
-| 返工第 1 轮：10 条英文条目按 base 英文原文重压（+ 4 处承重句回补） | **523377** | 2799 | **ok**（≤524000，余 623 B；对 533500 预算余 10123 B） |
+| 返工第 1 轮：10 条英文条目按 base 英文原文重压（+ 4 处承重句回补） | 523377 | 2799 | ok |
+| 返工第 2 轮：3 条承重句回补（list-file 之外的残余核） | **523491** | 2799 | **ok**（≤524000，余 509 B；对 533500 预算余 10009 B） |
 
 返工后比 521052 涨 2325 B —— 语言还原成英文必然比中文长（CJK 一字换回英文 ≈ 2–3 B），
 这是修红线的代价，不是新膨胀：重压时同步回补了 4 处先前被削掉的承重句
@@ -129,11 +130,64 @@ base 中文为主而英文词暴涨       : 0
 Refs 从 `cmd/seek/skill_query.go:cmdSkillStats` 改成 `internal/skillcli/query.go:cmdSkillStats`，
 新路径字符多 3 个。这是 ② 的指定改法（死引用必须换掉），不是压缩失败。
 
+另有 2 类残余（本返工轮**只修语言**，不在其范围，如实登记备下轮）：
+
+- `audit-extra.py` 的「裸标识符 / 整数 / 单位数值」维度仍有 **61 行命中、合计 100 个 token**
+  （逐 token 复算：`git cat-file -p` 原始字节对当前文件）。分布与性质：
+    - 约 60% 是日期/编号被改写成别的形态后 `2026`/`11`/`25` 这类分段整数「消失」——假阳性；
+    - 约 25% 是尺寸/几何细节（`16px`、`390px`、`740px`、`64px`、`100 KiB`、`2.2s`…）
+      随句子被删；
+    - 少数是真丢的符号：`-32601`（丢负号）、`±20KB`（丢 `KB`）。
+  这一维度是 c_snscbi 的**补充核**，不是本卡验收 B 的三类（反引号 token / 7+ hex / `c_` 卡号），
+  该三类在返工轮复跑为 0 缺失。而本卡只剩 509 B 到目标线（524000），把 100 个 token 全部
+  回补必然越线——按卡面「压到闸绿即止」，这里只登记、不动手；清零请另开一轮（或接受
+  目标线内的分批回补）。
+- `docs/evidence/c_snscbi/verify-facts.py` 与 `audit-extra.py` 都是**会写盘**的一次性脚本
+  （分别写 `facts-report.txt` / `audit-extra.txt`，两者都被 git 跟踪）。本轮为避免改动
+  已跟踪文件，用的是拷到 `/tmp` 后把输出目录改指 `/tmp` 的只读副本；仓库里这两份报告
+  未被修改。
+
+
+## 返工第 2 轮（2026-12-03，验证侧判「内容已修好、4 个文件未提交」）
+
+验证侧结论：5 项中 4 项过，待决项只是工作树有 4 个文件未提交（含 3 条承重句回补）。
+本轮只做「提交化 + 读数对齐」，译中/压字节的行为一律没再做：
+
+| 文件 | 回补的承重句 | Δ 字节 |
+|---|---|---|
+| `acp-editor-headless-lanes/acp-configoptions-…bare-string…` | Why 里恢复 `unknown methods stay -32601` | +29 |
+| `acp-editor-headless-lanes/declaring-a-capability-…` | Saw 里恢复 `（该类 ±20KB 区域 elicitation 0 命中）` | +49 |
+| `go/child-process-steals-dev-tty-…` | Why 里恢复 `（Esc → cancelStream → ctx.Done）` | +36 |
+
+（Δ 对上一提交 `f3515071` 的单行差，三者合计 +114 B —— 523377 → 523491。）
+
+三条都是 c_snscbi「被删掉的可观测事实要回补」的直接后果：`-32601` 与 `cancelStream` 都在
+现存代码里（`internal/acp/server.go` 的 `replyErr(-32601)`、`internal/tui/commands.go` 的
+`m.cancelStream()`），不是记忆型细节。`±20KB` 的 `KB` 是 audit-extra「单位数值」维度此前
+登记的真丢符号之一，顺手在这条里补上，未扩面。
+
+复跑（本轮的机械核验，全部只读）：
+
+```
+bash scripts/selftest.sh weight  → docs/pitfalls  523491  2799  533500  ok
+bash scripts/pitfalls-count.sh --check → pitfalls-count: OK（live=443 absorbed=17）
+bash scripts/verify-doc-budgets.sh → 1 document(s) within budget
+go test ./... → 全绿
+```
+
+`verify-facts.py` 这次仍用 `/tmp` 下的只读副本（`OUT_DIR` 指 `/tmp`）。先只跑本轮改的 3 条
+（base `7fa943a5`）：`OK: 3 个改动文件、49 个事实 token 全部仍在；结构与五弹齐全`；
+提交后又按 `git diff --name-only 7fa943a5 -- docs/pitfalls` 生成的 255 条清单整体复跑一次，
+结果与第 1 轮完全一致（8 行问题 + 5 条缺 token，全部是 ② 指定删掉的死引用本身 + 3 条
+base 不存在的新文件，没有新的缺失）。
+
+`bash scripts/verify-doc-budgets.sh` 在本车道可以跑通（返回 0），与第 1 轮验证侧的
+「not-in-lane」说法不同：它只读、不写盘，白名单放行；上面那条读数就是本轮实跑的。
 
 ## 验收
 
-**A) 体积闸** — `bash scripts/weight.sh | grep '^docs/pitfalls'`（返工后复跑）：
-`docs/pitfalls  523377  2799  533500  ok` → STATUS ok 且 ≤524000（目标线也满足，余 623 B）。
+**A) 体积闸** — `bash scripts/weight.sh | grep '^docs/pitfalls'`（返工第 2 轮复跑）：
+`docs/pitfalls  523491  2799  533500  ok` → STATUS ok 且 ≤524000（目标线也满足，余 509 B）。
 
 **B) 事实不丢** — 复用 `docs/evidence/c_snscbi/verify-facts.py` 的只读副本（base `7fa943a5`，
 把 `OUT_DIR` 指向 `/tmp`，不写仓库里那份已跟踪的 `facts-report.txt`）。
