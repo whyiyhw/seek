@@ -255,6 +255,19 @@ func TestPrintCompactE2E_UnderThresholdStaysPut(t *testing.T) {
 	if end == nil || end.SessionID == "" {
 		t.Fatalf("agent_end missing a session id (no-save off): %+v", end)
 	}
+	// The id is the run's OWN session: exactly one transcript on disk, and
+	// it is the one agent_end named (no fork happened, so a resumed
+	// conversation keeps binding to the same session id).
+	entries, err := os.ReadDir(sessionsDir(workDir))
+	if err != nil {
+		t.Fatalf("read sessions dir: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("%d session files below the trigger, want exactly 1", len(entries))
+	}
+	if name := entries[0].Name(); name != end.SessionID+".jsonl" {
+		t.Errorf("only session on disk = %q, agent_end named %q", name, end.SessionID)
+	}
 	turns, compacts := b.counters()
 	if turns != 1 || compacts != 0 {
 		t.Fatalf("backend: turns=%d compacts=%d, want 1 / 0 — an extra request means the summariser ran", turns, compacts)
