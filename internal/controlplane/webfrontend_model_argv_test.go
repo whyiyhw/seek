@@ -18,24 +18,27 @@ import (
 )
 
 // (d) Empty Model must not change the existing argv shape (byte-identical
-// pre-chip invocation): no --model flag appears.
+// pre-chip invocation): no --model flag appears at all. config `model`
+// is NOT a fallback here — the child reads it itself at startup
+// (c_rek5gq rework; a serve-snapshot flag would shadow the settings write).
 func TestExecutor_BindingModelEmptyKeepsArgv(t *testing.T) {
-	ex, dir := newStubExecutor(t, func(c *ExecutorConfig) { c.Model = "cfg-model" })
+	ex, dir := newStubExecutor(t, nil)
 	if _, err := ex.Run(context.Background(), ExecRequest{
 		Conv: "web:c1", Dir: t.TempDir(), Message: "m",
 	}); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	inv := readInvocations(t, dir)[0]
-	if !argvHas(inv, "--model", "cfg-model") {
-		t.Errorf("empty binding model must fall through to the config model: %q", inv.Argv)
+	if argvHas(inv, "--model", "") {
+		t.Errorf("empty binding model must leave config resolution to the child (no flag): %q", inv.Argv)
 	}
 }
 
-// (d) Non-empty Model → `--model <id>` on the child argv, beating the
-// config default.
-func TestExecutor_BindingModelWinsOverConfig(t *testing.T) {
-	ex, dir := newStubExecutor(t, func(c *ExecutorConfig) { c.Model = "cfg-model" })
+// (d) Non-empty Model → exactly one `--model <id>` on the child argv, and
+// nothing else (c_rek5gq's rework removed the config-snapshot flag, so a
+// second --model can only be a regression).
+func TestExecutor_BindingModelIsTheOnlyModelFlag(t *testing.T) {
+	ex, dir := newStubExecutor(t, nil)
 	if _, err := ex.Run(context.Background(), ExecRequest{
 		Conv: "web:c1", Dir: t.TempDir(), Message: "m", Model: "binding-model",
 	}); err != nil {
@@ -44,9 +47,6 @@ func TestExecutor_BindingModelWinsOverConfig(t *testing.T) {
 	inv := readInvocations(t, dir)[0]
 	if !argvHas(inv, "--model", "binding-model") {
 		t.Errorf("binding model not passed as --model: %q", inv.Argv)
-	}
-	if argvHas(inv, "--model", "cfg-model") {
-		t.Errorf("config model leaked alongside the binding override: %q", inv.Argv)
 	}
 	if n := countFlag(inv.Argv, "--model"); n != 1 {
 		t.Errorf("--model appears %d times, want exactly 1: %q", n, inv.Argv)

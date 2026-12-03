@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -441,34 +442,22 @@ func TestRun_ListenFlag_WinsOverConfig(t *testing.T) {
 	}
 }
 
-// Card c_c2hckz: the config `model` / `temperature` keys reach the
-// plane's executor — the seam that turns them into child argv
-// (--model / --temperature). Unset must stay unset (no flag: the child
-// keeps its lane default and sends no temperature key), and an
-// explicit 0 temperature must survive as a real value.
-func TestExecutorConfig_ModelTemperatureFromConfig(t *testing.T) {
-	zero := 0.0
-	hot := 0.9
-
-	got := executorConfig(config.Config{}, 3)
-	if got.Model != "" || got.Temperature != nil {
-		t.Errorf("unset config must leave both unset: %+v", got)
-	}
+// Card c_rek5gq rework: executorConfig carries MaxParallel and NOTHING
+// else — no config `model` / `temperature` snapshot. The two keys are
+// read by each spawned child itself (cmd/seek), which is what makes a
+// settings/set write land on the next message. A struct field here
+// would be the startup snapshot that made "live" a lie, so its absence
+// is asserted on the type, not just on the values.
+func TestExecutorConfig_CarriesNoConfigSnapshot(t *testing.T) {
+	got := executorConfig(3)
 	if got.MaxParallel != 3 {
 		t.Errorf("max_parallel passthrough: %d, want 3", got.MaxParallel)
 	}
-
-	got = executorConfig(config.Config{Model: "cfg-model", Temperature: &hot}, 0)
-	if got.Model != "cfg-model" {
-		t.Errorf("model = %q, want cfg-model", got.Model)
-	}
-	if got.Temperature == nil || *got.Temperature != 0.9 {
-		t.Errorf("temperature = %v, want 0.9", got.Temperature)
-	}
-
-	got = executorConfig(config.Config{Temperature: &zero}, 0)
-	if got.Temperature == nil || *got.Temperature != 0 {
-		t.Errorf("explicit 0 temperature must not collapse into unset: %v", got.Temperature)
+	typ := reflect.TypeOf(got)
+	for _, banned := range []string{"Model", "Temperature"} {
+		if _, ok := typ.FieldByName(banned); ok {
+			t.Errorf("ExecutorConfig still has a %s field — config model/temperature must stay the child's own read, not a serve snapshot", banned)
+		}
 	}
 }
 

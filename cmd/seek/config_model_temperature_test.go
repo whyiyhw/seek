@@ -24,6 +24,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/whyiyhw/seek/internal/config"
 )
 
 // writeConfig drops a config.json into the hermetic SEEK_HOME the E2E
@@ -60,6 +62,54 @@ func temperatureOf(t *testing.T, body []byte) (bool, float64) {
 		t.Fatalf("temperature: %v\n%s", err, body)
 	}
 	return true, v
+}
+
+// TestConfigModelE2E_LiveWriteLandsNextRun is the c_rek5gq rework's
+// acceptance (c): the settings panel's `live` claim for `model` is real.
+// The serve-side write (config.UpdateRaw, exactly what settings/set runs)
+// changes the file between two child spawns; the SECOND child — same
+// plane, no restart, no --model on its argv — must run on the new id.
+// Before the rework the executor replayed the serve startup snapshot as
+// `--model` and the second child would still have asked for the old id.
+func TestConfigModelE2E_LiveWriteLandsNextRun(t *testing.T) {
+	workDir := t.TempDir()
+
+	// SEEK_HOME isolates the write face to this temp dir (the same env
+	// ladder the plane's settings/set resolves through).
+	t.Setenv("SEEK_HOME", workDir)
+	if err := config.UpdateRaw(func(obj map[string]json.RawMessage) error {
+		obj["model"] = json.RawMessage(`"old-model"`)
+		return nil
+	}); err != nil {
+		t.Fatalf("seed config: %v", err)
+	}
+
+	b := newE2EBackend(t)
+	stdout, stderr, code := runSeekModelE2E(t, b.srv.URL, workDir, false)
+	if code != 0 {
+		t.Fatalf("first run exit = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	if got := modelOf(t, b.firstBody(t)); got != "old-model" {
+		t.Fatalf("first run body model = %q, want old-model", got)
+	}
+
+	// The write — the exact call settings/set performs.
+	if err := config.UpdateRaw(func(obj map[string]json.RawMessage) error {
+		obj["model"] = json.RawMessage(`"new-model"`)
+		return nil
+	}); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	// The NEXT message, same plane: a fresh child, no --model flag.
+	b2 := newE2EBackend(t)
+	stdout, stderr, code = runSeekModelE2E(t, b2.srv.URL, workDir, false)
+	if code != 0 {
+		t.Fatalf("second run exit = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	if got := modelOf(t, b2.firstBody(t)); got != "new-model" {
+		t.Errorf("after the write the next child ran model %q, want new-model — the panel's live claim must be real", got)
+	}
 }
 
 // TestConfigTemperatureE2E_DefaultsAndFlagOverride is acceptance (a)+(b):

@@ -5213,9 +5213,10 @@ function syncThemeNote() {
 // 每次保存后在表单末尾给两行结果（live / restart 各一行，逐键点名），空组写
 // 「本次未改」——绝不假装改了就当生效。
 //
-// 依赖：c_rek5gq 的返工（拆掉 executor 的启动快照转抄，argv 只留 binding 级
-// 覆盖）合并后，「默认模型 = 新对话默认」才真正生效——转抄未拆时 executor
-// 每个子进程都带启动快照的 --model，既有对话反而被它压过。
+// 依赖已落地：c_rek5gq 的返工（拆掉 executor 的启动快照转抄，argv 只留
+// binding 级覆盖）已随 main（a1ffba40）并入本分支，所以「默认模型 = 新对话
+// 默认」是真语义、不是目标态——executor 不再给每个子进程硬塞启动快照的
+// --model，resumed 会话的模型照旧压过 config。
 const SET_KEY_NAMES = {
   'default_provider': '默认 provider',
   'model': '默认模型',

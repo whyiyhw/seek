@@ -39,7 +39,7 @@ API 密钥的查找优先级从高到低：
 | 字段 | 类型 | 说明 | 写口 |
 |------|------|------|------|
 | `default_provider` | string | 默认使用的 provider（`deepseek` / `anthropic` / `openai` / `gemini` / `glm` / `opencode` / `opendesign`）。**显式声明压过 key 存在性自动检测**（c_tnujb6）：设了就走这条车道，`--provider` 旗标仍最高；空字符串 = 不指定，走自动检测（有哪个 key 就用哪个，deepseek 最先）。声明的 provider 缺 key 会在启动时报错，而不是悄悄换车道 | 可写 · live |
-| `model` | string | 默认模型 id，`--model` 缺席时生效（c_c2hckz）。优先级从高到低：**显式 `--model`（serve 里是 binding 级覆盖，TUI 里是 `/model` 切换）> config `model` > 车道默认**；`-resume` 载入的会话模型排在 flag 之后、config 之前（会话粘性，只有显式 flag 能压过它）。`seek serve` 会把它作为 `--model` 传给每个子进程。缺省 = 不指定，走车道默认 | 可写 · live |
+| `model` | string | 默认模型 id，`--model` 缺席时生效（c_c2hckz）。优先级从高到低：**显式 `--model`（serve 里是 binding 级覆盖，TUI 里是 `/model` 切换）> `-resume` 载入的会话模型 > config `model` > 车道默认**（会话粘性：只有显式 flag 能压过已载入会话的模型）。`seek serve` **不把它作为旗标传给子进程**——每个 `seek -p` 子进程启动时自己重读 config.json（c_rek5gq 返工），所以写口改完下一条消息就生效。**准确含义是「新对话的默认模型」**：已有会话（`-resume`）的模型由 composer 的模型 chip（binding 级 `--model`）覆盖，不是这个键。缺省 = 不指定，走车道默认 | 可写 · live |
 | `temperature` | number | 默认采样温度 0..2，`--temperature` 缺席时生效（c_c2hckz）。**缺省与显式 `0` 不同**：缺省 = 请求体里根本不发 `temperature` 键（与没有这个旋钮之前的字节完全一致，前缀缓存照常命中）；显式 `0` 是一次真实不同的请求（判题车道的确定性钉）。显式 `--temperature`（含 `0`）永远压过它 | 可写 · live |
 | `providers` | object | 各 provider 的凭证配置，key 为 provider 名 | 只读 |
 | `providers.<name>.api_key` | string | API 密钥 | 只读 |
@@ -52,13 +52,13 @@ API 密钥的查找优先级从高到低：
 | `safety_check` | string | DeepSeek 模型安全校验（只认 `"high"` 一档；缺省/空 = 关）。命中拒答时回合内记 `[safety: 拒答（safety_check 命中）]`。**会话启动读一次**，不支持对话中切换（见下文「模型安全校验」）| 只读 |
 | `auto_compact` | object | 自动压缩触发点（`at_tokens` 绝对 token 数 / `at_fraction` 占模型窗口的比例；缺省 = 关）。见 [guide-budget.md](guide-budget.md) §2.5 | 只读（`at_tokens` / `at_fraction` 两子键可写 · live） |
 | `agents` | object | 子代理类型的默认路由覆写（见下节；键 = 类型名，值 = 仅路由旋钮）| 只读 |
-| `remote_guard` | object | No-remote 守卫的按车道开关 + 追加正则（`lanes` / `append`；缺省 = 车道默认：acp 不拦，goal/autopilot 拦）。见下节「No-remote 守卫」|
 | `serve` | object | `seek serve` 的常驻姿态（下列四个子键）。段缺省 = 全默认。**进程启动读一次** | 只读 |
 | `serve.max_concurrency` | int | 全局并发子进程上限，1..16；0/缺省 = 执行器默认（4）。**写后需重启 `seek serve`** | 可写 · restart |
 | `serve.yolo` | bool | 平面派生的子进程带 `--yolo`（缺省 false）。**写后需重启 `seek serve`** | 可写 · restart |
 | `serve.web_addr` | string | web 前端的监听地址；只接受 loopback（127.0.0.1 / ::1 / localhost）与 tailnet CGNAT 100.64.0.0/10，0.0.0.0 等一律拒绝（写口用同一个校验闸）。`--listen` 旗标压过它。**写后需重启 `seek serve`** | 可写 · restart |
 | `serve.projects` | array | 会话可绑定的候选项目目录（须为存在的绝对路径）。**写后需重启 `seek serve`** | 可写 · restart |
 | `serve.project_roots` | array | `fs/list` 目录浏览的可达根集合（见 §3 末节 /bind 浏览器）；写口**不覆盖**此键 | 只读 |
+| `remote_guard` | object | No-remote 守卫的按车道开关 + 追加正则（`lanes` / `append`；缺省 = 车道默认：acp 不拦，goal/autopilot 拦）。见下节「No-remote 守卫」| 只读 |
 
 ---
 
@@ -297,7 +297,7 @@ seek --provider=opendesign                 # 交互式终端里等价：缺 key 
 - **校验**：provider 必须是现有车道名；`temperature ∈ [0,2]` 或 `null`（null = 文件里去掉该键，请求体不发 `temperature`，前缀缓存口径）；`serve.max_concurrency` 为 `1..16` 或 `0`（= 执行器默认）；`serve.web_addr` 走与监听同一个 loopback/tailnet 校验闸；`auto_compact` 阈值 ≥ 1000 tokens 或 `(0,1]` 比例；`serve.projects` 必须是**存在的绝对路径**。被拒的调用**不落盘**（文件字节不变）。
 - **未知键零损失**：写口按 `map[string]json.RawMessage` 读原文件、只改白名单键、再写回 —— 本版本不认识的顶层键与 `serve` 子键原样保留（不走 `Load→Save`，那条路会把它们抹掉）。原子写与 0600 复用 `config.Save` 的 tmp+rename 形制。
 - **写面鉴权**：`/rpc` 走 §5.2 写面闸 —— cookie 凭证必须带同源 `Origin`（或 `X-Seek-Token`），否则 403 且不落盘；`?token=` / `Bearer` 的脚本面自带 token，无需 Origin。
-- 一处已知口径：executor 是**启动时**读的 config `model` / `temperature` 并作为显式 flag 传给子进程，所以这两键的 `live` 落在「子进程没收到该 flag」的场景或重启之后；`default_provider` / `auto_compact` 与四个 serve 键按上表。
+- 一处已知口径：`model` / `temperature` 的 `live` 是**真的**——executor 不再把 serve 启动快照当旗标传给子进程（c_rek5gq 返工删掉了那两个字段与两处 argv 追加），每个子进程自己重读 config.json。**准确的语义差**：`model` 是**新对话的默认模型**；`-resume` 进入一个已有会话时，会话粘住的模型压过 config（cmd/seek 的既有规则：flag 缺席 → loaded.Session.Model → config.model → 车道默认），老对话的模型由 composer 的 chip（binding 级 `--model`）来换。
 
 ### No-remote 守卫（`remote_guard` 段）
 
@@ -328,6 +328,7 @@ seek --provider=opendesign                 # 交互式终端里等价：缺 key 
 - `$SEEK_REMOTE_GUARD` 为一次性覆盖（CI / 临时启动用），格式 `<lane>=<on|off>` 逗号分隔，例如 `SEEK_REMOTE_GUARD=autopilot=off,acp=on`；优先级 **env > config > 编译期默认**。无法解析的 token 报警并忽略，不回退猜测。
 - 守卫是**启动期姿态**，会话中不翻转（与 `SEEK_ACP_YOLO` / `safety_check` 同纪律）；改配置后要新开进程。
 - 拒绝文案本身不随配置变（三要素：best-effort 非安全边界、点名的车道、授权由人自己执行——c_ajza7r 定稿）。被拒时模型该做的是把命令交回终端/脚本，而不是换个写法躲匹配。
+
 
 ### 跨机器可复现（`--isolated` / `--memory`）
 

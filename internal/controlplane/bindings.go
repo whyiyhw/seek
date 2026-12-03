@@ -37,8 +37,10 @@ type Binding struct {
 	// `--model <id>`. Empty = "no override" — config `model` (if any) or
 	// else the lane default applies.
 	//
-	// Priority, highest first, pinned as one line (card c_sbiect):
-	//   explicit --model (this binding) > config.model > resumed session.Model > lane default.
+	// Priority, highest first, pinned as one line (card c_sbiect; re-ordered
+	// by c_rek5gq's rework, which stopped hoisting config `model` onto the
+	// child argv — config.model is now the child's own startup read):
+	//   explicit --model (this binding) > resumed session.Model > config.model > lane default.
 	// cmd/seek's "-resume's saved Model only wins when --model is absent"
 	// rule is deliberately NOT special-cased here: passing --model is
 	// exactly "switch the model for this conversation from now on", which
