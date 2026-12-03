@@ -6,6 +6,8 @@ package main
 //
 //	(a) an over-threshold run: agent_end.session_id names the NEW child, and a
 //	    `compact` line rides the stream;
+//	(a′) the HUMAN print lane (`-p` without --json) compacts too — the same
+//	    fork happens, announced on stderr instead of as a JSONL line;
 //	(b) on disk: the child session holds exactly the 2-message bootstrap pair,
 //	    the snapshot holds the full history, child.parent_id → snapshot;
 //	(c) an under-threshold run: session_id is the run's own (unchanged) id —
@@ -275,6 +277,78 @@ func TestPrintCompactE2E_UnderThresholdStaysPut(t *testing.T) {
 	}
 	if strings.Contains(stderr, "compacted:") {
 		t.Errorf("stderr announced a compaction that did not happen:\n%s", stderr)
+	}
+}
+
+// runCompactE2EPrint is runCompactE2E without --json: the human print lane.
+// Same stub backend; the only observable is stderr's `compacted:` notice plus
+// the transcripts on disk.
+func runCompactE2EPrint(t *testing.T, backendURL, workDir string, atTokens int, extra ...string) (stdout, stderr string, code int) {
+	t.Helper()
+	if atTokens > 0 {
+		cfg := fmt.Sprintf(`{"auto_compact":{"at_tokens":%d}}`, atTokens)
+		if err := os.WriteFile(filepath.Join(workDir, "config.json"), []byte(cfg), 0o600); err != nil {
+			t.Fatalf("write config: %v", err)
+		}
+	}
+	return runSeekBinArgs(t, buildSeekBin(t), workDir, append([]string{
+		"-p", "hi",
+		"--provider", "compatible",
+		"--base-url", backendURL + "/v1/chat/completions",
+		"--provider-name", "E2E",
+		"--model", "e2e-model",
+		"--no-cron-tick",
+		"--no-project-md",
+	}, extra...))
+}
+
+// (a′): the HUMAN print lane (no --json) compacts too — the card made runPrint
+// in scope deliberately, because a piped `seek -p` run and a `seek -p --json`
+// run must not diverge in this behaviour. There is no JSONL to advertise it on,
+// so the evidence is the TUI's own `compacted:` wording on stderr plus the two
+// transcripts (snapshot full / child pair) on disk.
+func TestPrintCompactE2E_PlainPrintLaneCompactsToo(t *testing.T) {
+	workDir := t.TempDir()
+	b := newCompactE2EBackend(t, 1600)
+	stdout, stderr, code := runCompactE2EPrint(t, b.srv.URL, workDir, 1500)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "compacted: snapshot ") {
+		t.Fatalf("print lane did not announce its compaction on stderr:\n%s", stderr)
+	}
+	if turns, compacts := b.counters(); turns != 1 || compacts != 1 {
+		t.Errorf("backend: agent turns=%d summariser=%d, want 1 / 1", turns, compacts)
+	}
+	entries, err := os.ReadDir(sessionsDir(workDir))
+	if err != nil {
+		t.Fatalf("read sessions dir: %v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("%d session files after a print-lane compaction, want 2 (snapshot + child)", len(entries))
+	}
+	// The stderr `session:` line names the one the run CONTINUES on; the child
+	// is the shorter transcript, the snapshot keeps every message.
+	var snapID, childID string
+	for _, e := range entries {
+		s := loadSession(t, workDir, strings.TrimSuffix(e.Name(), ".jsonl"))
+		switch len(s.Messages) {
+		case 2:
+			childID = s.ID
+		case 3:
+			snapID = s.ID
+		}
+	}
+	if childID == "" || snapID == "" {
+		t.Fatalf("transcript shapes wrong: child=%q snapshot=%q", childID, snapID)
+	}
+	if !strings.Contains(stderr, "session:      "+childID) {
+		t.Errorf("stderr's session line does not name the child %q — a human piping print mode would resume the snapshot:\n%s",
+			childID, stderr)
+	}
+	child := loadSession(t, workDir, childID)
+	if child.ParentID != snapID {
+		t.Errorf("child.parent_id = %q, want the snapshot %q", child.ParentID, snapID)
 	}
 }
 
