@@ -77,6 +77,8 @@ Autopilot 的默认安全姿态是 v7 最重要的设计约束：
 
 这些不是 launch 后才补的安全——它们是设计时就在代码里的。`buildSubagentRunner` 在构造每个子代理的 tool 实例时就注入了 no-remote guard 和 sandbox，而不是事后靠配置。
 
+> 事后修订（c_wi7hzl，2026-12）：注入仍在构造期，但**守卫开不开**改成按车道配置（acp 车道默认不挂——人就在编辑器里；goal/autopilot 照旧默认挂），见 [`docs/guide-config.md`](../guide-config.md)「No-remote 守卫」。上面的表描述的是 autopilot 车道（默认仍拦）。
+
 ### 24.2.4 e2e 暴露的两个真 bug
 
 Autopilot 的真环境 e2e 测试（让 autopilot 在真仓库上跑"append 一行到 README"）暴露了两个隔离 bug，是本书反复强调"测试要测真实路径"的完美范例：

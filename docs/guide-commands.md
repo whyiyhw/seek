@@ -192,6 +192,7 @@ seek judge help                     # the full contract
 | `SEEK_GUIDANCE=0` | Opt out of turn-boundary guidance hints (retry-loop / failure-run). On by default |
 | `SEEK_AUTOPILOT_ALLOW_METERED` | Approver name that unlocks metered-key usage for cron-fired autopilot; unset = refuse (unattended runs ride subscription lanes) |
 | `SEEK_ACP_*` | ACP lane knobs (`SEEK_ACP_YOLO` / `SEEK_ACP_PROVIDER` / `SEEK_ACP_MODEL` / `SEEK_ACP_PERMISSION_TIMEOUT` / `SEEK_ACP_ASK_TIMEOUT` / `SEEK_ACP_LOG`) — see [guide-zed.md](guide-zed.md) §5 |
+| `SEEK_REMOTE_GUARD` | One-launch override of the no-remote guard's per-lane switches: `<lane>=<on\|off>`, comma-separated (e.g. `acp=on,autopilot=off`). Beats `remote_guard.lanes` in config.json; see [guide-config.md](guide-config.md)「No-remote 守卫」 |
 | `SEEK_HOME` | Override `~/.seek/` location |
 | `SEEK_WEBFETCH_ALLOW_HTTP=1` | Allow http:// URLs in webfetch (dev only) |
 | `SEEK_LLM_TRACE=1` | One stderr line per second-tier stream retry (openai/opencode/glm/opendesign/compatible). Silent recovery is undebuggable otherwise; off by default so the wire stays byte-identical |

@@ -179,6 +179,54 @@ type Config struct {
 	// automatic history rewrite is a behaviour change to the
 	// conversation, so it stays opt-in.
 	AutoCompact *AutoCompactConfig `json:"auto_compact,omitempty"`
+
+	// RemoteGuard is the `remote_guard` section: which lanes mount the
+	// no-remote bash guard (the thing that refuses `git push` / `gh pr
+	// create` on unattended lanes — internal/autopilot/guard.go). Nil
+	// = the compiled per-lane defaults, i.e. every config written
+	// before this section existed keeps its behaviour. The policy
+	// itself lives in internal/autopilot; this struct is plain data
+	// (cmd/seek translates it) so the config package doesn't drag the
+	// autopilot dependency tree into every consumer.
+	RemoteGuard *RemoteGuardConfig `json:"remote_guard,omitempty"`
+}
+
+// RemoteGuardConfig is the `remote_guard` section (card c_wi7hzl):
+// the no-remote guard used to be a write-in-stone pattern table with
+// the same posture on every lane, which meant a `seek acp` session
+// with a human at the editor was refused a push the user had just
+// asked for. The default posture now belongs to the LANE (acp OFF,
+// goal/autopilot ON), and this section is how a user overrides it.
+//
+// Shape:
+//
+//	"remote_guard": {
+//	  "lanes":  {"acp": false, "goal": true, "autopilot": true},
+//	  "append": [{"pattern": "gh\\s+api", "refusal": "does not call the GitHub API"}]
+//	}
+//
+// `lanes` keys are the lane labels internal/autopilot defines; a lane
+// absent from the map keeps its compiled default. `append` is
+// ADDITIVE only — the compiled default patterns cannot be removed from
+// the file, so "the guard stopped blocking git push on this lane" is
+// always a lane switch and never a truncated table.
+//
+// $SEEK_REMOTE_GUARD overrides `lanes` for one launch (CI / one-off
+// runs), same precedence shape as SEEK_AUTO_COMPACT; parsed by
+// internal/autopilot.ResolveGuardPolicy.
+type RemoteGuardConfig struct {
+	Lanes  map[string]bool      `json:"lanes,omitempty"`
+	Append []RemoteGuardPattern `json:"append,omitempty"`
+}
+
+// RemoteGuardPattern is one user-appended guard pattern. Pattern is a
+// Go/RE2 regexp matched against the whole shell command line; Refusal
+// is the clause spliced into the guard's refusal text (empty = a
+// generic clause). A pattern that fails to compile is reported at
+// startup and skipped — a hand-edited config must not brick bash.
+type RemoteGuardPattern struct {
+	Pattern string `json:"pattern"`
+	Refusal string `json:"refusal,omitempty"`
 }
 
 // AutoCompactConfig is the `auto_compact` section: when the last turn's

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/whyiyhw/seek/internal/autopilot"
 	"github.com/whyiyhw/seek/internal/bgjob"
 	"github.com/whyiyhw/seek/internal/config"
 	"github.com/whyiyhw/seek/internal/fsobserve"
@@ -66,11 +65,13 @@ type subagentRunnerOpts struct {
 	// the parent's lane. Nil/empty map = routing params always fail
 	// (tests that don't exercise routing).
 	routes map[string]subagentRoute
-	// bashGuardLane, when non-empty, wraps the child's bash tool with the
-	// no-remote guard bound to that lane (v7 柱 N: autopilot subagents deny
-	// remote ops). "" = no guard. A lane label rather than a plain func so
-	// the refusal names the lane it was actually mounted on (c_ajza7r).
-	bashGuardLane string
+	// bashGuard, when non-nil, wraps the child's bash tool with the
+	// no-remote guard (v7 柱 N: autopilot subagents deny remote ops). nil
+	// = no guard. Since c_wi7hzl this is a resolved predicate rather than
+	// a lane label: whether a lane mounts the guard at all is decided by
+	// the remote_guard policy (internal/autopilot.GuardPolicy), while the
+	// refusal still names the lane it was actually mounted on (c_ajza7r).
+	bashGuard func(command string) (deny bool, reason string)
 	// bashSandbox, when true, confines the child's bash to its own
 	// worktree via the OS sandbox (v7 柱 O integration; macOS only for
 	// now). Each autopilot subagent thus can't write outside the worktree
@@ -86,15 +87,6 @@ type subagentRunnerOpts struct {
 	// background manager re-attached; nil disables background jobs in the
 	// subagent (graceful — run_in_background just errors).
 	bgMgr *bgjob.Manager
-}
-
-// laneGuard binds the no-remote check to the lane it is being mounted on:
-// the shape bash.Tool.WithDeny wants, with the lane named in the refusal
-// (c_ajza7r — a refusal must not claim a posture its lane doesn't have).
-func laneGuard(lane string) func(command string) (bool, string) {
-	return func(command string) (bool, string) {
-		return autopilot.IsRemoteMutatingOnLane(lane, command)
-	}
 }
 
 // subagentRoute is one lane entry in subagentRunnerOpts.routes.
@@ -272,10 +264,11 @@ func buildSubagentRunner(opts subagentRunnerOpts) subagent.Runner {
 				if opts.bgMgr != nil {
 					bt = bt.WithBackground(opts.bgMgr)
 				}
-				if opts.bashGuardLane != "" {
-					// Bind the guard to the lane this run is on so the
-					// refusal names it (c_ajza7r).
-					bt = bt.WithDeny(laneGuard(opts.bashGuardLane))
+				if opts.bashGuard != nil {
+					// The policy already bound this to the run's lane, so
+					// the refusal names it (c_ajza7r) — and it is nil when
+					// remote_guard leaves that lane unguarded (c_wi7hzl).
+					bt = bt.WithDeny(opts.bashGuard)
 				}
 				if opts.bashSandbox {
 					if wt := job.Policy.CWD(); wt != "" && sandbox.Available() {
