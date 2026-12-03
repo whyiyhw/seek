@@ -10,12 +10,13 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
+
+	"github.com/whyiyhw/seek/pkg/retry"
 )
 
-// Retry policy for transient DeepSeek stream failures lives in retry.go
-// (maxRetries / retryBackoff / retryCall) — shared with the non-streaming
-// Chat path.
+// Retry policy for transient DeepSeek stream failures lives in pkg/retry
+// (one ladder shared with every second-tier lane) and is threaded through
+// retry.go's retryCallWith — the same budget serves the non-streaming calls.
 
 // StreamEventType discriminates the events emitted by ChatStream.
 type StreamEventType string
@@ -84,25 +85,33 @@ func (c *Client) ChatStream(ctx context.Context, req *ChatRequest) (<-chan Strea
 		r.StreamOptions = &StreamOptions{IncludeUsage: true}
 	}
 
-	resp, err := c.openChatStream(ctx, &r)
+	// ONE ladder for the whole request: the open phase and every later
+	// SSE re-open draw from the same attempt pool, so "5 attempts" is 5
+	// POSTs on the wire no matter which phase failed.
+	p := c.streamPolicy
+	if p.Attempts < 1 {
+		p = retry.Default
+	}
+	l := retry.New(p)
+	resp, err := c.openChatStream(ctx, l, &r)
 	if err != nil {
 		return nil, err
 	}
 
 	out := make(chan StreamEvent, 16)
-	go c.pumpChatStream(ctx, &r, resp, out)
+	go c.pumpChatStream(ctx, l, &r, resp, out)
 	return out, nil
 }
 
 // openChatStream issues the streaming request, returning the response
 // once a 2xx is observed. Transient failures (transport errors, 5xx,
-// 429) are retried once with a fixed backoff via retryCall; other 4xx is
-// fatal (those are configuration problems, not transients). When the
-// budget is exhausted the error carries an "(after N attempts)"
-// annotation so callers can tell a one-shot upstream blip (retried,
-// recovered) from an endpoint that stayed down across every attempt.
-func (c *Client) openChatStream(ctx context.Context, req *ChatRequest) (*http.Response, error) {
-	return retryCall(ctx, func() (*http.Response, error) {
+// 429) draw attempts from l (see retry.go for the class table); other 4xx
+// is fatal — configuration problems, not transients. When the budget is
+// exhausted the error carries an "(after N attempts)" annotation so
+// callers can tell a one-shot upstream blip (retried, recovered) from an
+// endpoint that stayed down across every attempt.
+func (c *Client) openChatStream(ctx context.Context, l *retry.Ladder, req *ChatRequest) (*http.Response, error) {
+	return retryCallWith(ctx, l, func() (*http.Response, error) {
 		resp, err := c.do(ctx, endpointChat, req)
 		if err != nil {
 			return nil, err
@@ -117,34 +126,51 @@ func (c *Client) openChatStream(ctx context.Context, req *ChatRequest) (*http.Re
 }
 
 // pumpChatStream owns the response body and drives one or more
-// readChatStream passes. If the first pass produces no events at all
-// (transport break, malformed first chunk, or a clean [DONE] with no
-// deltas) we re-open the request once — the same conditions that cause
-// upstream 5xx also produce SSE bodies that close before producing data,
-// and a one-shot retry resolves both without surfacing them to the agent
-// layer (which would otherwise hit the empty-response guard).
-func (c *Client) pumpChatStream(ctx context.Context, req *ChatRequest, initial *http.Response, out chan<- StreamEvent) {
+// readChatStream passes. If a pass produces no events at all (transport
+// break, malformed first chunk, or a clean [DONE] with no deltas) the
+// request is re-opened — the same conditions that cause upstream 5xx also
+// produce SSE bodies that close before producing data, and another attempt
+// resolves both without surfacing them to the agent layer (which would
+// otherwise hit the empty-response guard). The re-open draws from the same
+// ladder the open phase used (`l`), so the ceiling is N POSTs per request.
+func (c *Client) pumpChatStream(ctx context.Context, l *retry.Ladder, req *ChatRequest, initial *http.Response, out chan<- StreamEvent) {
 	defer close(out)
 
 	resp := initial
-	for attempt := 0; attempt <= maxRetries; attempt++ {
+	for {
 		result := c.readChatStream(resp.Body, out)
 
+		// The read failure's own class decides the ceiling: a stalled read
+		// is a Timeout (one retry), a fast break or a decode failure is
+		// Fast (the ladder), and a clean body with nothing in it is Empty
+		// (two attempts — each re-bills the whole prompt).
+		class := retry.Fast
+		switch {
+		case result.isEmpty():
+			class = retry.Empty
+		case result.streamErr != nil:
+			class = retry.ClassOf(result.streamErr)
+		}
 		canRetry := !result.emittedAny &&
-			attempt < maxRetries &&
 			ctx.Err() == nil &&
-			(result.streamErr != nil || result.isEmpty())
-
+			(result.streamErr != nil || result.isEmpty()) &&
+			l.CanRetry(class, 0)
 		if !canRetry {
 			emitTerminalDone(out, result, nil)
 			return
 		}
 
-		if err := sleepCtx(ctx, backoffFor(result.streamErr)); err != nil {
+		if !l.Wait(ctx, class, 0) {
 			emitTerminalDone(out, result, nil)
 			return
 		}
-		newResp, err := c.openChatStream(ctx, req)
+		failure := result.streamErr
+		if failure == nil {
+			failure = errors.New("stream ended with no events (empty completion)")
+		}
+		traceRetry("deepseek-reopen", l.Attempts()+1, failure)
+		// openChatStream counts the re-open's attempt (it owns the POST).
+		newResp, err := c.openChatStream(ctx, l, req)
 		if err != nil {
 			emitTerminalDone(out, result, err)
 			return
@@ -259,15 +285,6 @@ func emitTerminalDone(out chan<- StreamEvent, result streamReadResult, openErr e
 		Type:         EventDone,
 		Usage:        result.lastUsage,
 		FinishReason: finish,
-	}
-}
-
-func sleepCtx(ctx context.Context, d time.Duration) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(d):
-		return nil
 	}
 }
 

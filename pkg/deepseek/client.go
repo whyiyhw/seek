@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/whyiyhw/seek/pkg/retry"
 )
 
 const (
@@ -31,6 +33,10 @@ type Client struct {
 	apiKey  string
 	baseURL string
 	http    *http.Client
+	// streamPolicy is the retry ladder ChatStream draws attempts from
+	// (pkg/retry — the same authority every second-tier lane uses). Zero
+	// value means retry.Default; WithRetryPolicy is the test seam.
+	streamPolicy retry.Policy
 }
 
 // Option configures a Client. See WithAPIKey, WithBaseURL.
@@ -49,6 +55,11 @@ func WithBaseURL(u string) Option { return func(c *Client) { c.baseURL = u } }
 // one. A caller supplying its own client owns its transport settings —
 // including TLSHandshakeTimeout.
 func WithHTTPClient(hc *http.Client) Option { return func(c *Client) { c.http = hc } }
+
+// WithRetryPolicy replaces the streaming retry ladder. Tests use it to pin
+// a schedule short enough to measure (Jitter 0, Base millis); production
+// never passes one — retry.Default is the whole point of pkg/retry.
+func WithRetryPolicy(p retry.Policy) Option { return func(c *Client) { c.streamPolicy = p } }
 
 // handshakeTimeout is the TLS-handshake budget for the first-tier lane,
 // identical to pkg/llm/provider/openai's (the two lanes must not disagree
@@ -73,8 +84,9 @@ var transport = sync.OnceValue(func() *http.Transport {
 // At minimum, WithAPIKey or DEEPSEEK_API_KEY must be set before making requests.
 func New(opts ...Option) *Client {
 	c := &Client{
-		baseURL: DefaultBaseURL,
-		http:    &http.Client{Timeout: 5 * time.Minute, Transport: transport()},
+		baseURL:      DefaultBaseURL,
+		http:         &http.Client{Timeout: 5 * time.Minute, Transport: transport()},
+		streamPolicy: retry.Default,
 	}
 	for _, o := range opts {
 		o(c)

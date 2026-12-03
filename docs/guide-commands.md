@@ -196,4 +196,4 @@ seek judge help                     # the full contract
 | `SEEK_REMOTE_GUARD` | One-launch override of the no-remote guard's per-lane switches: `<lane>=<on\|off>`, comma-separated (e.g. `acp=on,autopilot=off`). Beats `remote_guard.lanes` in config.json; see [guide-config.md](guide-config.md)「No-remote 守卫」 |
 | `SEEK_HOME` | Override `~/.seek/` location |
 | `SEEK_WEBFETCH_ALLOW_HTTP=1` | Allow http:// URLs in webfetch (dev only) |
-| `SEEK_LLM_TRACE=1` | One stderr line per second-tier stream retry (openai/opencode/glm/opendesign/compatible). Silent recovery is undebuggable otherwise; off by default so the wire stays byte-identical |
+| `SEEK_LLM_TRACE=1` | One stderr line per stream retry, on every lane (openai/opencode/glm/opendesign/compatible + first-tier deepseek). Silent recovery is undebuggable otherwise; off by default so the wire stays byte-identical. The ladder's shape is in [guide-architecture.md](guide-architecture.md) §5 |

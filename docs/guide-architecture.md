@@ -68,7 +68,9 @@ seek is DeepSeek-first but provider-agnostic. The architecture splits into two t
 
 **Critical rule (CI-enforced)**: `pkg/deepseek` must not import `pkg/llm`. DeepSeek-specific optimisations must never be lowered into a generic interface.
 
-Code: `pkg/deepseek/` · `pkg/llm/` · `pkg/agent/` (type switch between tiers).
+**`pkg/retry`** is the one exception both lanes are allowed to import: transport retry policy is neither a DeepSeek optimisation nor an llm abstraction. One `Policy` + `Ladder` per request (the same ladder spans a streaming request's OPEN and READ phases, so "N attempts" is N POSTs on the wire), failure-class-dependent waits (Fast walks 0.5/1/2/4s with jitter; Timeout retries once after 3s; Empty twice), `Retry-After` honoured when it fits, cumulative budget as the second bound. Non-streaming calls keep one retry — they re-send whole payloads.
+
+Code: `pkg/deepseek/` · `pkg/llm/` · `pkg/retry/` · `pkg/agent/` (type switch between tiers).
 
 ---
 
