@@ -1165,6 +1165,32 @@
                 overflow: hidden; text-overflow: ellipsis; }
   .set-note { color: var(--seek-fg-dim); font-size: 12px; line-height: 18px;
               padding: 6px 0 10px; }
+  /* 服务配置 tab 的可编辑控件（c_o4v4h7）：一行一个控件，右对齐；控件与
+     pane-bar select 同一套形态（inset 底 + 1px line 边 + 8px 圆角），宽度
+     在行内占满但 ≤22rem（长 select 不把标签挤扁）。
+     焦点环沿用 c_jkyu7a 的 .focus-visible 口径（全局 button 规则之外单独补
+     一条，输入类元素不在 button 选择器里）。 */
+  .set-ctl { font: inherit; font-size: 13px; line-height: 20px; color: var(--seek-fg);
+             background: var(--seek-inset); border: 1px solid var(--seek-line);
+             border-radius: 8px; padding: 5px 8px; min-width: 0; }
+  .set-row .set-ctl { width: 100%; max-width: 22rem; }
+  .set-ctl:focus-visible { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }
+  .set-ctl:disabled { color: var(--seek-fg-dim); }
+  .set-num { width: 9em; }
+  .set-inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  /* 开关：原生 checkbox 放大到 18px（触屏最小可点面），标签跟在其后。 */
+  .set-switch { display: inline-flex; align-items: center; gap: 8px; }
+  .set-switch input { width: 18px; height: 18px; accent-color: var(--seek-brand); }
+  .set-proj { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .set-proj .p { font-family: var(--seek-mono); font-size: 13px; color: var(--seek-fg-soft);
+                 overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* 保存结果两行提示（live / restart）：成功=次级色，失败=err 色，都在表单
+     清单末尾，换行独立成行（不挤进顶部说明）。 */
+  .set-save { font-size: 12px; line-height: 18px; padding: 6px 0 0; }
+  .set-save .lab { color: var(--seek-fg-soft); }
+  .set-save.err { color: var(--seek-err); }
+  #set-live-note, #set-restart-note { color: var(--seek-fg-dim); font-size: 12px;
+                                      line-height: 18px; padding: 4px 0 0; }
   /* 外观三选一大块按钮：图标在上文字在下，选中底加深，.on 归 applyTheme。
      padding 清零 + nowrap：继承 button 的 16px 内边距会让「跟随系统」折行。 */
   #set-theme { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
@@ -5090,7 +5116,8 @@ if (themeMQ) {
 }
 
 // ---- 设置模态框（W5 c_ni7mzw → W6-6 c_ekuuof 换模态）----
-// 三个 tab：通用=外观三态 / 服务配置=settings/get 只读快照 / 关于=版本 +
+// 三个 tab：通用=外观三态 / 服务配置=settings/get 快照 + 逐项可编辑控件
+// （c_o4v4h7：settings/set 立刻写、settings/models 供模型下拉）/ 关于=版本 +
 // token 后 6 位 + 会话 id；遮罩 / 关闭钮 / Esc 都关，焦点进框、关后回「设置」行。
 const setBody = document.getElementById('set-body');
 const setTabs = document.getElementById('set-tabs');
@@ -5162,28 +5189,355 @@ function syncThemeNote() {
   note.textContent = storedTheme() ? '当前：' + now : '跟随系统 · 当前为' + now;
 }
 
-// 服务配置 tab：顶部一行用户语言的只读说明 + 快照；候选项目子项行用真实
-// 标签「路径」，不留孤儿标记（并入修 A）。
+// 服务配置 tab（c_o4v4h7）：逐项可编辑。选的是「改完立刻写」——每个控件
+// 在 change（失焦/回车/选择项变化）时立刻 POST settings/set 一个只含该项的
+// 平铺对象，没有攒批的保存按钮：写口本身是逐键白名单，攒批只会多一层
+// dirty 态（第三份状态要跟快照对账），而「哪一组返回 live/restart」本来就是
+// 逐次回答的。失败 = 服务端 -32602 的原因进 #set-save-err，并把整段表单按
+// 上一次成功快照重画（控件回到原值，不假装改成功）。
+//
+// 顶部说明是动态口径，按 live 组的**真实语义**分三档（返工第 2 轮，与
+// c_rek5gq 的 live 组返工同源）：
+//   - 默认模型 = **新对话的默认值**。`-resume` 载入且会话已粘住 model 的旧对话
+//     不受它影响（session 存 model；只有显式 flag 能压过它），那要靠 composer
+//     的模型 chip——这里绝不承诺「改了旧对话就换模型」。
+//   - 默认 provider / 温度 / 自动压缩 → 下一条消息生效。温度**没有**模型那层
+//     粘性（session 不存 temperature），所以照旧逐条生效。
+//   - restart 组（并发上限 / yolo / web 监听 / 候选项目）→ 重启 seek serve 生效。
+// 每次保存后在表单末尾给两行结果（live / restart 各一行，逐键点名），空组写
+// 「本次未改」——绝不假装改了就当生效。
+//
+// 依赖已落地：c_rek5gq 的返工（拆掉 executor 的启动快照转抄，argv 只留
+// binding 级覆盖）已随 main（a1ffba40）并入本分支，所以「默认模型 = 新对话
+// 默认」是真语义、不是目标态——executor 不再给每个子进程硬塞启动快照的
+// --model，resumed 会话的模型照旧压过 config。
+const SET_KEY_NAMES = {
+  'default_provider': '默认 provider',
+  'model': '默认模型',
+  'temperature': '温度',
+  'auto_compact.at_tokens': '自动压缩（阈值）',
+  'auto_compact.at_fraction': '自动压缩（阈值）',
+  'serve.max_concurrency': '并发上限',
+  'serve.yolo': 'yolo',
+  'serve.web_addr': 'web 监听',
+  'serve.projects': '候选项目',
+};
+function setKeyNames(keys) {
+  const out = keys.map(k => SET_KEY_NAMES[k] || k);
+  return out.length ? out.join('、') : '本次未改';
+}
+// setHasKey 判「这一组里有没有某个键」——live 行的附加说明按它开关（模型
+// 是唯一带会话粘性的键，别的键不该吃那句限定）。
+function setHasKey(keys, key) {
+  return Array.isArray(keys) && keys.indexOf(key) >= 0;
+}
+
+// 控件工厂：tag + attrs（含 id/name/data-key）+ 可选无障碍标签。
+function setCtl(tag, attrs) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === 'text') el.textContent = v;
+    else el.setAttribute(k, String(v));
+  }
+  el.className = 'set-ctl' + (attrs && attrs.cls ? ' ' + attrs.cls : '');
+  return el;
+}
+
+// 一次 settings/set。成功 → 作废快照，按服务端投影重画（读回来的一定是
+// 文件现值）；失败 → 报错 + 回滚（不碰快照，重画即原值）。
+async function serveSave(patch) {
+  try {
+    const res = await rpc('settings/set', patch);
+    setData = null;             // 快照作废：重读走服务端投影（文件现值）
+    await renderServe();
+    const body = document.getElementById('set-body');
+    const live = document.createElement('div');
+    live.id = 'set-live-note';
+    live.className = 'set-save';
+    live.textContent = '已保存 · 下一条消息生效：' + setKeyNames((res && res.live) || [])
+      + (setHasKey((res && res.live) || [], 'model')
+        ? '。默认模型只影响新对话——已有对话用 composer 的模型 chip 切换' : '');
+    const restart = document.createElement('div');
+    restart.id = 'set-restart-note';
+    restart.className = 'set-save';
+    restart.textContent = '已保存 · 重启 seek serve 生效：' + setKeyNames((res && res.restart) || []);
+    body.appendChild(live);
+    body.appendChild(restart);
+  } catch (e) {
+    await renderServe();
+    const err = document.createElement('div');
+    err.id = 'set-save-err';
+    err.className = 'set-save err';
+    err.textContent = '没保存：' + e.message + '（已恢复原值）';
+    document.getElementById('set-body').appendChild(err);
+  }
+}
+
+// 服务配置 tab 的模型菜单（settings/models 只读面）。页面不建任何模型表：
+// 车道与行都来自服务端（modelcap 的 curation 表，按有凭据车道展开）。
+async function settingsModels() {
+  try { return await rpc('settings/models', {}); } catch (e) { return null; }
+}
+
+function setMarshalNumber(el, key, patch) {
+  const raw = String(el.value).trim();
+  if (raw === '') { patch[key] = null; return; }
+  const n = Number(raw);
+  patch[key] = Number.isNaN(n) ? raw : n;   // 非法值交给服务端 -32602 点名
+}
+
 async function renderServe() {
-  setBody.appendChild(setNote('这些值只读：改 ~/.seek/config.json 的 serve / default_provider / '
-    + 'auto_compact 后重启 seek serve 生效。', 'set-serve-note'));
+  setBody.replaceChildren();   // serveSave 回来重画时也走这里：整段表单重铺
+  setBody.appendChild(setNote('每一项改完立刻保存。默认模型 = 新对话的默认值（已有对话要靠 '
+    + 'composer 的模型 chip 切换）；默认 provider / 温度 / 自动压缩 = 下一条消息生效；'
+    + '并发上限 / yolo / web 监听 / 候选项目 = 重启 seek serve 生效。',
+    'set-serve-note'));
   try {
     const r = await settingsSnapshot();
     if (!r) throw new Error('serve 侧未挂设置方法');
-    setBody.appendChild(setRow('默认 provider',
-      r.default_provider || '（未设 —— 子进程按已配 key 自动选车道）',
-      '子进程没配固定车道时按已配 key 自动选'));
-    // 模型/温度没有配置项：值本身就把话说完了，不再挂一行重复的说明。
-    setBody.appendChild(setRow('默认模型', r.model || '（无配置项 —— serve 子进程用车道默认）'));
-    setBody.appendChild(setRow('温度', '（无配置项 —— 用车道默认）'));
-    setBody.appendChild(setRow('并发上限', String(r.max_concurrency), '同时运行的子进程数', { mono: true }));
-    setBody.appendChild(setRow('yolo（子进程权限）', r.yolo ? '开（全放行）' : '关（受权限闸，默认）',
-      '全放行 = 子进程不弹权限确认'));
-    setBody.appendChild(setRow('web 监听', r.web_addr, 'serve 实际监听的地址', { mono: true }));
-    setBody.appendChild(setRow('自动压缩', r.auto_compact || '关', '超阈值时自动压缩上下文'));
-    setBody.appendChild(setRow('候选项目', String((r.projects || []).length), '可绑定的项目根数', { mono: true }));
-    for (const p of r.projects || []) {
-      setBody.appendChild(setRow('路径', p, '', { mono: true }));
+    const cat = await settingsModels();
+
+    // ---- 默认 provider：有凭据车道的下拉（凭据判定在服务端，页面不自建）----
+    {
+      if (cat && cat.lanes && cat.lanes.length) {
+        const sel = setCtl('select', { id: 'set-provider', name: 'default_provider', 'data-key': 'default_provider' });
+        const unset = document.createElement('option');
+        unset.value = '';
+        unset.textContent = '（未设 —— 子进程按已配 key 自动选车道）';
+        sel.appendChild(unset);
+        for (const lane of cat.lanes) {
+          const o = document.createElement('option');
+          o.value = lane.lane;
+          o.textContent = lane.label || lane.lane;
+          sel.appendChild(o);
+        }
+        sel.value = r.default_provider || '';
+        sel.addEventListener('change', () => serveSave({ 'default_provider': sel.value || null }));
+        setBody.appendChild(setRow('默认 provider', sel, '只在已配凭据的车道间选'));
+      } else {
+        const inp = setCtl('input', { id: 'set-provider', name: 'default_provider', 'data-key': 'default_provider', placeholder: '车道名（留空 = 按已配 key 自动选）' });
+        inp.value = r.default_provider || '';
+        inp.addEventListener('change', () => serveSave({ 'default_provider': inp.value.trim() || null }));
+        setBody.appendChild(setRow('默认 provider', inp, '模型菜单不可用时退纯文本'));
+      }
+    }
+
+    // ---- 默认模型：settings/models 按车道分组的 optgroup 下拉 ----
+    {
+      const cur = r.model || '';
+      if (cat && cat.lanes && cat.lanes.length) {
+        const sel = setCtl('select', { id: 'set-model', name: 'model', 'data-key': 'model' });
+        const unset = document.createElement('option');
+        unset.value = '';
+        unset.textContent = '（未设 —— 用车道默认）';
+        sel.appendChild(unset);
+        let seen = false;
+        for (const lane of cat.lanes) {
+          const g = document.createElement('optgroup');
+          g.label = lane.label || lane.lane;
+          for (const m of lane.models || []) {
+            const o = document.createElement('option');
+            o.value = m.id;
+            o.textContent = m.label || m.id;
+            if (m.id === cur) { o.selected = true; seen = true; }
+            g.appendChild(o);
+          }
+          if (g.children.length) sel.appendChild(g);
+        }
+        // 现行模型不在菜单里（freeform / 手工编辑过）：补一行如实显示，
+        // 不让下拉谎报「未设」。
+        if (cur && !seen) {
+          const o = document.createElement('option');
+          o.value = cur;
+          o.textContent = cur + '（当前，不在菜单）';
+          o.selected = true;
+          sel.insertBefore(o, unset.nextSibling);
+        }
+        sel.value = cur;
+        sel.addEventListener('change', () => serveSave({ 'model': sel.value || null }));
+        setBody.appendChild(setRow('默认模型', sel, '新对话的默认值（已有对话靠 composer 的模型 chip 切换）；空 = 不发 --model，子进程用车道默认'));
+      } else {
+        const inp = setCtl('input', { id: 'set-model', name: 'model', 'data-key': 'model', placeholder: '模型 id（留空 = 车道默认）' });
+        inp.value = cur;
+        inp.addEventListener('change', () => serveSave({ 'model': inp.value.trim() || null }));
+        setBody.appendChild(setRow('默认模型', inp, '新对话的默认值；模型菜单不可用时退纯文本'));
+      }
+    }
+
+    // ---- 温度：空 = 不发 temperature 键（前缀缓存口径，绝不写 0）----
+    {
+      const inp = setCtl('input', { id: 'set-temp', name: 'temperature', 'data-key': 'temperature',
+        type: 'number', step: '0.1', min: '0', max: '2', cls: 'set-num',
+        placeholder: '留空 = 车道默认，不发行该键' });
+      inp.value = (r.temperature === null || r.temperature === undefined) ? '' : String(r.temperature);
+      inp.addEventListener('change', () => serveSave({ 'temperature': inp.value.trim() === '' ? null : Number(inp.value) }));
+      setBody.appendChild(setRow('温度', inp, '留空 = 车道默认，请求体不发 temperature 键'));
+    }
+
+    // ---- 并发上限（restart）----
+    {
+      const inp = setCtl('input', { id: 'set-conc', name: 'max_concurrency', 'data-key': 'serve.max_concurrency',
+        type: 'number', min: '0', max: '16', cls: 'set-num', placeholder: '0 = 执行器默认（4）' });
+      inp.value = String(r.max_concurrency || 0);
+      inp.addEventListener('change', () => {
+        const patch = {};
+        setMarshalNumber(inp, 'serve.max_concurrency', patch);
+        serveSave(patch);
+      });
+      setBody.appendChild(setRow('并发上限', inp, '同时运行的子进程数（1–16，0 = 默认）'));
+    }
+
+    // ---- yolo（restart）----
+    {
+      const wrap = document.createElement('span');
+      wrap.className = 'set-inline';
+      const lab = document.createElement('span');
+      lab.className = 'set-switch';
+      const cb = setCtl('input', { id: 'set-yolo', name: 'yolo', 'data-key': 'serve.yolo', type: 'checkbox' });
+      cb.checked = !!r.yolo;
+      cb.addEventListener('change', () => serveSave({ 'serve.yolo': cb.checked }));
+      const txt = document.createElement('span');
+      txt.textContent = '全放行（子进程不弹权限确认）';
+      lab.appendChild(cb);
+      lab.appendChild(txt);
+      wrap.appendChild(lab);
+      setBody.appendChild(setRow('yolo（子进程权限）', wrap, '关 = 受权限闸（默认）'));
+    }
+
+    // ---- web 监听（restart）----
+    {
+      const inp = setCtl('input', { id: 'set-addr', name: 'web_addr', 'data-key': 'serve.web_addr',
+        placeholder: '127.0.0.1:8790' });
+      inp.value = r.web_addr || '';
+      inp.addEventListener('change', () => serveSave({ 'serve.web_addr': inp.value.trim() || null }));
+      setBody.appendChild(setRow('web 监听', inp, '仅 loopback / tailnet CGNAT；重启 serve 生效'));
+    }
+
+    // ---- 自动压缩：开关 + 「按 token 数 / 按比例」二选一 + 一个数字框 ----
+    {
+      const wrap = document.createElement('div');
+      wrap.className = 'set-inline';
+      wrap.style.flexDirection = 'column';
+      wrap.style.alignItems = 'flex-end';
+      const row1 = document.createElement('span');
+      row1.className = 'set-inline';
+      const lab = document.createElement('span');
+      lab.className = 'set-switch';
+      const cb = setCtl('input', { id: 'set-compact', name: 'auto_compact', 'data-key': 'auto_compact', type: 'checkbox' });
+      const on = (r.auto_compact_tokens || 0) > 0 || (r.auto_compact_fraction || 0) > 0;
+      cb.checked = on;
+      const txt = document.createElement('span');
+      txt.textContent = '超阈值时自动压缩上下文';
+      lab.appendChild(cb);
+      lab.appendChild(txt);
+      row1.appendChild(lab);
+      const mode = setCtl('select', { id: 'set-compact-mode', name: 'auto_compact_mode', 'data-key': 'auto_compact.mode' });
+      for (const [v, t] of [['tokens', '按 token 数'], ['fraction', '按比例']]) {
+        const o = document.createElement('option');
+        o.value = v;
+        o.textContent = t;
+        mode.appendChild(o);
+      }
+      mode.value = (r.auto_compact_fraction || 0) > 0 && !(r.auto_compact_tokens > 0) ? 'fraction' : 'tokens';
+      const val = setCtl('input', { id: 'set-compact-val', name: 'auto_compact_value', 'data-key': 'auto_compact.value',
+        type: 'number', step: mode.value === 'fraction' ? '0.05' : '1000', cls: 'set-num' });
+      const syncCompact = () => {
+        const isFrac = mode.value === 'fraction';
+        val.min = isFrac ? '0.01' : '1000';
+        val.max = isFrac ? '1' : '';
+        val.placeholder = isFrac ? '比例 (0,1]，如 0.35' : 'token 数，≥1000';
+        val.step = isFrac ? '0.05' : '1000';
+      };
+      syncCompact();
+      val.value = mode.value === 'fraction'
+        ? (r.auto_compact_fraction ? String(r.auto_compact_fraction) : '')
+        : (r.auto_compact_tokens ? String(r.auto_compact_tokens) : '');
+      // 写：只在「开着 + 框里有值」时落盘。换口径本身不写（旧口径的键要等
+      // 新值落地时一并清掉），空值也不写——页面此刻什么都没承诺，如实留白。
+      const applyCompact = () => {
+        if (!cb.checked) {
+          serveSave({ 'auto_compact.at_tokens': null, 'auto_compact.at_fraction': null });
+          return;
+        }
+        const raw = String(val.value).trim();
+        if (raw === '') return;
+        const n = Number(raw);
+        const patch = {};
+        if (mode.value === 'fraction') {
+          patch['auto_compact.at_fraction'] = Number.isNaN(n) ? raw : n;
+          patch['auto_compact.at_tokens'] = null;
+        } else {
+          patch['auto_compact.at_tokens'] = Number.isNaN(n) ? raw : n;
+          patch['auto_compact.at_fraction'] = null;
+        }
+        serveSave(patch);
+      };
+      cb.addEventListener('change', () => {
+        mode.disabled = !cb.checked;
+        val.disabled = !cb.checked;
+        applyCompact();   // 关 = 清两个键；开 = 等值，无值不写
+      });
+      mode.addEventListener('change', () => {
+        val.value = '';
+        syncCompact();    // 只换形态；写入交给下一次「填值 + change」
+      });
+      val.addEventListener('change', () => { if (cb.checked) applyCompact(); });
+      mode.disabled = !cb.checked;
+      val.disabled = !cb.checked;
+      row1.appendChild(mode);
+      row1.appendChild(val);
+      wrap.appendChild(row1);
+      setBody.appendChild(setRow('自动压缩', wrap, '默认关；比例 (0,1] · token 数 ≥1000'));
+    }
+
+    // ---- 候选项目：逐项移除 + 输入框添加（restart）----
+    {
+      const wrap = document.createElement('div');
+      wrap.style.display = 'flex';
+      wrap.style.flexDirection = 'column';
+      wrap.style.gap = '6px';
+      wrap.style.width = '100%';
+      const list = r.projects || [];
+      for (const p of list) {
+        const row = document.createElement('div');
+        row.className = 'set-proj';
+        const name = document.createElement('span');
+        name.className = 'p';
+        name.textContent = p;
+        name.title = p;
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'btn-icon';
+        rm.dataset.path = p;
+        rm.title = '移除 ' + p;
+        rm.setAttribute('aria-label', '移除候选项目 ' + p);
+        setBtnIcon(rm, 'x');
+        rm.addEventListener('click', () => serveSave({ 'serve.projects': list.filter(x => x !== p) }));
+        row.appendChild(name);
+        row.appendChild(rm);
+        wrap.appendChild(row);
+      }
+      const add = document.createElement('div');
+      add.className = 'set-proj';
+      const inp = setCtl('input', { id: 'set-proj-add', 'data-key': 'serve.projects.add',
+        placeholder: '要新增的项目绝对路径' });
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'set-proj-add-btn';
+      btn.className = 'btn-icon';
+      btn.title = '添加候选项目';
+      btn.setAttribute('aria-label', '添加候选项目');
+      setBtnIcon(btn, 'plus');
+      btn.addEventListener('click', () => {
+        const v = inp.value.trim();
+        if (!v) return;
+        serveSave({ 'serve.projects': list.concat([v]) });
+      });
+      add.appendChild(inp);
+      add.appendChild(btn);
+      wrap.appendChild(add);
+      setBody.appendChild(setRow('候选项目', wrap,
+        '可绑定的项目根（' + list.length + ' 条）· 新增/移除后重启 serve 生效'));
     }
   } catch (e) {
     setBody.appendChild(setNote('settings/get 失败：' + e.message + '（serve 侧未挂设置方法时属预期）'));
@@ -5225,7 +5579,8 @@ async function showSetTab(name) {
 }
 
 async function loadSetPane() {
-  // 每次打开重取一次快照（serve 侧配置是启动时投影；快照只是展示，不是配置源）。
+  // 每次打开重取一次快照（settings/get 现在按文件现值投影，见 servecli
+  // projectSettings——写成即读回，不靠页面缓存）。
   setData = null;
   await showSetTab(setTab);
 }
@@ -5269,7 +5624,14 @@ setTabs.addEventListener('click', ev => {
 function modalKeys(ev) {
   if (ev.key === 'Escape') { ev.preventDefault(); closeSettings(); return; }
   if (ev.key !== 'Tab') return;
-  const f = settingsModal.querySelectorAll('button:not(:disabled)');
+  // 可聚焦面包含表单控件（c_o4v4h7 起设置 tab 里有 select/input/checkbox）——
+  // 只圈 button 会让 Tab 停在控件之间时把焦点甩出框外。
+  // 链接限定 a[href]：裸 [href] 把 SVG 图标里的 <use href="#i-x"> 也算进来，
+  // 它们不可聚焦却排在列表末尾，末尾判定永远撞不上，Tab 就不绕回了
+  // （c_o4v4h7 返工第 1 轮实测：正向 Tab 失败、Shift+Tab 假绿）。
+  const f = settingsModal.querySelectorAll(
+    'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]');
+  if (!f.length) return;
   const a = document.activeElement, edge = ev.shiftKey ? f[0] : f[f.length - 1];
   if (!settingsModal.contains(a) || a === edge) {
     ev.preventDefault();

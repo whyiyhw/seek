@@ -299,3 +299,13 @@
 # 单测，以及 web 面板文件里的 SettingsWriter 注入形状——**没有页面资产改动**
 #（webfrontend.html / static/ 零字节，视觉过目条款不适用）。抬 pin 只认本卡
 # delta（31832005 → 31895229），不吸收既有未棘轮漂移（同 c_lf2qrc 归因口径）。
+# 2026-12-01 c_o4v4h7 设置面板可编辑（本卡 delta +27617B，DELTA-added）：
+# 同路径 -trimpath 实测（linux/amd64 CGO_ENABLED=0，基线 = 前一提交
+# c_rek5gq 654489e8 同树：32007603B → 本卡 32035220B，+27617B）。增量两块：
+# 页面源 webfrontend.html 284822→301508B（+16686B：8 行控件 + 逐项立刻写 +
+# live/restart 两行提示 + 动态顶部说明 + 模型菜单渲染），其余是
+# `internal/modelcap/menu.go` 的 curation 表复用、`settings/models` /
+# `SettingsProjector` 接线（既无 vendor、也无第三方依赖）。机制预算零新增：
+# 模型下拉的菜单表来自 modelcap 既有 curation 表（不是第三份模型表）。
+# 抬 pin 只认本卡 delta（31895229 → 31922846）；-trimpath 交叉核 31957869
+# → 本卡 32035220 同样 +27617B 量级（两口径同差）——不吸收既有未棘轮漂移。
