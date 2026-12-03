@@ -3,4 +3,4 @@
 - **Why**: `view.go` computed `cursorRow := welcomeFixedLines(14) + scrollbackLines`, assuming the 12-row banner + 2 stderr loader lines printed by `PrintPixelWelcomeBanner` before `tea.NewProgram` still sit at rows 0..13; inline bubbletea can't query the real cursor, so `tea.ClearScreen` or a 40+-row `/help` scrolls them away.
 - **Fix**: render the banner inside `View()` via `renderWelcomeHeader(opts)`, gated on `scrollbackLines == 0`; `cursorRow` becomes `m.scrollbackLines`, deleting `bannerWiped`, `welcomeFixedLines`, `welcomePadding`, `PrintPixelWelcomeBanner`, `animateBanner`, `shouldAnimate`.
 - **Lesson**: an invariant resting on "feature X sits at terminal row N" drifts when the model can't observe the terminal; rendering inside `View()` makes `cursorRow = scrollbackLines` stable.
-- **Refs**: `internal/tui/view.go`、`internal/tui/banner.go`、`internal/tui/run.go`
+- **Refs**: `internal/tui/view.go`（welcome-screen 块 + bottom-pin pad）、`internal/tui/banner.go`（`renderWelcomeHeader` 是幸存的那个 emitter）、`internal/tui/run.go`（不再有 pre-tea banner 打印）

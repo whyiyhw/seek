@@ -2,5 +2,5 @@
 - **Saw**: v5 柱 G audit: `AdoptChild` documented "never adopt a child already folded into `baseUsage`" but enforced nothing — resume re-adopting restored Trackers post-`SetBase` double-counts silently in `Cumulative()`/`CumulativeCost()`.
 - **Why**: `SetBase` seeds `baseUsage` with last-session cumulative INCLUDING every child, so walking a re-adopted child via `children` adds them again — dormant today (children die with their session).
 - **Fix**: `hasBase bool` set by `SetBase`; `AdoptChild` captures `childHasUsage` under `child.mu`, pointer-dedups first (spawn-retry), then panics if `t.hasBase && childHasUsage`; tests pin the panic and both pass-through branches.
-- **Lesson**: a doc-only contract is a regression deferred — silent mis-pricing deserves a runtime guard.
+- **Lesson**: a doc-only contract is a regression deferred — silent mis-pricing deserves a runtime guard; the nested-children panic is the precedent.
 - **Refs**: `internal/cache/cache.go:AdoptChild`; `docs/prd/archive/feature-subagent.md §8 risk "resume cost 双重计数"`; tests `TestTracker_AdoptChild_DoubleCountAfterResumePanics`, `TestTracker_AdoptChild_DoubleCountGuardCoversChildBase`, `TestTracker_AdoptChild_FreshChildAfterResumeOK`, `TestTracker_AdoptChild_NonFreshChildWithoutResumeOK`

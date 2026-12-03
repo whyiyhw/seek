@@ -9,7 +9,8 @@
 | 卡面基线（2026-12-03 实测） | 559563 | 2800 | over +26063 |
 | 本 worktree 开工实测 | 563376 | 2814 | over +29876 |
 | 收尾前一轮 | 518003 | 2793 | ok |
-| 收工（补回被压掉的 5 处 Lesson/Why 要点 + 1 条新条目） | **520691** | 2799 | **ok**（≤524000，余 3309 B；对 533500 预算余 12809 B） |
+| 补回被压掉的承重句 + 1 条新条目 | 520728 | 2799 | ok |
+| 收工（再补 3 处 Ref/Reason 回补） | **521052** | 2799 | **ok**（≤524000，余 2948 B；对 533500 预算余 12448 B） |
 
 开工比卡面高 3813 B：卡面 442 条、本 base 444 条——卡面测量之后 main 又并了
 `drive/c_o4v4h7`（+2 条）。口径未变，只是时间点不同，与本卡「只增不减」的诊断一致。
@@ -44,8 +45,8 @@ grep -rln 'cmd/seek/skill_query.go\|internal/config/rawwait.go\|internal/tools/t
 
 ## ③ 压缩
 
-- 改动 260 个条目文件；按 base `7fa943a5` 逐条比对：合计 **省 41 985 B**（这 260 个文件
-  355 722 → 313 737 B）。
+- 改动 260 个条目文件；按 base `7fa943a5` 逐条比对：合计 **省 41 624 B**（这 260 个文件
+  355 722 → 314 098 B）。
 - 另新增 1 条：`tooling/verify-facts-list-file-是逐字路径…`（1321 B）——批量核验时踩到的
   真坑（带尺寸列的 list-file 会让 `verify-facts.py` 静默变成「0 文件全绿」），属本卡副产物。
 - 每个批次的 `verify-facts` 都当场跑过；最终又对 255 个压缩文件整体复跑一次。
@@ -55,7 +56,7 @@ grep -rln 'cmd/seek/skill_query.go\|internal/config/rawwait.go\|internal/tools/t
 ## 验收
 
 **A) 体积闸** — `bash scripts/weight.sh | grep '^docs/pitfalls'`：
-`docs/pitfalls  520691  2799  533500  ok` → STATUS ok 且 ≤524000（目标线也满足）。
+`docs/pitfalls  521052  2799  533500  ok` → STATUS ok 且 ≤524000（目标线也满足，余 2948 B）。
 
 **B) 事实不丢** — 复用 `docs/evidence/c_snscbi/verify-facts.py`（base `7fa943a5`）。
 把 ② 的 5 个「按要求删掉死引用」的文件排除后，其余 255 个压缩文件整体复跑：
