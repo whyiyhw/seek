@@ -190,6 +190,8 @@
       <li data-lang="zh" hidden">两者都设时 <code>at_tokens</code> 优先；<code>at_fraction</code> 跟随当前模型，<code>/model</code> 换模型时触发点跟着窗口走</li>
       <li data-lang="en">Fires only at rest — no queued message, no pending steer, no <code>/goal</code> loop, never after Esc; and never under <code>--no-save</code> (no snapshot = no way back)</li>
       <li data-lang="zh" hidden">只在真空闲时触发——排队消息、待发 steer、<code>/goal</code> 循环中、Esc 取消后都不触发；<code>--no-save</code> 下也不触发（没有 snapshot 就没有退路）</li>
+      <li data-lang="en">All four lanes are covered: the TUI judges at a turn end at rest, <code>-p</code> / <code>-json</code> at process end (the answer is already out; a cancelled run never rewrites history), and ACP does not compact — the client owns that session. <code>seek serve</code> spawns <code>seek -p … --json</code> per message, so a web conversation honours the setting too: the JSONL carries a <code>compact</code> line and <code>agent_end.session_id</code> names the forked child</li>
+      <li data-lang="zh" hidden">四条车道都覆盖：TUI 在回合末真空闲时判，<code>-p</code> / <code>-json</code> 在进程收尾时判（答案已输出，取消的进程不动历史），ACP 不压缩（会话在客户端手里）。<code>seek serve</code> 每轮派生的就是 <code>seek -p … --json</code>，所以 web 会话同样生效：JSONL 多一行 <code>compact</code>，且 <code>agent_end.session_id</code> 指向 fork 出来的子会话</li>
       <li data-lang="en">Inherits fork-snapshot: the pre-compact history stays on disk, <code>--resume &lt;old-id&gt;</code> still reaches it</li>
       <li data-lang="zh" hidden">沿用 fork-snapshot 语义：压缩前的完整历史留在磁盘，<code>--resume &lt;旧 id&gt;</code> 仍能找回</li>
       <li data-lang="en">With a trigger set, the ctx% segment turns red AT the trigger and reads <code>— auto-compact</code> instead of <code>/compact soon</code>; the warn tint lands at 80% of it</li>

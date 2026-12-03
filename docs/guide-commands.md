@@ -103,6 +103,7 @@ seek --version              # Print version and exit
 | `tool_start` / `tool_delta` / `tool_end` | `id`, `name`, `args` / `delta` / `result` \| `error`, `bytes` | Tool lifecycle |
 | `turn_end` | `index`, `prompt_tokens`, `completion_tokens`, `cache_hit_tokens`, `tool_calls`, `finish_reason` | One LLM call settled |
 | `agent_end` | `turns`, `tool_calls`, token totals, `session_id` | Run complete |
+| `compact` | `trigger`, `prompt_tokens`, `completion_tokens`, `session_id`, `snapshot_id` | Process-end auto-compaction ran (`auto_compact` crossed at process end). `session_id` names the forked **child** the conversation continues on; `snapshot_id` holds the full pre-compact history. Additive — the stream's outcome is still `agent_end` |
 | `error` | `error` | Fatal error |
 | `approval_request` / `approval_cancel` | `req_id`, `kind`, `summary`, `command`, `diff` | `--approval-stdin` only |
 

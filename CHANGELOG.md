@@ -9,6 +9,7 @@
 - c_wi7hzl：seek: no-remote 守卫写死在代码——ACP 车道误拦用户明确授权的 push，改为配置驱动
 - c_rek5gq：seek: settings/set 写口 —— 白名单键写回 config.json（未知键零损失）
 - c_o4v4h7：seek: 设置面板从只读改为可编辑（8 行 + 模型下拉 + 自动压缩阈值）
+- c_to53xf：seek: print/json 车道补上进程收尾的自动压缩判定 —— `seek serve` 每轮派生的 `seek -p … --json` 子进程终于会执行面板里开着的 `auto_compact`；fork 机制收进 `internal/compact` 单一实现，JSONL 增 additive 的 `compact` 行，`agent_end.session_id` 指向新子会话（控制面据此回绑，executor 零改动）
 
 ## v0.14.0（2026-12-01）
 
