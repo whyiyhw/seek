@@ -14,8 +14,9 @@
 #   N3 -p / --json / --rpc / --benchmark / --dream
 #   N4 车道 verb：acp / goal / autopilot，且**标志在前**（`--provider=X goal`）
 #      → 全部必须是单行报错 + 非零退出，绝不能出现 "paste one now"。
-#   A  `seek auth`（无参）= 状态表、`seek auth help` = 帮助：零 key 打印
-#      `seek auth opendesign` 在非 TTY 下点名环境变量并非零退出、不读 stdin。
+#   A  `seek auth`（无参）= 凭证来源表、`seek auth help` = 独立帮助：两者零
+#      终端可用；`seek auth opendesign` 在非 TTY 下点名环境变量并非零退出、
+#      不读 stdin（管道与 /dev/null 两种形状都试）。
 #
 # 假 key 全部是 sk-* 字面量，零网络：缺 key 时 buildProvider 在启动早期
 # 就拒绝，不会发出任何请求。产物只落 mktemp 沙盒，真实 ~/.seek 分毫不动。
@@ -43,7 +44,7 @@ elif ! go build -o "$bin" ./cmd/seek; then
 fi
 
 SEEK_BIN="$bin" AUTH_PTY_TMP="$tmp" python3 - "$@" <<'PY'
-import json, os, pty, select, shutil, signal, subprocess, sys, time
+import json, os, pty, select, signal, subprocess, sys, time
 
 BIN = os.environ["SEEK_BIN"]
 TMP = os.environ["AUTH_PTY_TMP"]
