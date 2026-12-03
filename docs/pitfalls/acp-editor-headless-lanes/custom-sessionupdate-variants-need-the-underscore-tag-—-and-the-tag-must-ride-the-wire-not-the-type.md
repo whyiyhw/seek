@@ -1,6 +1,6 @@
 ### Custom sessionUpdate variants need the underscore tag — and the tag must ride the wire, not the type
-- **Saw**: the `_seek_turn_stop` frame reached the client as `{"stopReason":…,"detail":…}` — no `sessionUpdate` discriminant; clients route by that tag (smoke grep times out).
-- **Why**: ACP updates are tagged unions (`{"sessionUpdate":"agent_message_chunk","content":…}`); `acpUpdate` builds them as `map[string]any` with the tag inline — a typed struct with only the fields drops it. v2 reserves `_`-prefixed names for implementation-specific updates; v1-schema clients (current Zed) DROP unknown tags with a log line, not fail.
-- **Fix**: `TurnStopUpdate` carries `SessionUpdate string \`json:"sessionUpdate"\`` buildable only via `NewTurnStop`; the wire-shape test asserts full JSON with tag-first ordering (c_vfgeam).
-- **Lesson**: for a custom variant: `_`-prefix the name, constructor-pin the tag, assert exact wire bytes before wiring consumers, assume v1 clients drop the frame — put the client-critical subset on the spec-side surface too (the response `stopReason`).
+- **Saw**: `_seek_turn_stop` 到客户端变成 `{"stopReason":…,"detail":…}`——没有 `sessionUpdate` 判别位，客户端按该 tag 路由，冒烟 grep 超时。
+- **Why**: ACP update 是 tagged union（`{"sessionUpdate":"agent_message_chunk","content":…}`）；`acpUpdate` 用 `map[string]any` 内联 tag，只带字段的 typed struct 会丢掉它。v2 保留 `_` 前缀给实现私有 update；v1-schema 客户端（当前 Zed）对未知 tag 只记日志后丢弃。
+- **Fix**: `TurnStopUpdate` 带 `SessionUpdate string \`json:"sessionUpdate"\``，只能经 `NewTurnStop` 构造；wire-shape 测试断言完整 JSON 与 tag 在前（c_vfgeam）。
+- **Lesson**: 自定义变体要 `_` 前缀、构造器钉 tag、先断言精确 wire 字节再接消费者，并假设 v1 客户端会丢帧——客户端关键信息也放到 spec 侧（response 的 `stopReason`）。
 - **Refs**: `internal/acp/stopreason.go`, `internal/acp/stopreason_test.go` (`TestTurnStopUpdateWireShape`), `docs/guide-zed.md` §4.1, agentclientprotocol.com v2 extensibility docs (`SessionUpdate::Other`)
