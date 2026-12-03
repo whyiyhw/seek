@@ -119,7 +119,7 @@ Long sessions accumulate token cost. `/compact` summarises the history into one 
 
 Run `/compact` before a long task if you're near your context limit.
 
-**Auto-compact** (`auto_compact` in `~/.seek/config.json`, or `$SEEK_AUTO_COMPACT` for one launch) runs the same thing by itself when the context crosses a configured point — `{"at_tokens": 350000}` or `{"at_fraction": 0.35}`. It fires only at rest (no queued message, no pending steer, no `/goal` loop, not after Esc), and inherits the fork-snapshot behaviour. See [guide-budget.md](guide-budget.md) §2.5.
+**Auto-compact** (`auto_compact` in `~/.seek/config.json`, or `$SEEK_AUTO_COMPACT` for one launch) runs the same thing by itself when the context crosses a configured point — `{"at_tokens": 350000}` or `{"at_fraction": 0.35}`. In the TUI it fires only at rest (no queued message, no pending steer, no `/goal` loop, not after Esc); in `-p` / `-json` it fires once at process end (a cancelled run never rewrites history), which is also how `seek serve`'s per-message child gets it. ACP does not compact — the client owns that session. Either way it inherits the fork-snapshot behaviour. Per-lane behaviour table: [guide-budget.md](guide-budget.md) §2.5.
 
 ### Measuring whether compaction helped
 

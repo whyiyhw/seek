@@ -30,13 +30,18 @@ package servecli
 //	        serve.projects — the RUNNING `seek serve` read these once
 //	        at startup.
 //
-// auto_compact sat in a third, "TUI only" bucket until card c_to53xf: the
-// trigger used to be judged at a turn end that only the interactive TUI has,
-// so a web conversation honoured the write but never fired it. The print/json
+// auto_compact — a correction future readers will otherwise mis-fix: this
+// key was ALREADY in the live group (c_rek5gq) and card c_to53xf did NOT
+// move it here; there was never a "tui_only" group in the code, only a
+// behavioural claim in docs/guide-budget.md §2.5 that held until that card.
+// The trigger used to be judged at a turn end only the interactive TUI has,
+// so a web conversation honoured the write (`live` was true about the WRITE)
+// and never fired it (`live` was false about the EFFECT). The print/json
 // lane now has the equivalent judgement point (process end — the answer is
 // already out, the last turn is final), and `seek -p … --json` IS what serve
-// spawns, so the whole live column became true for that key too. ACP still
-// does not compact (the client owns that UI; docs/guide-budget.md §2.5).
+// spawns, so the existing classification became true for auto_compact too.
+// Nothing here changed to achieve that. ACP still does not compact (the
+// client owns that UI; docs/guide-budget.md §2.5).
 //
 // `live` is real, not a promise: the planner does NOT hoist config
 // `model` / `temperature` onto the child argv (c_rek5gq rework). The old
