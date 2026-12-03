@@ -732,3 +732,55 @@ func TestModelTemperature_RoundTrip(t *testing.T) {
 		t.Errorf("absent model must fall back to the lane default, got %q", got)
 	}
 }
+
+// ---- remote_guard (c_wi7hzl) ----
+
+// TestRemoteGuard_AbsentSectionLoadsAsNil: every config written before
+// this section existed must keep loading — nil means "compiled
+// per-lane defaults", which is the shipped behaviour.
+func TestRemoteGuard_AbsentSectionLoadsAsNil(t *testing.T) {
+	dir := withSeekHome(t)
+	pre := `{"default_provider": "deepseek", "providers": {"deepseek": {"api_key": "sk-x"}}}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(pre), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old, err := Load()
+	if err != nil {
+		t.Fatalf("pre-c_wi7hzl config must load clean: %v", err)
+	}
+	if old.RemoteGuard != nil {
+		t.Errorf("absent remote_guard must read as nil (compiled defaults), got %+v", old.RemoteGuard)
+	}
+}
+
+// TestRemoteGuard_RoundTrip: lanes + append survive Save → Load, including
+// the explicit `false` (the value that must NOT be confused with "absent"
+// — an absent key means "compiled default", not off).
+func TestRemoteGuard_RoundTrip(t *testing.T) {
+	withSeekHome(t)
+	cfg := Config{RemoteGuard: &RemoteGuardConfig{
+		Lanes: map[string]bool{"acp": false, "goal": true},
+		Append: []RemoteGuardPattern{
+			{Pattern: `git\s+lab-push`, Refusal: "does not push to the corporate GitLab"},
+		},
+	}}
+	if err := Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RemoteGuard == nil {
+		t.Fatal("remote_guard section lost on round trip")
+	}
+	if on, ok := got.RemoteGuard.Lanes["acp"]; !ok || on {
+		t.Errorf("lanes.acp = %v (present=%v), want an explicit false", on, ok)
+	}
+	if on, ok := got.RemoteGuard.Lanes["goal"]; !ok || !on {
+		t.Errorf("lanes.goal = %v (present=%v), want true", on, ok)
+	}
+	if len(got.RemoteGuard.Append) != 1 || got.RemoteGuard.Append[0].Refusal == "" {
+		t.Errorf("append lost on round trip: %+v", got.RemoteGuard.Append)
+	}
+}

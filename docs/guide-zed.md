@@ -140,9 +140,16 @@ seek 出现在 **Agent 面板**里，不在 Extensions：
 
 seek 在 ACP 车道**初始化时**就以 `PrefYolo` 起栈（不是事后翻转——系统提示词里的 Mode 标签和权限门必须一致），bash / cwd 外写全部放行，与 `--yolo` 同姿态。先例：`seek goal run`、autopilot 的"无人值守 → yolo"。
 
-yolo 放开的只是**本地**操作：与 goal / autopilot 同款 no-remote 守卫同时挂上（主会话与 subagent 的 bash 都过 `IsRemoteMutating` 检查），`git push`、`gh pr create` 等 push/PR 类远程变更照旧被拒——无人值守车道能改本地、不能动远端。
+yolo 放开的只是本机操作：bash / cwd 外写全放行。**远程变更的拦截面已按车道配置化（c_wi7hzl，未发布版本）**——ACP 车道**默认不再挂 no-remote 守卫**（人就在编辑器里，push 往往是用户当场的下一步；此前它和 goal/autopilot 共用一张写死的表，导致用户明说要 push 也被拒）。goal / autopilot 车道照旧默认拦（无人值守只产本地 commit）。想让 ACP 车道恢复旧行为：
 
-> ⚠️ **仅受信本机 headless 场景使用**（paseo provider 的 `env` 块就是典型用法）。`PrefYolo` 放开的是本机 bash 与写文件（远程变更仍被 no-remote 守卫拦下）；env 会被原样继承给子进程，不要在不受信、共享或远程可达的环境里设置。默认关（unset = `Ask` 审批门，见 §5 审批行）；只在 `seek acp` 车道生效——shell 里残留的 `SEEK_ACP_YOLO` 对 TUI / print 模式**无**影响。
+```json
+// ~/.seek/config.json
+"remote_guard": { "lanes": { "acp": true } }
+```
+
+一次性覆盖用 `SEEK_REMOTE_GUARD=acp=on`（env > config > 默认）。守卫仍是 best-effort 字符串匹配、不是安全边界；完整字段（`lanes` / `append` 追加自定义正则）见 [guide-config.md](guide-config.md) 「No-remote 守卫」。
+
+> ⚠️ **仅受信本机 headless 场景使用**（paseo provider 的 `env` 块就是典型用法）。`PrefYolo` 放开的是本机 bash 与写文件；env 会被原样继承给子进程，不要在不受信、共享或远程可达的环境里设置。默认关（unset = `Ask` 审批门，见 §5 审批行）；只在 `seek acp` 车道生效——shell 里残留的 `SEEK_ACP_YOLO` 对 TUI / print 模式**无**影响。
 
 审批门超时（可选）：`SEEK_ACP_PERMISSION_TIMEOUT=<秒>`（默认 600）。一个权限请求等不到应答时，到点默认拒并继续回合——既防「客户端活着但永不回答」的挂死，也方便无头车道把等待压到几秒。`SEEK_ACP_YOLO=1` 时整个审批门不安装，此变量无效。
 

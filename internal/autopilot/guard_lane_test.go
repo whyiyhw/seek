@@ -46,13 +46,22 @@ func TestGuardedYoloBash_BlocksRemoteMutating(t *testing.T) {
 // with a human present was told it was unattended. The lane-bound guard
 // must name the real lane and reach the model with the same Hint: shape
 // the permission deny path uses (c_ajza7r).
+//
+// c_wi7hzl moved acp's COMPILED posture to OFF, so this test now configures
+// the lane back on (the user-facing "keep the old strict behaviour"
+// switch) — the wording contract is what it pins, and the wording only
+// exists while the guard is mounted.
 func TestGuardedYoloBash_ACPRefusalNamesLane(t *testing.T) {
 	p, err := permission.New(t.TempDir(), permission.PrefYolo)
 	if err != nil {
 		t.Fatal(err)
 	}
+	policy, warns := ResolveGuardPolicy(GuardConfig{Lanes: map[string]bool{LaneACP: true}})
+	if len(warns) != 0 {
+		t.Fatalf("opt-in config produced warnings: %v", warns)
+	}
 	tool := bash.New(p).WithDeny(func(cmd string) (bool, string) {
-		return IsRemoteMutatingOnLane(LaneACP, cmd)
+		return policy.Check(LaneACP, cmd)
 	})
 
 	raw, _ := json.Marshal(bash.Args{Command: "git push origin main"})
@@ -72,6 +81,44 @@ func TestGuardedYoloBash_ACPRefusalNamesLane(t *testing.T) {
 	// The exact false claim that sent the model looking for a bypass.
 	if strings.Contains(out, "unattended") {
 		t.Errorf("refusal must not assert nobody is watching — the guard cannot know: %q", out)
+	}
+}
+
+// c_wi7hzl's other half, at the tool level: with the shipped posture (no
+// config at all) the acp lane is NOT guarded, so a push reaches the
+// shell instead of the refusal. prove the mount point honours the
+// policy rather than the lane label alone — a `git push` in a non-repo
+// dir fails with git's own error, which is the proof the command RAN.
+func TestGuardedYoloBash_ACPUnguardedByDefault(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX exec smoke (the marker is git's own 'not a git repository')")
+	}
+	p, err := permission.New(t.TempDir(), permission.PrefYolo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, warns := ResolveGuardPolicy(GuardConfig{})
+	if len(warns) != 0 {
+		t.Fatalf("shipped posture produced warnings: %v", warns)
+	}
+	guard := func(cmd string) (bool, string) {
+		if !policy.Enabled(LaneACP) {
+			return false, "" // what cmd/seek's guardFor does: nil when disabled
+		}
+		return policy.Check(LaneACP, cmd)
+	}
+	tool := bash.New(p).WithDeny(guard)
+
+	raw, _ := json.Marshal(bash.Args{Command: "git push origin main"})
+	out, err := tool.Execute(context.Background(), raw)
+	if err != nil {
+		t.Fatalf("unguarded command must not surface as a fatal error: %v", err)
+	}
+	if strings.Contains(out, "[bash: blocked") {
+		t.Errorf("acp lane is unguarded by default since c_wi7hzl but the command was refused: %q", out)
+	}
+	if !strings.Contains(out, "not a git repository") {
+		t.Errorf("the push should have REACHED git (proof it ran): %q", out)
 	}
 }
 
