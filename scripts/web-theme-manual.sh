@@ -5,10 +5,14 @@
 #   ① 切换与刷新无闪烁      → 无头：三态点击 + 写记忆位 + 刷新后首帧即目标
 #                              主题（rAF 首帧采 body 底色，不看过渡态，因为
 #                              属性在样式表解析前已落定，根本没有过渡）；
-#   ② 设置读写往返（或只读口径落实）→ 只读口径：serve 侧 settings/get 投影
-#                              启动时生效的配置，面板零写入控件（无 input /
-#                              无写按钮），"改配置 = 编辑 config.json 后重启"
-#                              写进面板正文；本脚本同时钉住快照里的每个值。
+#   ② 设置读写往返 → c_o4v4h7 起服务配置 tab 逐项可编辑：curl 侧钉住
+#                              settings/get 的全字段 + settings/models 的
+#                              有凭据车道展开；浏览器侧（web-theme-headless）
+#                              改一项 → settings/get 回读变化、非法值被拒
+#                              回滚、live/restart 两行提示。写流程的完整景
+#                              （温度留空清键 / 自动压缩二选一 / 候选项目
+#                              增删 / 非法值矩阵）另有一对
+#                              scripts/web-settings-manual.sh + -headless.mjs。
 #   ③ 既有全部面板（会话/记忆/统计/子代理/语音）两主题对比度抽查 → 无头：
 #                              两主题 × 五个面 + 设置面，逐对算 WCAG 对比度。
 #   ④ web-gate 过、go test ./... 绿 → 本脚本不跑这两项（重且独立），由卡内
@@ -26,9 +30,12 @@
 #      点「亮」整页立即变亮，刷新后仍是亮、且刷新瞬间不闪白/不闪黑
 #   3. 点「暗」→ 变暗；刷新仍是暗。点「跟随系统」→ 记忆位清空，跟着
 #      系统设置走（改系统外观，页面即时跟随）
-#   4. 设置面板下半部：serve 侧配置（provider/模型/温度/并发/yolo/监听/
-#      自动压缩/候选项目）+ 关于（版本、入口 token 后 6 位）。全是只读文本，
-#      没有输入框——卡面口径：写口超配额，本轮只读展示
+#   4. 「服务配置」tab 逐项可编辑：默认 provider / 默认模型是下拉（列的是
+#      有凭据车道）、温度是数字框（留空 = 车道默认，不发行该键）、并发上限 /
+#      yolo / web 监听 / 自动压缩（开关 + token 数/比例 + 阈值）/ 候选项目
+#      （逐项移除 + 输入路径添加）。改一项立刻保存，表单末尾出两行：
+#      「下一条消息生效：…」「重启 seek serve 生效：…」——两组各点名了谁。
+#      试一个越界值（并发 99）应出现「没保存：…」并把控件退回原值
 #   5. 两个主题下依次点开 会话/记忆/统计/后台/麦克风：文字与底色都清楚
 #      （会话侧栏、消息气泡、统计卡、子代理行、录音按钮）；全页图标是
 #      同一套线性 SVG，无 emoji/文字符号
@@ -95,10 +102,13 @@ printf '{"role":"assistant","content":"theme fixture：\\n```go\\nfunc main() { 
 
 # ---- 3. 临时 config：serve 段刻意全非默认（否则设置面板每行都撞默认值，
 #         断言就分不清「读了配置」和「读了默认」）----
+# providers 段：deepseek + glm 两把桩 key —— settings/models 与 provider
+# 下拉只列有凭据车道，两把 key 恰好把「按凭据展开」这条口径钉成常量。
 cat > "$TMP/config.json" <<EOF
 {
   "default_provider": "deepseek",
   "auto_compact": {"at_tokens": 350000},
+  "providers": {"deepseek": {"api_key": "sk-test-ds"}, "glm": {"api_key": "sk-test-glm"}},
   "serve": {
     "web_addr": "$ADDR",
     "max_concurrency": 6,
@@ -178,7 +188,13 @@ ck "settings/get default_provider=deepseek" "deepseek" "$(jget "$cfg" default_pr
 ck "settings/get max_concurrency=6（配置值不是默认 4）" "6" "$(jget "$cfg" max_concurrency)"
 ck "settings/get yolo=true" "true" "$(jget "$cfg" yolo)"
 ck "settings/get web_addr=$ADDR" "$ADDR" "$(jget "$cfg" web_addr)"
-ck "settings/get auto_compact 人类可读" "350000 tokens" "$(jget "$cfg" auto_compact)"
+ck "settings/get auto_compact_tokens=350000" "350000" "$(jget "$cfg" auto_compact_tokens)"
+ck "settings/get auto_compact_fraction 未设=0" "0" "$(jget "$cfg" auto_compact_fraction)"
+models=$(rpcc settings/models '{}')
+ck "settings/models 只含有凭据车道（deepseek + glm）" "2" \
+  "$(printf '%s' "$models" | grep -o '"lane":' | wc -l | tr -d ' ')"
+ck "settings/models deepseek 车道在场" "yes" "$(has "$models" '"lane":"deepseek"')"
+ck "settings/models 模型行来自 curation 表（deepseek-flash）" "yes" "$(has "$models" '"deepseek-flash"')"
 ck "settings/get 候选项目 1 条" "1" \
   "$(printf '%s' "$cfg" | grep -o "\"projects\":\[[^]]*\]" | grep -o '"/' | wc -l | tr -d ' ')"
 ck "settings/get 标量 params → -32602" "yes" \
@@ -202,6 +218,16 @@ if [ "$HEADLESS" = "1" ]; then
   [ "$rc" = 0 ] || exit 1
   echo "无头验收全绿。现场已清理（KEEP=1 可保留复跑）"
   exit 0
+fi
+
+# 无人值守车道（c_gqo32q 口径）：无头条件缺 + stdin 非 TTY 时没有人工清单
+# 可走，报环境能力缺（exit 3），不假装绿。
+if [ ! -t 0 ]; then
+  miss=""
+  [ -x "$CHROME_BIN" ] || miss="Chrome（${CHROME_BIN}）"
+  [ -n "$NODE_BIN" ] || miss="${miss:+${miss} + }node"
+  echo "FAIL: 无头验收条件缺（${miss}）且 stdin 非 TTY——无人值守没有人工清单可走。装上缺的组件或 CHROME=<路径> 重跑。" >&2
+  exit 3
 fi
 
 cat <<EOF
