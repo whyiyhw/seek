@@ -719,6 +719,21 @@ func (m *Model) applyAgentEvent(ev agent.Event) []tea.Cmd {
 		}
 		cmds = append(cmds, m.appendHistory(styleErr.Render("  ! error: "+e.Err.Error())))
 
+	case agent.ModelMigrated:
+		// The provider retired the model mid-session (410) and the agent
+		// re-issued the turn on the id the gateway named. The turn keeps
+		// streaming; the only work here is keeping the two places the
+		// model is displayed in step with what is actually being sent —
+		// opts.Model (status bar + /model picker's "(current)") and the
+		// host's model slot (SetModel), which also lands it in the saved
+		// session header at the next save.
+		m.opts.Model = e.To
+		if m.opts.SetModel != nil {
+			m.opts.SetModel(e.To)
+		}
+		cmds = append(cmds, m.appendHistory(styleMuted.Render(fmt.Sprintf(
+			"  ⇄ model retired by the provider: %s → %s%s", e.From, e.To, migratedReason(e.Reason)))))
+
 	case agent.PlanProposalApproved:
 		// User approved the proposed plan via the propose tool's
 		// picker. Flip into plan-execute substate: permission policy
@@ -977,6 +992,17 @@ func (m *Model) persistSession() {
 		// pick it up on next render.
 		m.lastErr = err
 	}
+}
+
+// migratedReason renders the provider's own wording for a retired model
+// as a parenthetical, or "" when it sent none. Display only; the
+// phrasing is presenter prose, not wire format.
+func migratedReason(reason string) string {
+	reason = truncateOneLine(strings.TrimSpace(reason), 120)
+	if reason == "" {
+		return ""
+	}
+	return " (" + reason + ")"
 }
 
 // truncateOneLine collapses newlines and clips the result to n chars.

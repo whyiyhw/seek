@@ -7,8 +7,11 @@
 # the `web` build tag (feishu D-F1 precedent) — never a tarball.
 #
 # Update this number IN THE SAME COMMIT that intentionally grows the
-# binary: scripts/web-gate.sh --update-baseline (re-measures, rewrites
-# the number, keeps these comments).
+# binary, and BY DELTA ONLY: scripts/web-gate.sh --ratchet +<bytes>
+# (shifts the pin; these comments survive). The old --update-baseline
+# (re-measure the ABSOLUTE size and write it) is RETIRED as of
+# 2026-12-01 (c_scmwbi) — it recorded whichever checkout happened to run
+# it, not the code's growth; see the 2026-12-01 entry near the pin line.
 #
 # Measuring line (2026-11-20 c_o3osoh 方案 B migration): ONE line —
 # go.mod `go 1.27.3` + CI setup-go pinned '1.27.3' (exact patch, no
@@ -161,7 +164,35 @@
 #（+246941B）不是 main，勿混。web-gate 不带 -trimpath，绝对路径进产物，换
 # 目录重编有 ±9KB 量级抖动（实测两处独立 clone 分别 −8960B / +72B）——远在
 # 200KB 预算余量内，不改闸判据；主会话在自己检出重跑复核即同线。
-31895229
+# 2026-12-01 模型退役自愈（本卡 delta +19237B）＋ 既有未棘轮漂移一次结清：
+# 两条读数都在 linux/amd64 CGO_ENABLED=0、-trimpath 关闭下取。
+#  ① 本卡 delta（同 worktree stash 往返，路径相同故可直接相减）：
+#     main@50e5a072 合并后 32038943B → 本卡 32058180B（+19237B）。
+#     增量 = 页面源 webfrontend.html +642B（model_migrated 的 addEventListener
+#     与一条提示）+ Go 侧（pkg/llm 的 ModelDeprecatedError、openai 410 解析、
+#     pkg/agent 迁移分支、cmd/seek 四条出口、web 的 model_migrated 帧）。
+#  ② 既有漂移（clean main@50e5a072 主检出实测 32020751B，本卡外）：
+#     相对上一个 pin 31832005B 已 +188746B——与 11-28 c_jkyu7a 抬 pin 之后的
+#     提交累积，无一张卡在合并点 ratchet 过（同 2026-11-22 c_vxh4ro 的形态）。
+#  pin 落点 = 主检出合并后预期值 32020751 + 19237 = 32039988B；本 worktree 实测
+#  比主检出高 18192B，是 embed 段把编译期绝对路径写进产物的既有口径（注释前文
+#  「±9KB 量级抖动」在长 worktree 路径上更大），不是记账错误——CI 与主检出同线，
+#  主会话在主检出重跑 gate 自会落回该值。
+#  本次同时结清 ①+② 而非只抬 ①：合并闸是绝对字节数对 pin，留着 ② 不抬则闸
+#  恒红且无从 --force 之外落地（先例 c_vxh4ro 一次吸收 62 提交漂移，同姿势）。
+32140336
+# 2026-12-02 c_rek5gq 吸收 main 的合并点：main 的 pin 32077112B + 本卡自己的
+# delta 63224B = 32140336B（本卡既有的 c_rek5gq 注释块在文件末尾，逐条记了那
+# 63224B 的读数与归因）。合并时只做这一笔位移——不重测绝对值、不吸收别的漂移：
+# main 侧 e3ef9cfa 已把 af66550d 的遗留漂移结清，合并后没有第二笔未棘轮增长。
+# 2026-12-02 c_scmwbi 合并收尾棘轮：+37124B（DELTA-added，只认这一笔）。
+# 来由：af66550d（c_sbiect 合入）落在 c-model-retired 的 pin 32039988B 之后，
+# 主检出跑 gate 得 built 32077112B / delta +37124B——无人棘轮，按本卡纪律
+# 结清。读数在主检出（linux/amd64 CGO_ENABLED=0、go1.27.3、非 -trimpath），
+# 与闸的判定同口径。合并走 butler drive merge（合并账记「仓库闸=3道绿」），
+# 三闸在合并点真跑了：doc-budgets / pitfalls-check / web-gate 全绿。
+# 本分支自身对二进制零增量（只改 scripts/、基线、坑点 md、PRD 一行）——
+# 这 37124B 全部是他人漂移，归属见上，不是 c_scmwbi 的增量。
 # 2026-11-28 c_lf2qrc 390px 审计行结论可见（本卡 delta +4120B，DELTA-added）：
 # 同路径非 -trimpath 实测（linux/amd64 CGO_ENABLED=0，同 worktree stash 往返）：
 # 32024673B → 32028793B；-trimpath 交叉核：31948663B → 31952847B（+4184B）。

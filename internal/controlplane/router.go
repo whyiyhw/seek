@@ -252,7 +252,10 @@ func (r *Router) cmdBind(ctx context.Context, m Inbound, rawPath string) {
 	}
 	b := Binding{ConvID: m.Conv, ProjectPath: abs}
 	if old, ok := r.existingBinding(m.Conv); ok {
-		b.Yolo = old.Yolo
+		// Yolo and Model are deliberate per-conversation postures (trust
+		// level, model choice); rebinding the project resets the SESSION,
+		// not the postures (c_sbiect: model rides along like yolo does).
+		b.Yolo, b.Model = old.Yolo, old.Model
 	}
 	if !r.putBinding(ctx, m, b) {
 		return
@@ -279,7 +282,7 @@ func (r *Router) cmdSwitch(ctx context.Context, m Inbound, rawPath string) {
 	}
 	b := Binding{ConvID: m.Conv, ProjectPath: abs}
 	if old, ok := r.existingBinding(m.Conv); ok {
-		b.Yolo = old.Yolo
+		b.Yolo, b.Model = old.Yolo, old.Model // postures survive a switch, same as /bind
 	}
 	if !r.putBinding(ctx, m, b) {
 		return
@@ -453,6 +456,12 @@ func (r *Router) handlePrompt(ctx context.Context, m Inbound) {
 		SessionID: b.SessionID,
 		Message:   m.Text,
 		Yolo:      r.cfg.Yolo || b.Yolo,
+		// Per-binding model override (card c_sbiect, the web model chip).
+		// Empty = no override; the executor then falls back to config
+		// `model` and the child to its lane default. Priority is pinned
+		// on Binding.Model: binding --model > config.model > resumed
+		// session.Model > lane default.
+		Model: b.Model,
 	}
 	fe := r.fronts[m.Conv.FrontendName()]
 	// Approval seam (W5 c_n37tnr child half): a frontend with an

@@ -107,6 +107,27 @@ type ToolExecEnd struct {
 // still be closed after the event is delivered.
 type ErrorEvent struct{ Err error }
 
+// ModelMigrated reports that the provider retired the model this turn was
+// issued on and the agent re-issued the SAME turn on the id the provider
+// named as its replacement (llm.ModelDeprecatedError). It is an advisory
+// notice, not an error: the round continues uninterrupted, and the only
+// consumer-visible effect is that every later request in this session
+// carries the new id.
+//
+// Consumers SHOULD update the surfaced model (TUI status bar / picker,
+// ACP configOptions) so the user is not looking at a stale selection —
+// the agent's own Model() already returns the new id by the time this
+// event is emitted, and the session header is rewritten from it at the
+// next save.
+//
+// Reason is the provider's own wording ("" when it sent none) — display
+// only, never parsed.
+type ModelMigrated struct {
+	From   string
+	To     string
+	Reason string
+}
+
 // InjectedMessage reports that a user message queued via
 // Agent.QueueUserMessage was committed to history at a turn boundary —
 // i.e. between two LLM calls of the SAME Prompt round, not at its end.
@@ -200,6 +221,7 @@ func (ToolExecStart) isEvent()               {}
 func (ToolDelta) isEvent()                   {}
 func (ToolExecEnd) isEvent()                 {}
 func (ErrorEvent) isEvent()                  {}
+func (ModelMigrated) isEvent()               {}
 func (InjectedMessage) isEvent()             {}
 func (PlanProposalApproved) isEvent()        {}
 func (PlanProposalAdjustRequested) isEvent() {}

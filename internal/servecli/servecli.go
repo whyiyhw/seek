@@ -371,6 +371,18 @@ func servePlane(ctx context.Context, fes []controlplane.Frontend, cfg config.Con
 		LookupSession: sessionLookup(),
 	})
 
+	// c_sbiect: the composer's model chip — conv/models (menu) +
+	// conv/model (write). Registered here rather than in buildFrontends
+	// because the write MUST ride the ROUTER's binding store (the
+	// process's sole writer; a second handle would carry its own mutex
+	// and could lose a concurrent session writeback). Still pre-Run: Serve
+	// is what builds the route tables.
+	for _, fe := range fes {
+		if w, ok := fe.(*controlplane.WebFrontend); ok {
+			w.RegisterConvModelMethods(w.RPCRegistry(), store)
+		}
+	}
+
 	names := make([]string, len(fes))
 	sources := make([]controlplane.ServeSource[controlplane.Inbound], len(fes))
 	for i, f := range fes {

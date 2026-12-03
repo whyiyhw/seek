@@ -2638,6 +2638,14 @@ func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, mode
 		case agent.AgentEnd:
 			// turns/toolCalls already accumulated via TurnEnd above.
 
+		case agent.ModelMigrated:
+			// The provider retired this session's model (HTTP 410) and the
+			// agent re-issued the turn on the id the gateway named. Follow
+			// it locally so the stats footer, the tracker's pricing and the
+			// saved session header all name the model that actually ran.
+			model = e.To
+			fmt.Fprintf(os.Stderr, "\x1b[33m[model] %s → %s (retired by the provider)%s\x1b[0m\n", e.From, e.To, reasonParen(e.Reason))
+
 		case agent.ErrorEvent:
 			fmt.Println()
 			return e.Err
@@ -2744,6 +2752,12 @@ type jsonLine struct {
 	Summary string `json:"summary,omitempty"`
 	Command string `json:"command,omitempty"`
 	Diff    string `json:"diff,omitempty"`
+	// model_migrated only: the id the provider retired and its own
+	// wording for why ("" when it sent none). `model` above carries the
+	// replacement. Additive: consumers that don't know the type ignore
+	// the line, and the run continues either way.
+	FromModel string `json:"from_model,omitempty"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 // runJSON is the machine-readable output mode: one JSON object per line
@@ -2845,6 +2859,17 @@ func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model
 				FinishReason:     e.Finish,
 			})
 			saveTurn()
+
+		case agent.ModelMigrated:
+			// The provider retired this run's model (HTTP 410) and the agent
+			// re-issued the turn on the id the gateway named. Additive
+			// contract: a consumer that ignores "model_migrated" loses only
+			// the notice — the run continues, and the NEXT agent_start / the
+			// saved session header name the new id. The local `model`
+			// variable follows so turn_end pricing and the session header
+			// do too.
+			model = e.To
+			emit(jsonLine{Type: "model_migrated", Model: e.To, FromModel: e.From, Reason: e.Reason})
 
 		case agent.ErrorEvent:
 			emit(jsonLine{Type: "error", Error: e.Err.Error()})
@@ -3550,6 +3575,33 @@ func (b *acpBackend) ListSessions(p acp.ListSessionsParams) (acp.ListSessionsRes
 	return acp.ListSessionsResult{Sessions: out}, nil
 }
 
+// migrateSessionModelLocked records a provider-forced model change on st.
+// The agent's cfg.Model is already the new id (pkg/agent mutated it before
+// emitting ModelMigrated), so only the sts that cache a model need
+// updating:
+//
+//   - st.sess.Model is what session/load replays and saveTurn writes to
+//     disk. Left behind, a resume would re-issue the retired id and hit
+//     the same 410 on its first turn.
+//   - st.menuValue is the dropdown's currentValue. Re-pointed ONLY when
+//     the replacement is one of the OFFERED options: a gateway can name
+//     an id the catalogue has not refreshed in yet, and a dropdown
+//     pointing at a value it doesn't list is worse than one lagging a
+//     refresh behind (the client's own fallback is no dropdown).
+//
+// Caller holds b.mu.
+func (b *acpBackend) migrateSessionModelLocked(st *acpSession, model string) {
+	if st == nil || model == "" {
+		return
+	}
+	if st.sess != nil {
+		st.sess.Model = model
+	}
+	if v := b.menuValueForModel(model); v != "" {
+		st.menuValue = v
+	}
+}
+
 // menuValue is the shared menu's current pick — the seed a new
 // acpSession's menuValue starts from (the startup lane).
 func (b *acpBackend) menuValue() string {
@@ -4038,6 +4090,20 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 		case agent.AgentEnd:
 			sawEnd = true
 			finish = e.Finish
+		case agent.ModelMigrated:
+			// The gateway retired this session's model (HTTP 410) and the
+			// agent re-issued the turn on the id it named. Keep the two
+			// surfaces a client reads in step: the session entry's model
+			// (which session/load replays and saveTurn writes to disk) and
+			// the dropdown's currentValue. The turn keeps streaming — this
+			// is not an error, so pendingErr stays untouched.
+			b.mu.Lock()
+			b.migrateSessionModelLocked(st, e.To)
+			b.mu.Unlock()
+			if u, ok := acpUpdate(p.SessionID, cwd, ev); ok {
+				sendU(u)
+			}
+			continue
 		}
 		if u, ok := acpUpdate(p.SessionID, cwd, ev); ok {
 			sendU(u)
@@ -4320,6 +4386,20 @@ func acpUpdate(sessionID, cwd string, ev agent.Event) (acp.SessionUpdate, bool) 
 			u["rawOutput"] = acpRawValue(acpTruncate(out, acpRawCap))
 		}
 		return acp.SessionUpdate{SessionID: sessionID, Update: u}, true
+	case agent.ModelMigrated:
+		// seek extension frame: the gateway retired this session's model
+		// and the agent re-issued the turn on the id it named. No standard
+		// ACP sessionUpdate carries a model change (the dropdown value is
+		// served by session/load / set_config_option), so this rides the
+		// same "_seek_*" extension channel as _seek_turn_stop — a client
+		// that ignores unknown variants loses only the notice, never the
+		// turn (which keeps streaming normally).
+		return acp.SessionUpdate{SessionID: sessionID, Update: map[string]any{
+			"sessionUpdate": "_seek_model_migrated",
+			"from":          e.From,
+			"to":            e.To,
+			"reason":        e.Reason,
+		}}, true
 	}
 	return acp.SessionUpdate{}, false
 }
@@ -4675,6 +4755,17 @@ func resolvePrompt(flagPrompt string) (string, error) {
 		return "", err
 	}
 	return string(b), nil
+}
+
+// reasonParen renders a provider-supplied reason as a trailing
+// parenthetical on one line, or "" when there is nothing to say.
+// Display only (the print lane's stderr notice).
+func reasonParen(reason string) string {
+	reason = strings.TrimSpace(strings.ReplaceAll(reason, "\n", " "))
+	if reason == "" {
+		return ""
+	}
+	return " — " + truncate(reason, 160)
 }
 
 func truncate(s string, n int) string {
