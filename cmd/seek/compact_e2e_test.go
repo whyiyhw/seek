@@ -8,8 +8,9 @@ package main
 //	    `compact` line rides the stream;
 //	(b) on disk: the child session holds exactly the 2-message bootstrap pair,
 //	    the snapshot holds the full history, child.parent_id → snapshot;
-//	(c) an under-threshold run: session_id is the run's own (unchanged) id,
-//	    and the stub saw exactly ONE request (no extra summariser call);
+//	(c) an under-threshold run: session_id is the run's own (unchanged) id —
+//	    the ONLY transcript on disk, and it is the one agent_end named — and
+//	    the stub saw exactly ONE request (no extra summariser call);
 //	(d) --no-save: no compaction and no session at all;
 //	(e) summariser 400: session unchanged, exit code 0, one stderr warning;
 //	(f) resuming a compacted child (2 messages) and running one more turn does
