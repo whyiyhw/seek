@@ -135,6 +135,7 @@ seek agents list                   # Typed-agent registry (project > user > conf
 seek auth                          # Which lane has a credential, and from where (env / config / login)
 seek auth opencode                 # Browser login for the OpenCode Go lane (--status / --logout / --org)
 seek auth opendesign               # Paste/replace a key for any key lane (deepseek … opendesign, glm)
+seek auth help                     # Its own help page: usage, key lanes, opencode flag surface
 seek session export [id] [-o f]    # Render a transcript as markdown (source file untouched)
 seek checkpoint list               # List git checkpoints
 seek checkpoint restore <turn>     # Restore working tree
