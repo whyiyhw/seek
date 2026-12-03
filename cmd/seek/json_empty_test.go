@@ -155,7 +155,7 @@ func TestRunJSON_EmptyResponseCarriesMachineSignal(t *testing.T) {
 
 	lines := captureRunJSONStdout(t, func() error {
 		return runJSON(context.Background(), ag, cache.New(), deepseek.ModelV41Flash,
-			false, false, "hi", nil, nil, nil, nil, nil)
+			false, false, "hi", nil, nil, nil, nil, nil, endCompact{})
 	})
 
 	var turns []jsonLine
@@ -218,7 +218,7 @@ func TestRunJSON_NormalCompletionHasNoEmptySignal(t *testing.T) {
 
 	lines := captureRunJSONStdout(t, func() error {
 		return runJSON(context.Background(), ag, cache.New(), deepseek.ModelV41Flash,
-			false, false, "hi", nil, nil, nil, nil, nil)
+			false, false, "hi", nil, nil, nil, nil, nil, endCompact{})
 	})
 
 	for _, l := range lines {
