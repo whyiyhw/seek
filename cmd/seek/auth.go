@@ -224,27 +224,32 @@ func missingKeyProvider(provFlag string, cfg config.Config, cfgErr error, intera
 // tuiLaunch is willUseTUI's verdict (print/json/rpc/benchmark/piped stdin
 // all false); autopilotLane is the flag-in-argv-safe detection from
 // autopilotInvocation, so `seek --yolo autopilot run "g"` is covered too.
-func startupKeyPromptAllowed(isTTY, tuiLaunch, autopilotLane bool, argv1 string) bool {
+//
+// verb is the FIRST POSITIONAL flag.Parse left behind (flag.Args()[0]), not
+// argv[1]: `seek --provider=X goal run "c"` puts a flag ahead of the verb,
+// and an os.Args[1] check would read "--provider=X" and let the prompt
+// through on an unattended lane. Same reasoning as autopilotInvocation.
+func startupKeyPromptAllowed(isTTY, tuiLaunch, autopilotLane bool, verb string) bool {
 	if !isTTY || !tuiLaunch || autopilotLane {
 		return false
 	}
-	switch argv1 {
+	switch verb {
 	case "acp", "goal", "autopilot", "serve", "cron", "judge":
-		// Dispatched before flag.Parse, so these rarely reach here at all —
-		// listed so a future reordering cannot quietly reopen the hang.
+		// serve/cron/judge are dispatched before flag.Parse, so they rarely
+		// reach here at all — listed so a future reordering cannot quietly
+		// reopen the hang.
 		return false
 	}
 	return true
 }
 
-// firstArg returns argv[1] or "" when there isn't one. Used only to
-// recognise verb lanes by name; flag-led shapes are covered separately
-// (autopilotLane comes from flag.Args()).
-func firstArg(argv []string) string {
-	if len(argv) < 2 {
+// firstPositional is the verb lane's discriminator: the first non-flag
+// argument flag.Parse stopped at, or "" when the launch is pure flags/TUI.
+func firstPositional(args []string) string {
+	if len(args) == 0 {
 		return ""
 	}
-	return argv[1]
+	return args[0]
 }
 
 // promptMissingKey is the in-place guidance behind `seek --provider=X`

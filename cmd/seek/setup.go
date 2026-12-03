@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mattn/go-isatty"
 	"github.com/whyiyhw/seek/internal/config"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
@@ -292,13 +293,14 @@ func shouldTriggerWizard() bool {
 	return true
 }
 
-// stdinIsTTY is a thin wrapper so tests can pass a non-terminal
-// reader. In production we check that os.Stdin is character-device-
-// like — same trick stdinIsPiped() uses, just the inverse.
+// stdinIsTTY reports whether f is an actual terminal.
+//
+// NOT a character-device check: /dev/null (and NUL) are character
+// devices, so `seek ... < /dev/null` — the standard unattended shape —
+// used to read as "interactive" and stop on a paste prompt nobody could
+// ever answer (c_rg4nl2's non-TTY acceptance item, caught in a pty
+// smoke). isatty is the question actually being asked: "will a human
+// type here?" — the same predicate hooks_trust.go already trusts.
 func stdinIsTTY(f *os.File) bool {
-	stat, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	return stat.Mode()&os.ModeCharDevice != 0
+	return isatty.IsTerminal(f.Fd()) || isatty.IsCygwinTerminal(f.Fd())
 }

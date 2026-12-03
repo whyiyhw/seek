@@ -215,10 +215,11 @@ seek auth opendesign                       # 就地粘贴/替换该车道的 key
 seek --provider=opendesign                 # 交互式终端里等价：缺 key 就地提示粘贴，成功后继续本次启动
 ```
 
-- `seek --provider=X` 的**就地提示只在交互式启动时出现**（TTY + TUI 车道）；`-p` / `--json` / `--rpc` / `acp` / `goal` / `autopilot` / 管道 stdin 一律保持原来的单行报错 + 非零退出码，不会挂在一个等人贴 key 的提示上（无人值守车道没有人在看）。
+- `seek --provider=X` 的**就地提示只在交互式启动时出现**（真终端 + TUI 车道）；`-p` / `--json` / `--rpc` / `benchmark` / `acp` / `goal` / `autopilot` / 管道 stdin / **`< /dev/null`** 一律保持原来的单行报错 + 非零退出码，不会挂在一个等人贴 key 的提示上（无人值守车道没有人在看）。判据是 isatty，不是「stdin 是字符设备」——`/dev/null` 是字符设备却没有人在敲键盘。
 - `seek auth <车道>` 与就地提示走同一条保存路径（`config.SetKey` + `config.Save`），**都不改 `default_provider`**：补一把 key 不是「把这台机器的默认车道换过去」的声明，那是向导的活。`opencode` 例外地仍走浏览器登录（`seek auth opencode`），key 永远优先于已存的登录。
 - `seek auth <车道>` 也只吃交互式终端：管道/CI 里它会直接失败并点名该车道对应的环境变量（脚本该走 `export XXX_API_KEY=...`，env 本来就压过配置文件），绝不挂在读 stdin 上。`seek auth`（看状态）与 `seek auth opencode --status` 不需要 TTY。
-- `seek auth` 无参数时只读不写，可以当诊断用：env 里的 key 压过配置文件里的 key（`config.KeyFor` 的既有优先级），所以 401 时要先确认到底是哪一个来源在生效。
+- `seek auth` 无参数时只读不写，可以当诊断用：env 里的 key 压过配置文件里的 key（`config.KeyFor` 的既有优先级），所以 401 时要先确认到底是哪一个来源在生效；在 `seek auth <车道>` 里导出着该车道的 env 变量时，粘贴前会先提醒「env 压过刚存的文件」。
+- `seek auth help` 是这条命令的独立帮助（用法 + 支持的 key 车道 + opencode 的 flag 面）。
 
 ---
 

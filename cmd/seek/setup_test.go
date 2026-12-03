@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/mattn/go-isatty"
 	"github.com/whyiyhw/seek/internal/config"
 )
 
@@ -614,13 +616,15 @@ func TestStartupKeyPromptAllowed_LaneClasses(t *testing.T) {
 	// A terminal is NOT the only condition: unattended lanes must never
 	// block on a paste prompt even when a human typed the command in a
 	// terminal (an embedding host or cron child can hand them a
-	// terminal-shaped stdin).
+	// terminal-shaped stdin). The verb is the first POSITIONAL
+	// (flag.Args()[0]) so a flag-led shape cannot smuggle an unattended
+	// lane past the gate.
 	cases := []struct {
 		name      string
 		isTTY     bool
 		tui       bool
 		autopilot bool
-		argv1     string
+		verb      string
 		want      bool
 	}{
 		{"plain TUI in a terminal", true, true, false, "", true},
@@ -634,9 +638,52 @@ func TestStartupKeyPromptAllowed_LaneClasses(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := startupKeyPromptAllowed(c.isTTY, c.tui, c.autopilot, c.argv1); got != c.want {
+			if got := startupKeyPromptAllowed(c.isTTY, c.tui, c.autopilot, c.verb); got != c.want {
 				t.Errorf("startupKeyPromptAllowed = %v, want %v", got, c.want)
 			}
 		})
+	}
+}
+
+func TestStdinIsTTY_DevNullIsNotATerminal(t *testing.T) {
+	// The unattended shape (`seek --provider=X < /dev/null` from cron / a
+	// service manager) hands us a CHARACTER device that no human can type
+	// into. A ModeCharDevice check reads that as interactive and hangs the
+	// spawn on a paste prompt — the regression c_rg4nl2's acceptance item 2
+	// is about. isatty is the predicate: /dev/null must be false.
+	if runtime.GOOS == "windows" {
+		t.Skip("NUL is not /dev/null; the Windows shape is covered by IsCygwinTerminal")
+	}
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatalf("open %s: %v", os.DevNull, err)
+	}
+	defer f.Close()
+	if stdinIsTTY(f) {
+		t.Errorf("stdinIsTTY(%s) = true; a character device is not a terminal", os.DevNull)
+	}
+	if isatty.IsTerminal(f.Fd()) {
+		t.Log("platform reports /dev/null as a terminal — the assertion above is platform-specific")
+	}
+}
+
+func TestFirstPositional_FlagLedVerbLane(t *testing.T) {
+	// `seek --provider=opendesign goal run "c"`: flag.Parse stops at "goal"
+	// and leaves ["goal","run","c"] — the discriminator is that list's head,
+	// NOT os.Args[1] (which is the flag). Getting this wrong is how a paste
+	// prompt reached an unattended lane (c_rg4nl2 pty smoke).
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{nil, ""},
+		{[]string{"goal", "run", "c"}, "goal"},
+		{[]string{"run", "c"}, "run"},
+		{[]string{"acp"}, "acp"},
+	}
+	for _, c := range cases {
+		if got := firstPositional(c.args); got != c.want {
+			t.Errorf("firstPositional(%v) = %q, want %q", c.args, got, c.want)
+		}
 	}
 }

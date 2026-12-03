@@ -738,7 +738,7 @@ func run() error {
 			stdinIsTTY(os.Stdin),
 			willUseTUI(*jsonOut, *prompt, *benchmarkTask, *rpcMode, *dreamFlag),
 			autopilotLane,
-			firstArg(os.Args),
+			firstPositional(flag.Args()),
 		)
 		if lane := missingKeyProvider(*providerFlag, cfg, cfgErr, interactive); lane != "" {
 			if werr := promptMissingKey(context.Background(), lane, os.Stdin, os.Stderr); werr != nil {
