@@ -131,7 +131,7 @@ Three instruments, all local, none requiring a real key:
 | Over real history: how much gets compressed, and what does the child re-read? | `scripts/transcript-stats` — its `compact 链` section builds `parent_id` chains and reports compression ratio, entity recall, and the child's first-K known re-reads against a no-compaction baseline |
 | Does a *specific* summary still carry the facts a task needs? | `eval/cases/compact-ab` — same prompt over full history vs the summary pair; the scripted endpoint answers extractively, so "answered the facts" can only come from the history |
 
-`/compact` runs only in the interactive TUI (auto-compact likewise), so `seek -p` has no compact command — that is why the eval case is built from seeded session files rather than a live compaction.
+There is still no `/compact` **command** in print mode: `-p` / `-json` compact only automatically at process end, when `auto_compact` crosses its trigger (see [guide-budget.md](guide-budget.md) §2.5). That is why the eval case is built from seeded session files rather than driving a live compaction on demand.
 
 ## Distilling with /distill
 

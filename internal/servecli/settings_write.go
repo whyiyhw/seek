@@ -30,6 +30,14 @@ package servecli
 //	        serve.projects — the RUNNING `seek serve` read these once
 //	        at startup.
 //
+// auto_compact sat in a third, "TUI only" bucket until card c_to53xf: the
+// trigger used to be judged at a turn end that only the interactive TUI has,
+// so a web conversation honoured the write but never fired it. The print/json
+// lane now has the equivalent judgement point (process end — the answer is
+// already out, the last turn is final), and `seek -p … --json` IS what serve
+// spawns, so the whole live column became true for that key too. ACP still
+// does not compact (the client owns that UI; docs/guide-budget.md §2.5).
+//
 // `live` is real, not a promise: the planner does NOT hoist config
 // `model` / `temperature` onto the child argv (c_rek5gq rework). The old
 // executor carried the serve process's startup snapshot as --model /

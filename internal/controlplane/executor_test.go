@@ -961,6 +961,18 @@ func TestParseSeekJSONL(t *testing.T) {
 			lines:  5,
 		},
 		{
+			name: "compact line is additive and ignored by the fold",
+			// c_to53xf: the print lane emits one `compact` line before
+			// agent_end. The fold must COUNT it (parseable) and must not
+			// let it disturb reply / session_id / sawAgentEnd — the run's
+			// outcome stays agent_end's.
+			in:     `{"type":"text_delta","delta":"Hi"}` + "\n" + `{"type":"compact","trigger":"auto","prompt_tokens":9,"completion_tokens":2,"session_id":"child","snapshot_id":"snap"}` + "\n" + `{"type":"agent_end","session_id":"child"}` + "\n",
+			reply:  "Hi",
+			sid:    "child",
+			sawEnd: true,
+			lines:  3,
+		},
+		{
 			name:   "crlf tolerated",
 			in:     "{\"type\":\"agent_end\",\"session_id\":\"x\"}\r\n",
 			sid:    "x",

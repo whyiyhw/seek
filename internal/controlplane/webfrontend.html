@@ -5171,8 +5171,8 @@ function syncThemeNote() {
 // 服务配置 tab：顶部一行用户语言的只读说明 + 快照；候选项目子项行用真实
 // 标签「路径」，不留孤儿标记（并入修 A）。
 async function renderServe() {
-  setBody.appendChild(setNote('这些值只读：改 ~/.seek/config.json 的 serve / default_provider / '
-    + 'auto_compact 后重启 seek serve 生效。', 'set-serve-note'));
+  setBody.appendChild(setNote('这些值只读：改 ~/.seek/config.json 的 serve 后重启 seek serve 生效；'
+    + 'default_provider / model / temperature / auto_compact 下一条消息就生效（子进程每次重读配置）。', 'set-serve-note'));
   try {
     const r = await settingsSnapshot();
     if (!r) throw new Error('serve 侧未挂设置方法');
