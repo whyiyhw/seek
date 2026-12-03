@@ -1,6 +1,6 @@
 ### Zhipu bills by URL, not by key: a Coding Plan key on /api/paas/v4 charges the recharge balance (or errors 1113)
-- **Saw**: `--provider=glm` + Coding Plan key 扣了充值余额（空 → `1113`「余额不足或无可用资源包」）；默认钉死 `/api/paas/v4`，config 无 `base_url`，只有 TUI 看不见的 `--base-url`。
-- **Why**: `open.bigmodel.cn/api/paas/v4/chat/completions` = 按量付费；`…/api/coding/paas/v4/chat/completions` = Coding Plan 额度；第三套 `/api/anthropic`。Key 长得一样。
-- **Fix**: `config.ProviderConfig.BaseURL` + `config.BaseURLFor`（`GLM_BASE_URL` > config），由 `glmEndpoint(cfg, flag)` 解析：override > `--base-url` > `glmBaseURL`，默认不变。实测：`/api/monitor/usage/quota/limit`（裸 key，无 `Bearer`）报 5h + 周窗口；`base_url` 原样 POST，`…/api/coding/paas/v4` 404（`path:"/v4"`），401 = key 失效。
-- **Lesson**: 账单按 URL 拆，端点就是契约——钉死默认会静默记到另一边，override 要和默认一起发；「两条路径共用限额」这种话，只有用真 key 各打一次才敢说。
+- **Saw**: `--provider=glm` + Coding Plan key billed the recharge balance (empty → `1113`「余额不足或无可用资源包」); pinned default `/api/paas/v4`, no `base_url` in config, only the TUI-invisible `--base-url`.
+- **Why**: `open.bigmodel.cn/api/paas/v4/chat/completions` = pay-as-you-go; `…/api/coding/paas/v4/chat/completions` = Coding Plan quota; third base `/api/anthropic` for the Anthropic protocol. Keys look identical.
+- **Fix**: `config.ProviderConfig.BaseURL` + `config.BaseURLFor` (`GLM_BASE_URL` > config), resolved by `glmEndpoint(cfg, flag)`: override > `--base-url` > `glmBaseURL`; default unchanged (pay-as-you-go majority). Live-key check (2026-11-18): `/api/monitor/usage/quota/limit` (raw key, no `Bearer`) reports the plan's 5h + weekly windows; `base_url` POSTs verbatim, so `…/api/coding/paas/v4` 404s (`path:"/v4"`); 401 = stale key.
+- **Lesson**: billing split by URL makes the endpoint part of the contract — a pinned default silently mis-bills the other side; ship the override with it, and claim "both share it" only after a real-key test of both paths.
 - **Refs**: `cmd/seek/main.go:glmEndpoint` / `glmBaseURL` / `glmCodingPlanBaseURL`, `internal/config/config.go:ProviderConfig` / `BaseURLFor`, `cmd/seek/setup.go`, `docs/guide-config.md` §3

@@ -1,6 +1,6 @@
 ### A benign log line sharing a prefix with a fatal one turns every ordinary failure into a false diagnosis
-- **Saw**: seek 的 runner 失败检测靠子串匹配 `"seek sandbox:"`——安全只因为 `internal/sandbox/sandbox_linux.go` 里每行都以 `os.Exit(127)` 结束。
-- **Why**: dsh 踩过（postmortem 0004）：launcher 成功时打 `landlock-run: partial enforcement (older Landlock ABI)`，分类器却用 `landlock-run:` 前缀 + 任意非零退出匹配——ripgrep 的 exit 1（无匹配=成功）被报成 sandbox 失败，`glob`/`grep` 在旧 ABI 主机上全坏。
-- **Fix**: 逐行匹配 runner 标记，先减去精确比对的 `benignSandboxNotices`（前缀判断会重新引入歧义）；该表为空，新增 informational 的 `seek sandbox:` 行必须同改注册（`TestDiagnoseSandbox_BenignNoticeIsNotRunnerFailure`）。
-- **Lesson**: fatal 与 informational 行共享前缀就是歧义——显式减掉 informational，按行作用域匹配。dsh 用 exit 125 专表 launcher 失败，seek 复用 127 + 标记，判别力弱一档。
+- **Saw**: seek's runner-failure detector substring-matched `"seek sandbox:"` — safe only because every such line in `internal/sandbox/sandbox_linux.go` ends in `os.Exit(127)`.
+- **Why**: dsh shipped this (postmortem 0004): the launcher prints `landlock-run: partial enforcement (older Landlock ABI)` on success, and the classifier matched the `landlock-run:` prefix + any nonzero exit — so ripgrep's exit 1 ("no matches" = success) became a sandbox-failure report, breaking `glob`/`grep` on old-ABI hosts.
+- **Fix**: match runner markers per line after subtracting an exactly-compared `benignSandboxNotices` list (a prefix test re-creates the ambiguity); list is empty, so new informational `seek sandbox:` output must be registered same-change (`TestDiagnoseSandbox_BenignNoticeIsNotRunnerFailure`).
+- **Lesson**: a shared prefix between fatal and informational lines is an ambiguity — subtract the informational cases explicitly, match line-scoped. dsh reserves exit 125 for launcher failure; seek reuses 127 + the marker — weaker.
 - **Refs**: `internal/tools/bash/sandboxhint.go:benignSandboxNotices`, `internal/tools/bash/sandboxhint_test.go`, dsh `docs/postmortem/0004-landlock-partial-notice-misclassified-child-failures.md`

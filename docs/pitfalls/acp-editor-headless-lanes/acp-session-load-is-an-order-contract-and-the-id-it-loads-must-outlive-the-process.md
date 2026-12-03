@@ -1,6 +1,6 @@
 ### ACP session/load is an ORDER contract, and the id it loads must outlive the process
-- **Saw**: `loadSession` 自柱 P 一直 `false`（paseo/Zed 从不提供 resume）；暴露三个契约。
-- **Why**: (1) 历史靠 notifications 流式下发，paseo 在 await load 前已注册原生 id——先发 result 会丢；(2) `session/new` 拿 `filepath.Base(cwd)` 当 sessionId——背后没有文件；(3) ACP 车道从不持久化（TUI/print/rpc 都调 `store.Save`）。
-- **Fix**: `session/load` 内联进 dispatch；`cmd/seek/acp_replay.go` 把 transcript 映射成 updates（跳 system；user/assistant → `*_message_chunk`；tool_calls/results → `tool_call(_update)`）；`LoadSession`: load → `Repair()` → `AnchorSession(cwd)` → `subagent.ResolveRoute` → `*b.sess = *loaded` → `ag.Reset`；`NewSession` 返 `session.ID`；`Initialize` 有 store 才宣告 `LoadSession`；`Prompt` 按 `agent.TurnEnd` 存。
-- **Lesson**: `loadSession:true` 是双向承诺——持久 id 加 replay；先读懂它的义务与身份契约。
+- **Saw**: `loadSession` was `false` since 柱 P (paseo/Zed never offered resume); turning it on surfaced three contracts.
+- **Why**: (1) the schema streams history via notifications, and paseo registers the native id BEFORE awaiting the load — result-first drops it; (2) `session/new` returned `filepath.Base(cwd)` as sessionId — no file behind it, shifts with the client's dir; (3) the ACP lane never persisted (TUI/print/rpc call `store.Save`).
+- **Fix**: `session/load` inline in dispatch (replay+result share the write mutex); `cmd/seek/acp_replay.go` maps transcript→updates (system skipped; user/assistant → `*_message_chunk`; tool_calls/results → `tool_call(_update)`); `LoadSession`: load → `Repair()` → `AnchorSession(cwd)` → `subagent.ResolveRoute` → `*b.sess = *loaded` → `ag.Reset`; `NewSession` returns `session.ID`; `Initialize` advertises `LoadSession` iff a store exists; `Prompt` saves per `agent.TurnEnd`.
+- **Lesson**: `loadSession:true` is a two-sided promise — durable ids AND replay; read its obligations and identity contract first.
 - **Refs**: `internal/acp/server.go`, `cmd/seek/acp_replay.go`, `cmd/seek/main.go` (`acpBackend.LoadSession`/`NewSession`/`saveTurn`/`Initialize`), `docs/prd/archive/feature-paseo-provider.md` §2.4

@@ -10,7 +10,13 @@
 | 本 worktree 开工实测 | 563376 | 2814 | over +29876 |
 | 收尾前一轮 | 518003 | 2793 | ok |
 | 补回被压掉的承重句 + 1 条新条目 | 520728 | 2799 | ok |
-| 收工（再补 3 处 Ref/Reason 回补） | **521052** | 2799 | **ok**（≤524000，余 2948 B；对 533500 预算余 12448 B） |
+| 收工（再补 3 处 Ref/Reason 回补） | 521052 | 2799 | ok |
+| 返工第 1 轮：10 条英文条目按 base 英文原文重压（+ 3 处承重句回补） | **523427** | 2799 | **ok**（≤524000，余 573 B；对 533500 预算余 10073 B） |
+
+返工后比 521052 涨 2375 B —— 语言还原成英文必然比中文长（CJK 一字 ≈ 3 B 的英文），
+这是修红线的代价，不是新膨胀：重压时同步回补了 3 条先前被削掉的承重句
+（gofmt 的「全红是环境形状不是代码缺陷」、别名日落的「picker/状态栏最后才想到」、
+v4.1 的「旧 id 会话走 unknown-model 处理」）。
 
 开工比卡面高 3813 B：卡面 442 条、本 base 444 条——卡面测量之后 main 又并了
 `drive/c_o4v4h7`（+2 条）。口径未变，只是时间点不同，与本卡「只增不减」的诊断一致。
@@ -45,31 +51,92 @@ grep -rln 'cmd/seek/skill_query.go\|internal/config/rawwait.go\|internal/tools/t
 
 ## ③ 压缩
 
-- 改动 260 个条目文件；按 base `7fa943a5` 逐条比对：合计 **省 41 624 B**（这 260 个文件
-  355 722 → 314 098 B）。
+- 改动 255 个条目文件（其中 3 个是 base 里没有的新文件：2 条 FIM 下沉件 + 1 条本卡新条目）。
+  以 base `7fa943a5` 逐条按字节比对可比的 252 条：**344 857 → 305 608 B，合计省 39 249 B**。
+  （返工轮把 10 条英文条目从中文还原成英文，净涨 ≈2.4 KB，所以比首轮的省幅小一点。）
 - 另新增 1 条：`tooling/verify-facts-list-file-是逐字路径…`（1321 B）——批量核验时踩到的
   真坑（带尺寸列的 list-file 会让 `verify-facts.py` 静默变成「0 文件全绿」），属本卡副产物。
-- 每个批次的 `verify-facts` 都当场跑过；最终又对 255 个压缩文件整体复跑一次。
+- 每个批次的 `verify-facts` 都当场跑过；返工轮又对全部 255 条整体复跑一次（结果见 §验收 B）。
 - 只删过程铺垫 / 重复叙述；Saw 的可观测事实、Why 的一条根因、Fix 的改法+文件/commit、
-  Lesson 的可复用判断保留。反引号 token、7+ 位 hex、`c_xxx` 卡号、标题行、语言一律不动。
+  Lesson 的可复用判断保留。反引号 token、7+ 位 hex、`c_xxx` 卡号、标题行一律不动。
+- **语言：初版这一条说的是「一律不动」，与事实不符，已返工修正。** 首轮压缩把 10 条英文条目
+  （acp-session-load、custom-sessionupdate、compact-rescue、a-benign-log-line、peak/off-peak、
+  reasoning-content-rule、a-hook-registered、zhipu-bills 的 Saw 段、tui batch picker 的 Saw 段、
+  reasoning-effort 部分）压成了中文，踩了 c_snscbi 定的红线。返工轮已按 base 英文原文逐条重压，
+  这些条目现在 CJK=0（见 §返工第 1 轮）。
+
+## 返工第 1 轮（2026-12-03，独立验证判「B 事实不丢」存疑）
+
+验证侧的疑点：约 10 条**英文条目**被压成了中文（标题仍是英文），踩了 c_snscbi 的结构口径
+「英文条目不得被译成中文」；而 evidence 旧版声称「语言一律不动」与 diff 不符。
+
+**怎么查齐的**（三个只读脚本，都在 `/tmp` 下，不写仓库文件）：
+
+1. 按字段而不是按整文件比对——`Saw/Why/Fix/Lesson/Refs` 逐行看 base 的 CJK 与英文词数，
+   新文里 CJK>15 或英文词 < base 一半 → 记可疑。这一遍把 10 条里 9 条抓齐。
+2. 整文件口径（base 的 CJK 为 0、新文 CJK>0）复核 → 13 条，其中 3 条是最新一次提交里
+   刚回补的承重句带来的（`tooling/go-s-time`、`go/slash-menu`、`hook-memory/terminal-lifecycle`
+   的 Refs 括注），属于同一条红线的残留，一并还原。
+3. 反向口径（base 中文为主、新文英文词暴涨）→ 0 条，确认没有反向改写。
+
+**改动清单（10 条主项 + 4 条同族）**：
+
+| 条目 | 首轮错在哪 | 返工做法 |
+|---|---|---|
+| `deepseek-api/deepseek-s-peak-off-peak-…` | 全文四段中文 | 回到 base 英文原文重压（-4 B） |
+| `tui/batch-ask-user-picker-…` | 全文中文 | 同上（±0 B） |
+| `ci-gates/a-benign-log-line-…` | 全文中文 | 同上（-60 B；顺带还原 `sub-60-row`） |
+| `hook-memory/a-hook-registered-…` | 全文中文 | 同上（-44 B） |
+| `agent-loop/compact-s-own-rescue-…` | 全文中文 | 同上（-45 B；还原 `− output reserve`、`elision note`） |
+| `acp-editor-headless-lanes/custom-sessionupdate-…` | 全文中文 | 同上（-1 B；还原 `\`json:…\`` 转义的反引号） |
+| `deepseek-api/reasoning-content-rule-…` | 全文中文 | 同上（-3 B；还原 `api-docs` 指南链接） |
+| `acp-editor-headless-lanes/acp-session-load-…` | Saw/Why/Fix/Lesson 中文 | 同上（-6 B） |
+| `llm-provider-quirks-m6/zhipu-bills-…` | Saw/Why/Fix/Lesson 中文 | 同上（-2 B；还原「默认按量付费占多数」与 2026-11-18 实测日期） |
+| `deepseek-api/reasoning-effort-…` | Fix/Refs 中文 | Fix 与 Refs 改回英文，`3f8c6ba3` + `think` 退役说明保留（-58 B） |
+| `tooling/zero-hits-for-the-old-path-…` | Refs 括注 + `与` 连接词 | 还原 base 的标题大写与全部英文（+1 B，见下「膨胀」） |
+| `tui/inline-mode-drift-…` | **承重句被削掉**（并非翻译） | 回补 base 的完整 Saw/Why/Fix/Lesson（+205 B） |
+| `go/slash-menu-status-bar-…` | Refs 括注中文 | 还原英文，并回补 base 的「instead of printing…」从句 |
+| `hook-memory/the-terminal-lifecycle-…` | Saw 的 `(card c_xt6ql7) 两例：` | `(card c_xt6ql7) two near-misses:`，Why 的 LIFO 语义补全 |
+| `ci-gates/gofmt-gate-…` / `deepseek-api/provider-model-alias-…` / `deepseek-api/v4-1-launch-…` | 承重句被削 | 逐条回补（见上表「3 处承重句」） |
+
+**修复后复核**（三条口径全过，脚本只读、不写仓库）：
+
+```
+被翻译(CJK 0 -> >20)            : 0
+base 英文为主而 CJK 增长        : 0
+base 中文为主而英文词暴涨       : 0
+语言字段级复核（按 bullet）      : 仅 1 条 `release-upgrade/changelog-…` 的 Refs 从 0→21 CJK
+```
+
+最后那 1 条是**有意为之**：卡面 ② 明确要求 Refs 写「机制在 butler 仓，本仓只钉 wire format
+约定」，原文的 `internal/drive/changelog.go` / `scripts/deploy.sh` 必须消失。该条 base 就是
+中英混排（CJK 200），Refs 换成中文解释属于 ② 的指定改法，不是英译中。
+
+**遗留（如实登记，不改）**：`tooling/go-s-time-parseduration-…` 比 base 大 3 B —— 唯一变化是
+Refs 从 `cmd/seek/skill_query.go:cmdSkillStats` 改成 `internal/skillcli/query.go:cmdSkillStats`，
+新路径字符多 3 个。这是 ② 的指定改法（死引用必须换掉），不是压缩失败。
+
 
 ## 验收
 
-**A) 体积闸** — `bash scripts/weight.sh | grep '^docs/pitfalls'`：
-`docs/pitfalls  521052  2799  533500  ok` → STATUS ok 且 ≤524000（目标线也满足，余 2948 B）。
+**A) 体积闸** — `bash scripts/weight.sh | grep '^docs/pitfalls'`（返工后复跑）：
+`docs/pitfalls  523427  2799  533500  ok` → STATUS ok 且 ≤524000（目标线也满足，余 573 B）。
 
-**B) 事实不丢** — 复用 `docs/evidence/c_snscbi/verify-facts.py`（base `7fa943a5`）。
-把 ② 的 5 个「按要求删掉死引用」的文件排除后，其余 255 个压缩文件整体复跑：
-
-```
-OK: 255 个改动文件、3918 个事实 token 全部仍在；结构与五弹齐全
-```
-
-含那 5 个的完整清单（260 个 .md）结果：
+**B) 事实不丢** — 复用 `docs/evidence/c_snscbi/verify-facts.py` 的只读副本（base `7fa943a5`，
+把 `OUT_DIR` 指向 `/tmp`，不写仓库里那份已跟踪的 `facts-report.txt`）。
+排除 ② 里「按要求删掉死引用」的 5 个文件后，其余 248 条（247 条可比 + 1 条新增）整体复跑：
 
 ```
-OK/缺项统计：260 个改动文件、4004 个事实 token；5 个文件报缺，缺的 token 全部是 ② 里
-按卡面指令删掉的死引用本身，其余 0 缺失：
+base=7fa943a5 list=/tmp/list250.txt checked=247 facts=3779
+3 条 = 「基线里没有此文件（新增条目，跳过）」= 2 条 FIM 下沉件 + 1 条本卡新条目
+其余 247 条：0 缺失，结构与五弹齐全
+```
+
+含那 5 个的完整清单（255 个 .md，返工轮实测）结果：
+
+```
+文件名列表 = 255；2 条在 base 不存在（FIM 下沉件），1 条是本卡新增 —— 故 checked=252、facts=3865
+其中 5 条报缺，缺的 token 全部是 ② 里按卡面指令删掉的死引用本身，其余 0 缺失：
   config-precedence/…：internal/config/rawwait.go（拼错文件名 → 改正为 rawwrite）
   deepseek-api/reasoning-effort-…：internal/tools/think/think.go:bumpEffort（工具已退役）
   go-language/deepseek-http-5xx-…：FIM（工具链已退役，见 ①）
