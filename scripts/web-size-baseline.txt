@@ -180,7 +180,15 @@
 #  主会话在主检出重跑 gate 自会落回该值。
 #  本次同时结清 ①+② 而非只抬 ①：合并闸是绝对字节数对 pin，留着 ② 不抬则闸
 #  恒红且无从 --force 之外落地（先例 c_vxh4ro 一次吸收 62 提交漂移，同姿势）。
-32039988
+32077112
+# 2026-12-02 c_scmwbi 合并收尾棘轮：+37124B（DELTA-added，只认这一笔）。
+# 来由：af66550d（c_sbiect 合入）落在 c-model-retired 的 pin 32039988B 之后，
+# 主检出跑 gate 得 built 32077112B / delta +37124B——无人棘轮，按本卡纪律
+# 结清。读数在主检出（linux/amd64 CGO_ENABLED=0、go1.27.3、非 -trimpath），
+# 与闸的判定同口径。合并走 butler drive merge（合并账记「仓库闸=3道绿」），
+# 三闸在合并点真跑了：doc-budgets / pitfalls-check / web-gate 全绿。
+# 本分支自身对二进制零增量（只改 scripts/、基线、坑点 md、PRD 一行）——
+# 这 37124B 全部是他人漂移，归属见上，不是 c_scmwbi 的增量。
 # 2026-11-28 c_lf2qrc 390px 审计行结论可见（本卡 delta +4120B，DELTA-added）：
 # 同路径非 -trimpath 实测（linux/amd64 CGO_ENABLED=0，同 worktree stash 往返）：
 # 32024673B → 32028793B；-trimpath 交叉核：31948663B → 31952847B（+4184B）。
