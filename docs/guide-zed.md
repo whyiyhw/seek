@@ -422,6 +422,37 @@ acp: mcp closed 1 server(s)
 
 ---
 
+### 5.8 轮内输入 / Mid-turn input（`session/prompt` 在回合中到达）
+
+**一句话**：同一个 session 已经有一轮在跑时，客户端再发一条 `session/prompt`，seek 不吞、不打断，而是把那句话**并进正在跑的那一轮**，落在它的下一个推理边界上（工具批结果提交之后、下一次 LLM 调用之前）—— 与 TUI 的 `/steer` 是同一条边界、同一个引擎能力（`pkg/agent.QueueUserMessage`）。
+
+**两段分手**（改这条路径的人必须知道哪半在哪）：
+
+| 层 | 职责 | 文件 |
+|---|---|---|
+| 传输（`internal/acp`） | 探测「本 session 是否有一轮在飞」；有则优先问 `TurnInjector`（可选兄弟接口），它拒绝就回 `-32000` **回合间拒绝**。绝不排队静默。 | `internal/acp/server.go` dispatch `session/prompt` |
+| 后端（`cmd/seek`） | 判断这**具体一句**能否注入：是不是本 session、是否纯文本、cap 是否够；通过则入队并立刻回包。 | `cmd/seek/main.go` `PromptDuringTurn` |
+
+**wire 形状（卡片 c_c26s26 选定的 A 案）**：`session/prompt` 的**响应**是规范自己的 `end_turn` —— 这条 prompt 没有产生自己的轮次，这是实话；而 `_seek_turn_stop` 帧带 `stopReason: "injected"`，给 fleet 工具（paseo/butler）一个可机读的「这是被并入的，不是正常结束的」判别。**没有新增规范枚举**，v1 客户端照旧丢弃未知 tag（§4.1 已记这个行为）。
+
+```json
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"…","update":{"sessionUpdate":"_seek_turn_stop","stopReason":"injected","detail":"queued into the running turn at its next inference boundary"}}}
+{"jsonrpc":"2.0","id":7,"result":{"stopReason":"end_turn"}}
+```
+
+**会被拒绝的四类输入**（客户端收到 `-32000` + 一句可读原因，应回合作间重试）：
+
+- **另一个 session 的轮在跑**：agent 是进程级单例、共享机器一次只跑一轮，注入会把这条话投进**错的会话**。静默错投比拒绝糟得多。
+- **带图片**：图片要过视觉车道（`visionRouter`），注入通道只有字符串，没有 `ImageParts` 的位置。
+- **引用文档**（`filerefs.Detect` 命中）：文档要上传往返（`FileParts`），同一个理由。
+- **空文本 / cap 超限**（8 KiB 单条、每轮 4 条，`pkg/agent` 的既有 cap）。
+
+**为什么不做 mid-generation**：`pkg/agent` 的注入边界是「工具批之后」。往流中间插一条 user 消息会破坏 `assistant(tool_calls)` ↔ `tool` 的配对，DeepSeek 会对之后每个请求回 400（`docs/pitfalls/agent-loop/esc-mid-stream-poisoned-…`）。Claude Code 的 steer 也是这条边界。
+
+**与打断的区别**：客户端若先发 `session/cancel` 再发新 prompt（Zed 的常见做法），那是**它自己的选择**——seek 老实停在 `cancelled`。轮内输入只在客户端**不** cancel、直接发第二条 prompt 时生效。
+
+---
+
 ## 6. 调试 / Debugging
 
 连不上、或选了 seek 没反应：
