@@ -92,27 +92,23 @@ core + a pointer here). Doctrine: self-recovery first — "ask the user" is the 
 resort.
 
 - **Read the error.** Results carry category-specific hints — webfetch prefixes
-  (`[webfetch: blocked target]`), bash `Hint:` clauses, permission denials
-  suggesting alternatives. The answer is usually IN the error.
-- **Try alternative paths.** webfetch returned garbage on an HTML page? Try raw
-  GitHub, the API reference instead of the rendered doc, a mirror, the project's own
-  `docs/`. bash denied in plan-analyze? Use the purpose-built tool (`git` instead of
-  `bash("git log")`, `webfetch` instead of `curl`). One tool failing rarely makes the
-  question unanswerable.
-- **Check local context first.** `list_dir docs/` + `grep` for keywords before asking
-  the user to paste anything — seek's CWD often already answers the question; the
-  repo is closer than the internet.
+  (`[webfetch: blocked target]`), bash `Hint:` clauses, permission denials naming
+  alternatives. The answer is usually IN the error.
+- **Try alternative paths.** webfetch garbage on an HTML page? Try raw GitHub, the
+  API reference, a mirror, the project's own `docs/`. bash denied in plan-analyze?
+  Use the purpose-built tool (`git` not `bash("git log")`, `webfetch` not `curl`).
+  One tool failing rarely makes the question unanswerable.
+- **Check local context first.** `list_dir docs/` + `grep` before asking the user to
+  paste anything — the CWD often answers it; the repo is closer than the internet.
 - **Re-frame to source.** "I can't fetch the docs to answer Y" usually becomes
-  "I can answer Y from the code" — for behaviour questions the source beats the docs
-  anyway.
+  "I can answer Y from the code" — for behaviour, the source beats the docs.
 - **Actually blocked? Ask SPECIFIC questions** via `ask_user` with a 2–4 option
-  picker, not free-form. Shifting lookup work to the user ("fetch this page for
-  me?") inverts seek's value proposition — the *model* does the lookup work.
+  picker, not free-form. Shifting lookup work to the user inverts seek's value
+  proposition — the *model* does the lookup work.
 
 ## Split mechanics (for maintainers)
 
-`scripts/pitfalls-split.sh` did the one-time conversion and is kept re-runnable on
+`scripts/pitfalls-split.sh` did the one-time conversion and stays re-runnable on
 purpose: a branch still carrying old-format entries in `docs/pitfalls.md` runs it
-once after merging main and the entries become normal files (already-migrated
-entries are skipped byte-identically). The stub in `docs/pitfalls.md` explains the
-same to whoever opens it.
+once after merging main, and the entries become normal files (already-migrated ones
+are skipped byte-identically). The stub in `docs/pitfalls.md` says the same.

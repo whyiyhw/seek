@@ -1,6 +1,6 @@
 ### Static prompt prose can name tools the request's tools array won't carry — by design
-- **Saw**: the `sysprompt.Header.MCPSection` (MCP-D2) is assembled right after `mcptool.LoadServers`, but the `-tools` whitelist (`applyToolsWhitelist`) narrows the registry later — under `seek -tools read,grep` with MCP servers configured, the prompt names tools not callable that session.
+- **Saw**: `sysprompt.Header.MCPSection` (MCP-D2) is assembled right after `mcptool.LoadServers`, but the `-tools` whitelist (`applyToolsWhitelist`) narrows the registry later — under `seek -tools read,grep` with MCP servers configured, the prompt names tools not callable that session.
 - **Why**: startup order is load-bearing — `session.New` freezes the composed prompt BEFORE the whitelist runs (the whitelist must see the full registry to validate `-tools` names, incl. MCP tools); filtering would restructure startup for the bare-core lane (v8·T1) that deviates from default composition.
-- **Fix**: kept it static, documented inline (`cmd/seek/main.go`, mcpSection declaration): the section describes what loaded; the request's tools array is the callable truth.
+- **Fix**: kept it static, documented inline (`cmd/seek/main.go`, mcpSection declaration): the section describes what loaded; the request's tools array is the callable truth. No test pin — the shape is the design.
 - **Lesson**: the system prompt is static prose, NOT a mirror of the per-request tools array — don't couple prompt assembly to registry mutation order; narrower tools with broader prose is accepted (the model learns unavailability from the refusal).
 - **Refs**: `cmd/seek/main.go`, `internal/sysprompt/sysprompt.go`, `docs/prd/feature-mcp-client.md` §3.1
