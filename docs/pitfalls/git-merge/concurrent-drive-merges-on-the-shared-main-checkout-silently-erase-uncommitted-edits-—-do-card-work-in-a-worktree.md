@@ -1,5 +1,5 @@
 ### Concurrent drive merges on the SHARED main checkout silently erase uncommitted edits — do card work in a worktree
-- **Saw**: mid-card (2026-11-18), an uncommitted `pkg/agent/events.go` edit vanished: `git status` clean, two merge commits (`c_5gy5h6`, `c_wwpdxp`) on main landed while it sat in the working tree. The butler drive flow merges into the checkout other sessions edit from.
+- **Saw**: mid-card (2026-11-18) an uncommitted `pkg/agent/events.go` edit vanished: `git status` clean, two merge commits (`c_5gy5h6`, `c_wwpdxp`) landed on main while it sat in the working tree — the butler drive flow merges into the checkout other sessions edit from.
 - **Why**: a drive merge (or its cleanup) runs checkout/reset-class git operations on the shared working tree; uncommitted foreign changes aren't theirs to preserve, and lose.
 - **Fix**: implement every card in its own `git worktree` on a `drive/...` branch (e.g. `/tmp/seek-wt-<card>` from main), test and commit there, then merge back from the main checkout in one short window — the discipline the drive sessions' own "worktree 沙盒" acceptance implies.
 - **Lesson**: on this repo the main checkout is a SHARED merge target, not a private workspace. Uncommitted work there has no owner protecting it.
