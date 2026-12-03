@@ -5064,10 +5064,20 @@ function syncThemeNote() {
 // 逐次回答的。失败 = 服务端 -32602 的原因进 #set-save-err，并把整段表单按
 // 上一次成功快照重画（控件回到原值，不假装改成功）。
 //
-// 顶部说明是动态口径：live 组（默认 provider / 默认模型 / 温度 / 自动压缩）
-// → 下一条消息生效；restart 组（并发上限 / yolo / web 监听 / 候选项目）→
-// 重启 seek serve 生效。每次保存后在表单末尾给两行结果（live / restart 各
-// 一行，逐键点名），空组写「本次未改」——绝不假装改了就当生效。
+// 顶部说明是动态口径，按 live 组的**真实语义**分三档（返工第 2 轮，与
+// c_rek5gq 的 live 组返工同源）：
+//   - 默认模型 = **新对话的默认值**。`-resume` 载入且会话已粘住 model 的旧对话
+//     不受它影响（session 存 model；只有显式 flag 能压过它），那要靠 composer
+//     的模型 chip——这里绝不承诺「改了旧对话就换模型」。
+//   - 默认 provider / 温度 / 自动压缩 → 下一条消息生效。温度**没有**模型那层
+//     粘性（session 不存 temperature），所以照旧逐条生效。
+//   - restart 组（并发上限 / yolo / web 监听 / 候选项目）→ 重启 seek serve 生效。
+// 每次保存后在表单末尾给两行结果（live / restart 各一行，逐键点名），空组写
+// 「本次未改」——绝不假装改了就当生效。
+//
+// 依赖：c_rek5gq 的返工（拆掉 executor 的启动快照转抄，argv 只留 binding 级
+// 覆盖）合并后，「默认模型 = 新对话默认」才真正生效——转抄未拆时 executor
+// 每个子进程都带启动快照的 --model，既有对话反而被它压过。
 const SET_KEY_NAMES = {
   'default_provider': '默认 provider',
   'model': '默认模型',
@@ -5082,6 +5092,11 @@ const SET_KEY_NAMES = {
 function setKeyNames(keys) {
   const out = keys.map(k => SET_KEY_NAMES[k] || k);
   return out.length ? out.join('、') : '本次未改';
+}
+// setHasKey 判「这一组里有没有某个键」——live 行的附加说明按它开关（模型
+// 是唯一带会话粘性的键，别的键不该吃那句限定）。
+function setHasKey(keys, key) {
+  return Array.isArray(keys) && keys.indexOf(key) >= 0;
 }
 
 // 控件工厂：tag + attrs（含 id/name/data-key）+ 可选无障碍标签。
@@ -5106,7 +5121,9 @@ async function serveSave(patch) {
     const live = document.createElement('div');
     live.id = 'set-live-note';
     live.className = 'set-save';
-    live.textContent = '已保存 · 下一条消息生效：' + setKeyNames((res && res.live) || []);
+    live.textContent = '已保存 · 下一条消息生效：' + setKeyNames((res && res.live) || [])
+      + (setHasKey((res && res.live) || [], 'model')
+        ? '。默认模型只影响新对话——已有对话用 composer 的模型 chip 切换' : '');
     const restart = document.createElement('div');
     restart.id = 'set-restart-note';
     restart.className = 'set-save';
@@ -5138,8 +5155,9 @@ function setMarshalNumber(el, key, patch) {
 
 async function renderServe() {
   setBody.replaceChildren();   // serveSave 回来重画时也走这里：整段表单重铺
-  setBody.appendChild(setNote('每一项改完立刻保存。默认 provider / 默认模型 / 温度 / '
-    + '自动压缩 = 下一条消息生效；并发上限 / yolo / web 监听 / 候选项目 = 重启 seek serve 生效。',
+  setBody.appendChild(setNote('每一项改完立刻保存。默认模型 = 新对话的默认值（已有对话要靠 '
+    + 'composer 的模型 chip 切换）；默认 provider / 温度 / 自动压缩 = 下一条消息生效；'
+    + '并发上限 / yolo / web 监听 / 候选项目 = 重启 seek serve 生效。',
     'set-serve-note'));
   try {
     const r = await settingsSnapshot();
@@ -5204,12 +5222,12 @@ async function renderServe() {
         }
         sel.value = cur;
         sel.addEventListener('change', () => serveSave({ 'model': sel.value || null }));
-        setBody.appendChild(setRow('默认模型', sel, '空 = 不发 --model，子进程用车道默认'));
+        setBody.appendChild(setRow('默认模型', sel, '新对话的默认值（已有对话靠 composer 的模型 chip 切换）；空 = 不发 --model，子进程用车道默认'));
       } else {
         const inp = setCtl('input', { id: 'set-model', name: 'model', 'data-key': 'model', placeholder: '模型 id（留空 = 车道默认）' });
         inp.value = cur;
         inp.addEventListener('change', () => serveSave({ 'model': inp.value.trim() || null }));
-        setBody.appendChild(setRow('默认模型', inp, '模型菜单不可用时退纯文本'));
+        setBody.appendChild(setRow('默认模型', inp, '新对话的默认值；模型菜单不可用时退纯文本'));
       }
     }
 

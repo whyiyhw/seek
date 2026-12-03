@@ -201,6 +201,14 @@ if (!await openSetTab('serve')) ck('服务配置 tab 打开', false, '#set-body 
       model: q('set-model') ? q('set-model').tagName : '',
       modelVal: val('set-model'),
       modelGroups: q('set-model') ? q('set-model').querySelectorAll('optgroup').length : 0,
+      // 模型行的 hint 文案（.set-row .d）：返工第 2 轮要求它落「新对话的默认值」
+      // 口径（会话粘性下老对话不受它影响），不是笼统的「下一条消息生效」。
+      modelHint: (() => {
+        const el = q('set-model');
+        const row = el && el.closest ? el.closest('.set-row') : null;
+        const d = row ? row.querySelector('.d') : null;
+        return d ? d.textContent : '';
+      })(),
       temp: q('set-temp') ? q('set-temp').type : '',
       tempVal: val('set-temp'),
       tempPh: q('set-temp') ? q('set-temp').placeholder : '',
@@ -227,6 +235,12 @@ if (!await openSetTab('serve')) ck('服务配置 tab 打开', false, '#set-body 
   ck('默认模型是下拉（optgroup 按车道分组）且值=空（fixture 未设）',
     s.model === 'SELECT' && s.modelVal === '' && s.modelGroups === 2,
     JSON.stringify([s.model, s.modelVal, s.modelGroups]));
+  // 返工第 2 轮验收 (a)：model 行的 hint 必须落「新对话」口径——语义是
+  // 「新对话的默认值」，不是「下一条消息生效」（会话粘住 model 的老对话不吃它）。
+  ck('默认模型行 hint 写「新对话」口径（不是笼统的下一条消息生效）',
+    s.modelHint.includes('新对话'), s.modelHint);
+  ck('默认模型 hint 不承诺改变已有对话（点名 composer 模型 chip）',
+    s.modelHint.includes('chip') || s.modelHint.includes('已有对话'), s.modelHint);
   ck('温度是数字框且值=空', s.temp === 'number' && s.tempVal === '', JSON.stringify([s.temp, s.tempVal]));
   ck('温度占位写清「留空 = 车道默认，不发行该键」',
     s.tempPh.includes('留空') && s.tempPh.includes('不发行该键'), s.tempPh);
@@ -257,6 +271,9 @@ trace('景 2：改模型');
   await until('模型保存回包（live 行落地）', `!!document.getElementById('set-live-note')`);
   const notes = await saveNotes();
   ck('live 行点名默认模型', notes.live.includes('默认模型'), notes.live);
+  // 返工第 2 轮：live 行如实限定「默认模型只影响新对话」——别让读者以为
+  // 改完就换了手上这个（可能被 -resume 会话粘住的）对话的模型。
+  ck('live 行点明默认模型只影响新对话', notes.live.includes('只影响新对话'), notes.live);
   ck('restart 行写「本次未改」', notes.restart.includes('本次未改'), notes.restart);
   const snap1 = await getSnap();
   ck('settings/get 回读 model=glm-5.3（真的落盘）', snap1.model === 'glm-5.3', String(snap1.model));
