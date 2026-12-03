@@ -36,10 +36,24 @@ package controlplane
 //   live    — the next message already sees it. default_provider /
 //             model / temperature / auto_compact are re-read by the
 //             `seek -p` CHILD the plane spawns for each message, so a
-//             write lands on the next turn.
+//             write lands on the next turn. This is REAL since c_rek5gq's
+//             rework: the executor no longer hoists config `model` /
+//             `temperature` onto the child argv, so nothing shadows the
+//             child's own startup read.
+//
+//             Exact meaning of the `model` row: the **default for NEW
+//             conversations**. A conversation being resumed keeps its
+//             saved session model — cmd/seek's ladder is --model > loaded
+//             session.Model > config.model > lane default, and the plane
+//             passes no flag when the composer chip is unset. Switching
+//             an OLD conversation's model is the chip's job (a binding-
+//             level --model, c_sbiect), not this panel's.
 //   restart — the RUNNING serve process read these once at startup:
 //             serve.max_concurrency / serve.yolo / serve.web_addr /
 //             serve.projects need `seek serve` to be restarted.
+//
+// The same "new conversations only" wording lives in the config key
+// table (docs/guide-config.md) — the two must not drift apart.
 //
 // What the panel adds over reading the file is the EFFECTIVE view:
 // defaults resolved (max concurrency 4, web_addr 127.0.0.1:8790), the

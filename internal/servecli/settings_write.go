@@ -30,12 +30,23 @@ package servecli
 //	        serve.projects — the RUNNING `seek serve` read these once
 //	        at startup.
 //
-// One nuance worth knowing while reading the code: the executor passes
-// config `model` / `temperature` to the child as explicit flags from
-// the snapshot IT loaded at serve startup. A live write therefore lands
-// on children that receive no such flag, or on a restarted plane;
-// everything else (provider, auto_compact, the serve knobs' restart
-// semantics) follows the table above. Restarting clears the nuance.
+// `live` is real, not a promise: the planner does NOT hoist config
+// `model` / `temperature` onto the child argv (c_rek5gq rework). The old
+// executor carried the serve process's startup snapshot as --model /
+// --temperature, which shadowed any later write until a serve restart —
+// the classification said "next message" while the flag said "startup".
+// The only argv-level model knob left is the per-binding composer chip
+// (ExecRequest.Model), which is a different thing: it OVERRIDES, it does
+// not snapshot.
+//
+// Accepted semantic consequence of losing the config flag: `-resume` on
+// a conversation that has a saved model keeps that model — cmd/seek's
+// ladder is flag > loaded session.Model > config.model > lane default,
+// and no flag is passed. So the panel's "model" row is precisely the
+// **default for NEW conversations**; an existing conversation's model is
+// switched by the composer's chip (a binding-level --model). Stated in
+// webfrontend_settings.go's live-group comment and in the config key
+// table (docs/guide-config.md) so the page's wording cannot overpromise.
 
 import (
 	"encoding/json"
