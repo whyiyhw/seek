@@ -132,7 +132,10 @@ seek skill install <path|url>      # Install a skill
 seek skill list                    # List installed skills
 seek skill drafts                  # Review distilled skill drafts (list/preview/approve)
 seek agents list                   # Typed-agent registry (project > user > config > builtin)
+seek auth                          # Which lane has a credential, and from where (env / config / login)
 seek auth opencode                 # Browser login for the OpenCode Go lane (--status / --logout / --org)
+seek auth opendesign               # Paste/replace a key for any key lane (deepseek … opendesign, glm)
+seek auth help                     # Its own help page: usage, key lanes, opencode flag surface
 seek session export [id] [-o f]    # Render a transcript as markdown (source file untouched)
 seek checkpoint list               # List git checkpoints
 seek checkpoint restore <turn>     # Restore working tree
@@ -189,6 +192,7 @@ seek judge help                     # the full contract
 | `SEEK_GUIDANCE=0` | Opt out of turn-boundary guidance hints (retry-loop / failure-run). On by default |
 | `SEEK_AUTOPILOT_ALLOW_METERED` | Approver name that unlocks metered-key usage for cron-fired autopilot; unset = refuse (unattended runs ride subscription lanes) |
 | `SEEK_ACP_*` | ACP lane knobs (`SEEK_ACP_YOLO` / `SEEK_ACP_PROVIDER` / `SEEK_ACP_MODEL` / `SEEK_ACP_PERMISSION_TIMEOUT` / `SEEK_ACP_ASK_TIMEOUT` / `SEEK_ACP_LOG`) — see [guide-zed.md](guide-zed.md) §5 |
+| `SEEK_REMOTE_GUARD` | One-launch override of the no-remote guard's per-lane switches: `<lane>=<on\|off>`, comma-separated (e.g. `acp=on,autopilot=off`). Beats `remote_guard.lanes` in config.json; see [guide-config.md](guide-config.md)「No-remote 守卫」 |
 | `SEEK_HOME` | Override `~/.seek/` location |
 | `SEEK_WEBFETCH_ALLOW_HTTP=1` | Allow http:// URLs in webfetch (dev only) |
 | `SEEK_LLM_TRACE=1` | One stderr line per second-tier stream retry (openai/opencode/glm/opendesign/compatible). Silent recovery is undebuggable otherwise; off by default so the wire stays byte-identical |

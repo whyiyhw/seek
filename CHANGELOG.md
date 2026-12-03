@@ -5,6 +5,8 @@
 - c_c2hckz：seek: config 增顶层 model / temperature 键，贯穿 TUI 默认与 serve 子进程
 - c_sbiect：seek: composer 模型 chip 可点选 —— 按会话切模型（binding.Model → --model）
 - c_scmwbi：web-gate 基线重铸后仍未棘轮：合并点只抬卡 delta，累积漂移需单独结清（已在本卡代偿一次）
+- c_rg4nl2：seek: 缺 key 时有了可达的引导入口 —— `seek --provider=X` 交互式就地粘贴并继续、`seek auth <车道>` 可重入补/换 key（无参数印凭证来源表、`seek auth help` 自带帮助），非交互车道照旧单行报错；「交互式」判据改用 isatty（`< /dev/null` 不再被当成有人在敲键盘），车道判别改读 `flag.Args()[0]`（` --provider=X goal` 这类前置标志不再漏过无人值守闸）
+- c_wi7hzl：seek: no-remote 守卫写死在代码——ACP 车道误拦用户明确授权的 push，改为配置驱动
 
 ## v0.14.0（2026-12-01）
 

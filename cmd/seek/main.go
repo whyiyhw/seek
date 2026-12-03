@@ -246,7 +246,7 @@ Commands:
   session      export a transcript to markdown (export)
   checkpoint   file checkpoints (list / restore / prune); undo / redo are aliases
   keys         keybinding config (list / check / actions)
-  auth         browser login for a provider lane (opencode)
+  auth         credentials: browser login (seek auth opencode) or paste a key (seek auth <lane>)
   goal         unattended main-agent loop:   seek goal run "<goal>"
   autopilot    unattended orchestration:     seek autopilot run "<goal>"
   judge        judge a JSONL batch against a caller-owned rubric ("seek judge help")
@@ -290,13 +290,16 @@ func run() error {
 	// top-level flags. The markdown renderer lives in
 	// internal/sessionexport (pure, reusable) so the serve web panel
 	// can call it directly when a transcript download button lands.
-	// `seek auth opencode` — browser device login for the OpenCode Go
-	// lane, stored at ~/.seek/opencode-auth.json. Dispatched early for
-	// the same reason as the other verbs: it needs no provider probe,
-	// no session and no project, and it must work when the lane is
-	// currently unauthenticated (which is the whole point).
+	// `seek auth` — credentials. Two shapes: `seek auth opencode` is the
+	// browser device login for the OpenCode Go lane (stored at
+	// ~/.seek/opencode-auth.json); `seek auth <key lane>` re-enters key
+	// entry for any lane, which is the reachable counterpart of the
+	// one-shot first-run wizard (c_rg4nl2). Dispatched early for the same
+	// reason as the other verbs: no provider probe, no session and no
+	// project — and it must work precisely when the lane is currently
+	// unauthenticated.
 	if len(os.Args) >= 2 && os.Args[1] == "auth" {
-		return opencodeauth.Run(os.Args[2:], os.Stdout, os.Stderr)
+		return runAuthCommand(os.Args[2:], os.Stdin, stdinIsTTY(os.Stdin), os.Stdout, os.Stderr)
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "session" {
 		return sessioncli.Run(os.Args[2:], os.Stdout, os.Stderr)
@@ -714,6 +717,36 @@ func run() error {
 		// bufio.Scanner, and pingDeepSeek derives its own 10s timeout.
 		if _, werr := runSetupWizard(context.Background(), os.Stdin, os.Stderr); werr != nil {
 			return werr
+		}
+	}
+
+	// In-place key gap: an explicit --provider whose lane has no
+	// credential on this machine. The wizard above cannot fire here
+	// (`--provider` is set, and any OTHER lane's saved key keeps
+	// shouldTriggerWizard false — the exact trap of c_rg4nl2: a machine
+	// with a DeepSeek key could never be walked through adding an
+	// OpenDesign one).
+	//
+	// Interactive launches only. Every headless lane (json / -p / rpc /
+	// benchmark / acp / autopilot / goal) must keep failing with
+	// buildProvider's one-liner: a paste prompt there would wait on stdin
+	// that no human is watching, which is the same hang the wizard guards
+	// against with stdinIsTTY.
+	if *providerFlag != "" {
+		cfg, cfgErr := config.Load()
+		interactive := startupKeyPromptAllowed(
+			stdinIsTTY(os.Stdin),
+			willUseTUI(*jsonOut, *prompt, *benchmarkTask, *rpcMode, *dreamFlag),
+			autopilotLane,
+			firstPositional(flag.Args()),
+		)
+		if lane := missingKeyProvider(*providerFlag, cfg, cfgErr, interactive); lane != "" {
+			if werr := promptMissingKey(context.Background(), lane, os.Stdin, os.Stderr); werr != nil {
+				return fmt.Errorf("no %s credential — paste one at this prompt, run `seek auth %s`, or set %s: %w",
+					lane, lane, envVarFor(lane), werr)
+			}
+			// Nothing else to plumb: buildProvider re-reads the config file
+			// from disk, so the key just saved is the one it will use.
 		}
 	}
 
@@ -1169,21 +1202,27 @@ func run() error {
 	readCfg := bashCfg
 	bashEnvKeep := bashCfg.BashEnvPassthrough
 	goalBash := bash.New(policy).WithBackground(bgMgr).WithEnvPassthrough(bashEnvKeep)
-	// No-remote guard for the unattended lanes: goal and SEEK_ACP_YOLO
-	// (docs/prd/archive/feature-paseo-provider.md §3.3) both run yolo with no
-	// human to ask — yolo opens LOCAL edit/shell only; push/PR-class
-	// remote mutations stay blocked (double insurance with the drive
-	// cards' own "never push" sandbox discipline). The lane label rides
-	// the refusal so an ACP session (where a human IS present) is not
-	// told it is goal mode (c_ajza7r). Both flags cannot be true at once
-	// (goalMode/acpYolo key off mutually exclusive argv[1]); ACP is
-	// checked first so the ordering is explicit if that ever changes.
+	// No-remote guard, configuration-driven since c_wi7hzl. The posture
+	// belongs to the LANE (autopilot.LaneGuardDefault: goal/autopilot ON,
+	// acp OFF) and ~/.seek/config.json's `remote_guard` section (plus
+	// $SEEK_REMOTE_GUARD) can move it per lane or append patterns. The
+	// lane label still rides the refusal so a refusal cannot assert a
+	// posture its lane doesn't have (c_ajza7r). Resolved ONCE here —
+	// the guard is a startup posture, never flipped mid-session. ACP
+	// first: the two modes are mutually exclusive today, and the
+	// ordering makes the precedence explicit rather than accidental.
+	guardPolicy, guardWarns := resolveGuardPolicy(bashCfg)
+	for _, w := range guardWarns {
+		fmt.Fprintln(os.Stderr, "remote_guard:", w)
+	}
 	if goalMode || acpYolo {
 		lane := autopilot.LaneGoal
 		if acpYolo {
 			lane = autopilot.LaneACP
 		}
-		goalBash = goalBash.WithDeny(laneGuard(lane))
+		if guard := guardFor(guardPolicy, lane); guard != nil {
+			goalBash = goalBash.WithDeny(guard)
+		}
 	}
 
 	// Deterministic turn-boundary guidance. One Guide per session (its
@@ -1609,7 +1648,9 @@ func run() error {
 	// SEEK_ACP_YOLO the old wording claimed "autopilot runs unattended"
 	// while a human was present and had asked for the push). ACP first —
 	// the two modes are mutually exclusive today, order makes the
-	// precedence explicit rather than accidental.
+	// precedence explicit rather than accidental. c_wi7hzl: the label is
+	// only a candidate — guardPolicy decides whether that lane actually
+	// mounts the guard, and guardFor returns nil when it does not.
 	autopilotGuardLane := ""
 	if acpYolo {
 		autopilotGuardLane = autopilot.LaneACP
@@ -1674,16 +1715,16 @@ func run() error {
 				hooksFn: func() *hooks.Registry {
 					return hooksReg.CloneWithout(bgNotifier)
 				},
-				maxTokens:     *maxTokens,
-				maxTurns:      *maxTurns,
-				getModel:      func() string { return sessionModel },
-				getEffort:     func() string { return sessionEffort },
-				temperature:   temperatureValue,
-				routes:        buildSubagentRoutes(dsClient, *baseURL),
-				bashGuardLane: autopilotGuardLane,
-				bashSandbox:   autopilotMode,
-				bashEnvKeep:   bashEnvKeep,
-				bgMgr:         bgMgr,
+				maxTokens:   *maxTokens,
+				maxTurns:    *maxTurns,
+				getModel:    func() string { return sessionModel },
+				getEffort:   func() string { return sessionEffort },
+				temperature: temperatureValue,
+				routes:      buildSubagentRoutes(dsClient, *baseURL),
+				bashGuard:   guardFor(guardPolicy, autopilotGuardLane),
+				bashSandbox: autopilotMode,
+				bashEnvKeep: bashEnvKeep,
+				bgMgr:       bgMgr,
 			}),
 		})
 		if smerr != nil {
@@ -3002,9 +3043,10 @@ func fileResolver(projectAbs string, client *deepseek.Client) *deepseek.FileReso
 
 // runAutopilot drives the v7 柱 N unattended loop: decompose the goal,
 // fan out to no-remote-guarded worktree subagents, aggregate, push the
-// summary. The subagents are already guarded (bashGuardLane set on their
-// manager for the whole autopilot process), so they produce LOCAL commits
-// only — the user reviews + pushes in the morning.
+// summary. The subagents are already guarded (remote_guard leaves the
+// autopilot lane ON by default, so their manager carries the bash guard
+// for the whole run), so they produce LOCAL commits only — the user
+// reviews + pushes in the morning.
 func runAutopilot(ctx context.Context, client *deepseek.Client, provider llm.Provider, model string, mgr *subagent.Manager, wtMgr *worktree.Manager, goal string) error {
 	if goal == "" {
 		return fmt.Errorf("usage: seek autopilot run \"<goal>\"")

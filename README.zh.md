@@ -16,7 +16,7 @@
 
 整个平台就是单个 **静态 Go 二进制**——**~6 MB 下载体积**、**无常驻 daemon、无 telemetry、不依赖 Python/Node 运行时、没有 seek 自营后端**——v0.11 起立在三根轴上：
 
-- **多端驱动。** 原生终端 TUI · 浏览器聊天页（`seek serve --frontend=web`——内嵌页面、SSE 流式、token 认证）· IDE（`seek acp` 接 Zed 等 ACP 客户端、`seek -rpc` JSON-RPC 2.0）· 无头车道：无人值守 ACP 下，派单方传来的 `cwd` 锚定所有工具，`SEEK_ACP_YOLO=1` 自动放行本地动作、照堵 push/PR——seek 自身已作为一个派单车道跑在 ACP 编排器（paseo）之下。
+- **多端驱动。** 原生终端 TUI · 浏览器聊天页（`seek serve --frontend=web`——内嵌页面、SSE 流式、token 认证）· IDE（`seek acp` 接 Zed 等 ACP 客户端、`seek -rpc` JSON-RPC 2.0）· 无头车道：无人值守 ACP 下，派单方传来的 `cwd` 锚定所有工具，`SEEK_ACP_YOLO=1` 自动放行本地动作（远端变更的拦截面按车道配置，ACP 默认放行、goal/autopilot 默认照堵，见 [配置文档](docs/guide-config.md)「No-remote 守卫」）——seek 自身已作为一个派单车道跑在 ACP 编排器（paseo）之下。
 - **自蒸馏 skill。** `/distill` 把跑完的会话蒸馏成可人审的 SKILL.md 草稿——`--dry-run` 先预览、草稿落在任何会话都不加载的目录、安装永远是一步显式的人工动作。下个月的 agent 带着这个月的教训上岗。
 - **多条成本车道。** 自带 key 任选：**DeepSeek 优先**按量计费（实测 95–97% prefix-cache 命中）· **GLM** 独立计价（**Coding Plan** 订阅用户必须把 `providers.glm.base_url` 指到 `/api/coding/paas/v4` 端点——智谱按 URL 分账不按 key 分账，默认的 `/api/paas/v4` 扣的是充值余额，见 [配置文档](docs/guide-config.md)） · **OpenCode Go** 订阅包月 $10（请求数窗口限额、开放权重模型池；seek 以自有 `User-Agent` + 每会话 `x-opencode-session` 头自报身份） · **OpenDesign Cloud** 订阅（Go 档 $120/月额度 + 7 天/5 小时窗口，DeepSeek V4.1 Flash 扣减 0.5×）· OpenAI / Anthropic / Gemini 及任意 OpenAI 兼容端点（KIMI、…）兜底——子代理还能骑比父代理更便宜的车道。
 

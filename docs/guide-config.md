@@ -58,6 +58,7 @@ API 密钥的查找优先级从高到低：
 | `serve.web_addr` | string | web 前端的监听地址；只接受 loopback（127.0.0.1 / ::1 / localhost）与 tailnet CGNAT 100.64.0.0/10，0.0.0.0 等一律拒绝（写口用同一个校验闸）。`--listen` 旗标压过它。**写后需重启 `seek serve`** | 可写 · restart |
 | `serve.projects` | array | 会话可绑定的候选项目目录（须为存在的绝对路径）。**写后需重启 `seek serve`** | 可写 · restart |
 | `serve.project_roots` | array | `fs/list` 目录浏览的可达根集合（见 §3 末节 /bind 浏览器）；写口**不覆盖**此键 | 只读 |
+| `remote_guard` | object | No-remote 守卫的按车道开关 + 追加正则（`lanes` / `append`；缺省 = 车道默认：acp 不拦，goal/autopilot 拦）。见下节「No-remote 守卫」| 只读 |
 
 ---
 
@@ -211,6 +212,22 @@ seek --provider anthropic
 3. 输入 API 密钥（或确认使用已检测到的环境变量）
 4. 写入 `~/.seek/config.json`
 
+### 4.1 已有其它车道的 key 时补 key / Only one lane is keyless
+
+向导只在**所有** provider 都没有凭证时才会出现（`shouldTriggerWizard` 逐项扫 env + config），所以已经存了一把 DeepSeek key 的机器**永远**看不到它。补 key 有两条可达入口：
+
+```bash
+seek auth                                  # 每行道一条：谁有 key、来自 env 还是配置文件、opencode 是否已登录
+seek auth opendesign                       # 就地粘贴/替换该车道的 key（deepseek … opendesign、glm 全支持）
+seek --provider=opendesign                 # 交互式终端里等价：缺 key 就地提示粘贴，成功后继续本次启动
+```
+
+- `seek --provider=X` 的**就地提示只在交互式启动时出现**（真终端 + TUI 车道）；`-p` / `--json` / `--rpc` / `benchmark` / `acp` / `goal` / `autopilot` / 管道 stdin / **`< /dev/null`** 一律保持原来的单行报错 + 非零退出码，不会挂在一个等人贴 key 的提示上（无人值守车道没有人在看）。判据是 isatty，不是「stdin 是字符设备」——`/dev/null` 是字符设备却没有人在敲键盘。
+- `seek auth <车道>` 与就地提示走同一条保存路径（`config.SetKey` + `config.Save`），**都不改 `default_provider`**：补一把 key 不是「把这台机器的默认车道换过去」的声明，那是向导的活。`opencode` 例外地仍走浏览器登录（`seek auth opencode`），key 永远优先于已存的登录。
+- `seek auth <车道>` 也只吃交互式终端：管道/CI 里它会直接失败并点名该车道对应的环境变量（脚本该走 `export XXX_API_KEY=...`，env 本来就压过配置文件），绝不挂在读 stdin 上。`seek auth`（看状态）与 `seek auth opencode --status` 不需要 TTY。
+- `seek auth` 无参数时只读不写，可以当诊断用：env 里的 key 压过配置文件里的 key（`config.KeyFor` 的既有优先级），所以 401 时要先确认到底是哪一个来源在生效；在 `seek auth <车道>` 里导出着该车道的 env 变量时，粘贴前会先提醒「env 压过刚存的文件」。
+- `seek auth help` 是这条命令的独立帮助（用法 + 支持的 key 车道 + opencode 的 flag 面）。
+
 ---
 
 ## 5. 其他配置 / Other settings
@@ -281,6 +298,37 @@ seek --provider anthropic
 - **未知键零损失**：写口按 `map[string]json.RawMessage` 读原文件、只改白名单键、再写回 —— 本版本不认识的顶层键与 `serve` 子键原样保留（不走 `Load→Save`，那条路会把它们抹掉）。原子写与 0600 复用 `config.Save` 的 tmp+rename 形制。
 - **写面鉴权**：`/rpc` 走 §5.2 写面闸 —— cookie 凭证必须带同源 `Origin`（或 `X-Seek-Token`），否则 403 且不落盘；`?token=` / `Bearer` 的脚本面自带 token，无需 Origin。
 - 一处已知口径：`model` / `temperature` 的 `live` 是**真的**——executor 不再把 serve 启动快照当旗标传给子进程（c_rek5gq 返工删掉了那两个字段与两处 argv 追加），每个子进程自己重读 config.json。**准确的语义差**：`model` 是**新对话的默认模型**；`-resume` 进入一个已有会话时，会话粘住的模型压过 config（cmd/seek 的既有规则：flag 缺席 → loaded.Session.Model → config.model → 车道默认），老对话的模型由 composer 的 chip（binding 级 `--model`）来换。
+
+### No-remote 守卫（`remote_guard` 段）
+
+`remote_guard` 控制「no-remote 守卫」——那条拒绝 `git push` / `gh pr create` 这类**远程变更**的 bash 命令闸（`internal/autopilot/guard.go`，best-effort 字符串匹配，不是安全边界）。守卫的**默认姿态属于车道**，因为「有没有人在场」是车道的属性，不是某张正则表的属性（c_wi7hzl）：
+
+| 车道 | 默认 | 为什么 |
+|---|---|---|
+| `acp`（`seek acp` + `SEEK_ACP_YOLO=1`） | **不拦** | 人就在编辑器里，push 往往是用户当场的下一步；拦下来只会教模型绕过闸（2026-11-19 / c_wi7hzl 两轮同族摩擦） |
+| `goal`（`seek goal run`） | 拦 | 无人值守，只产出本地 commit 等人 review |
+| `autopilot`（`seek autopilot run`） | 拦 | 同上（PRD §4 D2） |
+| 其它/未知车道 | 拦 | fail closed：没听说过的车道不能悄悄继承最松姿态 |
+
+要改：在 `~/.seek/config.json` 里按车道开关，或追加自定义正则（企业 CA / 自建 git 网关）：
+
+```json
+{
+  "remote_guard": {
+    "lanes":  { "acp": true, "autopilot": true },
+    "append": [
+      { "pattern": "git\\s+lab-push", "refusal": "does not push to the corporate GitLab" }
+    ]
+  }
+}
+```
+
+- `lanes` 的键是车道标签（`acp` / `goal` / `autopilot`）；**只写你要改的车道**，没写的车道保持上表默认。`false` = 该车道不挂守卫。想恢复 ACP 车道旧行为，写 `"acp": true` 即可。
+- `append` 是**纯追加**：内置四条正则不能被配置文件删掉——「守卫不再拦 git push」永远意味着车道被关了，而不是表被截断。`pattern` 是 Go/RE2 正则，`refusal` 会拼进拒绝文案（空 = 一句通用话）。写坏的正则启动时报警并跳过，不会让 bash 瘫痪。
+- `$SEEK_REMOTE_GUARD` 为一次性覆盖（CI / 临时启动用），格式 `<lane>=<on|off>` 逗号分隔，例如 `SEEK_REMOTE_GUARD=autopilot=off,acp=on`；优先级 **env > config > 编译期默认**。无法解析的 token 报警并忽略，不回退猜测。
+- 守卫是**启动期姿态**，会话中不翻转（与 `SEEK_ACP_YOLO` / `safety_check` 同纪律）；改配置后要新开进程。
+- 拒绝文案本身不随配置变（三要素：best-effort 非安全边界、点名的车道、授权由人自己执行——c_ajza7r 定稿）。被拒时模型该做的是把命令交回终端/脚本，而不是换个写法躲匹配。
+
 
 ### 跨机器可复现（`--isolated` / `--memory`）
 
