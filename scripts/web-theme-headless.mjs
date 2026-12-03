@@ -15,12 +15,13 @@
 //              就是目标主题——dark 刷新首帧不白、light 刷新首帧不黑。
 //              bootstrap 在 <style> 之前同步跑完，根本没有过渡帧可闪
 //              （源码面由 TestWeb_PageThemeSettings 钉住顺序）。
-//   设置面板 → 只读口径落实：serve 侧配置每行值钉住（fixture 全非默认：
-//              provider=deepseek/并发 6/yolo 开/监听 ADDR/压缩 350000
-//              tokens/项目 1 条）、模型与温度行明写「无配置项」、关于区
-//              版本 + token …后 6 位；面板内零写入控件（无 input/select/
-//              textarea，button 仅主题三枚）；「编辑 config.json 后重启」
-//              文案在场。
+//   设置面板 → 可编辑口径（c_o4v4h7，取代只读口径）：serve 配置 8 行各是
+//              控件（provider/模型=按 settings/models 展开的下拉、温度=数字框
+//              且占位写「留空 = 车道默认，不发行该键」、并发/yolo/监听/自动
+//              压缩(开关+口径+阈值)/候选项目(增删)）；值等于 fixture（全非
+//              默认）；改一项（并发 6→5）立刻写，服务端 settings/get 回读
+//              变化，表单末尾出 live/restart 两行提示；非法值 99 被拒且
+//              控件回滚显示原值。关于区版本 + token …后 6 位不变。
 //   对比度   → 两主题 × 七个面（会话侧栏/状态栏/输入语音含录音态/设置/
 //              会话正文/记忆/统计/后台）：对每个可见文字元素取 computed
 //              color + 向上冒泡的有效底色，逐对算 WCAG 对比度，全 ≥4.5:1。
@@ -45,6 +46,7 @@ const CHROME = chromeIdx > 0 ? argv[chromeIdx + 1]
   || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const args = argv.filter((a, i) => a !== '--chrome' && i !== chromeIdx + 1);
 const pageUrl = args[0];
+const ADDR = new URL(pageUrl).host;   // serve 实际监听地址（web 监听行钉的就是它）
 const TOK_TAIL = args[1];
 const PROJ = args[2];
 const SID = args[3];
@@ -366,7 +368,12 @@ await waitReady();
   ck('dark 方向刷新后稳定', s.now === 'dark', s.now);
 }
 
-// ============ 景 3：设置面板只读口径 + 值钉住 + 关于区 ============
+// ============ 景 3：设置面板「可编辑」口径 + 值钉住 + 关于区 ============
+// c_o4v4h7 把服务配置 tab 从只读文本改成逐项控件：本景断言控件在场、值等于
+// fixture、能改（改完立刻写），且服务端 settings/get 真的读回新值——「只读
+// 口径」时代的断言（value 匹配 + 无输入框）整体作废。写流程的完整景
+// （非法值回滚 / live+restart 两行 / 自动压缩二选一 / 候选项目增删）在
+// scripts/web-settings-manual.sh 那对里。
 trace('景 3：设置面板');
 if (!await openSettings()) ck('设置面板再开', false, 'set-body 未落定');
 {
@@ -377,26 +384,88 @@ if (!await openSettings()) ck('设置面板再开', false, 'set-body 未落定')
     v: r.querySelector('.v') ? r.querySelector('.v').textContent : '' }))`);
   const find = kw => rows.find(r => r.k.includes(kw)) || { k: kw, v: '(缺行)' };
   const texts = await evalJS(`document.getElementById('set-body').textContent`);
-  // 8 行 serve 快照 + 每个候选项目一行（W6-6 前这些和关于区同在一个容器里，
-  // ≥10 是按「配置 + 关于」合并数出来的；分 tab 后只数本 tab）。
-  ck('服务配置 tab 行数 ≥9（serve 快照 + 每个候选项目一行）', rows.length >= 9, `rows=${rows.length}`);
-  ck('默认 provider=deepseek', find('provider').v.includes('deepseek'), find('provider').v);
-  ck('默认模型=无配置项口径', find('模型').v.includes('无配置项'), find('模型').v);
-  ck('温度=无配置项口径', find('温度').v.includes('无配置项'), find('温度').v);
-  ck('并发上限=6（配置值非默认4）', find('并发').v === '6', find('并发').v);
-  ck('yolo=开', find('yolo').v.includes('开'), find('yolo').v);
-  ck('web 监听非默认端口', /:1879\d/.test(find('监听').v), find('监听').v);
-  ck('自动压缩=350000 tokens', find('压缩').v.includes('350000'), find('压缩').v);
-  ck('候选项目=1 且含 fixture 路径', find('候选').v === '1' && texts.includes(PROJ),
-    find('候选').v);
-  ck('只读说明在服务配置 tab 顶部（用户语言：改 config.json 后重启）',
-    texts.includes('~/.seek/config.json') && texts.includes('重启') && texts.includes('只读'), '');
+  // 8 行，一行一个控件（候选项目一行内含全部路径 + 添加行）。
+  ck('服务配置 tab 恰 8 行（provider/模型/温度/并发/yolo/监听/压缩/候选项目）',
+    rows.length === 8, `rows=${rows.length}`);
+  const ctl = await evalJS(`(() => {
+    const q = id => document.getElementById(id);
+    const val = id => { const el = q(id); return el ? (el.type === 'checkbox' ? el.checked : el.value) : null; };
+    return {
+      provider: q('set-provider') ? q('set-provider').tagName : '',
+      providerVal: q('set-provider') ? q('set-provider').value : null,
+      model: q('set-model') ? q('set-model').tagName : '',
+      modelVal: q('set-model') ? q('set-model').value : null,
+      temp: q('set-temp') ? q('set-temp').tagName : '',
+      tempVal: q('set-temp') ? q('set-temp').value : null,
+      concVal: val('set-conc'),
+      yolo: q('set-yolo') ? q('set-yolo').type : '',
+      yoloVal: val('set-yolo'),
+      addrVal: val('set-addr'),
+      compact: q('set-compact') ? q('set-compact').type : '',
+      compactVal: val('set-compact'),
+      modeVal: val('set-compact-mode'),
+      thrVal: val('set-compact-val'),
+      addBtn: !!q('set-proj-add-btn'),
+      paths: [...document.querySelectorAll('#set-body .set-proj .p')].map(p => p.textContent),
+      total: document.querySelectorAll('#settings input, #settings select, #settings textarea').length,
+    };
+  })()`);
+  ck('默认 provider 是下拉（select）', ctl.provider === 'SELECT', ctl.provider);
+  ck('默认 provider=deepseek（有凭据车道里的 fixture 值）', ctl.providerVal === 'deepseek', String(ctl.providerVal));
+  ck('默认模型是下拉（select，来自 settings/models）', ctl.model === 'SELECT', ctl.model);
+  ck('默认模型 fixture 未设 → 空值项', ctl.modelVal === '', String(ctl.modelVal));
+  ck('温度是数字框（input）', ctl.temp === 'INPUT', ctl.temp);
+  ck('温度 fixture 未设 → 空（留空 = 不发行该键）', ctl.tempVal === '', String(ctl.tempVal));
+  const tempPh = await evalJS(`document.getElementById('set-temp').placeholder`);
+  ck('温度占位写清「留空 = 车道默认，不发行该键」', tempPh.includes('留空') && tempPh.includes('不发行该键'), tempPh);
+  ck('并发上限=6（配置值非默认 4）', ctl.concVal === '6', String(ctl.concVal));
+  ck('yolo 是开关（checkbox）且=开', ctl.yolo === 'checkbox' && ctl.yoloVal === true, JSON.stringify([ctl.yolo, ctl.yoloVal]));
+  ck('web 监听可编辑且=fixture 地址', ctl.addrVal === ADDR, String(ctl.addrVal));
+  ck('自动压缩是开关（checkbox）且=开（fixture 350000 tokens）', ctl.compact === 'checkbox' && ctl.compactVal === true,
+    JSON.stringify([ctl.compact, ctl.compactVal]));
+  ck('自动压缩口径=按 token 数，阈值=350000', ctl.modeVal === 'tokens' && ctl.thrVal === '350000',
+    JSON.stringify([ctl.modeVal, ctl.thrVal]));
+  ck('候选项目含 fixture 路径且可增删（添加钮在场）', ctl.addBtn && ctl.paths.includes(PROJ), JSON.stringify(ctl.paths));
+  ck('设置面板确实有可写控件（不是只读文本）', ctl.total >= 9, `controls=${ctl.total}`);
+  ck('顶部说明是动态口径（live 组 / restart 组各点名）',
+    texts.includes('下一条消息生效') && texts.includes('重启 seek serve 生效')
+      && !texts.includes('这些值只读'), '');
   ck('页面不含派单内部词（卡面口径/本卡配额）',
     !texts.includes('卡面口径') && !texts.includes('本卡配额'), '');
-  // 候选项目子项行：真实标签「路径」，不存在只剩「·」/「→」的孤儿标记行（A 口）。
-  const orphan = await evalJS(`[...document.querySelectorAll('#set-body .set-row .k')]
-    .map(k => k.textContent.trim()).filter(t => t === '·' || t === '→' || t === '')`);
-  ck('候选项目子项行无孤儿标记', orphan.length === 0, JSON.stringify(orphan));
+  // 「改完立刻写」：改并发 → settings/get 回读真的变；服务端回包的两组
+  // 提示（live / restart）在表单末尾各一行。
+  await evalJS(`(() => {
+    const el = document.getElementById('set-conc');
+    el.value = '5';
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await until('settings/set 回包落地（两行提示）',
+    `!!document.getElementById('set-live-note') && !!document.getElementById('set-restart-note')`, 8000);
+  const after = await evalJS(`(() => ({
+    conc: document.getElementById('set-conc') ? document.getElementById('set-conc').value : null,
+    live: (document.getElementById('set-live-note') || {}).textContent || '',
+    restart: (document.getElementById('set-restart-note') || {}).textContent || '',
+  }))()`);
+  ck('改并发 → 表单按服务端投影重画为新值 5', after.conc === '5', String(after.conc));
+  ck('restart 行点名并发上限（live 行写「本次未改」）',
+    after.restart.includes('并发上限') && after.live.includes('本次未改'),
+    JSON.stringify([after.live, after.restart]));
+  ck('服务端 settings/get 读回并发=5（真的落盘）',
+    await evalJS(`rpc('settings/get', {}).then(r => r.max_concurrency)`) === 5, '');
+  // 非法值：99 越界 → -32602 原因入 #set-save-err，控件回滚显示原值 5。
+  await evalJS(`(() => {
+    const el = document.getElementById('set-conc');
+    el.value = '99';
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await until('非法值被拒（err 行落地）', `!!document.getElementById('set-save-err')`, 8000);
+  const rej = await evalJS(`(() => ({
+    err: (document.getElementById('set-save-err') || {}).textContent || '',
+    conc: document.getElementById('set-conc') ? document.getElementById('set-conc').value : null,
+    file: null,
+  }))()`);
+  ck('非法并发 99 被拒且 err 行带服务端原因', rej.err.includes('没保存') && rej.err.includes('out of range'), rej.err);
+  ck('被拒后控件回滚显示原值 5', rej.conc === '5', String(rej.conc));
   if (!await openSetTab('about')) ck('关于 tab 打开', false, '#set-body 未落定');
   const about = await evalJS(`[...document.querySelectorAll('#set-body .set-row')].map(r => ({
     k: r.querySelector('.k') ? r.querySelector('.k').textContent : '',
@@ -407,8 +476,6 @@ if (!await openSettings()) ck('设置面板再开', false, 'set-body 未落定')
   ck('版本非空', aboutV.length > 0 && aboutV !== '(缺行)', aboutV);
   ck('版本行 nowrap（短 hash 不从中间劈开）', aFind('版本').ws === 'nowrap', aFind('版本').ws);
   ck(`token 短显=…${TOK_TAIL}`, aFind('token').v === `…${TOK_TAIL}`, aFind('token').v);
-  ck('零写入控件（无 input/select/textarea）',
-    await evalJS(`document.querySelectorAll('#settings input, #settings select, #settings textarea').length`) === 0, '');
   const n = await evalJS(`({ tabs: document.querySelectorAll('#settings .set-tab').length,
     close: document.querySelectorAll('#set-close').length })`);
   ck('按钮 = 三个 tab + ✕（主题三枚在通用 tab，见下条）', n.tabs === 3 && n.close === 1, JSON.stringify(n));
@@ -559,6 +626,6 @@ ck('跟随系统：light 即时生效', true);
 await emulateScheme(null);   // 清模拟，恢复宿主真值
 
 // ---- 收尾 ----
-console.log(fails.length === 0 ? '\n无头验收全绿（切换防FOUC/只读口径/两主题八面对比度/系统跟随）'
+console.log(fails.length === 0 ? '\n无头验收全绿（切换防FOUC/可编辑设置面/两主题八面对比度/系统跟随）'
   : `\nFAIL×${fails.length}：${fails.join('；')}`);
 process.exit(fails.length === 0 ? 0 : 1);

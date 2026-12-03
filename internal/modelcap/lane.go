@@ -138,8 +138,19 @@ func Serves(lane, model string) bool {
 	return false
 }
 
-// laneLabel resolves a lane id to its display label ("" when unknown).
-func laneLabel(id string) string {
+// LaneLabel resolves a lane id (the config provider name) to its
+// display label ("" when unknown). The two subscription gateways have no
+// vendor prefix, so they are answered here rather than from laneLabels
+// (which drives prefix matching in LaneOf and must not gain a
+// empty-prefix row). Consumers: the ACP/web model dropdowns' lane
+// headers and the settings panel's provider select (c_o4v4h7).
+func LaneLabel(id string) string {
+	switch id {
+	case LaneOpenCode:
+		return "OpenCode 网关"
+	case LaneOpenDesign:
+		return "OpenDesign 网关"
+	}
 	for _, l := range laneLabels {
 		if l.id == id {
 			return l.label
@@ -147,3 +158,6 @@ func laneLabel(id string) string {
 	}
 	return ""
 }
+
+// laneLabel is the internal spelling LaneOf uses for first-tier ids.
+func laneLabel(id string) string { return LaneLabel(id) }
