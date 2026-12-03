@@ -38,6 +38,7 @@ import (
 	"github.com/whyiyhw/seek/internal/clipimage"
 	"github.com/whyiyhw/seek/internal/config"
 	"github.com/whyiyhw/seek/internal/controlplane"
+	"github.com/whyiyhw/seek/internal/filerefs"
 	"github.com/whyiyhw/seek/internal/fileroute"
 	"github.com/whyiyhw/seek/internal/fsobserve"
 	"github.com/whyiyhw/seek/internal/goal"
@@ -4247,6 +4248,70 @@ func (b *acpBackend) deactivate(st *acpSession) {
 	}
 	st.workflow = b.policy.Workflow()
 	st.grants = b.policy.AlwaysAllowKinds()
+}
+
+// PromptDuringTurn implements acp.TurnInjector (card c_c26s26): the
+// client sent a session/prompt while this session already had a turn in
+// flight. The text lands in the RUNNING turn at its next inference
+// boundary — pkg/agent.QueueUserMessage's semantics, the same boundary
+// the TUI's /steer uses — so the user's second thought steers a live
+// turn instead of either cancelling it (the client's own alternative)
+// or disappearing.
+//
+// Every "can't" case returns an error, and the transport then answers
+// the between-turns rejection (never a silent swallow — that is the bug
+// card c_n3hdal describes):
+//
+//   - the in-flight turn belongs to ANOTHER session. The agent is a
+//     process-level singleton and the shared machine runs one turn at a
+//     time, so QueueUserMessage would hand this text to the wrong
+//     conversation. A quiet misroute is worse than a rejection; the
+//     client can retry between turns.
+//   - the prompt carries an image or a document reference. Injected
+//     text is a bare string (pkg/agent/inject.go) — there is no channel
+//     for ImageParts/FileParts, and dropping them while accepting the
+//     prose would tell the model to look at something it never received.
+//   - the text is empty, or the agent's own caps reject it (8 KiB per
+//     message, 4 queued per turn) — QueueUserMessage reports those.
+//   - nothing is actually in flight any more (the transport's
+//     registration can outlive the round by a few instructions; the
+//     agent's injectActive flag is the authority).
+//
+// Wire shape chosen in the card (case A): the RESPONSE is the spec's
+// end_turn — this prompt produced no turn of its own — while the
+// _seek_turn_stop frame carries stopReason=injected, so fleet tooling
+// can tell "steered" from "ended" without a new spec enum.
+func (b *acpBackend) PromptDuringTurn(_ context.Context, p acp.PromptParams, sendU func(acp.SessionUpdate)) (acp.PromptResult, error) {
+	turnStop := func(reason, detail, finish string) {
+		sendU(acp.SessionUpdate{SessionID: p.SessionID, Update: acp.NewTurnStop(reason, detail, finish)})
+	}
+
+	b.mu.Lock()
+	live := b.installed
+	b.mu.Unlock()
+	if live == nil || live.id != p.SessionID {
+		return acp.PromptResult{}, errors.New("mid-turn injection: the in-flight turn belongs to another session")
+	}
+	// Text only. Images route through a vision lane and documents need an
+	// upload round-trip with FileParts — neither has an injection channel,
+	// and a marker without the payload would lie to the model.
+	text := p.PromptText()
+	for _, seg := range p.Segments() {
+		if seg.Image != nil {
+			return acp.PromptResult{}, errors.New("mid-turn injection: prompt carries an image (send it between turns)")
+		}
+	}
+	if refs := filerefs.Detect(text); len(refs) > 0 {
+		return acp.PromptResult{}, fmt.Errorf("mid-turn injection: prompt references %s — documents need a full turn (send it between turns)", refs[0])
+	}
+	if strings.TrimSpace(text) == "" {
+		return acp.PromptResult{}, errors.New("mid-turn injection: empty prompt")
+	}
+	if !b.ag.QueueUserMessage(text) {
+		return acp.PromptResult{}, errors.New("mid-turn injection declined: no round running, or the injection caps were hit")
+	}
+	turnStop(acp.FrameStopInjected, "queued into the running turn at its next inference boundary", "")
+	return acp.PromptResult{StopReason: acp.StopEndTurn}, nil
 }
 
 // applyLane points the agent at model — the lane-restore half
