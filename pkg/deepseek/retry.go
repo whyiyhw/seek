@@ -4,60 +4,62 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
-	"time"
+	"os"
+	"strings"
+
+	"github.com/whyiyhw/seek/pkg/retry"
 )
 
 // Retry policy for transient DeepSeek failures (HTTP 5xx, 429, and
-// transport errors like connection resets). One retry catches the common
-// upstream-blip case; more would just amplify cost when the API is
-// genuinely down. Safe because every re-sent body is byte-identical
-// (prefix cache stays hot) and retry only fires before any caller-
-// visible state is committed.
+// transport errors like connection resets). The ladder itself lives in
+// pkg/retry so this lane and every second-tier lane answer "is another
+// attempt worth it, and how long do we wait" from ONE authority instead of
+// two hand-copied constant blocks. pkg/deepseek cannot import pkg/llm
+// (CI layer-lint) — which is exactly why the shared rule lives in a
+// package neither lane owns.
 //
-// The backoff is failure-class-dependent, mirroring
-// pkg/llm/provider/openai/client.go's policy (the two packages keep
-// identical retry shapes — pkg/deepseek may not import pkg/llm, so the
-// rule is duplicated by hand, not shared). A fast rejection (reset, EOF,
-// 5xx body) is a blip: 500ms. A TIMEOUT — net.Error whose Timeout() is
-// true, which is what a stalled TLS handshake or a dead proxy reports —
-// consumed its whole budget producing nothing, so retrying 500ms later
-// walks back into the same stall; it gets a longer wait instead.
-const (
-	maxRetries   = 1
-	retryBackoff = 500 * time.Millisecond
-	// timeoutBackoff follows a TIMED-OUT attempt. See above.
-	timeoutBackoff = 3 * time.Second
-)
+// Non-streaming calls keep their original ONE retry (retry.Single): Chat,
+// Search, ASR, TTS and file upload re-send whole payloads — a 50MB upload,
+// an audio file — so the five-rung ladder would multiply a big bill for a
+// blip. Streaming uses the full ladder (retry.Default, see stream.go): a
+// dropped SSE body produced no visible output, and the only payload cost
+// is the discarded half-generation.
 
-// backoffFor picks the wait before the next attempt: a timeout gets the
-// long one, everything else the fixed short blip backoff.
-func backoffFor(lastErr error) time.Duration {
-	var ne net.Error
-	if errors.As(lastErr, &ne) && ne.Timeout() {
-		return timeoutBackoff
-	}
-	return retryBackoff
+// retryCall runs op under the non-streaming budget (retry.Single).
+func retryCall[T any](ctx context.Context, op func() (T, error)) (T, error) {
+	return retryCallWith(ctx, retry.New(retry.Single), op)
 }
 
-// retryCall runs op until it succeeds, retrying transient failures once
-// with a class-dependent backoff (see backoffFor). On exhaustion the
-// returned error is annotated
-// with the number of attempts made ("… (after N attempts)") so callers
-// can tell a one-shot upstream blip from an endpoint that stayed down
-// across every attempt. ctx cancellation aborts immediately and
-// unannotated (the caller already knows why it stopped).
-func retryCall[T any](ctx context.Context, op func() (T, error)) (T, error) {
+// retryCallWith runs op until it succeeds, drawing every attempt from l.
+// Sharing one ladder between a streaming request's OPEN phase and its
+// READ phase is what makes "N attempts" mean N POSTs on the wire — before
+// the ladder existed each phase had its own one-retry budget and the real
+// ceiling was attempts², which the "after N attempts" annotation then
+// under-reported.
+//
+// On exhaustion the returned error is annotated with the number of
+// attempts made ("… (after N attempts)") so callers can tell a one-shot
+// upstream blip from an endpoint that stayed down across every attempt.
+// ctx cancellation aborts immediately and unannotated (the caller already
+// knows why it stopped).
+func retryCallWith[T any](ctx context.Context, l *retry.Ladder, op func() (T, error)) (T, error) {
 	var zero T
 	var lastErr error
-	attempts := 0
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		attempts++
-		if attempt > 0 {
-			if err := sleepCtx(ctx, backoffFor(lastErr)); err != nil {
-				return zero, err
+	for {
+		if lastErr != nil {
+			class := retry.ClassOf(lastErr)
+			if !l.CanRetry(class, 0) {
+				break // budget spent
 			}
+			if !l.Wait(ctx, class, 0) {
+				// ctx fired while waiting; the caller already knows why
+				// it stopped, so report it unannotated.
+				return zero, ctx.Err()
+			}
+			// Trace only retries that actually happen (see openai's openStream).
+			traceRetry("deepseek", l.Attempts()+1, lastErr)
 		}
+		l.Start()
 		v, err := op()
 		if err == nil {
 			return v, nil
@@ -67,7 +69,21 @@ func retryCall[T any](ctx context.Context, op func() (T, error)) (T, error) {
 			return zero, err
 		}
 	}
-	return zero, fmt.Errorf("%w (after %d attempts)", lastErr, attempts)
+	if l.Attempts() > 1 {
+		return zero, fmt.Errorf("%w (after %d attempts)", lastErr, l.Attempts())
+	}
+	return zero, lastErr
+}
+
+// traceRetry logs one line to stderr when SEEK_LLM_TRACE is set — the
+// same opt-in the second-tier lanes use, so "which lane retried, how many
+// times, and why" is answerable from one switch. Off by default: the wire
+// (TUI, print mode, ACP) must stay byte-for-byte as it was.
+func traceRetry(phase string, attempt int, lastErr error) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("SEEK_LLM_TRACE"))) {
+	case "1", "true", "yes", "on":
+		fmt.Fprintf(os.Stderr, "[llm-trace] retry #%d (%s): %v\n", attempt-1, phase, lastErr)
+	}
 }
 
 // isRetryable classifies a failure as transient. API errors are retryable

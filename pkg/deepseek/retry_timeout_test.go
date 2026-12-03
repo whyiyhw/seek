@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/whyiyhw/seek/pkg/retry"
 )
 
 // --- handshake budget + timeout-class backoff (card c_3j2ovf) ------------
@@ -50,10 +52,13 @@ func TestWithHTTPClient(t *testing.T) {
 	}
 }
 
-// TestBackoffFor_ClassTable pins the classification: only a net.Error whose
-// Timeout() is true earns the long wait; resets, EOFs and API status errors
-// keep the 500ms blip backoff.
-func TestBackoffFor_ClassTable(t *testing.T) {
+// TestRetryClass_ClassTable pins the first-tier lane's classification:
+// only a net.Error whose Timeout() is true (or a context deadline) collapses
+// the ladder to one retry; resets, EOFs and API status errors are Fast and
+// walk the full schedule. Same authority as every second-tier lane
+// (pkg/retry.ClassOf) — pinned here so a lane that stopped wiring it would
+// fail this test.
+func TestRetryClass_ClassTable(t *testing.T) {
 	timeoutErr := fmt.Errorf("deepseek: http: %w", &url.Error{
 		Op:  "Post",
 		URL: "https://example.test",
@@ -62,18 +67,18 @@ func TestBackoffFor_ClassTable(t *testing.T) {
 	cases := []struct {
 		name string
 		err  error
-		want time.Duration
+		want retry.Class
 	}{
-		{"handshake timeout", timeoutErr, timeoutBackoff},
-		{"context deadline", fmt.Errorf("deepseek: http: %w", context.DeadlineExceeded), timeoutBackoff},
-		{"immediate EOF", errors.New("deepseek: http: EOF"), retryBackoff},
-		{"status 500", &APIError{StatusCode: 500, Message: "boom"}, retryBackoff},
-		{"nil", nil, retryBackoff},
+		{"handshake timeout", timeoutErr, retry.Timeout},
+		{"context deadline", fmt.Errorf("deepseek: http: %w", context.DeadlineExceeded), retry.Timeout},
+		{"immediate EOF", errors.New("deepseek: http: EOF"), retry.Fast},
+		{"status 500", &APIError{StatusCode: 500, Message: "boom"}, retry.Fast},
+		{"nil", nil, retry.Fast},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := backoffFor(c.err); got != c.want {
-				t.Errorf("backoffFor(%v) = %v, want %v", c.err, got, c.want)
+			if got := retry.ClassOf(c.err); got != c.want {
+				t.Errorf("retry.ClassOf(%v) = %v, want %v", c.err, got, c.want)
 			}
 		})
 	}
@@ -163,7 +168,7 @@ func TestChatStream_HandshakeTimeout_LongBackoff(t *testing.T) {
 			t.Fatalf("saw only %d connection attempt(s), want 2", i)
 		}
 	}
-	if gap := second.Sub(first); gap < timeoutBackoff {
-		t.Errorf("retry gap = %v, want >= %v (a timed-out attempt must not reuse the 500ms blip backoff)", gap, timeoutBackoff)
+	if gap := second.Sub(first); gap < retry.Default.TimeoutWait {
+		t.Errorf("retry gap = %v, want >= %v (a timed-out attempt must not reuse the blip backoff)", gap, retry.Default.TimeoutWait)
 	}
 }

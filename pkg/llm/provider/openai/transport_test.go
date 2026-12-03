@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/whyiyhw/seek/pkg/llm"
+	"github.com/whyiyhw/seek/pkg/retry"
 )
 
 // --- handshake budget (card c_3j2ovf) ------------------------------------
@@ -54,10 +55,12 @@ func TestNewClient_HandshakeBudget(t *testing.T) {
 	}
 }
 
-// TestBackoffFor_ClassTable pins the classification: only a net.Error whose
-// Timeout() is true earns the long wait; resets, EOFs and HTTP status errors
-// keep the 500ms blip backoff.
-func TestBackoffFor_ClassTable(t *testing.T) {
+// TestLadder_ClassTable pins the lane's wire behaviour for each failure
+// class: only a net.Error whose Timeout() is true collapses the ladder to
+// ONE retry; a Fast failure (EOF, reset, 5xx) walks the full five-attempt
+// schedule. This is the policy the lane actually runs — pinned here rather
+// than in pkg/retry so a lane that stopped wiring it would fail this test.
+func TestLadder_ClassTable(t *testing.T) {
 	timeoutErr := fmt.Errorf("openai: http: %w", &url.Error{
 		Op:  "Post",
 		URL: "https://example.test/v1",
@@ -66,20 +69,40 @@ func TestBackoffFor_ClassTable(t *testing.T) {
 	cases := []struct {
 		name string
 		err  error
-		want time.Duration
+		want retry.Class
 	}{
-		{"handshake timeout", timeoutErr, timeoutBackoff},
-		{"context deadline", fmt.Errorf("openai: http: %w", context.DeadlineExceeded), timeoutBackoff},
-		{"immediate EOF", errors.New("openai: http: EOF"), retryBackoff},
-		{"status 500", errors.New("openai: status 500: boom"), retryBackoff},
-		{"nil", nil, retryBackoff},
+		{"handshake timeout", timeoutErr, retry.Timeout},
+		{"context deadline", fmt.Errorf("openai: http: %w", context.DeadlineExceeded), retry.Timeout},
+		{"immediate EOF", errors.New("openai: http: EOF"), retry.Fast},
+		{"status 500", &statusError{code: 500}, retry.Fast},
+		{"nil", nil, retry.Fast},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := backoffFor(c.err); got != c.want {
-				t.Errorf("backoffFor(%v) = %v, want %v", c.err, got, c.want)
+			if got := retry.ClassOf(c.err); got != c.want {
+				t.Errorf("ClassOf(%v) = %v, want %v", c.err, got, c.want)
 			}
 		})
+	}
+}
+
+// TestNewLadder_UsesClientPolicy pins the seam: every constructor hands the
+// lane retry.Default, and newWithPolicy really replaces it — otherwise a
+// test could "pass" while measuring the production ladder by accident.
+func TestNewLadder_UsesClientPolicy(t *testing.T) {
+	hc := llm.NewHTTPClient()
+	if got, want := New("k").newLadder().Config().Attempts, retry.Default.Attempts; got != want {
+		t.Errorf("New ladder Attempts = %d, want %d", got, want)
+	}
+	if got, want := NewCompatible("k", "https://x.test").newLadder().Config().Attempts, retry.Default.Attempts; got != want {
+		t.Errorf("NewCompatible ladder Attempts = %d, want %d", got, want)
+	}
+	if got, want := newWithClient("k", "https://x.test", hc).newLadder().Config().Attempts, retry.Default.Attempts; got != want {
+		t.Errorf("newWithClient ladder Attempts = %d, want %d", got, want)
+	}
+	short := retry.Single
+	if got := newWithPolicy("k", "https://x.test", hc, short).newLadder().Config().Attempts; got != short.Attempts {
+		t.Errorf("newWithPolicy ladder Attempts = %d, want %d", got, short.Attempts)
 	}
 }
 
@@ -173,7 +196,7 @@ func TestChatStream_HandshakeTimeout_LongBackoff(t *testing.T) {
 			t.Fatalf("saw only %d connection attempt(s), want 2", i)
 		}
 	}
-	if gap := second.Sub(first); gap < timeoutBackoff {
-		t.Errorf("retry gap = %v, want >= %v (a timed-out attempt must not reuse the 500ms blip backoff)", gap, timeoutBackoff)
+	if gap := second.Sub(first); gap < retry.Default.TimeoutWait {
+		t.Errorf("retry gap = %v, want >= %v (a timed-out attempt must not reuse the blip backoff)", gap, retry.Default.TimeoutWait)
 	}
 }
