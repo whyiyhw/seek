@@ -34,9 +34,10 @@ func TestExecutor_BindingModelEmptyKeepsArgv(t *testing.T) {
 	}
 }
 
-// (d) Non-empty Model → `--model <id>` on the child argv, and nothing else
-// (no config-snapshot flag can appear alongside it).
-func TestExecutor_BindingModelWinsOverConfig(t *testing.T) {
+// (d) Non-empty Model → exactly one `--model <id>` on the child argv, and
+// nothing else (c_rek5gq's rework removed the config-snapshot flag, so a
+// second --model can only be a regression).
+func TestExecutor_BindingModelIsTheOnlyModelFlag(t *testing.T) {
 	ex, dir := newStubExecutor(t, nil)
 	if _, err := ex.Run(context.Background(), ExecRequest{
 		Conv: "web:c1", Dir: t.TempDir(), Message: "m", Model: "binding-model",
