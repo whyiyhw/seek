@@ -94,7 +94,12 @@ var frontends = map[string]func(*config.ServeConfig) controlplane.Frontend{
 		// W5 c_ni7mzw: the settings panel's method is registered here
 		// (frontend-native, like approval/*); its PAYLOAD is filled in
 		// Run via SetSettings once config.Load has produced the snapshot.
+		// c_rek5gq adds the write half: settings/set gets its config
+		// writer here (the whitelist + validation + unknown-key-preserving
+		// file write live in settings_write.go — controlplane never
+		// touches config.json).
 		fe.RegisterSettingsMethods(reg)
+		fe.SetSettingsWriter(newSettingsWriter())
 		return fe
 	},
 	// Voice v2 push-to-talk (feature-deepseek-app-api §4.3 V2): rides
@@ -322,18 +327,16 @@ func registeredNames() string {
 // the plane's single child-argv surface, extracted so a test can
 // assert the wiring without booting a plane.
 //
-// Model / temperature defaults ride the child argv (config `model` /
-// `temperature` → --model / --temperature). Priority, highest first: a
-// binding-level override (another card) > config > the child's own
-// lane default; a flag always wins where it exists. Unset stays unset —
-// no flag, so the child keeps its lane default and no temperature key
-// on the wire.
-func executorConfig(cfg config.Config, maxParallel int) controlplane.ExecutorConfig {
-	return controlplane.ExecutorConfig{
-		MaxParallel: maxParallel,
-		Model:       cfg.ModelOr(""),
-		Temperature: cfg.TemperatureValue(),
-	}
+// MaxParallel is the ONLY config value that rides here. config `model` /
+// `temperature` are deliberately NOT copied: each `seek -p` child re-reads
+// ~/.seek/config.json at startup (cmd/seek's runCfg.ModelOr /
+// runCfg.TemperatureValue — the single read point), which is what makes
+// a settings/set write land on the very next message. Snapshotting them
+// into an argv flag at serve startup made the panel's "live" classification
+// a lie (the stale flag shadowed the child's re-read until a serve
+// restart); c_rek5gq's rework removed that path.
+func executorConfig(maxParallel int) controlplane.ExecutorConfig {
+	return controlplane.ExecutorConfig{MaxParallel: maxParallel}
 }
 
 // servePlane runs the plane to completion: frontends fan into the
@@ -351,7 +354,7 @@ func servePlane(ctx context.Context, fes []controlplane.Frontend, cfg config.Con
 		maxParallel = cfg.Serve.MaxConcurrency
 		projects = cfg.Serve.Projects
 	}
-	exec := controlplane.NewExecutor(executorConfig(cfg, maxParallel))
+	exec := controlplane.NewExecutor(executorConfig(maxParallel))
 
 	store, err := controlplane.OpenBindingStore()
 	if err != nil {
@@ -474,7 +477,9 @@ Usage:
       Config: the optional "serve" section of ~/.seek/config.json
       (projects / max_concurrency / yolo / web_addr — default
       yolo=false, web_addr=127.0.0.1:8790). The top-level "model" /
-      "temperature" keys are passed to every child run as
-      --model / --temperature.
+      "temperature" keys are read by every child run itself at startup
+      (the child reloads config.json on each spawn, so a write lands on
+      the next message; a resumed conversation keeps its own saved model
+      unless the composer chip passes --model).
       Older configs without the section work unchanged.`)
 }

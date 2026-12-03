@@ -457,10 +457,11 @@ func (r *Router) handlePrompt(ctx context.Context, m Inbound) {
 		Message:   m.Text,
 		Yolo:      r.cfg.Yolo || b.Yolo,
 		// Per-binding model override (card c_sbiect, the web model chip).
-		// Empty = no override; the executor then falls back to config
-		// `model` and the child to its lane default. Priority is pinned
-		// on Binding.Model: binding --model > config.model > resumed
-		// session.Model > lane default.
+		// Empty = no override: the child resolves the model itself
+		// (resumed session.Model > config `model` > lane default — config
+		// is not a flag since c_rek5gq's rework). Priority is pinned on
+		// Binding.Model: binding --model > resumed session.Model >
+		// config.model > lane default.
 		Model: b.Model,
 	}
 	fe := r.fronts[m.Conv.FrontendName()]

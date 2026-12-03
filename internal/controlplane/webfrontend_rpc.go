@@ -37,7 +37,9 @@ const rpcBodyLimit = 1 << 20
 // the token. approval/decide (c_n37tnr) is the FIRST state-mutating
 // method on it — the browser's y/N/a answer moves execution permission
 // — and "cookie alone drives nothing" must hold for the route that
-// carries the decision, not just for the chat route. Applying the bar
+// carries the decision, not just for the chat route. settings/set
+// (c_rek5gq) is the second: it rewrites ~/.seek/config.json, so a
+// cookie-driven write must clear the same bar. Applying the bar
 // to the whole route (rather than to a per-method write set) is
 // deliberate: a method-write classification is a second registry of
 // truth that rots the first time someone adds a method and forgets to
