@@ -441,7 +441,7 @@ func TestWeb_PageIconSystem(t *testing.T) {
 		"ISC License",                      // licence comment
 		`<symbol id="i-tasks"`,             // jobs/tasks semantics for the 后台 entry
 		`<use href="#i-tasks"/>`,           // the nav button reuses it
-		`<use href="#i-plus"/>`,            // attach icon (W6-4: round ＋ button; paperclip symbol stays vendored for the tray)
+		`<use href="#i-plus"/>`,            // attach icon (W6-4: the round ＋ button; the tray's document rows use i-file-text)
 		`<use href="#i-mic"/>`,             // voice icon
 		".btn-primary",                     // primary tier
 		".btn-icon",                        // icon-button tier

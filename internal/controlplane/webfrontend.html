@@ -580,9 +580,6 @@
                      border: 1px solid var(--seek-line); border-radius: 8px;
                      background: var(--seek-inset); color: var(--seek-fg); font-size: 12px; }
   #menu .dirfilter:focus { border-color: var(--seek-line-focus); }   /* 环在 :focus-visible（上） */
-  /* 弹层头行（c_lnsdvu 项目点选候源专用）：固定告知文案，不是可点行 */
-  #menu .mh { padding: 6px 12px; color: var(--seek-fg-dim); font-size: 13px;
-              line-height: 20px; border-bottom: 1px solid var(--seek-line); }
   /* 窄屏降级（验收 ③）：弹层满宽、条目换行、输入 16px 防 iOS 聚焦缩放 */
   @media (max-width: 640px) {
     #menu { left: 0; right: 0; bottom: 100%; border-radius: 8px 8px 0 0; }
@@ -1308,7 +1305,6 @@
     <symbol id="i-archive-restore" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="m10 12 2-2 2 2"/><path d="M12 10v4"/></symbol>
     <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
-    <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol>
     <symbol id="i-square" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/></symbol>
     <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
@@ -3700,8 +3696,6 @@ function sortedSessions() {
   rows.sort((a, b) => new Date(b.last_at || 0) - new Date(a.last_at || 0));
   return rows.filter(s => !s.archived).concat(rows.filter(s => s.archived));
 }
-// 兼容旧名（趋势卡/统计面板里只读 allSessions，不经过这里）。
-function filteredSessions() { return sortedSessions(); }
 
 // 当前项 = 主区打开的那条，退化为已绑定的会话（两者都是「你正在看的」）。
 function curSid() { return (sel && sel.sid) || boundSession; }

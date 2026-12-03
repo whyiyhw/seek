@@ -250,6 +250,11 @@ CI 守门：repo 根无 `package.json`/`node_modules`/锁文件（脚本 grep �
 - 现状是单文件 `webfrontend.html` 直 embed（零构建链已成立）；页面膨胀后再拆 `static/` 目录（仍 `//go:embed`，不引入构建链），CSP/gzip 见 §5.5。
 - **体积 gate**：CI binary-size diff 报警，净增 **<200KB**（直接继承 inspect-rpc §6.13/§8 的预算口径；net/http server 侧代码 + 资产合计预估 ~100–150KB）。
 - **escape hatch（决策点写死）**：资产若因 P2/P3 膨胀突破 gate，降级为 build tag `web`（`go build -tags web` 得 seek-with-web，feishu D-F1 同款先例）——**不回头做 tarball**（tarball 已被 §3.3 否决，理由是安装摩擦而非体积）。
+- **处置结论（c_tlkp4n，2026-12-03）：`web` build tag 不启用，改口径不改页面。**
+  - 为什么不降级：(a) web 是 `seek serve` 的默认渠道（guide-serve 全篇按 `--frontend=web` 写），降级=发行二进制里没有这个 frontend，安装摩擦远大于体积收益，正是 §3.3 否决 tarball 的同一条理由；(b) 真正被执行、且量的是「二进制相对 pin 净增」的那条闸（`scripts/web-gate.sh`）始终绿（本树 delta +17000B / 204800B）。
+  - 为什么「全部前端源 <200KB」不能照旧：它自设线起**没有任何 gate 读它**（`web-gate.sh` 量二进制、不量源码；全仓无 204800 的源码断言，见 `docs/pitfalls/` 同名条目），于是零红灯漂过 99KB。实况（§4.3 口径 = html+js+css+vendor 相加，raw 字节）：main `a1ffba40` 292148+11750=303898（超 99 098），`c_o4v4h7` 尖端 `08cb912a` 310286+11750=322036（超 117 236），本卡减法后 291569+11750=303319（超 98 519）。
+  - 减法天花板（c_tlkp4n 实测）：303319B 里注释占 119.8KB（html 注释 18.5 + css 块注 31.0 + js 整行 `//` 57.5 + js 块注 0.6 + `markdown.js` 3.7）；撇开注释后全页+渲染器 183.5KB，**在线内**。即：达标的唯一杠杆是删注释，而本仓把注释当设计理由载体（「注释非杠杆」，§13.3 多张卡的实测都撞过这条），删注释=删下游卡的上下文。死代码库存已清空（本卡删尽：`#menu .mh` 规则、`filteredSessions` 兼容壳、`i-paperclip` sprite，共 579B），再找不出无损存量。
+  - 处置：把这条线定义成**源码侧责编口径（非 gate）**，实况照记；要它重新可执行得给它一个 assert（源码字节断言进 CI），那是另立卡的机制成本，本卡不做。把它当成 gate 读、或据此降级 build tag，都不正确。
 
 ### 4.4 默认不监听公网
 
