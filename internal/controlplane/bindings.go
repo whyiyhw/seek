@@ -28,11 +28,55 @@ var ErrBindingNotFound = errors.New("controlplane: binding not found")
 // user-recreatable via /bind, which is what makes the corruption
 // posture below (rebuild-from-empty on unparseable files) acceptable.
 type Binding struct {
-	ConvID      ConvID    `json:"conv_id"`
-	ProjectPath string    `json:"project_abs_path"`
-	SessionID   string    `json:"session_id,omitempty"` // empty until the first exec completes (D-C3)
-	Yolo        bool      `json:"yolo,omitempty"`       // per-binding exec with --yolo (D-C5); default off
-	UpdatedAt   time.Time `json:"updated_at"`           // last mutation, UTC
+	ConvID      ConvID `json:"conv_id"`
+	ProjectPath string `json:"project_abs_path"`
+	SessionID   string `json:"session_id,omitempty"` // empty until the first exec completes (D-C3)
+	Yolo        bool   `json:"yolo,omitempty"`       // per-binding exec with --yolo (D-C5); default off
+	// Model is the per-conversation model override the composer's model
+	// chip writes (c_sbiect, `/rpc conv/model`): the child gains
+	// `--model <id>`. Empty = "no override" — config `model` (if any) or
+	// else the lane default applies.
+	//
+	// Priority, highest first, pinned as one line (card c_sbiect):
+	//   explicit --model (this binding) > config.model > resumed session.Model > lane default.
+	// cmd/seek's "-resume's saved Model only wins when --model is absent"
+	// rule is deliberately NOT special-cased here: passing --model is
+	// exactly "switch the model for this conversation from now on", which
+	// is what the chip promises.
+	Model     string    `json:"model,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"` // last mutation, UTC
+}
+
+// SetModel records the conversation's per-binding model override and
+// returns the persisted binding. Empty model clears the override
+// (back to config / lane default). Unlike Put — which is a whole-row
+// upsert and would need every other field spelled out by the caller —
+// this reads the current row first, so session_id / yolo / project
+// can't be lost by a model switch (c_sbiect's "putBinding 是整条 upsert"
+// trap). A missing binding is ErrBindingNotFound: a model switch on an
+// unbound conversation has nothing to attach to.
+func (s *BindingStore) SetModel(conv ConvID, model string) (Binding, error) {
+	if s == nil {
+		return Binding{}, errors.New("controlplane: nil BindingStore")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	byConv, err := s.loadLocked()
+	if err != nil {
+		return Binding{}, err
+	}
+	b, ok := byConv[conv]
+	if !ok {
+		return Binding{}, fmt.Errorf("%w: %s", ErrBindingNotFound, conv)
+	}
+	b.Model = model
+	b.UpdatedAt = time.Now().UTC()
+	byConv[conv] = b
+	if err := s.saveLocked(byConv); err != nil {
+		return Binding{}, err
+	}
+	return b, nil
 }
 
 // BindingStore persists Bindings to ~/.seek/serve/bindings.json —

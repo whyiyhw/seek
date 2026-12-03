@@ -65,13 +65,15 @@ func TestResolveRoute(t *testing.T) {
 		},
 		{
 			// c_tnzudu ①: the Go entry is the lane's MENU now, not a
-			// one-row allow-list. The picker offers kimi-k2.7-code, so a
-			// spawn naming it must resolve — before this the only way to
-			// reach it was via the OpenDesign lane (or an outright refusal).
+			// one-row allow-list. Any id the picker offers must resolve.
+			// The id is read off the live menu rather than hand-copied:
+			// the pool churns (the 2026-12-01 sweep retired
+			// kimi-k2.7-code, which used to stand here, from this lane
+			// while leaving it on OpenDesign's menu).
 			name:      "opencode + Go menu id accepted",
 			provider:  ProviderOpenCode,
-			model:     "kimi-k2.7-code",
-			wantRoute: Route{Provider: ProviderOpenCode, Model: "kimi-k2.7-code"},
+			model:     pricing.OpenCodeGoModels[len(pricing.OpenCodeGoModels)-3].ID,
+			wantRoute: Route{Provider: ProviderOpenCode, Model: pricing.OpenCodeGoModels[len(pricing.OpenCodeGoModels)-3].ID},
 		},
 		{
 			// c_tnzudu ②: deepseek-v4-pro is on the official API's own

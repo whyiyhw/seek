@@ -55,23 +55,21 @@ var contextLimits = map[string]int{
 	// /compact at an eighth of the real window.
 	"deepseek-v4.1-flash": 1_000_000,
 	"deepseek-v4-pro":     1_000_000,
-	"glm-5.2":             1_000_000,
 	"glm-5.3-flash":       1_000_000,
 	"kimi-k3":             1_048_576,
 	"kimi-k3.1-pro":       1_048_576,
-	"kimi-k2.7-code":      262_144,
+	"kimi-k2.7-code":      262_144, // OpenDesign lane only (left the Go pool 2026-12-01)
 	"minimax-m3.1-flash":  1_000_000,
 	"mimo-v2.6-flash":     1_048_576,
 	"mimo-v2.6-pro":       1_048_576,
-	"longcat-2.0":         1_000_000,
+	"longcat-2.5":         1_000_000,
 	"hy4":                 1_048_576,
 	"hy4-preview":         1_024_000,
+	"hy4-flash":           1_048_576,
 	"hy3":                 256_000,
-	"step-5-preview":      1_000_000,
+	"step-5":              1_000_000,
 	// Free (time-limited) pool rows — same source, same field.
 	"beam-free":               1_048_576,
-	"hy4-flash-free":          1_048_576,
-	"longcat-2.5-free":        1_000_000,
 	"iceman-contributor-free": 262_144,
 	// OpenDesign Cloud lane (--provider=opendesign). The gateway reports
 	// `metadata.context_limit` per model on its account-scoped
