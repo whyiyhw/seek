@@ -41,7 +41,7 @@ Keep entries **terse**: a paragraph usually hides the lesson. The file starts wi
 
 ## Finding entries
 
-Most citations predate the split and say `docs/pitfalls.md "entry title"`. Resolve by
+Most citations predate the split and say `docs/pitfalls.md "entry title"`; resolve by
 title: `grep -rl '<entry title>' docs/pitfalls/`.
 
 ## Live vs absorbed (marking rule)
@@ -52,8 +52,8 @@ title: `grep -rl '<entry title>' docs/pitfalls/`.
 - Every absorbed entry carries a trailing `- **已吸收**: reason → pointer` bullet and
   lives in [`absorbed/`](absorbed/), starting with one metadata line
   (`<!-- pitfalls-absorbed: original-section: … -->`); the body below it is verbatim.
-- A pitfall whose fix landed but whose constraint still holds is **not** absorbed —
-  that is the normal shape of a live pitfall; only design-level supersession marks.
+- A pitfall whose fix landed but whose constraint holds is **not** absorbed — that is
+  the normal shape of a live pitfall; only design-level supersession marks.
 - **Live pitfall = any `### ` heading without the `[已吸收]` prefix, outside
   `absorbed/`.** `scripts/pitfall-to-eval.sh` scaffolds only from live entries.
 - **Archive pass**: marked entries stay in their section until a periodic pass moves
@@ -83,7 +83,7 @@ AGENTS.md 2026-11-14 under a budget ratchet; AGENTS.md keeps the core + a pointe
 - **Re-frame to source.** "I can't fetch the docs to answer Y" → "I can answer Y from
   the code": for behaviour, the source beats the docs.
 - **Actually blocked? Ask SPECIFIC questions** via `ask_user` with a 2–4 option picker,
-  not free-form — shifting lookup work to the user inverts seek's value proposition.
+  not free-form — shifting lookup work to the user inverts seek's value.
 
 ## Split mechanics (for maintainers)
 
