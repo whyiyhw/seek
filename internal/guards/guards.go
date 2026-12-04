@@ -1,0 +1,585 @@
+// Package guards turns repo-wide conventions that used to live only in
+// prose into mechanically checkable predicates.
+//
+// Each guard answers one question about the CURRENT tree and returns a
+// list of violations (nil == clean). The tests in this package run them
+// against the real repository (must be clean) and against synthesised
+// fixture trees that manufacture exactly one violation (must be caught) —
+// so a guard that silently stops detecting anything fails loudly.
+//
+// The three guards, and the prose rule each replaces:
+//
+//   - kernelEdges: the kernel must not import non-kernel packages
+//     (scripts/kernel-packages.txt admission rule, docs/prd/v8.md §3).
+//     scripts/kernel-deps.sh reports this advisory-only (exit code stays
+//     0 by design), so nothing ever went red when an edge appeared;
+//     pkg/agent -> internal/hooks is the one accepted inversion, and the
+//     pin below makes both a NEW edge and a STALE pin a hard failure.
+//
+//   - schemaShapeViolations: every Tool.Schema() must return a
+//     package-level constant or a struct field — never a call or literal.
+//     Rebuilding the bytes per call breaks DeepSeek's prefix cache
+//     (PRD §4.8.1); the per-tool idempotency tests only cover tools that
+//     already exist, this covers the one being added.
+//
+//   - homeIsolationViolations: a test that reaches a home-rooted
+//     internal/paths helper must pin SEEK_HOME, or it writes into the
+//     real ~/.seek (docs/pitfalls/testing/ "A test that builds a project
+//     asset store writes into the real ~/.seek unless SEEK_HOME is set").
+//
+// Deliberately no panic/exit: guards return violations so a test can
+// print the full, actionable list instead of dying on the first one.
+package guards
+
+import (
+	"fmt"
+	"go/ast"
+	"go/build"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// ModulePath reads the `module` line out of <root>/go.mod.
+func ModulePath(root string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if after, ok := strings.CutPrefix(line, "module "); ok {
+			if mod := strings.TrimSpace(after); mod != "" {
+				return mod, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("%s: no `module` directive", filepath.Join(root, "go.mod"))
+}
+
+// ReadKernelPackages parses the kernel package list: one module-relative
+// path per line, '#' comments and blank lines ignored, './' and trailing
+// '/' tolerated (same grammar scripts/kernel-deps.sh applies).
+func ReadKernelPackages(path string) ([]string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, line := range strings.Split(string(b), "\n") {
+		line, _, _ = strings.Cut(line, "#")
+		line = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(line), "./"), "/")
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s: kernel list is empty", path)
+	}
+	return out, nil
+}
+
+// KernelEdges returns every in-module "kernel -> non-kernel" import edge
+// as "from -> to" (module-relative, one entry per pair, sorted).
+//
+// It parses production files directly instead of asking `go list`, for
+// two reasons: (a) no toolchain spawn, so this runs inside `go test`
+// cheaply; (b) gooses lets the same tree be checked under several GOOS —
+// `go list` only ever sees the host's, so a reverse dependency declared
+// in a windows-only file is invisible to scripts/kernel-deps.sh on Linux.
+//
+// _test.go imports are excluded on purpose: kernel tests borrowing
+// non-kernel helpers is explicitly out of scope in kernel-deps.sh.
+func KernelEdges(root, mod string, kernels, gooses []string) ([]string, error) {
+	kernelSet := make(map[string]bool, len(kernels))
+	for _, k := range kernels {
+		kernelSet[k] = true
+	}
+	seen := map[string]bool{}
+	var edges []string
+	fset := token.NewFileSet()
+	for _, goos := range gooses {
+		ctxt := build.Default
+		ctxt.GOOS = goos
+		for _, from := range kernels {
+			dir := filepath.Join(root, filepath.FromSlash(from))
+			ents, err := os.ReadDir(dir)
+			if err != nil {
+				return nil, fmt.Errorf("kernel package %s: %w (renamed without updating the kernel list?)", from, err)
+			}
+			for _, ent := range ents {
+				name := ent.Name()
+				if ent.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+					continue
+				}
+				// MatchFile applies the same //go:build + _GOOS/_GOARCH
+				// constraints the toolchain would for this target.
+				ok, err := ctxt.MatchFile(dir, name)
+				if err != nil || !ok {
+					continue
+				}
+				f, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.ImportsOnly)
+				if err != nil {
+					return nil, fmt.Errorf("parse %s/%s: %w", from, name, err)
+				}
+				for _, imp := range f.Imports {
+					ip, err := strconv.Unquote(imp.Path.Value)
+					if err != nil || !strings.HasPrefix(ip, mod+"/") {
+						continue
+					}
+					to := strings.TrimPrefix(ip, mod+"/")
+					if to == from || kernelSet[to] {
+						continue
+					}
+					if edge := from + " -> " + to; !seen[edge] {
+						seen[edge] = true
+						edges = append(edges, edge)
+					}
+				}
+			}
+		}
+	}
+	sort.Strings(edges)
+	return edges, nil
+}
+
+// SchemaShapeViolations reports Tool.Schema() implementations whose body
+// is anything other than a single `return <package-level value | struct
+// field>`.
+//
+// The prefix-cache contract (pkg/tools doc, PRD §4.8.1) needs byte
+// stability across turns. A Schema() that calls a builder or returns a
+// literal recomputes the bytes at each call site's mercy and is the
+// shape that historically drifted; returning a package-level value makes
+// stability a property of the declaration, not of discipline.
+//
+// dirs are walked recursively; _test.go files are skipped so fixture
+// stubs (which legitimately return `json.RawMessage(`{"type":"object"}`)`)
+// do not trip the guard.
+func SchemaShapeViolations(root string, dirs []string) ([]string, error) {
+	fset := token.NewFileSet()
+	var out []string
+	for _, rel := range dirs {
+		base := filepath.Join(root, filepath.FromSlash(rel))
+		err := filepath.Walk(base, func(path string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			if info.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			f, err := parser.ParseFile(fset, path, nil, 0)
+			if err != nil {
+				return err
+			}
+			for _, decl := range f.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Recv == nil || fn.Name.Name != "Schema" || fn.Body == nil {
+					continue
+				}
+				pos := fset.Position(fn.Pos())
+				if len(fn.Body.List) != 1 {
+					out = append(out, fmt.Sprintf("%s: Schema() body has %d statements, want exactly one `return <const|field>` (schemas must not be rebuilt per call)",
+						pos, len(fn.Body.List)))
+					continue
+				}
+				rs, ok := fn.Body.List[0].(*ast.ReturnStmt)
+				if !ok || len(rs.Results) != 1 {
+					out = append(out, fmt.Sprintf("%s: Schema() body is not a single-value return", pos))
+					continue
+				}
+				switch rs.Results[0].(type) {
+				case *ast.Ident, *ast.SelectorExpr:
+					// package-level schema value, or a field copied at
+					// construction time (struct value type) — both stable.
+				default:
+					out = append(out, fmt.Sprintf("%s: Schema() returns a computed expression (%s), not a package-level value or struct field — wire bytes would be rebuilt per call and the prefix cache would collapse",
+						pos, exprKind(rs.Results[0])))
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// CountSchemaMethods returns how many `func (recv) Schema()` declarations
+// live under the given directories (test files excluded). Tests use it to
+// prove the schema guard inspects a non-empty set — "no violations" is
+// meaningless if nothing was scanned.
+func CountSchemaMethods(root string, dirs []string) (int, error) {
+	fset := token.NewFileSet()
+	n := 0
+	for _, rel := range dirs {
+		err := filepath.Walk(filepath.Join(root, filepath.FromSlash(rel)), func(path string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			if info.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			f, err := parser.ParseFile(fset, path, nil, 0)
+			if err != nil {
+				return err
+			}
+			for _, decl := range f.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if ok && fn.Recv != nil && fn.Name.Name == "Schema" {
+					n++
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return 0, err
+		}
+	}
+	return n, nil
+}
+
+func exprKind(e ast.Expr) string {
+	switch e.(type) {
+	case *ast.CallExpr:
+		return "call"
+	case *ast.CompositeLit:
+		return "literal"
+	case *ast.BasicLit:
+		return "string literal"
+	case *ast.UnaryExpr:
+		return "unary expr"
+	case *ast.BinaryExpr:
+		return "binary expr"
+	}
+	return fmt.Sprintf("%T", e)
+}
+
+// homeHelpers are the internal/paths entry points that resolve under
+// ~/.seek (i.e. that read $SEEK_HOME or fall back to the real user home).
+// path-const-only helpers (ProjectHooksToml) are deliberately absent —
+// they never touch the home root.
+var homeHelpers = map[string]bool{
+	"Home": true, "Sessions": true, "MCPConfig": true, "Cache": true,
+	"UserSkills": true, "UserSkillStats": true, "UserAgents": true,
+	"Projects": true, "ProjectDir": true, "ProjectPlans": true,
+	"ProjectAssets": true, "Soul": true, "ProjectSessionDir": true,
+	"SessionCheckpointDir": true, "SubagentsIndex": true,
+	"SubagentSessionDir": true, "CronDir": true, "CronJobs": true,
+	"CronTickLock": true, "CronRuns": true, "CronEnv": true,
+	"CronTriggers": true, "TasksDir": true, "ServeDir": true,
+	"AutopilotDir": true, "AutopilotReports": true, "UserKeybindings": true,
+	"TrustedProjectsJSON": true, "HooksAuditLog": true, "UITraceLog": true,
+}
+
+// HomeIsolationViolations reports test/benchmark/fuzz functions that
+// reach a home-rooted paths helper without also pinning SEEK_HOME
+// somewhere on the same call path.
+//
+// The scope is deliberately per-package: helper functions in THIS
+// package's test files are followed transitively (a shared fixture like
+// newTestWeb or withSeekHome is exactly how the original leak travelled —
+// the helper's hidden requirement does not appear in the failing test's
+// body). Cross-package helpers are out of reach for a static check; the
+// per-package rule still covers the recurrence the pitfall documents.
+//
+// internal/paths itself is exempt (see the note inside).
+func HomeIsolationViolations(root, mod string) ([]string, error) {
+	dirs, err := testDirs(root)
+	if err != nil {
+		return nil, err
+	}
+	pathsImport := mod + "/internal/paths"
+	// internal/paths is exempt: it DEFINES Home() and its tests must
+	// exercise the no-override default (TestHome_DefaultsToDotSeek,
+	// TestHome_IgnoresXDG) — that is the package's job, and every other
+	// test there pins the override via withEnv. See the doc comment above.
+	pathsDir := filepath.Join(root, "internal", "paths")
+	fset := token.NewFileSet()
+	var out []string
+	for _, dir := range dirs {
+		if filepath.Clean(dir) == filepath.Clean(pathsDir) {
+			continue
+		}
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		for _, pkgName := range testPackageClauses(fset, dir, ents) {
+			funcs, err := collectTestFuncs(fset, dir, ents, pkgName, pathsImport)
+			if err != nil {
+				return nil, err
+			}
+			rel, _ := filepath.Rel(root, dir)
+			for _, name := range sortedTestFuncs(funcs) {
+				if !reaches(funcs, name, func(f *testFunc) bool { return f.home }, 0) {
+					continue
+				}
+				if reaches(funcs, name, func(f *testFunc) bool { return f.seekHome }, 0) {
+					continue
+				}
+				out = append(out, fmt.Sprintf("%s: %s reaches a home-rooted paths helper without pinning SEEK_HOME — it would read/write the real ~/.seek",
+					rel, name))
+			}
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// testDirs lists every directory under root that holds *_test.go files,
+// skipping trees that are not part of the module's own test surface.
+func testDirs(root string) ([]string, error) {
+	var dirs []string
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return nil // unreadable subtree: not our problem
+		}
+		if !info.IsDir() {
+			return nil
+		}
+		switch info.Name() {
+		case ".git", "testdata", "vendor", "node_modules", "out", ".seek":
+			return filepath.SkipDir
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return nil
+		}
+		if rel == "." {
+			return nil
+		}
+		first, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+		switch first {
+		case "docs", "eval", "scripts", "examples", "deploy":
+			return filepath.SkipDir
+		}
+		entries, err := os.ReadDir(path)
+		if err != nil {
+			return nil
+		}
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), "_test.go") {
+				dirs = append(dirs, path)
+				break
+			}
+		}
+		return nil
+	})
+	return dirs, err
+}
+
+func testPackageClauses(fset *token.FileSet, dir string, ents []os.DirEntry) []string {
+	var names []string
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, filepath.Join(dir, e.Name()), nil, parser.PackageClauseOnly)
+		if err != nil {
+			continue
+		}
+		names = append(names, f.Name.Name)
+	}
+	sort.Strings(names)
+	out := names[:0]
+	for i, n := range names {
+		if i > 0 && n == names[i-1] {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+type testFunc struct {
+	home     bool
+	seekHome bool
+	calls    []string // unqualified identifier = same-package call; ".x" = method call
+}
+
+// collectTestFuncs folds the test files of one package clause into a
+// call graph: which funcs reach a home helper / pin SEEK_HOME, and which
+// same-package funcs they call.
+func collectTestFuncs(fset *token.FileSet, dir string, ents []os.DirEntry, pkgName, pathsImport string) (map[string]*testFunc, error) {
+	funcs := map[string]*testFunc{}
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return nil, err
+		}
+		if f.Name.Name != pkgName {
+			continue
+		}
+		alias, dotImported, imported := pathsAlias(f.Imports, pathsImport)
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil || fn.Recv != nil || fn.Name.Name == "init" {
+				continue
+			}
+			info := funcs[fn.Name.Name]
+			if info == nil {
+				info = &testFunc{}
+				funcs[fn.Name.Name] = info
+			}
+			recordCalls(info, fn.Body, alias, dotImported && imported)
+		}
+	}
+	return funcs, nil
+}
+
+// pathsAlias reports how a test file refers to internal/paths: the local
+// identifier ("paths" for a plain import, the alias otherwise), and
+// dotImported when the import is a dot-import — bare identifiers then
+// resolve to the helpers. imported=false means the file never mentions the
+// package, so a same-named bare call is some other function and must NOT
+// be counted as a home reach.
+func pathsAlias(imports []*ast.ImportSpec, pathsImport string) (alias string, dotImported, imported bool) {
+	for _, imp := range imports {
+		ip, err := strconv.Unquote(imp.Path.Value)
+		if err != nil || ip != pathsImport {
+			continue
+		}
+		if imp.Name == nil {
+			return "paths", false, true
+		}
+		if imp.Name.Name == "." {
+			return "", true, true
+		}
+		return imp.Name.Name, false, true
+	}
+	return "", false, false
+}
+
+func recordCalls(info *testFunc, body *ast.BlockStmt, alias string, dotImport bool) {
+	ast.Inspect(body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		switch fn := call.Fun.(type) {
+		case *ast.Ident:
+			// Bare identifier: a same-package function, or — in a file that
+			// dot-imports internal/paths — one of its helpers.
+			if dotImport && homeHelpers[fn.Name] {
+				info.home = true
+			}
+			info.calls = append(info.calls, fn.Name)
+			if fn.Name == "Setenv" || fn.Name == "Unsetenv" {
+				info.seekHome = info.seekHome || mentionsSeekHome(call.Args)
+			}
+		case *ast.SelectorExpr:
+			info.calls = append(info.calls, "."+fn.Sel.Name)
+			if alias != "" {
+				if id, ok := fn.X.(*ast.Ident); ok && id.Name == alias && homeHelpers[fn.Sel.Name] {
+					info.home = true
+				}
+			}
+			if fn.Sel.Name == "Setenv" || fn.Sel.Name == "Unsetenv" || fn.Sel.Name == "LookupEnv" {
+				info.seekHome = info.seekHome || mentionsSeekHome(call.Args)
+			}
+		}
+		return true
+	})
+}
+
+func mentionsSeekHome(args []ast.Expr) bool {
+	for _, a := range args {
+		switch v := a.(type) {
+		case *ast.BasicLit:
+			if s, err := strconv.Unquote(v.Value); err == nil && s == "SEEK_HOME" {
+				return true
+			}
+		case *ast.Ident:
+			// paths.envHome / a local const named envHome.
+			if v.Name == "envHome" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// reaches walks the same-package call graph (bounded depth) asking
+// whether any function on the path satisfies pred.
+func reaches(funcs map[string]*testFunc, name string, pred func(*testFunc) bool, depth int) bool {
+	if depth > 6 {
+		return false
+	}
+	f := funcs[name]
+	if f == nil {
+		return false
+	}
+	if pred(f) {
+		return true
+	}
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, ".") || c == name {
+			continue
+		}
+		if reaches(funcs, c, pred, depth+1) {
+			return true
+		}
+	}
+	return false
+}
+
+func sortedTestFuncs(funcs map[string]*testFunc) []string {
+	var names []string
+	for name := range funcs {
+		if strings.HasPrefix(name, "Test") || strings.HasPrefix(name, "Benchmark") || strings.HasPrefix(name, "Fuzz") {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// HomeIsolationStats returns (reaching, isolated): how many test functions
+// in the module reach a home-rooted paths helper, and how many of those
+// also pin SEEK_HOME. Callers use it to prove the guard is not vacuously
+// green — reaching==0 would mean the matcher broke, not that the tree is
+// clean.
+func HomeIsolationStats(root, mod string) (reaching, isolated int) {
+	dirs, err := testDirs(root)
+	if err != nil {
+		return 0, 0
+	}
+	pathsImport := mod + "/internal/paths"
+	fset := token.NewFileSet()
+	for _, dir := range dirs {
+		// The gate exempts internal/paths, but its tests are the densest
+		// population of home-reaching call sites — counting them keeps the
+		// vacuity check honest.
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, pkgName := range testPackageClauses(fset, dir, ents) {
+			funcs, err := collectTestFuncs(fset, dir, ents, pkgName, pathsImport)
+			if err != nil {
+				continue
+			}
+			for _, name := range sortedTestFuncs(funcs) {
+				if !reaches(funcs, name, func(f *testFunc) bool { return f.home }, 0) {
+					continue
+				}
+				reaching++
+				if reaches(funcs, name, func(f *testFunc) bool { return f.seekHome }, 0) {
+					isolated++
+				}
+			}
+		}
+	}
+	return reaching, isolated
+}

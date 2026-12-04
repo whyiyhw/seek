@@ -163,3 +163,13 @@ Not in v1: session-state handover / resume-after-restart (the detach full semant
 - **The context meter is a projection, not a table.** Each completed model turn emits one `usage_update` (`session/update`) with ACP's own `used`/`size`; the numbers are the LAST turn's prompt+completion against `budget.Limit(model)` with `budget.Classify`'s 0.60/0.75 — exactly what the TUI's `formatBudget` and the Web ContextMeter read. A cumulative token sum would inflate quadratically (every turn re-sends the history); a second threshold table would drift from the surfaces users already trust. Extras (`percent`/`severity`, the threshold-crossing alert frame) ride the spec's `_meta` namespace, never new top-level fields (`internal/acp/usage.go`, `guide-zed.md` §5.6).
 
 Code: `internal/acp/` · `cmd/seek/acp_approval.go` · `cmd/seek/visioninput.go` · Guide: [`docs/guide-zed.md`](guide-zed.md).
+
+---
+
+## 13. Repo-wide guards (`internal/guards`)
+
+Three conventions that were only prose are now predicates. Each guard must pass on the real tree, must catch a synthesised fixture that violates it, and must prove it inspected a non-empty set — a guard that silently stops matching fails `go test` instead of going quietly green.
+
+- **kernel direction** — no new `kernel -> non-kernel` in-module import; the three accepted inversions are pinned in `kernelEdgesPinned` and a *stale* pin fails too. `scripts/kernel-deps.sh` stays advisory (always exit 0) and is now the report, not the gate; the guard scans each kernel package under darwin/linux/windows, so an edge declared in a `_windows.go` file is caught on a Linux host.
+- **schema byte-stability** — every `Tool.Schema()` must be `return <package-level value | struct field>`; a call or literal is rejected at `go test` time, closing the "the new tool forgot its idempotency test" hole.
+- **test home isolation** — a test function that reaches a home-rooted `internal/paths` helper must pin `SEEK_HOME` somewhere on its same-package call path (helpers included: the original leak travelled through a shared fixture). `internal/paths` itself is exempt — it defines `Home()`. **Known gap:** the walk is same-package only; a leak through a *cross-package* helper is not statically visible.
