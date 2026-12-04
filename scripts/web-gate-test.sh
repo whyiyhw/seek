@@ -21,11 +21,13 @@
 #      （旧 --update-baseline 对空文件会 print "baseline updated" 却一个字节
 #      都没写，静默失败）；
 #   ⑥ --update-baseline 退役：rc=2、pin 不动、输出点名 --ratchet；
-#   ⑦ 多注释 + 数字 + 尾注释的文件重写后除数字行外逐字节不变。
+#   ⑦ 多注释 + 数字 + 尾注释的文件重写后除数字行外逐字节不变；
+#   ⑧ frontend-src 硬闸（--check-source，WEB_FRONTEND_DIR + WEB_FRONTEND_SRC_BUDGET 夹具）：
+#      达标放行 / 恰踩界放行 / 超 1 字节即红 / static/* 计入合计并可撑破红 / 缺 html fail-closed。
 #
 # 闸体（built vs pin → 超预算即 rc=1）不在这里跑：那需要真编一份
 # linux/amd64 二进制，属合并闸/CI 的活（selftest.sh 的 web-gate 排除臂
-# 同口径）。本脚本测的是 pin 自己的算术与拒绝面，那才是本卡改的东西。
+# 同口径）。本脚本测的是 pin 自己的算术/拒绝面以及 `--check-source` 前端源硬闸（⑧）。
 #
 # macOS bash 3.2 兼容。
 set -u
@@ -141,9 +143,38 @@ WEB_SIZE_BASELINE="$tmp/b5" bash "$GATE" --ratchet +500 >"$tmp/out" 2>&1
 [ $? = "0" ] || fail "⑦ 多注释文件棘轮应 rc=0"
 diff -u "$tmp/b5.want" "$tmp/b5" >"$tmp/d" 2>&1 || { fail "⑦ 多注释文件重写不符预期"; sed 's/^/    /' "$tmp/d" >&2; }
 
+# ---- ⑧ frontend-src 硬闸（--check-source，WEB_FRONTEND_DIR 夹具） -------
+mkdir -p "$tmp/fe/static"
+printf '1234567890' >"$tmp/fe/webfrontend.html"       # 10B
+printf '12345' >"$tmp/fe/static/markdown.js"          # 5B  => total 15B
+
+# 低于上限 → rc=0，输出点名 frontend-src
+WEB_FRONTEND_DIR="$tmp/fe" WEB_FRONTEND_SRC_BUDGET=20 bash "$GATE" --check-source >"$tmp/out" 2>&1
+[ $? = "0" ] || fail "⑧ 低于上限应 rc=0（$(cat "$tmp/out")）"
+grep -q 'frontend-src: 15B' "$tmp/out" || fail "⑧ 输出应报实测字节 15B，得：$(cat "$tmp/out")"
+
+# 恰踩边界（15 == 15）→ rc=0
+WEB_FRONTEND_DIR="$tmp/fe" WEB_FRONTEND_SRC_BUDGET=15 bash "$GATE" --check-source >"$tmp/out" 2>&1
+[ $? = "0" ] || fail "⑧ 恰踩边界（15B == 15B）应 rc=0"
+
+# 超 1 字节（15 > 14）→ rc=1，输出点名 frontend source 与 exceeds
+WEB_FRONTEND_DIR="$tmp/fe" WEB_FRONTEND_SRC_BUDGET=14 bash "$GATE" --check-source >"$tmp/out" 2>&1
+[ $? = "1" ] || fail "⑧ 超 1 字节应 rc=1"
+grep -q 'frontend source' "$tmp/out" && grep -q 'exceeds' "$tmp/out" || fail "⑧ 超限报错应点名 frontend source 与 exceeds，得：$(cat "$tmp/out")"
+
+# static/* 新增文件撑破 20B 上限 → rc=1（证明计入了 static/ 全目录，不止 webfrontend.html）
+printf '123456' >"$tmp/fe/static/extra.css"           # 10+5+6 = 21B > 20B
+WEB_FRONTEND_DIR="$tmp/fe" WEB_FRONTEND_SRC_BUDGET=20 bash "$GATE" --check-source >"$tmp/out" 2>&1
+[ $? = "1" ] || fail "⑧ static/* 撑破上限应 rc=1（实得 21B > 20B）"
+
+# 缺 webfrontend.html → fail-closed rc=1
+mkdir -p "$tmp/fe-empty"
+WEB_FRONTEND_DIR="$tmp/fe-empty" WEB_FRONTEND_SRC_BUDGET=100 bash "$GATE" --check-source >"$tmp/out" 2>&1
+[ $? = "1" ] || fail "⑧ 缺 webfrontend.html 应 fail-closed rc=1"
+
 if [ "$fails" -ne 0 ]; then
   echo "web-gate-test: $fails 项失败" >&2
   exit 1
 fi
-echo "web-gate-test: PASS（±delta 位移 / 非法参数 / 幅度上限 / pin≤0 / 坏文件不创建 / 退役模式 / 注释保真）"
+echo "web-gate-test: PASS（±delta 位移 / 非法参数 / 幅度上限 / pin≤0 / 坏文件不创建 / 退役模式 / 注释保真 / frontend-src 硬闸）"
 exit 0

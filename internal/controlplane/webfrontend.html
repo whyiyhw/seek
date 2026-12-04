@@ -1,190 +1,11 @@
 <!doctype html>
-<!-- seek web MVP (card c_qucxtu) — single page, zero build chain.
-     Message rendering (W5, card c_x2au4t; rework c_k3pnlw added tables/
-     quotes/paragraphs): markdown SUBSET renderer — fenced ``` blocks,
-     `inline` code, # headings, - / 1. lists (with lazy continuation),
-     GFM tables, > quotes, paragraphs, and [links](url) with a protocol
-     allowlist — vendored as a handwritten DOM-API renderer in
-     static/markdown.js (the first non-inline asset; marked/markdown-it
-     both bust the ≤25KB quota AND their HTML-string output would need
-     a parse-string-into-DOM sink, which §5.5 forbids). Model output
-     NEVER enters an HTML-parsing path: text rides
-     createTextNode/textContent, elements come from a fixed tag
-     whitelist (PRE/CODE/UL/OL/LI/H1-6/A/BLOCKQUOTE/DIV/TABLE-family).
-     Conversation identity (W1.3, D-W3): uuid minted by the browser,
-     persisted in localStorage, carried as X-Seek-Conversation on
-     fetches and ?conv= on the SSE stream (EventSource cannot set
-     headers); the server keeps zero session state.
-     Auth (W1.2): the /?token= first hop 303-exchanges the token into
-     an HttpOnly cookie and scrubs the URL; this page rides the cookie
-     (fetch/EventSource send it same-origin) — the token never reaches
-     JS. The write side clears the server's Origin gate for free
-     (browsers attach Origin to every POST).
-     Status meter (W2.3): the header's right segment accumulates
-     tokens/$ from each named usage event (source: turn_end; the $ is
-     the SERVER-priced cost_usd, the page never computes money) and
-     shows the session id short once the reply close-out carries it
-     (source: agent_end). Page-lifetime cumulative — SSE has no
-     replay, a reload restarts the meter at zero.
-     Workspace tree (W5 follow-up card, supersedes c_txz6vz's flat list): the
-     left rail is a TWO-LEVEL tree — workspace group headers over per-session
-     rows. Groups come from project/list roots ∪ serve.projects (the same
-     two read-only sources c_lnsdvu's picker shipped, now rendered in place
-     instead of behind a modal), plus every cwd seen in session/list so a
-     session whose manifest went missing is never orphaned. Clicking a group
-     header BINDS there (a picked row sends the SAME '/bind <root>' text a
-     hand-typed command would); the ＋ on a header resets the session inside
-     it; clicking a row resumes/opens (row = openSession, "continue here" =
-     /resume). session/list drives the rows (updated desc, title substring
-     search, 30-row pages via "load more"), the bound session is the
-     highlighted row, and the collapse bit lives in localStorage (a viewport
-     under 1024px defaults to collapsed). Group open/closed state also lives
-     in localStorage. A row click opens its transcript in the MAIN area:
-     session/get (meta line) + session/messages walked page by page via
-     next_cursor (50/page, "load more" appends; the DOM only ever holds what
-     was paged in, so a long transcript stays at virtual-scroll order of
-     magnitude). Same textContent-only discipline as chat.
-     Streaming bubble (W2.1): the W1.4 named SSE events fold
-     client-side per run id — deltas accumulate into text blocks,
-     tool calls render as single folded status rows (args/results
-     stay server-side by wire contract), interleaved in arrival
-     order; the run-bearing reply replaces the whole bubble with
-     the authoritative final text (a reply whose run was never seen —
-     dropped frames — falls back to the plain message path, which is
-     what makes the fold idempotent). usage events are W2.3's (the
-     token/$ status bar), deliberately unlistened here.
-     Task panel (W3.3, orchestration P1 visualisation): subagent
-     master-detail over GET /subagents + the SSE topic — a SECOND
-     /events connection opts into ?topic=subagents and listens ONLY
-     for the named event (no onmessage: the conv frames riding the
-     same connection are dropped by the browser, so chat never
-     double-renders). Protocol: subscribe first, then GET /subagents
-     for the snapshot; pushes merge by sub_sid. A detail row reads
-     the sub transcript's LAST assistant entry (?sub=, summary 单源).
-     Memory browser + stats view (W4.5, asset plane UI #2): memory/
-     projects drives the project picker, memory/list the entry list,
-     memory/get the detail (rendered by the chat renderer); the stats
-     view rides stats/cache (session picker from session/list) — the
-     cache/cost card shows hit ratio + cost_usd, priced SERVER-side
-     (the client never prices; §2.5).
-     Command surface (W2.2, retired by the workspace-tree card): the top bar
-     no longer carries /bind /projects /switch /new /cancel buttons — the
-     tree owns project selection and session creation, the send key forks to
-     STOP while a run is live. The COMMANDS themselves stay: /bind /switch /
-     /new /cancel /resume /projects are still plane commands (router.go) and
-     still reachable by typing them (Telegram/Feishu rely on that, and the
-     '/' completion menu lists them) — the page simply stops asking anyone to
-     type one. Binding status stays pinned in the status line: refreshed
-     immediately after a command POST (202) settles on the wire, again on
-     every SSE reply, and again on SSE (re)connect.
-     Stop key (c_5m3fm6, dsh InputBar alignment): while a streamed run
-     is live the SEND key becomes the STOP key — the click is forked at
-     the click layer (preventDefault; a submit event names #send as
-     the submitter for Enter's implicit submission too, so click vs
-     Enter cannot be told apart at submit) and sends the SAME /cancel
-     command text as the top bar; Enter with a draft still submits as
-     before (conv-gate queuing is prior semantics, not narrowed here).
-     The armed run's close-out is a PRESERVING one: the ack reply is
-     run-bearing but its text is just a receipt — the accumulated
-     deltas ARE the content of an interrupted run, so a 「—— 已中断 ——」
-     marker is appended instead of the authoritative replace, and the
-     server's terminal 「run 已中断。」 lands run-less as its own
-     bubble. Key state follows the run table: the first stream event
-     flips it, close-out reverts it — no stop key when idle.
-     Attachments (W5 c_56yrcj): click the paperclip / drag / paste → POST /attach
-     (raw bytes), staged progress in a tray, images previewed from
-     FileReader data: URLs; on send the staged paths ride the /msg text
-     as "@<path>" so the child's own vision (modelcap) and document
-     (filerefs) routers claim them — no new plane pipeline.
-     Push-to-talk (voice V2, feature-deepseek-app-api §4.3): hold the mic button,
-     speak ≤120 s, release — MediaRecorder → decodeAudioData → 16 kHz
-     mono 16-bit WAV (the ASR input shape, resampled via
-     OfflineAudioContext) → POST /voice with a per-BROWSER device uuid
-     (X-Seek-Device) and a per-PRESS recording uuid (X-Seek-Voice-Event,
-     the server's dedup key). The transcript echoes back as the named
-     SSE event "voice" (a `you` bubble); ASR failures as "voice-error".
-     The conversation it opens is voice:<device-id> — its OWN binding,
-     separate from this page's web:<uuid> chat conv. Microphone needs
-     a secure context: localhost is one; a tailnet IP over plain http
-     is NOT (browsers deny getUserMedia) — front it with an HTTPS
-     proxy (tailscale serve) to talk from a phone.
-     Input enhancements (c_7lsngm, dsh ui-input-trigger + ui-commands):
-     textarea (Enter sends / Shift+Enter newlines) + ONE candidate
-     overlay — '/' commands (CMDS registry below) and '@' recent sessions
-     (/rpc session/list → /resume <sid>). Navigation keys bind on the
-     input only, so Escape never hijacks the page.
-     Approval cards (W5, card c_n37tnr): permission y/N delivered to
-     the browser — the conv stream's named `approval` events drive a
-     bottom-right card stack (summary + command summary + y/N/a
-     buttons, permission.Policy semantics: a = always-allow for the
-     kind), decisions POST via /rpc approval/decide, receipts
-     (resolved/cancelled) withdraw the card in every tab. Idempotent
-     both sides: click disables the whole card (no double POST), the
-     hub fires the decide callback exactly once per id. Empty state is
-     zero-footprint (badge hidden, stack :empty). Reconnect resyncs
-     via approval/list with a tombstone set against snapshot races.
-     Tool call tree (card c_ux7lvk, dsh-aligned presentation): the two
-     tool-row surfaces become call trees over their EXISTING data
-     sources (no wire changes). Live bubble rows: one row per call =
-     name + duration (client-measured gap between the start/end SSE
-     frames — the server forwards each frame as it arrives; ticking
-     while in flight, frozen at end), nested sub-calls indented by
-     interval containment: depth = in-flight count at start (seek's
-     partitioned dispatch runs read-only calls concurrently, so
-     overlap renders as parent/child — flame-graph semantics,
-     presenting overlap, not claiming causality; sequential runs stay
-     flat). args/results are NOT on the /events wire (§2.5 —
-     tool_end.result can be huge), so live rows stay folded
-     one-liners. The expandable 参数/结果摘要 lives in the sessions
-     browser: histTurn (W6-3) pairs each assistant tool_calls[] row with
-     its tool-role result by tool_call_id (ids match — both are
-     deepseek.ToolCall.ID), renders summaries capped at 4000 chars in
-     a scrollable pre, and 复制全文 copies the full string held in a
-     JS closure (clipboard API on secure contexts, execCommand
-     fallback for tailnet plain-http, which is NOT a secure context).
-     Tool-role messages keep their standalone bubbles (the W4.4
-     per-message render blocks stay legible — zero
-     regression); the tree registers their content by tool_call_id so
-     the expand panel and the row's size tag read it.
-     Per-message degradation: tree render throws → legacy
-     folded rendering → （消息渲染失败） placeholder — never a blank
-     page; the live tree degrades to the pre-tree single-line row.
-     Copy & panel details (card c_jf3grt): ONE date formatter pair
-     (fmtWhen MM-DD HH:mm / fmtDay MM-DD, year only across years) —
-     the page never calls toLocaleString again, because the browser
-     locale is environment state and had rendered English long dates
-     («11/20/2026, 7:00:00 PM») inside a Chinese UI; turns read
-     「N 轮」 instead of "N turns" (no plural to get wrong in
-     Chinese). The chat plane gets an empty state (unbound → /bind
-     guidance + the same project picker as the top bar; bound → a
-     welcome line), removed on the first message so nothing but .msg
-     children ever ride #list. The send key is disabled while the
-     draft is empty (and re-enabled by typing/attachments; the stop
-     key while a run is live is always clickable) — the in-flight
-     POST guard moved to `posting` so the command buttons that share
-     sendText never inherit the draft-based disabled state. Stats
-     pane: session options truncate the title and carry the short
-     date, cards form an auto-fit grid with one container-owned gap
-     rhythm, and money gets its own token (seek-usd) so the cost
-     number can no longer read as the green hit-ratio/health colour.
-     Tree rows summarise args as first key=value (+N) instead of raw
-     JSON; the exact args stay in the expand panel and the row title.
-     Deliberately out of scope: multi-tab sync, history persistence,
-     bold/italic markdown (the W5 subset — tables/quotes/paragraphs
-     added by rework c_k3pnlw — covers the chat load; renderer lives
-     in static/markdown.js), mobile, real auth
-     (design card c_7pptol owns the full UI). -->
+<!-- seek web frontend: single-page UI over control-plane SSE + POST/RPC (zero build chain). Details in docs/prd/feature-web-frontend.md. -->
 <html lang="zh">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>seek</title>
-<!-- 首屏主题 bootstrap（W5 卡 c_ni7mzw，防 FOUC）：必须在样式表之前同步
-     跑完——浏览器解析到样式表时 data-theme 已落定，首帧就是目标主题，
-     不存在「先画暗再翻亮」的闪白/闪黑。三态：localStorage 里的显式选择
-     （"light" / "dark"）优先；没有选择（或 localStorage 抛异常，如隐私
-     模式）时跟随系统 prefers-color-scheme。全部逻辑收敛在这一个内联块里，
-     页尾的主题 JS 只在用户点切换时复用同一套读写。 -->
+
 <script>
 (function () {
   var t = null;
@@ -198,20 +19,10 @@
 })();
 </script>
 <style>
-  /* ---- 主题 token（W5 卡 c_ni7mzw）----
-     两套值、一个属性开关：`html[data-theme="light"]` 只翻变量层，组件
-     CSS 一律 var(--seek-*)，没有任何裸色值（dsh 的三层体系缩成两层：
-     静态色板与语义别名在 seek 这个体量上合成一层就够）。缺省=暗色；
-     色值自 W6-1（c_pozbmd）起按 dsh 页面实测重定，不再是 W5 之前的旧值。
-     首屏由 <head> 里的内联 bootstrap 在样式表解析前写好 data-theme，
-     故不存在「先画暗再翻亮」的闪烁；CSP 对该内联块的 sha256 由
-     webfrontend_static.go 从同一份 embed 现算，手改页面不会失配。 */
+ 
   :root {
     color-scheme: dark;
-    /* 字族（W6-1 c_pozbmd，口径=notes-web-w6-dsh-shell §2 的真 dsh 实测）：
-       正文=系统无衬线栈（PingFang SC 全覆盖中文），等宽只给代码/日志。
-       等宽栈刻意不带裸 `monospace` 尾——Windows CJK 下裸 monospace 会掉
-       进 SimSun（notes-dsh-ui-spec §b）。 */
+   
     --seek-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
     --seek-mono: "SF Mono", "JetBrains Mono", Menlo, Consolas;
     --seek-inset: #151517;   /* 主区底/输入框底（dsh bg-base） */
@@ -223,53 +34,39 @@
     --seek-brand:#679efe;    /* 品牌蓝：链接/选中标记/徽标（deepseek-400） */
     --seek-cta:   #679efe;   /* 发送钮底（品牌蓝，配 --seek-cta-fg 7.1:1） */
     --seek-cta-fg:#0f1115;
-    /* 主按钮（单色，dsh 的 brand-primary）：彩色只留状态语义，主 CTA 不抢
-       品牌色的语义位——暗=近白底黑字（18.1:1），亮=近黑底白字（18.9:1）。 */
+   
     --seek-primary:#f9fafb;
     --seek-primary-fg:#0f1115;
     --seek-line:  rgba(255,255,255,.12);  /* 主分隔线/边框（l2） */
     --seek-line-2:rgba(255,255,255,.06);  /* 列表行分隔线（l1，更淡一档） */
-    /* 焦点环色（c_jkyu7a）：≥3:1 对 panel/inset/soft 与未聚焦边框（#828fa3：
-       5.25 / 5.56 / 4.79 / 4.43；旧的 #4b586b 只有 2.38/2.52）。本 token 另被
-       markdown 引用块左条与表头线复用（「更深一档的线」），提亮随之可见。 */
+   
     --seek-line-focus:#828fa3;
     --seek-fg:    #f9fafb;   /* 正文（dsh bluish-50；inset 17.5:1） */
-    /* 次级/三级：dsh 暗列 bluish-300/400 档，逐对压 inset/panel/soft/accent
-       均 ≥4.5:1（soft #232324 上 7.3 / 5.1）。 */
+   
     --seek-fg-soft:#b6bcc4;  /* 次级：工具行/徽标/卡片标题 */
     --seek-fg-dim:#979da6;   /* 三级：元信息/字段名 */
     --seek-ok:    #22c55e;   /* green-500 */
     --seek-warn:  #f59e0b;   /* amber-500 */
-    --seek-warn-bg:#3a3222;  /* 警示条底（SSE 断线提示）——底色与前景分开
-                                成对，亮色主题才好各自调值 */
-    --seek-err:   #fb7575;   /* red-400 提亮一档：red-500 #f25a5a 在行内码底
-                                (#2c2c2e) 只有 4.24，卡片上的错误色不达 AA */
+    --seek-warn-bg:#3a3222; 
+    --seek-err:   #fb7575;  
     --seek-link:  #679efe;   /* 链接=品牌蓝（与 --seek-brand 同值） */
     --seek-rec:   #8f4a4a;   /* 录音中按钮底 */
     --seek-rec-fg:#f0d7b8;
-    --seek-user-bubble:#1f2a44;  /* 用户气泡（W6-3 §2 暗列：品牌蓝低饱和，
-                                    对主底 #151517 ≥4.5:1）*/
-    /* 成本数字专用色（c_jf3grt）：$ 与命中率/健康度是两套语义，早先
-       共用 --seek-ok 绿——同屏一张卡里「花了多少钱」和「缓存命中多好」
-       同色，读起来像同一种好坏。选信息蓝：与 ok/warn/err 三色语义不撞，
-       压 soft(#2c2c2e) 6.4:1、panel(#1b1b1c) 7.9:1（AA 正文有余）。 */
+    --seek-user-bubble:#1f2a44; 
+   
     --seek-usd:   #8fb3e0;
-    --seek-code-bg:#1b1b1c;     /* 代码块底（§2 表：= 侧栏底一档） */
-    --seek-code-inline:#2c2c2e; /* 行内码底（§2 表：layer-3） */
-    --seek-scrim: rgba(0,0,0,.5);   /* 窄屏抽屉遮罩（c_lqtt2m） */
-    /* 设置模态遮罩（W6-6）：与抽屉遮罩分开一档——模态盖的是整页，暗色
-       用 .5；亮色用更中性的 rgba(0,0,0,.24)（比抽屉的冷色遮罩更轻一层）。 */
+    --seek-code-bg:#1b1b1c;    
+    --seek-code-inline:#2c2c2e;
+    --seek-scrim: rgba(0,0,0,.5);  
+   
     --seek-scrim-modal: rgba(0,0,0,.5);
     --seek-shadow:0 4px 14px rgba(0,0,0,.45);
-    /* 设置模态底（W6-6）：dsh 的弹层取 layer-1 一档，比主区浅。 */
+   
     --seek-modal: #1b1b1c;
-    /* 弹层阴影（notes §2：0 0 1px / 0 12px 32px，两主题同值）。 */
+   
     --seek-shadow-pop:0 0 1px rgba(0,0,0,.2), 0 12px 32px rgba(0,0,0,.08);
   }
-  /* 亮色：同一组语义名换值，快捷键只有 data-theme 一个属性。选值口径
-     = 每对文字/底色 ≥4.5:1（WCAG AA 正文），面板间不靠色相只靠明度差。
-     值取 dsh 亮列（notes-web-w6-dsh-shell §2 / notes-dsh-ui-spec §b）：
-     主区白、侧栏 f9fafb、行内码 ebeef2、用户气泡 edf3fe（见下方各 token）。 */
+ 
   :root[data-theme="light"] {
     color-scheme: light;
     --seek-inset: #ffffff;
@@ -285,18 +82,12 @@
     --seek-primary-fg:#ffffff;
     --seek-line:  rgba(0,0,0,.10);
     --seek-line-2:rgba(0,0,0,.04);
-    --seek-line-focus:#667085;   /* 同上口径（4.76/4.97/4.27，对未聚焦边框 3.42–3.99；
-                                     旧 #7b8798 对未聚焦边框只有 2.50–2.92） */
+    --seek-line-focus:#667085;  
     --seek-fg:    #0f1115;
-    /* 次级取 §2 亮列 #61666b（白/panel/soft/accent 四底最低 4.98:1）。三级
-       的实测值 #81858c 在四个亮底上只有 3.2–3.7（AA 正文不达标），故取
-       仍比次级浅一档、但四底都 ≥4.5 的 #666b71（最低 4.62，soft 上）。 */
+   
     --seek-fg-soft:#61666b;
     --seek-fg-dim: #666b71;
-    /* 状态色不取 §2 亮列：dsh 的 ok #22c55e / warn #f59e0b 在白底只有
-       2.3 / 2.2，err #ec1313 白底 4.5 但压 panel/soft 只有 4.3 / 3.9——亮底
-       上一律不过 AA，沿用 W5 的深值（白/panel/soft 三底均 ≥5:1）。暗底
-       反差大，才用 dsh 的饱和档。 */
+   
     --seek-ok:    #14703c;
     --seek-warn:  #8a5a00;
     --seek-warn-bg:#fbf0d5;
@@ -304,28 +95,23 @@
     --seek-link:  #2f5fc4;   /* 链接蓝压深一档（品牌 #4176e6 在白底 4.2:1） */
     --seek-rec:   #b3261e;
     --seek-rec-fg:#ffffff;
-    --seek-user-bubble:#edf3fe;  /* 用户气泡（§2 亮列实测） */
+    --seek-user-bubble:#edf3fe; 
     /* 同暗色：成本走信息蓝，压 soft 5.8:1（行内码底同档）——与 ok 绿分流 */
     --seek-usd:   #1f5ba8;
     --seek-code-bg:#f9fafb;
     --seek-code-inline:#ebeef2;
     --seek-scrim: rgba(15,17,21,.28);
-    --seek-scrim-modal: rgba(0,0,0,.24);   /* 设置模态遮罩（W6-6：亮色轻一档） */
+    --seek-scrim-modal: rgba(0,0,0,.24);  
     --seek-modal: #ffffff;          /* 设置模态底（白，浮在遮罩之上） */
     --seek-shadow:0 4px 14px rgba(0,0,0,.12);
     --seek-shadow-pop:0 0 1px rgba(0,0,0,.2), 0 12px 32px rgba(0,0,0,.08);
   }
   * { box-sizing: border-box; }
-  /* 正文字族 = 系统无衬线（dsh 同款），14/24。等宽只出现在 pre/code/kbd 与
-     显式 .mono（路径/hash/token 数字列）——整页等宽就是「终端日志」观感，
-     这是 W6-1 改动量最大的一条。 */
+ 
   body { margin: 0; font-family: var(--seek-sans); font-size: 14px; line-height: 24px;
          background: var(--seek-inset); color: var(--seek-fg); display: flex; flex-direction: column;
          height: 100vh; }
-  /* #status 视觉隐藏的 aria-live 节点（W6-2 骨架卡）：文本写法一字不动
-     （18 个 web-*-headless.mjs 靠 #status-l 判绑定态），只是不再占一条
-     可见横栏——可见绑定信息由 #conv-head 项目芯片承担。1px 剪裁盒保
-     读屏可读；#status-l 保留 ellipsis 是 web-mobile 溢出探针的排除位。 */
+ 
   #status { position: absolute; width: 1px; height: 1px; overflow: hidden;
             clip-path: inset(50%); white-space: nowrap; }
   #status-l { white-space: nowrap; overflow: hidden;
@@ -333,20 +119,7 @@
   #status.ok #status-l { color: var(--seek-ok); }
   #status.warn #status-l { color: var(--seek-warn); }
   #usage { flex: none; white-space: nowrap; color: var(--seek-fg-dim); }
-  /* ---- SSE 连接灯 + 顶栏 ContextMeter（W5 卡 c_oyp2qf）----
-     #conn：状态灯——绿=已连、黄=断线重连中；#connbar：断线提示条（带
-     手动重连钮），连上即收起。#ctx：上下文余量计量——模型·车道 + 色阶
-     进度条 + 百分比/余量，随 usage 事件（源=turn_end）更新，色阶对齐
-     internal/budget Classify（≥60% 黄、≥75% 红）。
-     merge main（2026-11-20）落进本卡时色值全改走 token：ctxmeter 是
-     c_ni7mzw 之后进 main 的卡，原样留 hex 会在亮色主题下变成暗底暗字
-     （TestWeb_PageThemeSettings 的裸色检查也会红）。断线条底色单开
-     --seek-warn-bg（警示底不是语义前景色，压在它上面的文字仍用
-     --seek-warn）。 */
-  /* #conn 状态灯（c_25d2ey）：旧字符圆点换真 CSS 圆点（8px 圆，字形跨平台
-     大小/基线不一致的结构性问题同 emoji）+ 可见文字标签——裸色点无
-     标签无 title 是旧审查的明确扣分项。文字随态切换（connSet），
-     title 与 aria-label 同步。 */
+
   #conn { flex: none; display: inline-flex; align-items: center; gap: 5px;
           color: var(--seek-fg-dim); font-size: 12px; }
   #conn .dot { width: 8px; height: 8px; border-radius: 999px; flex: none;
@@ -372,19 +145,12 @@
   #ctx.crit { color: var(--seek-err); }
   #ctx.crit .bar i { background: var(--seek-err); }
   #list { flex: 1; overflow-y: auto; padding: 14px; }
-  /* 对话流四形态（W6-3，notes §0④/§1）：转录内容列=宽 100% 上限 768、
-     居中；用户=右侧气泡（token 底，附件缩略图在气泡上方）、助手=无框
-     markdown、工具=单行 .tcall、系统=灰行 .msg.hint。实时与历史同一套
-     类名（两套渲染器在本卡收敛）。 */
+ 
   #list { display: flex; flex-direction: column; align-items: center;
           padding: 16px 32px; }
   #list > * { width: 100%; max-width: 768px; }
   .msg { position: relative; margin: 2px 0; max-width: 100%; }
-  /* 用户气泡右对齐的是阅读列里的气泡，不是整条消息：消息盒由上面的容器规则居中在
-     768 列里，align-self:flex-end 会把整个 768 盒推到容器右缘——气泡就跑出阅读列。
-     max-width 上限同理必须落在气泡上：消息盒由 #list > * 那条 (1,0,0) 规则给
-     width:100%/768，(0,2,0) 的 .msg.user 再写 max-width:80% 只是白写（输给容器
-     规则）；气泡自己拿 80%，长气泡的左缘才真正离开阅读列左缘。 */
+ 
   .msg.user { display: flex; flex-direction: column;
               align-items: flex-end; }
   .msg.user .bub { background: var(--seek-user-bubble); border-radius: 22px;
@@ -394,16 +160,10 @@
   .msg.seek { padding: 2px 0; }
   .msg.hint { color: var(--seek-fg-dim); font-size: 13px; line-height: 20px;
               padding: 2px 0; }
-  /* 懒收口失败的错误行（W6-5 做②）：与 hint 同排版、红字——「草稿已保留」
-     是要人立刻看见的失败，不能混在灰色系统行里。 */
+ 
   .msg.err { color: var(--seek-err); font-size: 13px; line-height: 20px;
              padding: 2px 0; }
-  /* pre 的横滚/配色四个正文容器同款。c_k3pnlw（markdown 卡）把选择器从 .msg 扩到
-     .txt——会话正文的 markdown 产物挂在 .msg.seek > .txt 下（W6-3 起实时/
-     历史同一套类名）；.tpre 的 pre-wrap/max-height 在自己的规则里，不与此处
-     相互覆盖。 */
-  /* 代码/等宽场景（W6-1）：只 pre/code/kbd 与显式 .mono（路径/hash/token
-     数字列）走 --seek-mono，UI 文本一律无衬线。代码 12/19（§2 档位）。 */
+
   .msg pre, #ag-last pre, #mem-content pre, .apcard pre {
              background: var(--seek-code-bg); border: 1px solid var(--seek-line); border-radius: 8px;
              padding: 8px 10px; margin: 6px 0; overflow-x: auto;
@@ -412,13 +172,7 @@
              background: var(--seek-code-inline); border-radius: 8px; padding: 0 4px;
              font-family: var(--seek-mono); font-size: 12px; }
   .mono { font-family: var(--seek-mono); font-variant-numeric: tabular-nums; }
-  /* ---- markdown 子集排版（W5 卡 c_x2au4t；c_k3pnlw 返工补段落/引用/表格/悬挂缩进）----
-     标题在气泡内取收敛尺寸（浏览器 h1 默认 2em 会撑爆聊天行高）；
-     段落 <p> 出薄边距、首末段贴泡边；引用条对齐 dsh 视觉（左竖条 +
-     次级文字色）；表格横滚容器 + 行底分隔线（无竖线，窄屏不裁切）；
-     列表收边距、outside 钉死悬挂缩进（UA 默认即如此——显式写出防
-     漂移）；链接配色与主题同谱。四个正文容器（聊天气泡/会话正文/
-     子代理末读/记忆正文）共用一套。 */
+ 
   .msg p, #ag-last p, #mem-content p { margin: 6px 0; }
   .msg p:first-child, #ag-last p:first-child, #mem-content p:first-child,
   .msg p:last-child, #ag-last p:last-child, #mem-content p:last-child { margin: 0; }
@@ -430,8 +184,7 @@
   .md-tbl th, .md-tbl td { padding: 4px 10px; text-align: left; vertical-align: top;
     border-bottom: 1px solid var(--seek-line); white-space: normal; overflow-wrap: anywhere; }
   .md-tbl th { border-bottom-color: var(--seek-line-focus); color: var(--seek-fg-soft); font-weight: 600; }
-  /* 标题阶梯（W6-1，§2）：h1 21/30、h2 19/28、h3 18/26、h4+ 14/24，
-     全部 700——em 相对值在 14px 基准上落不到整数档，故写死 px。 */
+ 
   .msg h1, #ag-last h1, #mem-content h1 {
     font-size: 21px; line-height: 30px; font-weight: 700; margin: 10px 0 4px; }
   .msg h2, #ag-last h2, #mem-content h2 {
@@ -447,9 +200,6 @@
     list-style-position: outside; }
   .msg a, #ag-last a, #mem-content a { color: var(--seek-link); }
 
-  /* ---- 流式气泡 + 工具行折叠（W2.1）---- */
-  /* 轮末悬停 meta（W6-3 ⑥）：复制（+实时轮的收口时间）。绝对定位在轮
-     右上，不占流；悬停/聚焦才现身——阅读时不添噪。 */
   .turn-meta { display: none; position: absolute; right: 0; top: -16px;
                gap: 8px; color: var(--seek-fg-dim); font-size: 13px; }
   .msg:hover > .turn-meta, .msg:focus-within > .turn-meta { display: flex; }
@@ -458,12 +208,7 @@
     content: '▍'; color: var(--seek-fg-dim); animation: caret 1s steps(1) infinite;
   }
   @keyframes caret { 50% { opacity: 0; } }
-  /* ---- 工具调用单行（W6-3 ④，c_ux7lvk 调用树收敛为 dsh 形）----
-     实时与历史同一套 .tcall：16px 状态图标 + 名（13/500 次级）+ 摘要
-     （13 三级，单行省略）+ 结果规模（已知时）；失败=6px 红点 + 红字。
-     历史行是 button（可点开 .tdetail 看参数/结果，超长截断进限高滚动
-     pre，「复制全文」从 JS 闭包取整串——DOM 只装摘要）；实时行是 div
-     （流上没有参数/结果可展开，只有状态与耗时）。 */
+ 
   .tcall { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%;
            color: var(--seek-fg-soft); font: inherit; font-size: 13px;
            line-height: 20px; padding: 2px 0; text-align: left; cursor: default; }
@@ -490,29 +235,20 @@
           word-break: break-all; max-height: 220px;
           font-family: var(--seek-mono); font-size: 12px; line-height: 19px;
           color: var(--seek-fg-soft); }
-  /* 中断收口标注（c_5m3fm6）：保留的半截气泡尾部一行灰字，流状态可见地终止 */
+ 
   .msg .cut { color: var(--seek-fg-dim); font-size: 13px; padding-top: 2px; }
-  /* composer 卡片（W6-4，notes §0⑥/§1/§2）：宽同阅读列（外框 774）、居中、
-     r=22、l2 边框 + §2 阴影；textarea 无自己的边框、增到 200px 后滚动，下行
-     操作条高 42。position:relative 是候选弹层的定位父级（贴卡片上沿）。 */
+ 
   form { position: relative; display: flex; flex-direction: column;
          align-self: center; width: 100%; max-width: 774px;
          margin: 6px 0 10px; background: var(--seek-panel);
          border: 1px solid var(--seek-line-2); border-radius: 22px;
          box-shadow: 0 4px 12px rgba(0,0,0,.02), 0 0 1px rgba(0,0,0,.08); }
-  /* 多行输入（c_7lsngm）：Enter 发送 / Shift+Enter 换行——textarea 才有
-     换行；高度按内容长（grow() 写 style.height），上限 200px 后滚动（W6-4）*/
+ 
   #input { background: transparent; color: inherit; border: 0; outline: none;
            resize: none; font: inherit; line-height: 24px;
            padding: 10px 16px 2px; min-height: 36px; max-height: 200px;
            overflow-y: auto; }
-  /* 输入类焦点环（c_jkyu7a）：:focus-visible 2px 实环，环色 3:1 对面板与未聚焦边框
-     （基线 §焦点可见性——1px 边框换色即使 3:1 也合不上 2.4.13）。#input 自己无边框，
-     环套在 composer 卡片上：环贴着卡沿才像一个输入面，贴着 774 卡内的 textarea
-     会在卡中切出一道横线。:has 不可用时退化为无环（旧页面本来就零指示）。
-     :not(.dropping) 是给拖放让路：:has() 参数计入特异性，本规则 (1,2,2) 压过
-     body.dropping form 的 (0,1,1)——输入框聚焦时拖文件进来，W6-4 的 2px dashed
-     落点提示会被这圈实环顶掉。 */
+ 
   body:not(.dropping) form:has(#input:focus-visible) { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }
   #side-search:focus-visible, #menu .dirfilter:focus-visible, .sess-edit:focus-visible {
     outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }
@@ -529,11 +265,7 @@
   #ws-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #ws-chip .caret { width: 12px; height: 12px; flex: none; }
   #ws-chip.pick { color: var(--seek-cta); box-shadow: inset 0 0 0 1px var(--seek-cta); }
-  /* 模型 chip（c_sbiect）：原 #model-tag 只是 ContextMeter 的显示位；改成
-     可点 chip = 当前会话的模型 + 车道标签（省略号截断 + 下拉箭头）。点开
-     复用 #menu 候选弹层（第三种用法：'/ 指令'、'@ 引用' 之外的模型行），
-     不新增第四个弹层。编辑态沿用 #ws-chip.pick 的同一口径（提示「还没
-     选」/未绑定）。 */
+ 
   #model-tag { display: inline-flex; align-items: center; gap: 5px;
                padding: 3px 10px; border-radius: 999px; background: var(--seek-soft);
                color: var(--seek-fg-soft); font-size: 13px; font-weight: 500;
@@ -547,8 +279,7 @@
           display: inline-flex; align-items: center; justify-content: center; }
   #send .ic { width: 16px; height: 16px; }
   #send:disabled { opacity: .4; }
-  /* ---- 输入增强弹层（c_7lsngm）：'/' 指令补全 + '@' 会话引用 ----
-     绝对定位贴在表单上沿（form 是定位父级），文档流不位移。 */
+ 
   #menu { position: absolute; left: 8px; right: 8px; bottom: 100%;
           margin-bottom: 2px; max-height: 46vh; overflow-y: auto;
           background: var(--seek-panel); border: 1px solid var(--seek-line); border-radius: 12px;
@@ -560,15 +291,13 @@
   #menu .mi:last-child { border-bottom: 0; }
   #menu .mi .ic { width: 15px; height: 15px; align-self: center; flex: none; }
   #menu .mi.hl { background: var(--seek-sel); }
-  /* 高亮行的次级文字升主文色（c_lbys7d）：选中层压 fg-dim 的余量本来就薄，
-     升到主文色后同 .sess-row.cur 的口径；dsh 的菜单高亮行同款做法。 */
+ 
   #menu .mi.hl .nm, #menu .mi.hl .ds, #menu .mi.hl .sid { color: var(--seek-fg); }
   #menu .mi .nm { color: var(--seek-fg-soft); white-space: nowrap; }
   #menu .mi .ds { color: var(--seek-fg-dim); font-size: 12px; overflow: hidden;
                   text-overflow: ellipsis; white-space: nowrap; }
   #menu .mi .sid { color: var(--seek-fg-dim); font-size: 12px; margin-left: auto; }
-  /* ---- /bind 目录浏览器层头（c_heffj3）：路径 + ↑ 上一级 + 选这个目录 + 过滤框；
-     行复用上面的 .mi 样式（渲染进 .dirrows 容器）。---- */
+ 
   #menu .dirhead { padding: 8px 12px 6px; border-bottom: 1px solid var(--seek-line);
                    display: flex; flex-direction: column; gap: 6px; }
   #menu .dirtop { display: flex; gap: 8px; align-items: center; }
@@ -588,58 +317,37 @@
     #input { font-size: 16px; }
     form { padding: 8px; }
   }
-  /* 按钮三档（c_25d2ey；与 body 顶 sprite 注释同一口径）：
-     缺省 = 次操作——全页多数钮是次操作，软底（--seek-soft）即基线，
-     不再逐钮覆写底色；主操作显式挂 .btn-primary（每屏唯一 CTA）；
-     纯图标钮挂 .btn-icon（26×26 方框，收窄 .sm 用于行内操作）。
-     状态高亮只用 .on / .held / .rec / .stop，不另造按钮样式。
-     inline-flex 让图标与文字统一基线对齐（纯文字按钮不受影响）。 */
+ 
   button { background: var(--seek-soft); color: inherit; border: 0; border-radius: 12px;
            padding: 8px 16px; font: inherit; cursor: pointer;
            display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
   button:disabled { opacity: .4; cursor: default; }
   button:focus-visible { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }
-  /* 主按钮=单色（W6-1，dsh brand-primary）：亮=近黑底白字、暗=近白底黑字。
-     彩色只留状态语义（链接/选中/发送/徽标），主 CTA 不占品牌色的语义位。 */
+ 
   .btn-primary { background: var(--seek-primary); color: var(--seek-primary-fg); }
   .btn-icon { width: 26px; height: 26px; padding: 0; flex: none;
               background: var(--seek-soft); }
   .btn-icon .ic { width: 16px; height: 16px; }
   .btn-icon.sm { width: 22px; height: 22px; }
   .btn-icon.sm .ic { width: 13px; height: 13px; }
-  /* 图标通用（c_25d2ey）：.ic = <use> 引 sprite 的 svg，尺寸两档——
-     按钮内 14px（配 13px 字号），图标钮内 16px（配 26px 方框）。
-     线宽/端点/填充写在 .ic 上（CSS 继承进 <use> 影子树）：vendored
-     path 只有 d，不带表现属性；漏了这四条会退化成黑色实心块。
-     色随所在元素 currentColor 走。 */
+ 
   .sprite { display: none; }
   .ic { width: 14px; height: 14px; flex: none; vertical-align: middle;
         fill: none; stroke: currentColor; stroke-width: 2;
         stroke-linecap: round; stroke-linejoin: round; }
   /* 流式工具行里的 12px 小图标（loader/check/x 前缀）随行字号缩一档 */
   .tcall .ic { width: 16px; height: 16px; }
-  /* 输入区图标钮（附件/麦克风，c_25d2ey）：36×36 与输入框 min-height
-     对齐，同 soft 底/6px 圆角/16px 图标——不再一个深底一个浅底的
-     「圆角方块」。按住说话（voice V2）：user-select 关掉防长按选中
-     周围文字（touch 长按尤其会）。 */
+ 
   #attach-btn, #mic { width: 36px; height: 36px; padding: 0; background: var(--seek-soft); }
   #attach-btn .ic, #mic .ic { width: 16px; height: 16px; }
   #mic { user-select: none; -webkit-user-select: none; touch-action: none; }
-  /* 录音态文字换 --seek-rec-fg 而非继承 fg：亮色继承 fg 压在 --seek-rec
-     上只有 ~2.6:1（两主题对比度抽查红）；接上专用前景后两主题 ≥4.5:1
-     （ap-badge 同款接线，两处共用同一对 token）。 */
+ 
   #mic.rec { background: var(--seek-rec); color: var(--seek-rec-fg); }
-  /* 发送钮（W6-1）：品牌蓝实底——全页唯一被允许用品牌色的按钮（dsh 同款
-     口径：蓝只出现在「业务态」）。#id 选择器压过 .btn-primary，无需 !important。 */
+ 
   #send { background: var(--seek-cta); color: var(--seek-cta-fg); flex: none; }
-  /* 停止键态（c_5m3fm6）：生成中 #send 变停止键——与录音态共用同一对
-     --seek-rec token（同色系 + 两主题都过对比度，见上条注释） */
+ 
   #send.stop { background: var(--seek-rec); color: var(--seek-rec-fg); }
 
-  /* ---- 审批卡片（W5 卡 c_n37tnr，§3.4 远程审批）---- */
-  /* 右下角悬浮卡栈：任何视图（聊天/四面板）都能弹卡——卡的是权限决定，
-     不属于某个面板。空态零侵入：容器 :empty 即 display:none，顶栏角标
-     hidden 属性默认在，无未决时页面零痕迹。 */
   #approvals { position: fixed; right: 14px; bottom: 76px; z-index: 10;
                width: min(420px, calc(100vw - 28px));
                display: flex; flex-direction: column; gap: 8px;
@@ -660,10 +368,7 @@
               border-radius: 999px; padding: 2px 10px; font-size: 12px;
               white-space: nowrap; }
   #ap-badge[hidden] { display: none; }
-  /* ---- 附件（W5 c_56yrcj）：托盘 + 气泡缩略图 ----
-     merge main（2026-11-20）落进本卡时色值改走 token（原样留 hex 会让亮色
-     主题下托盘/缩略图底仍是暗色，裸色检查也会红）。附件/麦克风两个
-     图标钮的尺寸与底色统一在按钮三档块（c_25d2ey）。 */
+ 
   #tray { display: none; gap: 8px; flex-wrap: wrap; padding: 8px 12px 0;
           background: var(--seek-panel); border-top: 1px solid var(--seek-line); }
   #tray.has { display: flex; }
@@ -695,17 +400,6 @@
   .msg .thumbs .doc .ic { width: 14px; height: 14px; }
   body.dropping form { outline: 2px dashed var(--seek-line-focus); outline-offset: -4px; }
 
-  /* ---- 顶部 #bar 横栏退役（W6-2 骨架卡，notes §3 搬家表）----
-     五个视图钮搬进 #side-foot 的 #side-nav（侧栏底部导航行），页面顶部
-     不再有第二条横栏；dsh 的入口全在左栏。#bar 的 CSS 随节点一起删。 */
-
-  /* ---- 布局骨架（W6-2 搬家 / W6-8 图标轨）：#shell 是两列网格「侧栏 | 主区」----
-     展开 280、收起 56px 图标轨（16px 内边距夹 40px 钮位，图标 18px；dsh-04 /
-     dsh-09 实测）。轨宽的过渡落在 grid-template-columns 上（.3s
-     cubic-bezier(.4,0,.2,1)，reduced-motion 关停）；侧栏子块在展开态与过渡期间
-     都定宽 280——轨收窄时 #side 只裁切，内容不中途回流：宽内容先淡出，过渡
-     结束才由 body.side-rail 换成轨的竖排（applySide 的两拍）。列宽定死也顺带
-     修掉「未绑定空态侧栏缩到 ~118px」——轨宽不再随内容。 */
   #shell { flex: 1; position: relative; display: grid; min-height: 0;
            grid-template-columns: 280px minmax(0, 1fr);
            transition: grid-template-columns .3s cubic-bezier(.4,0,.2,1); }
@@ -713,9 +407,7 @@
   #side { grid-column: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; overflow: hidden;
           background: var(--seek-panel); border-right: 1px solid var(--seek-line); }
   #side > * { width: 280px; min-width: 280px; }
-  /* 侧栏头重排（W6-2 骨架卡，notes §1/§3）：品牌行（标识+seek+版本小字+
-     折叠钮）→ 满宽「＋ 新会话」→「工作区」小节头（13px 三级色）+ 搜索
-     切换/归档/新建工作区三枚图标钮 → 搜索框（默认收起，点搜索钮展开）。 */
+ 
   #side-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px;
                border-bottom: 1px solid var(--seek-line); }
   .brand-mark { width: 18px; height: 18px; flex: none; color: var(--seek-fg); }
@@ -734,18 +426,14 @@
                 letter-spacing: .02em; }
   #side-sec .btn-icon { width: 22px; height: 22px; }
   #side-sec .ic { width: 14px; height: 14px; }
-  /* 开关态的非颜色指示（c_jkyu7a）：底色 --seek-sel 对侧栏底只有 1.11:1（亮）/
-     1.34:1（暗），状态本身要 ≥3:1（1.4.11）——补品牌蓝描边（对选中底 3.64 亮 /
-     4.82 暗）。 */
+ 
   #side-arch.on, #side-find.on { background: var(--seek-sel); box-shadow: inset 0 0 0 1px var(--seek-brand); }
   #side-search { display: none; margin: 0 14px 8px; background: var(--seek-inset);
                  color: inherit; border: 1px solid var(--seek-line); border-radius: 8px;
                  padding: 5px 8px; font: inherit; font-size: 13px; outline: none; }
   #side.search-open #side-search { display: block; }   /* 点搜索钮才出场 */
   #sess-list { flex: 1; overflow-y: auto; min-height: 0; }
-  /* 侧栏脚（W6-2）：#side-nav = 五个视图钮的导航行（原 #bar 搬家，图标16+
-     文字14、行高32、r8），静息透明、悬停才出一档底（dsh 的素行）；设置压底；
-     #side-err = 侧栏写面错误位；「加载更多」随列表走 .ws-more。 */
+ 
   #side-foot { border-top: 1px solid var(--seek-line); }
   #side-nav { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px 10px; }
   #side-nav button { display: flex; align-items: center; gap: 8px; height: 32px;
@@ -758,14 +446,12 @@
   .ws-more { display: block; width: calc(100% - 24px); margin: 4px 12px 8px;
              padding: 6px; border-radius: 8px; font-size: 13px;
              background: var(--seek-soft); }
-  /* 过渡两拍：side-fading = 宽内容透明——收起时先淡出；展开时排版先恢复、
-     下一帧才淡入。收起途中轨的图标也先不出场，过渡结束随 .side-rail 一起亮。 */
+ 
   .brand-name, #side-ver, #side-title, #side-search, #sess-list, #side-err, .lbl,
   #side-new, #side-sec, #side-foot { transition: opacity .15s; }
   body.side-fading :is(.brand-name, #side-ver, #side-title, #side-search, #sess-list, #side-err, .lbl) { opacity: 0; }
   body.side-fading.side-collapsed :is(#side-new, #side-sec, #side-foot) { opacity: 0; }
-  /* 轨（dsh-04 / dsh-09）：品牌标识即展开钮（悬停 / 聚焦换展开图标），新会话、
-     新建工作区、搜索在上，五个视图钮压底；归档切换只在展开态有。 */
+ 
   .side-rail #side > * { width: 56px; min-width: 0; }
   .side-rail :is(.brand-name, #side-ver, #side-title, #side-search, #sess-list, #side-err, .lbl, #side-arch) { display: none; }
   .side-rail #side-head { display: grid; grid-template-columns: 40px; justify-content: center;
@@ -779,8 +465,7 @@
   .side-rail #side-head:is(:hover, :focus-within) #side-toggle .ic { display: inline-block; }
   .side-rail #side-new { margin: 8px 8px 0; width: 40px; height: 40px; padding: 0; gap: 0;
                          border: 0; background: transparent; }
-  /* 钮位 40 + 间距 8 = 48 一档（dsh-04：标识 36 / 新会话 84 / 新建工作区 132 /
-     搜索 180）；顺序同 dsh：新建工作区在搜索之前（DOM 里搜索在前，用 order 调）。 */
+ 
   .side-rail #side-sec { flex-direction: column; padding: 8px 8px 0; gap: 8px; }
   .side-rail #side-sec .btn-icon { width: 40px; height: 40px; background: transparent; }
   .side-rail #side-sec .btn-icon:hover { background: var(--seek-hover); }
@@ -791,7 +476,7 @@
   .side-rail #side-nav { padding: 8px 8px 15px; gap: 8px; }
   .side-rail #side-nav button { width: 40px; height: 40px; padding: 0; justify-content: center; gap: 0; }
   .side-rail #set-btn { margin-top: 0; border-top: 0; }
-  /* 抽屉遮罩：默认不出场；≤480px 抽屉盖出时翻成 block（断点块），点击关抽屉。 */
+ 
   #side-scrim { display: none; position: absolute; inset: 0; z-index: 20;
                 background: var(--seek-scrim); }
   @media (prefers-reduced-motion: reduce) {
@@ -799,13 +484,9 @@
     #side-new, #side-sec, #side-foot { transition: none; }
   }
 
-  /* 主区钉在第二列：≤480px 抽屉态 #side 脱离网格流，不钉的话主区会被自动
-     排进第一列（56px 宽）。 */
   #center { grid-column: 2; display: flex; flex-direction: column;
             min-width: 0; min-height: 0; }
-  /* 会话头（W6-2 骨架卡，notes §1）：主区唯一一条头（h≈56）。左=会话标题+
-     项目芯片（文件夹+目录名，title=完整路径——可见绑定信息从 #status 横栏
-     搬到这里）；右=#ap-badge 药丸（从 #bar 搬来，id 原样）。 */
+ 
   #conv-head { flex: none; display: flex; align-items: center; gap: 10px;
                padding: 12px 28px 0 20px; min-height: 44px;
                border-bottom: 1px solid var(--seek-line); }
@@ -819,16 +500,12 @@
   #conv-proj[hidden] { display: none; }
   #conv-proj .ic { width: 13px; height: 13px; flex: none; }
   #conv-proj span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* 计量行（W6-2 搬家 / W6-4 定样式）：#ctx 上下文余量条与 #usage 会话计量
-     从 #status 横栏挪到 composer 下方的元信息行，id 与更新器原样。 */
+ 
   #composer-meta { flex: none; display: flex; align-items: center; justify-content: center;
                    gap: 14px; padding: 0 28px 10px; color: var(--seek-fg-dim);
                    font-size: 13px; }
   #composer-meta:empty { display: none; }
-  /* 会话正文（主区）：点侧栏一条即亮，聊天面/输入框让位；聊天钮收回。
-     三个资产面板（记忆/统计/后台）同一个「中栏一个面」口径：browsing 时
-     聊天面也让位。 */
-  /* 历史视图（W6-5）：与实时互斥；live DOM 不销毁。 */
+
   #hist { flex: 1; display: flex; flex-direction: column; align-items: center;
           overflow-y: auto; min-height: 0; padding: 16px 32px; }
   #hist > * { width: 100%; max-width: 768px; }
@@ -838,50 +515,29 @@
   #hist-foot[hidden] { display: none; }
   #hist-foot button { width: 100%; }
   body.viewing #list { display: none; }
-  /* 懒新会话空态（W6-5 ④）：与 chat-empty 同款居中组。 */
+ 
   #fresh-hero { display: none; }
   body.fresh #list, body.fresh #hist, body.fresh #hist-foot { display: none; }
   body.fresh #fresh-hero { display: flex; flex-direction: column; align-items: center;
                            justify-content: center; flex: 1; gap: 10px;
                            padding: 0 16px 12px; text-align: center; }
-  /* 行元素是 div（role=button）：行内还要装改名/归档操作钮与改名输入框，
-     button 套 button/input 是非法嵌套，div 承载才装得下（W5 c_rqcuaa）。
-     底色仍显式透明落回 panel（别吃全局 button 的软底）；
-     .cur 的选中底在各自规则里。 */
-  /* 会话行改单行（W6-2 骨架卡，notes §1/dsh 会话列表）：标题（14，省略）+
-     右对齐相对时间（12，三级色）；轮数/模型/$（c_6xktw4 的 per-session
-     计量）移进行 title 提示——行面只留身份与新鲜度。行高 32、r=8、选中
-     底 --seek-sel（§2 选中行 rgba(38,49,72,.06) 档）。 */
+
   .sess-row { display: flex; align-items: center; gap: 8px; width: 100%;
               text-align: left; border-radius: 8px; padding: 4px 8px; height: 32px;
               background: transparent; cursor: pointer; position: relative; }
   .sess-row .t1 { flex: 1; min-width: 0; display: block; overflow: hidden;
                   text-overflow: ellipsis; white-space: nowrap; }
   .sess-row .t-when { flex: none; color: var(--seek-fg-dim); font-size: 12px; }
-  /* 悬停行（W6-1，dsh interactive-bg-hover）：列表行悬停提一档底色。
-     排在 .cur 之前：选中行自己的 --seek-sel 更亮，悬停不该把它盖掉；
-     .arch:not(.cur) 在更后面，归档行悬停也不翻回 normal 底。 */
+ 
   .sess-row:hover:not(.cur) { background: var(--seek-hover); }
   .sess-row.cur { background: var(--seek-sel); }
   .sess-row.cur .t-when { color: var(--seek-fg-soft); }
-  /* 归档行（c_lbys7d / W6-2 单行化）：底色降一档（inset=「非活动面」），
-     文字保持 fg/fg-dim。归档态由 title 提示的「已归档 ·」前缀与行内归档
-     钮（⤴ 取消归档）表达，不靠整体透明度。:not(.cur) 是让「归档+选中」
-     仍吃选中底（.cur 与 .arch 同特异性，本规则在其后）。 */
+ 
   .sess-row.arch:not(.cur) { background: var(--seek-inset); }
   .sess-row:focus-visible { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }
-  /* 选中 / 激活态的非颜色指示（c_jkyu7a）：选中底 --seek-sel 对相邻面只有 1.11:1
-     （亮）/ 1.34:1（暗），状态指示本身要 ≥3:1（1.4.11 非文本对比）。行类补左缘
-     2px 品牌蓝竖条——W6 骨架图里「▌当前会话」画的就是它，与 .ws-head.cur 同款
-     （dsh nav-active 的 accent）；按钮类（.tbtn.on / #set-theme .on / #side-arch.on）
-     补品牌蓝 1px 描边。品牌蓝对选中底 3.64（亮）/ 4.82（暗）、对 panel 4.05 / 6.47，
-     两主题都过 3:1。--seek-accent 一字不动——它同时是用户气泡与主按钮的底。 */
+ 
   .sess-row.cur, .mem-row.cur, .ag-row.cur { box-shadow: inset 2px 0 0 var(--seek-brand); }
-  /* 悬停/聚焦才亮的行内操作组。行有了悬停层之后它不能再靠底色盖字：补丁色
-     跟不了悬停层/选中层/归档底，会在提过一档的行上显出一块异色（亮偏浅、
-     暗偏深）。改成行自己让位——padding 落在行上而不是 .t1/.t2 上，行内布局
-     怎么改都成立。68 = 原右内边距 12 + 操作组占位 56（right 6 + 两钮 46 +
-     组内边距 4）。 */
+ 
   .sess-acts { position: absolute; right: 6px; top: 50%;
                transform: translateY(-50%); display: none; gap: 2px;
                padding: 2px; border-radius: 8px; }
@@ -890,27 +546,20 @@
   .sess-row:hover .sess-acts, .sess-row:focus-within .sess-acts { display: flex; }
   .sess-acts button { padding: 0; font-size: 12px; }
   .sess-acts .ic { width: 13px; height: 13px; }
-  /* 行内改名：编辑态下标题/操作让位给输入框（Enter 提交 / Esc 取消）。静息边框
-     取 --seek-line（与 #side-search / .dirfilter 同档）：焦点环的判据是「对未聚焦
-     态 ≥3:1」，静息边框若也用 --seek-line-focus，环与边框同色，这一对恒为 1:1。 */
+ 
   .sess-edit { display: none; width: calc(100% - 16px); background: var(--seek-inset);
                color: inherit; border: 1px solid var(--seek-line); border-radius: 8px;
                padding: 4px 8px; font: inherit; font-size: 13px; outline: none; }
   .sess-row.editing .sess-edit { display: block; }
   .sess-row.editing .t1, .sess-row.editing .t-when,
   .sess-row.editing .sess-acts { display: none; }
-  /* ---- 工作区树（两级：组头 + 组内会话行）----
-     组头一行承载「选这个工作区」（点字面 = 把本会话绑过去），折叠是独立的
-     箭头钮（点箭头 = 收/展，两件事不混）。组内行沿用 .sess-row，只缩进一档。
-     组头底取 --seek-inset（「非活动面」那一档），与会话行分两层视觉。 */
+ 
   .ws-group { display: block; }
   .ws-head { display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 2px;
              background: var(--seek-inset); cursor: pointer;
              border-bottom: 1px solid var(--seek-line-2); }
   .ws-head.cur { box-shadow: inset 2px 0 0 var(--seek-brand); }  /* 选中标记=品牌蓝（dsh nav-active） */
-  /* 触控目标 AA 24×24（c_jkyu7a，基线 §触控目标 2.5.8）：折叠箭头原来是 2px padding +
-     13px 图标 = 17×17，嵌在本身可点的 .ws-head 行里——点歪就落到父行的「绑定到
-     这个工作区」，Spacing 例外不成立（相邻目标就是父行本身）。 */
+ 
   .ws-head .ws-caret { display: inline-flex; flex: none; width: 24px; height: 24px; padding: 0;
                        align-items: center; justify-content: center;
                        background: transparent; border-radius: 8px; }
@@ -926,12 +575,7 @@
   .ws-head .ws-acts .btn-icon.sm { width: 20px; height: 20px; }
   .ws-head .ws-acts .ic { width: 12px; height: 12px; }
   .ws-group .sess-row { padding-left: 24px; }
-  /* ---- 资产面板（W6-7 c_w74tuo）：记忆 / 统计 / 后台 / 审计同一副形状 ----
-     头与 #conv-head 同款（.pane-bar：名 16/600 + 条数 13 三级色 | 工具 + 关闭钮 返回
-     对话）；内容进 768 阅读列（内边距 max(32px,(100%−768px)/2)，与 #hist 同刻）。
-     记忆 / 后台：未选中只有列表，行同侧栏会话行（40 / r8 / 主文 14 + 右侧 12
-     三级色 / 悬停底）；选中（面板挂 .has-sel）后 ≥1200px 列表 320 + 详情并排
-     （合计仍 768），更窄时详情替换列表、顶上出「‹ 返回列表」。空态一行居中。 */
+ 
   .pane { flex: 1; display: flex; flex-direction: column; min-height: 0; }
   #agents { flex: 1; display: none; flex-direction: column; min-height: 0; }
   body.agents-view #agents { display: flex; }
@@ -963,7 +607,7 @@
     .has-sel #mem-list, .has-sel #ag-list { display: none; }
     .has-sel .pane-back { display: inline-flex; }
   }
-  /* 行（记忆 / 后台同一款，= 侧栏会话行）：主文 14 左、元信息 12 三级色右。 */
+ 
   .mem-row, .ag-row { display: flex; align-items: center; gap: 10px; width: 100%; height: 40px;
                       flex: none; padding: 0 8px; border-radius: 8px; text-align: left;
                       background: transparent; }
@@ -974,16 +618,14 @@
   .mem-row .t1 .nm, .ag-row .t1 .desc { min-width: 0; overflow: hidden; text-overflow: ellipsis;
                                         white-space: nowrap; }
   .mem-row .t1 .ic { width: 13px; height: 13px; color: var(--seek-fg-dim); flex: none; }
-  /* 元信息列可收缩到 46% 后按 ellipsis 折；选中行升主文色（c_lbys7d）。 */
+ 
   .mem-row .t2, .ag-row .t2 { flex: none; max-width: 46%; display: flex; align-items: center;
                               gap: 3px; color: var(--seek-fg-dim); font-size: 12px;
                               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mem-row .t2 .tx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mem-row .t2 .ic { width: 12px; height: 12px; color: var(--seek-warn); flex: none; }
   .mem-row.cur .t2, .ag-row.cur .t2 { color: var(--seek-fg); }
-  /* 状态 = 6px 圆点 + 文字：圆点走状态色（运行品牌蓝 / 成功绿 / 失败红），文字
-     留主文色——品牌蓝在白底只有 4.3:1，做文字不够 AA，做图形（≥3:1）够。
-     类名仍是断言面（无头读 class / dataset.status）。 */
+ 
   .ag-badge { display: inline-flex; align-items: center; gap: 6px;
               font-size: 12px; flex: none; white-space: nowrap; }
   .ag-badge::before { content: ''; width: 6px; height: 6px; border-radius: 999px;
@@ -994,7 +636,7 @@
   .ag-badge .ic { width: 10px; height: 10px; }
   #ag-meta { padding: 4px 0 8px; color: var(--seek-fg-dim); font-size: 13px;
              white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  /* 详情字段表（卡 c_4doebx）：与 /subagents?sub= 同信息量的可读面。 */
+ 
   #ag-fields { padding: 8px 0; }
   #ag-fields:empty { display: none; }
   .ag-field { display: flex; gap: 10px; font-size: 12px; padding: 2px 0; }
@@ -1002,8 +644,7 @@
   .ag-field .v { color: var(--seek-fg); overflow: hidden; text-overflow: ellipsis;
                  white-space: nowrap; }
   #ag-last { flex: none; padding: 8px 0 16px; }
-  /* 未选条目时元信息行与标签行是空的：不兜底会留下两条只有 padding 的空带
-     （2026-11-27 复核实录）。 */
+ 
   #mem-meta:empty, #mem-tags:empty { display: none; }
   #mem-meta { padding: 4px 0 8px; color: var(--seek-fg-dim); font-size: 13px; }
   #mem-tags { padding: 4px 0 8px; }
@@ -1011,8 +652,7 @@
                     border-radius: 999px; padding: 0 8px; margin: 2px 4px 2px 0;
                     font-size: 12px; color: var(--seek-fg-soft); }
   #mem-content { padding: 8px 0 16px; white-space: pre-wrap; word-break: break-word; }
-  /* 统计：卡片走层色（panel）、r=12、无粗边框；容器管间隙、卡不管外边距
-     （c_jf3grt 的单一节奏），auto-fit 网格 390px 自然落回单列。 */
+ 
   #stat-body { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
                padding: 16px max(32px, calc((100% - 768px) / 2)); }
   .stat-card { background: var(--seek-panel); border-radius: 12px; padding: 14px 16px; }
@@ -1022,43 +662,25 @@
   .stat-card h3 { margin: 0 0 10px; font-size: 14px; line-height: 20px; color: var(--seek-fg-soft); font-weight: 600; }
   .stat-row { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
   .stat-row .v { color: var(--seek-fg); font-variant-numeric: tabular-nums; }
-  /* 成本数字走 --seek-usd（c_jf3grt）：命中率条/趋势的绿是「健康度」，
-     钱不是健康度——同色会让「花了 $3」读成「缓存命得好」。 */
+ 
   .stat-row .v.usd { color: var(--seek-usd); }
   .stat-bar { height: 10px; border-radius: 999px; background: var(--seek-line); overflow: hidden;
               margin-top: 8px; }
   .stat-bar .hit { height: 100%; background: var(--seek-ok); }
-  /* ---- 主区空态（c_jf3grt）----
-     未绑定/新会话时主区原本整片空白：给一块居中的引导（标题 + 一行操作
-     说明 + 未绑定时一个点选按钮）。只在 #list 真的空着时出场——消息落地
-     即摘除（JS dropChatEmpty），不占消息列表的任何选择器口径。 */
-  /* 空态 Hero（W6-4，notes §1 空态行 / dsh-07）：Hero + 芯片行 + composer
-     作为一组垂直居中——body.chat-empty-on 让 #center 纵向居中、#list 不再
-     撑满、conv-head 绝对化让位（不参与居中也不消失——顶上仍有一条头）。
-     首条消息落地（dropChatEmpty）摘类即落回底部；淡出 0.3s，
-     reduced-motion 关停。 */
+
   body.chat-empty-on #center { justify-content: center; }
-  /* 绝对定位的包含块必须是主栏：#center 不定位时 left/right 落到页面两端，
-     会话头会横穿侧栏、盖住品牌行（W6-4 遗留）。只在非看历史态定位——看历史
-     态会话头本来就该回文档流（见本段末）。 */
+ 
   body.chat-empty-on:not(.viewing) #center { position: relative; }
   body.chat-empty-on #conv-head { position: absolute; top: 0; left: 0; right: 0; }
   body.chat-empty-on #list { flex: 0 0 auto; }
   body.chat-empty-on #composer-meta { display: none; }   /* 空态无计量，别垫高 */
-  /* composer 在组底，裸居中会让它的中心落在视口中线下 60px——底下垫
-     一段呼吸边距把组重心抬回 dsh 的观感（验收②：卡中心 y ∈ 380–520）。 */
+ 
   body.chat-empty-on form { margin-bottom: 64px; }
-  /* 看历史是内容态，不是空态（W6-5）：chat-empty-on 只看实时 #list——它空着时
-     点开历史会话，这个类还挂着，空态布局不能跟着进来：会话头回文档流（否则
-     盖在 #hist 顶上）、内容顶对齐、composer 落回底部。 */
+ 
   body.viewing.chat-empty-on #center { justify-content: flex-start; }
   body.viewing.chat-empty-on #conv-head { position: static; }
   body.viewing.chat-empty-on form { margin-bottom: 10px; }
-  /* 面板打开也是内容态：聊天面整体让位（W5 起的互斥，W6-7 归位面板前的过渡
-     形态）。W6-5 主提交退役只读浏览器时把这条连带删了——面板与空态 Hero、
-     「已到末尾」、输入卡片叠在一起；空态的会话头（绝对定位）还压在面板首行上。
-     2026-11-27 返工找回，并补上 W6-4/5 新增的件（#hist、#hist-foot、
-     #composer-meta）。 */
+ 
   body.browsing #list, body.browsing #hist, body.browsing #hist-foot,
   body.browsing form, body.browsing #composer-meta { display: none; }
   body.browsing.chat-empty-on #center { justify-content: flex-start; }
@@ -1087,17 +709,12 @@
     .chat-empty { transition: none; }
   }
 
-  /* ---- 跨会话趋势图（W5 卡 c_6xktw4）----
-     三条曲线共用一条 x 轴，但各自归一到自己那一行；颜色全部走
-     --seek-* token（两主题同一组语义名换值，裸 hex 会破亮色主题）：
-     $ = --seek-usd（与 .usd 同源，c_jf3grt 起资金不再是绿），
-     tokens = fg 中性，缓存 = warn 琥珀。 */
   #trend-tools { display: flex; gap: 12px; flex-wrap: wrap; }
   .tseg { display: inline-flex; gap: 4px; }
   /* 窗口钮长在软底统计卡内：同 #set-theme，取 panel 一档留边界。 */
   .tbtn { color: var(--seek-fg-soft); background: var(--seek-panel);
           border-radius: 12px; padding: 2px 8px; font: inherit; font-size: 12px; }
-  /* 开关态的非颜色指示（c_jkyu7a，同上口径）：品牌蓝描边 1px，两主题 ≥3:1。 */
+ 
   .tbtn.on { color: var(--seek-fg); background: var(--seek-sel); box-shadow: inset 0 0 0 1px var(--seek-brand); }
   #trend-plot { position: relative; min-height: 130px; margin-top: 8px; }
   #trend-plot svg { display: block; width: 100%; height: 130px; }
@@ -1109,17 +726,13 @@
   .tdot.tokens { fill: var(--seek-fg); }
   .tdot.cache { fill: var(--seek-warn); }
   .tguide { stroke: var(--seek-fg-dim); stroke-width: 1; stroke-dasharray: 2 2; }
-  /* 轴标签（c_lbys7d）：9px 是全文件最小字号，任何 DPR 下都读不动；
-     11px 与 .tlabel（工具详情的字段标签）同档，是次级文字的最小可读档。 */
+ 
   .tlab { fill: var(--seek-fg-dim); font-size: 12px; }
   #trend-tip { position: absolute; z-index: 2; background: var(--seek-inset);
                border: 1px solid var(--seek-line); border-radius: 8px; padding: 4px 8px;
                font-size: 12px; color: var(--seek-fg); pointer-events: none;
                white-space: nowrap; }
 
-  /* ---- 设置模态框（W6-6 c_ekuuof；口径 notes-web-w6-dsh-shell §1/§2/§3）----
-     dsh-06 的浮层：遮罩 + 居中对话框 + 左 tab 栏 + 右行式表单。开关真源只有
-     body.settings-view 类（页面脚本与无头脚本都读它），display 由它承载。 */
   #settings { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
               z-index: 41; display: none; flex-direction: column; overflow: hidden;
               width: min(800px, calc(100vw - 32px)); height: min(800px, calc(100vh - 100px));
@@ -1135,10 +748,7 @@
   #set-head h2 { margin: 0; font-size: 18px; line-height: 26px; font-weight: 600; }
   #set-close { margin-left: auto; }
   #set-main { flex: 1; display: flex; min-height: 0; }
-  /* 左 tab 栏 164px：图标 16 + 文字 14，行高 40，选中底一档。圆角取 12
-     （卡面写 r=10，与 §2 的圆角刻度 8/12/22/24/999 冲突——刻度是钉住的
-     测试口径，纪律优先，取最近的 12）。 */
-  /* 栏与表单之间不画竖线（dsh-06 实拍：靠留白分隔）。 */
+
   #set-tabs { flex: none; width: 164px; display: flex; flex-direction: column; gap: 2px;
               padding: 4px 10px 14px; overflow-y: auto; }
   .set-tab { justify-content: flex-start; height: 40px; padding: 0 10px;
@@ -1148,8 +758,7 @@
   .set-tab:hover { background: var(--seek-hover); }
   .set-tab.on { background: var(--seek-sel); color: var(--seek-fg); }
   #set-body { flex: 1; min-width: 0; overflow-y: auto; padding: 4px 24px 20px; }
-  /* 行式表单：左=标签 14 + 说明 12（三级色），右=值/控件；行间 1px l1，
-     行高 ≥56。数值列走 .mono（等宽），其余跟正文无衬线。 */
+ 
   .set-row { display: flex; align-items: center; justify-content: space-between;
              gap: 16px; min-height: 56px; padding: 10px 0;
              border-bottom: 1px solid var(--seek-line-2); }
@@ -1165,11 +774,7 @@
                 overflow: hidden; text-overflow: ellipsis; }
   .set-note { color: var(--seek-fg-dim); font-size: 12px; line-height: 18px;
               padding: 6px 0 10px; }
-  /* 服务配置 tab 的可编辑控件（c_o4v4h7）：一行一个控件，右对齐；控件与
-     pane-bar select 同一套形态（inset 底 + 1px line 边 + 8px 圆角），宽度
-     在行内占满但 ≤22rem（长 select 不把标签挤扁）。
-     焦点环沿用 c_jkyu7a 的 .focus-visible 口径（全局 button 规则之外单独补
-     一条，输入类元素不在 button 选择器里）。 */
+ 
   .set-ctl { font: inherit; font-size: 13px; line-height: 20px; color: var(--seek-fg);
              background: var(--seek-inset); border: 1px solid var(--seek-line);
              border-radius: 8px; padding: 5px 8px; min-width: 0; }
@@ -1184,15 +789,13 @@
   .set-proj { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .set-proj .p { font-family: var(--seek-mono); font-size: 13px; color: var(--seek-fg-soft);
                  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* 保存结果两行提示（live / restart）：成功=次级色，失败=err 色，都在表单
-     清单末尾，换行独立成行（不挤进顶部说明）。 */
+ 
   .set-save { font-size: 12px; line-height: 18px; padding: 6px 0 0; }
   .set-save .lab { color: var(--seek-fg-soft); }
   .set-save.err { color: var(--seek-err); }
   #set-live-note, #set-restart-note { color: var(--seek-fg-dim); font-size: 12px;
                                       line-height: 18px; padding: 4px 0 0; }
-  /* 外观三选一大块按钮：图标在上文字在下，选中底加深，.on 归 applyTheme。
-     padding 清零 + nowrap：继承 button 的 16px 内边距会让「跟随系统」折行。 */
+ 
   #set-theme { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
   #set-theme button { flex-direction: column; gap: 6px; width: 84px; height: 72px;
                       padding: 0 2px; white-space: nowrap;
@@ -1201,21 +804,14 @@
                       color: var(--seek-fg-soft); }
   #set-theme button .ic { width: 18px; height: 18px; }
   #set-theme button:hover { background: var(--seek-hover); }
-  /* 选中态换品牌蓝描边（c_jkyu7a，口径同 .tbtn.on）：这排钮自带 1px --seek-line
-     边框，直接换边框色——inset 描边会与静息边框叠成双线。 */
+ 
   #set-theme button.on { background: var(--seek-sel); color: var(--seek-fg);
                          border-color: var(--seek-brand); }
 
-  /* ---- hooks 审计面板（W5 c_xz2bey；W6-7 并入统一形状）：tail 行等宽 12/19，
-     空态与头部的其余文字无衬线。 ---- */
   #hk-log { flex: 1; overflow-y: auto; padding: 12px max(32px, calc((100% - 768px) / 2));
             font-family: var(--seek-mono); font-size: 12px; line-height: 19px; }
   #hk-log .pane-hint { font-family: var(--seek-sans); }
-  /* #hk-pause.held 不另加样式（c_jkyu7a 复核）：main 上它本来就没有 CSS——冻结态由
-     图标形状（pause→play）+ 字标（暂停→恢复）承载，≤480px 收起字标后形状仍在，
-     本来就不是「只靠颜色」；开关态补的是 aria-pressed（标记里 + 点击处）。
-     注：样式块里只能用 slash-star——`//` 不是 CSS 注释，解析器会把它连同下一条
-     规则的选择器并成一条非法规则整条丢弃（本条注释首版就吞掉了 .hk-row）。 */
+  /* #hk-pause.held 不另加样式（本条注释首版就吞掉了 .hk-row）。 */
   .hk-row { display: flex; gap: 10px; white-space: nowrap; }
   .hk-row .hk-ts { color: var(--seek-fg-dim); flex: none; }
   .hk-row .hk-hook { color: var(--seek-ok); flex: none; max-width: 180px;
@@ -1225,57 +821,42 @@
   .hk-row.denied .hk-rest, .hk-row.denied .hk-ev { color: var(--seek-err); }
   #hk-filter { flex: 0 1 200px; width: 200px; }
 
-  /* ---- 390px 手机宽响应式（W5 卡 c_lqtt2m；W6-8 换轨）----
-     单一 ≤480px 断点管全部窄屏降级（640px 块只管输入弹层，互不吞）。
-     口径=「无不可达入口/不可读裁切」：侧栏轨常驻（<1024 自动收成 56px 轨，
-     dsh SIDEBAR_AUTO_COLLAPSE 同款断点），点标识把完整侧栏以抽屉盖出 + 遮罩
-     点击关；按钮组换行全显、长串按 ellipsis 折、设置 label/value 上下堆叠。 */
   @media (max-width: 480px) {
-    /* 状态条：计量右段允许收缩成 ellipsis（「恒完整」是桌面口径，窄屏
-       让位给可读）；ctx 计量藏型号名保「条+百分比」——全名「设置」可读 */
+   
     #usage { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     #ctx-m { display: none; }
     #ctx .bar { width: 36px; }
-    /* 视图入口随 #side-nav 进了侧栏抽屉（W6-2），窄屏不再有 #bar 换行
-       问题；计量行在窄屏给 composer 让位（padding 收窄）。 */
+   
     #composer-meta { padding: 4px 16px 8px 12px; }
     #ws-chip { max-width: 44vw; }
-    /* 模型 chip 在窄屏常驻（c_sbiect）：原先整枚藏起，等于把「在页面上换
-       模型」的入口在手机上删掉——本轮改使命名目标，收窄到可用宽度、保留
-       省略号截断即可（390px 下工作区 chip 已在让位）。 */
+   
     #model-tag { max-width: 38vw; }
-    /* composer 左右各留 12px：宽度要减掉边距——基线是 width:100%，只加 margin 的话
-       盒子占满整列、边距被吃掉（W6-8 返工实测 56→390，一条边距都不剩）。 */
+   
     form { width: calc(100% - 24px); margin: 4px 12px 8px; }
-    /* 抽屉（W6-8，dsh-09）：≤480px 轨常驻；点标识把完整侧栏（280）以浮层盖出
-       + 遮罩，点遮罩 / 选中会话收回（JS drawerClose）。遮罩同态翻出。 */
+   
     body.side-drawer #side { position: absolute; top: 0; bottom: 0; left: 0; z-index: 30;
                              width: 280px; box-shadow: var(--seek-shadow); }
     body.side-drawer #side-scrim { display: block; }
-    /* 会话头的项目芯片收成图标；转录区收窄边距，给正文多一截横向空间。 */
+   
     #conv-proj-name { display: none; }
     #list, #hist { padding: 12px 16px; }
-    /* 资产面板（W6-7）：头与 768 列收到 16px 边距，工具可缩；列表 / 详情的
-       「详情替换列表」已由 <1200px 一条口径管，这里不再单列。 */
+   
     .pane-bar { padding: 12px 16px 0; }
     .pane-bar .ch-l { min-width: 0; }
     .pane-bar select, #hk-filter { max-width: 38vw; }
-    /* 审计头在 390px 放不下「过滤框 + 带字的暂停钮 + 计数 + 关闭钮」：暂停钮
-       收成纯图标、过滤框再让一截，标题才不会被挤成一个字。 */
+   
     #hk-filter { max-width: 30vw; }
     #hk-pause { width: 26px; height: 26px; padding: 0; }
     #hk-pause span { display: none; }
     #mem-body, #agents-body, #stat-body, #hk-log {
       padding-left: 16px; padding-right: 16px; }
-    /* 审计行（c_lf2qrc）：时间/hook/事件名三段已占满一行，结论（耗时·退出码
-       ·denied）被挤成 0 宽——结论独占第二行，事件名可收缩；桌面基线不动。 */
+   
     .hk-row { flex-wrap: wrap; }
     .hk-row .hk-ev { flex: 0 1 auto; min-width: 0; overflow: hidden;
                      text-overflow: ellipsis; }
-    /* 气泡放宽一档：单栏下代码块（pre 本就 overflow-x:auto，markdown
-       卡同容器）多一截横向空间 */
+   
     .msg.user .bub { max-width: 94%; }
-    /* 设置模态（W6-6）：窄屏满宽减 32、高度让位，左 tab 栏横排成顶部一条。 */
+   
     #settings { height: calc(100vh - 32px); }
     #set-main { flex-direction: column; }
     #set-tabs { width: auto; flex-direction: row; gap: 4px; padding: 0 12px 8px;
@@ -1289,30 +870,7 @@
 </style>
 </head>
 <body>
-<!-- ==== UI 图标 sprite（card c_25d2ey：图标与按钮体系统一）====
-     全页 UI 图标 = 内联 SVG，<symbol> 每图标定义一次、<use> 复用。
-     path 数据 vendored 自 Lucide（https://lucide.dev，ISC License，
-     https://raw.githubusercontent.com/lucide-icons/lucide/main/LICENSE），
-     沿 2026-11-18「搬开源片段记来源」口径；不引运行时图标库/CDN/图标
-     字体（CSP default-src 'self' + 单文件零构建 + 离线可用三约束）。
-     规格统一：viewBox 24×24、stroke=currentColor、stroke-width=2、
-     fill=none、round cap/join——全页一套线宽（ui-ux-pro-max
-     icon-style-consistent）。消息正文里的 emoji 是用户/模型内容，不属于
-     本 sprite 管辖。图标随文字色走 currentColor：底色深浅由所在按钮档位
-     决定，不另设图标色 token。
-     ==== 按钮三档（card c_25d2ey 收敛口径，全页一套语言；W6-1 改主 CTA 配色）====
-       0. 缺省 = 次操作：soft 底（--seek-soft）文字钮——顶栏指令组/视图组、
-          主题三选、加载更多、历史翻页、#hk-pause、审批卡 n/a、目录
-          浏览器。图标 14px + 文字。CSS 基线即此档，各钮不再自造底色。
-       1. 主操作：.btn-primary（单色，--seek-primary/--seek-primary-fg）——
-          亮=近黑底白字、暗=近白底黑字；每屏唯一主 CTA：#reconn 手动重连、
-          审批卡「允许」。#send 是品牌蓝实底（--seek-cta，全页唯一蓝按钮），
-          生成中变 .stop 停止键。不加图标（文字即语义）。
-       2. 图标钮：.btn-icon（soft 底 26×26 方框，.sm=22×22 行内档）——
-          侧栏 新建/归档/折叠、会话行 改名/归档、附件、麦克风。SVG 16px
-          居中，title+aria-label 双挂（icon-only button 必须 aria-label，
-          ui-ux-pro-max aria-labels）。开关态用 .on / .rec / .stop 高亮底
-          （--seek-sel / --seek-rec），不换图标语义。 -->
+<!-- UI icon sprite: path data vendored 自 Lucide (https://lucide.dev, ISC License). -->
 <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
   <defs>
     <symbol id="i-brain" viewBox="0 0 24 24"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 1.98-3A2.5 2.5 0 0 1 9.5 2Z"/><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 14.5 2Z"/></symbol>
@@ -1350,14 +908,9 @@
     <symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1 1 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
   </defs>
 </svg>
-<!-- 绑定/连接状态（W6-2 骨架卡）：视觉隐藏的 aria-live 节点——文本写法与
-     18 个 web-*-headless.mjs 的读取口一字不动，只是不再占可见横栏。可见
-     绑定信息由 #conv-head 的项目芯片承担；SSE 断线提示由 #center 顶的
-     #connbar 承担（原 #conn 灯随本节点一起进隐藏盒）。 -->
+
 <header id="status" class="warn" aria-live="polite"><span id="status-l">连接中…</span><span id="conn" class="warn" role="status" aria-label="SSE 连接状态：连接中"><span class="dot" aria-hidden="true"></span><span id="conn-t">连接中</span></span></header>
-<!-- 布局骨架（W5 c_txz6vz → W6-2 换 dsh 形）：左栏常驻会话侧栏 + 中栏内容；
-     顶部不再有第二条横栏——视图入口在 #side-foot 的 #side-nav，审批角标与
-     项目芯片在 #conv-head，计量在 #composer-meta。 -->
+
 <div id="shell">
   <div id="side-scrim"></div>
   <aside id="side">
@@ -1386,10 +939,7 @@
       </div>
     </div>
   </aside>
-  <!-- 中栏 = 全页唯一 main 地标（c_jkyu7a）：会话详情 / 历史 / 四个资产面板
-       全落在它里面，六视图都有地标（旧形态的地标只有聊天面那一个，切到其余
-       视图时恰好是 display:none 的那个）。四个面板各带 aria-label（带可访问名
-       的 section 即 region），会话流与历史由本条地标覆盖。 -->
+  
   <main id="center">
     <div id="connbar" hidden><span>SSE 已断开——正在自动重连…</span><button id="reconn" class="btn-primary" type="button">手动重连</button></div>
     <div id="conv-head">
@@ -1400,20 +950,15 @@
       <span id="ap-badge" hidden></span>
     </div>
     <div id="list"></div>
-    <!-- 历史视图（W6-5 点会话即进入）：只读浏览器退役，历史直接渲进
-         #hist（与实时 #list 同一套四形态渲染器）；翻页脚独立。实时视图
-         与历史视图互斥展示——live DOM 不销毁，切回来流式增量还在。 -->
+    
     <div id="hist" hidden></div>
     <div id="hist-foot" hidden></div>
     <div id="fresh-hero" hidden>
-      <!-- 懒新会话（W6-5 ④）：点「＋ 新会话」先到这块空态 Hero，第一条
-           消息发出前不发 /new（或 /bind）——翻一眼不花钱，取消零成本。 -->
+      
       <div class="hero"><svg class="hero-mark" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1.6 18.4 10 10 18.4 1.6 10Z" fill="currentColor"/></svg><span class="hero-t">seek</span></div>
       <div class="ce-x">新会话——直接输入消息开始；第一条发出时才真正开新会话。</div>
     </div>
-    <!-- 四个资产面板同一副形状（W6-7 c_w74tuo）：.pane-bar 头（名 + 条数 | 工具 +
-         关闭钮返回对话），内容进 768 阅读列；记忆 / 后台选中后详情才出场，窄屏顶上
-         出「‹ 返回列表」。开合闸仍是 body 的 *-view 类与 togglePane。 -->
+    
     <section id="agents" class="pane" aria-label="后台子代理">
       <div class="pane-bar">
         <div class="ch-l"><span class="pane-title">后台</span><span class="cnt" id="ag-cnt"></span></div>
@@ -1450,9 +995,7 @@
         <div class="ch-r"><select id="stat-sess" aria-label="会话"></select><button class="btn-icon pane-x" type="button" data-pane="stats" title="返回对话" aria-label="返回对话"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
       </div>
       <div id="stat-body">
-        <!-- 跨会话趋势（W5 卡 c_6xktw4）：近 N 会话的 tokens/$ 曲线 + cache
-             命中趋势，手绘 SVG（零 vendor，§4.2）。窗口切换与图例在这里，
-             单会话快照卡片落在 #stat-cards（showStats 只重写那一块）。 -->
+        
         <div id="trend-card" class="stat-card">
           <h3>跨会话趋势</h3>
           <div id="trend-tools"></div>
@@ -1461,9 +1004,7 @@
         <div id="stat-cards"></div>
       </div>
     </section>
-    <!-- hooks 审计视图（W5 c_xz2bey）：订阅先行的 tail——专用 /events 连接带
-         ?topic=hooks（审计日志是全局的，无需 /bind），快照走 POST /rpc
-         hooks/audit/tail；推送逐行追加，可暂停/按 hook 名过滤。 -->
+    
     <section id="hooks" class="pane" aria-label="hooks 审计日志">
       <div class="pane-bar">
         <div class="ch-l"><span class="pane-title">审计</span></div>
@@ -1478,9 +1019,7 @@
       <div id="hk-log"></div>
     </section>
     <form id="form">
-      <!-- composer 卡片（W6-4，notes §0⑥/§1）：上行 textarea（自动增高到
-           200px 后滚动），下行操作条；#tray 附件条在卡内 textarea 上方；
-           #menu 候选弹层仍贴卡片上沿（'/' 指令、'@' 引用与项目点选共用）。 -->
+      
       <div id="tray"></div>
       <textarea id="input" autocomplete="off" rows="1" spellcheck="false"
                 aria-label="输入消息"
@@ -1495,23 +1034,16 @@
         <span class="sp"></span>
         <button id="model-tag" type="button" aria-haspopup="listbox"
                 aria-expanded="false" title="切换本会话的模型" disabled><span>模型</span></button>
-        <!-- 发送键缺省禁用（c_jf3grt）：空草稿无可发送——禁用属性写在
-             静态标记上，首帧就不会出现「可点的空发送」；syncSend 随
-             输入/附件/流态改写。生成中它是停止键，恒可点（W6-4 起圆形
-             图标钮：arrow-up 发送 / square 停止，语义在 aria-label 与
-             title，无文字——web-stop 断言随迁见 commit body）。 -->
+        
         <button id="send" disabled aria-label="发送"><svg class="ic" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
       </div>
     </form>
     <div id="composer-meta"><span id="ctx" hidden><span id="ctx-m"></span><span class="bar"><i></i></span><span id="ctx-p"></span></span><span id="usage"></span></div>
   </main>
 </div>
-<!-- 审批卡片栈（W5 卡 c_n37tnr）：悬浮层不进任何面板闸——权限决定要在
-     任何视图弹出。卡片由 SSE approval 事件驱动增删（webfrontend_approval.go
-     的服务端 hub 是单源），按钮走 POST /rpc approval/decide。 -->
+
 <div id="approvals" aria-live="polite"></div>
-<!-- 设置模态框（W6-6 c_ekuuof）：遮罩 + 居中对话框，开合只靠 body.settings-view
-     类；数据来自 /rpc settings/get 的启动快照。role=dialog + aria-modal。 -->
+
 <div id="set-scrim"></div>
 <section id="settings" role="dialog" aria-modal="true" aria-labelledby="set-title">
   <div id="set-head">
@@ -1527,24 +1059,13 @@
     <div id="set-body" role="tabpanel" aria-labelledby="set-tab-general"></div>
   </div>
 </section>
-<!-- markdown 子集渲染器（W5 卡 c_x2au4t）：static/ 拆分的第一个非内联
-     资产，同源由 /static/ 自供——CSP 的 script-src 'self' 直接覆盖，无需
-     hash 钉（内联块才钉）。相对 src，不带协议/双斜杠（无外链断言口径）。
-     置于内联脚本之前：经典 script 保序，渲染器先到，页面脚本可用。 -->
+
 <script src="static/markdown.js"></script>
 <script>
 'use strict';
-// W1.2 换票：/?token= 首跳被服务端 303 换成 HttpOnly cookie，本页落在
-// 干净的 / 上——正常路径 TOKEN 恒为空，鉴权靠 cookie（fetch/EventSource
-// 同源自带）。仍读 URL 是给未换票直开的形态兜底（能读到的只会是错 token）。
 const TOKEN = new URLSearchParams(location.search).get('token') || '';
 const q = s => s + (s.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TOKEN);
 
-// ---- UI 图标 helpers（card c_25d2ey）----
-// body 顶的 <symbol> sprite（Lucide vendored，来源/许可证注释在彼处），
-// 这三个函数是 JS 动态面引用它的唯一入口。iconEl 建 <svg><use>；
-// setBtnIcon/setBtn 重排按钮内容（图标钮 / 图标+文字钮）——按钮内容的
-// 换装统一走这两个函数，别再手拼 textContent（会把 <svg> 洗掉）。
 const SVGNS = 'http://www.w3.org/2000/svg';
 function iconEl(id) {
   const svg = document.createElementNS(SVGNS, 'svg');
@@ -1560,7 +1081,7 @@ function setBtnIcon(btn, id) {
 }
 function setBtn(btn, id, text) {
   const t = document.createElement('span');
-  t.className = 'lbl';          // W6-2：收起轨按 .lbl 藏字（侧栏导航行）
+  t.className = 'lbl';
   t.textContent = text;
   btn.replaceChildren(iconEl(id), t);
 }
@@ -1570,12 +1091,6 @@ function swapIcon(el, id) {
   if (use) use.setAttribute('href', '#i-' + id);
 }
 
-// ---- 时间/计数口径（c_jf3grt）----
-// 全页日期统一走这两个函数，不再用 toLocaleString/toLocaleDateString：
-// 浏览器 locale 是环境态（系统语言/无头 --lang/语言包），同一份页面在
-// 中文界面里能渲染出「11/20/2026, 7:00:00 PM」——既长、秒无用、还混语。
-// 手拼格式 = 输出与 locale 无关：MM-DD HH:mm（跨年才补 YYYY-）。秒一律
-// 不出现（会话粒度的时间线，秒是噪声）。
 function fmtWhen(t) {
   const d = t ? new Date(t) : null;
   if (!d || isNaN(d.getTime())) return '';
@@ -1592,8 +1107,6 @@ function fmtDay(t) {
   const md = p(d.getMonth() + 1) + '-' + p(d.getDate());
   return d.getFullYear() === new Date().getFullYear() ? md : d.getFullYear() + '-' + md;
 }
-// 相对时间（W6-2 会话行单行化，dsh「3天/2时/2个月」语）：分/时/天/月向下
-// 取整；超过一年退绝对日期 fmtDay（跨年的时间点本身比「14个月」可读）。
 function fmtAgo(t) {
   const d = t ? new Date(t) : null;
   if (!d || isNaN(d.getTime())) return '';
@@ -1612,9 +1125,6 @@ function fmtAgo(t) {
 // 「N 轮」：中文没有量词单复数，英文 "1 turns" 的复数错随本函数退休。
 function fmtTurns(n) { return (n || 0) + ' 轮'; }
 
-// 会话身份（W1.3，D-W3）：uuid 浏览器自铸、localStorage 持久；服务端
-// 零会话状态——它只是 bindings 表的键（web:<uuid>）。localStorage 不可
-// 用（隐私模式抛异常）时退化为本次页面加载的临时 uuid。
 const CONV_KEY = 'seek-web-conv';
 function mintConv() {
   // crypto.randomUUID 仅 secure context（localhost/https）可用；经
@@ -1647,12 +1157,6 @@ function setStatus(text, ok) {
   status.className = ok ? 'ok' : 'warn';
 }
 
-// ---- 状态栏 usage 计量（W2.3，§3.1 之 3）----
-// 每个命名 usage 事件（源=turn_end）实时累加：tokens 会话累计 + 服务端
-// 算好的 $（§2.5 纪律：计价只在服务端价格包一处，本页永不算钱，
-// cost_usd 直加）；reply 收口携带 session_id（源=agent_end）时补短显。
-// 累计口径=本页生命周期内本 conv 的全部 run，与 CLI footer 的会话累计
-// 同向；SSE 无历史回放，刷新页面从零重计（P3 资产面才补回放）。
 const usageEl = document.getElementById('usage');
 const meter = { prompt: 0, completion: 0, cacheHit: 0, costUsd: 0, sid: '' };
 // $ 格式与服务端 FormatCost 同阈值（0→$0、<1¢ 四位、<$1 三位、
@@ -1669,23 +1173,12 @@ function renderMeter() {
       + (meter.sid ? ' · sid ' + meter.sid.slice(0, 8) : '');
 }
 
-// ---- 顶栏 ContextMeter + SSE 连接灯（W5 卡 c_oyp2qf）----
-// 余量口径对齐 dsh ContextMeter（窗口占用百分比）与 TUI formatBudget：
-// 占用代理 = 末个 turn_end 的 prompt+completion（累计值随历史逐轮重发
-// 二次膨胀，不反映窗口现状）；上限 ctx_limit 与车道 lane 由服务端随
-// usage 事件下发（budget.Limit / modelcap.LaneOf——同源判定，页面不自建
-// 表）。色阶与 internal/budget Classify 同阈值：≥60% 黄、≥75% 红。
 const ctxEl = document.getElementById('ctx');
 const ctxM = document.getElementById('ctx-m');
 const ctxFill = ctxEl.querySelector('.bar i');
 const ctxP = document.getElementById('ctx-p');
 const ctx = { used: 0, limit: 0, model: '', lane: '' };
 
-// ---- 模型 chip（c_sbiect）：composer 右下角，点开换本会话的模型 ----
-// 数据两路：binding.Model（/state，刷新即回读——重连/刷新后仍是它）+ 最近
-// 一次 usage 帧的 model/lane（服务端按 agent_start.model 判；换完模型后新
-// 帧到达即校正）。显示优先级：binding 的显式覆盖 > 最近一次 usage > 空。
-// 点开复用 #menu 的第三种用法（模型行），不新增弹层。
 const modelTag = document.getElementById('model-tag');
 // model.current = 服务端回读的 Binding.Model（用于给菜单「当前项」打勾——
 // 本地乐观值可能比它先到）。
@@ -1775,8 +1268,6 @@ function fmtTok(n) {
 function renderCtx() {
   if (!ctx.model || !ctx.limit) {
     ctxEl.hidden = true;
-    // 计量条藏着不等于模型 chip 也藏着（c_sbiect）：chip 由 binding.Model
-    // 与 usage 帧两路驱动，自己的渲染在 renderModelChip。
     renderModelChip();
     return;
   }
@@ -1789,17 +1280,12 @@ function renderCtx() {
   ctxEl.className = frac >= 0.75 ? 'crit' : frac >= 0.6 ? 'warn' : '';
   renderModelChip();
 }
-// 连接灯：绿=已连、黄=断线重连中；断线提示条 #connbar 与灯同源开合。
-// 首连成功前的「连接中」不算断线（不弹提示条）；绑定状态行不再被断线
-// 文案占位——断线这件事由灯+提示条专职表达。
 const connEl = document.getElementById('conn');
 const connT = document.getElementById('conn-t');
 const connBar = document.getElementById('connbar');
 let connEverOpen = false;
 function connSet(ok) {
   connEl.className = ok ? 'ok' : 'warn';
-  // 状态灯文字标签（c_25d2ey）：裸色点无标签无 title 是旧审查扣分项；
-  // title 与 aria-label 同步文字（color-not-only：颜色不单独承载语义）。
   const label = ok ? '已连接' : '重连中';
   connT.textContent = label;
   connEl.title = 'SSE 连接状态：' + label;
@@ -1807,27 +1293,18 @@ function connSet(ok) {
   connBar.hidden = ok || !connEverOpen;
   if (ok) connEverOpen = true;
 }
-// 消息正文渲染（W5 卡 c_x2au4t；c_k3pnlw 返工扩表格/引用/段落）：markdown
-// 子集渲染器外置在 static/markdown.js（围栏/行内码/标题/列表/GFM 表格/
-// blockquote/段落；DOM API 白名单构造，无 HTML 解析 sink）。seekMD.render
-// 自带清空语义（replaceChildren 后渲染）。资产未载的极端情形（script 被
-// 网络/CSP 拦）退纯文本——可用性优先于格式，页面不因渲染器缺席而断流。
 function renderBody(el, text) {
   if (window.seekMD) seekMD.render(el, text);
   else el.textContent = text;
 }
 
-// 对话流四形态的实时半边（W6-3）：you=右侧气泡（附件缩略图在气泡上方）、
-// seek=无框、hint=灰行。类名与历史渲染同一套（histTurn）。
-// host 缺省是实时 #list；看历史态要落到可见的 #hist（ctxNotice），因为那时
-// #list 是 display:none——写进去等于没写。
 function addMsg(who, text, atts, host) {
-  dropChatEmpty();                   // 第一条消息落地：空态让位（c_jf3grt）
+  dropChatEmpty();
   const box = host || list;
   const el = document.createElement('div');
   el.className = 'msg ' + (who === 'you' ? 'user' : who);
   if (who === 'you') {
-    if (atts && atts.length) el.appendChild(thumbsFor(atts));   // 缩略图在气泡上方（W5 c_56yrcj 的图序不变）
+    if (atts && atts.length) el.appendChild(thumbsFor(atts));
     const bub = document.createElement('div');
     bub.className = 'bub';
     if (text) renderBody(bub, text);  // 纯 DOM 构建：无 HTML 注入面
@@ -1839,16 +1316,11 @@ function addMsg(who, text, atts, host) {
   box.scrollTop = box.scrollHeight;  // 流式追加：贴底滚动
 }
 
-// 懒收口（W6-5）的提示/错误落点：看历史态（body.viewing）下实时 #list 隐藏，
-// 必须写进人正在看的 #hist，否则「生成中」「草稿已保留」都无人可见（验证会话
-// 2026-11-27 实测）。错误用红字行（kind='err'），不用灰色 hint。
 function ctxNotice(kind, text) {
   const viewing = document.body.classList.contains('viewing');
   addMsg(kind, text, undefined, viewing ? document.getElementById('hist') : list);
 }
 
-// 轮末悬停 meta（W6-3 ⑥）：复制全文 + 收口时间（实时轮知道时间；历史
-// wire 里没有逐条时间戳，只有复制）。绝对定位在轮右上，悬停才现身。
 function turnMeta(text, when) {
   const m = document.createElement('span');
   m.className = 'turn-meta';
@@ -1861,10 +1333,6 @@ function turnMeta(text, when) {
   return m;
 }
 
-// ---- 附件（W5 c_56yrcj）----
-// 三入口汇到 addFiles：按扩展名分流（图片=视觉车道，文档=Files API 车道），
-// POST /attach 上传（XHR 才有进度），成功后把服务端路径拼成「@<path>」追加
-// 进 /msg 正文。能力判定仍只在子进程的 visionRouter/fileroute 里。
 const ATT_IMG = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
 const ATT_DOC = new Set(['pdf', 'doc', 'docx', 'ppt', 'pptx']);
 const IMG_MAX = 32 * 1024 * 1024;    // = assets.MaxAssetBytes（图片车道）
@@ -1893,8 +1361,6 @@ function thumbsFor(atts) {
     } else {
       const d = document.createElement('span');
       d.className = 'doc';
-      // 文档附件 = file-text sprite（c_25d2ey）：旧文本前缀（文件 emoji）是 UI 图标
-      // 位置的 emoji，跨平台字形不一致；路径数据同 sprite 注释。
       d.append(iconEl('file-text'), document.createTextNode(a.name));
       box.appendChild(d);
     }
@@ -1915,7 +1381,7 @@ function renderTray() {
       im.src = a.dataUrl;
       chip.appendChild(im);
     } else if (a.kind !== 'image') {
-      chip.appendChild(iconEl('file-text'));   // 文档附件行首图标（c_25d2ey）
+      chip.appendChild(iconEl('file-text'));
     }
     const nm = document.createElement('span');
     nm.className = 'nm';
@@ -1932,7 +1398,7 @@ function renderTray() {
     rm.className = 'rm';
     rm.title = '移除';
     rm.setAttribute('aria-label', '移除附件');
-    setBtnIcon(rm, 'x');   // c_25d2ey：× 字符换 sprite 图标
+    setBtnIcon(rm, 'x');
     rm.addEventListener('click', () => {
       const i = attachments.indexOf(a);
       if (i >= 0) attachments.splice(i, 1);
@@ -1949,7 +1415,7 @@ function renderTray() {
     }
     tray.appendChild(chip);
   }
-  syncSend();   // 附件进出/就绪改动「可否发送」（c_jf3grt：无正文也能发附件）
+  syncSend();
 }
 
 // attachOne：本地预检（类型/空/上限）→ 图片读预览 → /attach 上传
@@ -2035,44 +1501,23 @@ function dragHasFiles(ev) {
   return !!t && [...t].indexOf('Files') >= 0;
 }
 
-// 绑定状态一行：GET /state（本 conv 的 binding，头携带会话身份）。返回
-// 是否已鉴权——启动时据此决定挂不挂 SSE（W1.2：凭证可能是 cookie，页内
-// 无从预判，探测是唯一权威）。boundProject 记下当前绑定（或 null）供
-// 任务面板的 topic 订阅判定（W3.3）：换绑项目后重开订阅跟随新项目。
-// boundProjectID 是同一绑定的 /rpc 键（服务端算好的 16 hex）——子代理面板
-// 走 subagent/list|get 时要它，页面不自己哈希路径。
 let boundProject = null;
 let boundProjectID = '';
 let boundSession = null;  // 本 conv 的绑定会话（侧栏当前项高亮的退化基准）
-// 「上一次 refreshState 看到的绑定会话」：变了就说明新会话已落盘（首条消息
-// 跑完、/new、/bind）——侧栏是常驻面，得跟着磁盘世界刷新一次列表，否则新
-// 会话要等整页刷新才出现。undefined = 首次 /state 还没回（启动那一次由
-// boot 的 loadSessions 负责，避免双拉）。
 let lastSeenSession;
 // 同理的绑定项目游标：变了就把组候选缓存作废重拉（刚绑的目录第一次得靠
 // boundProject 兜底，且没有 last_active_at）。undefined = 首帧。
 let lastSeenProject;
 
-// ---- 主区空态（c_jf3grt）----
-// 聊天面空着时给引导，不留一大片无字区：未绑定 → 工作区芯片（点它开
-// fs/list 目录浏览器）；已绑定 → 欢迎语与输入提示。文案不写方位与按钮
-// 文字——窄屏侧栏是 56px 图标轨，图上没有字（c_b6chn5）。
-// 空态块是 #list 的直接子节点里唯一非 .msg 的一项，消息落地
-// 即摘（dropChatEmpty）；只在真的空列表上渲染，绝不挤占历史消息。
 let chatEmptyKind = '';   // 在场空态的形态（unbound/bound）；'' = 无
 function dropChatEmpty() {
   const old = list.querySelector('.chat-empty');
   if (old) old.remove();
   chatEmptyKind = '';
-  document.body.classList.remove('chat-empty-on');   // composer 落回底部（W6-4）
+  document.body.classList.remove('chat-empty-on');
 }
 
-// 空态 Hero（W6-4，notes §1 空态行 / dsh-07）：标识 + 「seek」24/600 +
-// 版本徽标 + 芯片行（工作区芯片放大版）+ 一行提示；body.chat-empty-on 让
-// Hero+composer 作为一组垂直居中（conv-head 绝对化让位，见样式表）。
 function renderChatEmpty() {
-  // 「有内容」的判据是消息（.msg/.tcall）：空态盒子自己是 #list 的 child，
-  // 按裸 children.length 判会把刚挂上的 chat-empty-on 当场摘掉。W6-4。
   if (list.children.length && !list.querySelector('.chat-empty')) {
     chatEmptyKind = '';
     document.body.classList.remove('chat-empty-on');
@@ -2143,8 +1588,8 @@ async function refreshState() {
     setStatus(s.bound ? '已绑定 ' + s.project + (s.session ? ' · 会话 ' + s.session.slice(0, 8) : '')
                       : '未绑定——点文件夹加号图标选一个目录', s.bound);
     syncTopicStream();               // /bind 落地后面板订阅即时跟上
-    syncAgentRefresh();              // 绑定到位后定时刷新才敢起（c_4doebx）
-    if (sessList) markCur();         // 侧栏当前项跟随绑定（W5 侧栏）
+    syncAgentRefresh();
+    if (sessList) markCur();
     // 绑定会话变了 = 磁盘上多了一条（或换了一条）：常驻侧栏跟着刷新，否则
     // 新会话要等整页刷新才出现在列表里。首帧由 boot 的 loadSessions 拉。
     if (lastSeenSession !== undefined && lastSeenSession !== boundSession) loadSessions();
@@ -2153,46 +1598,21 @@ async function refreshState() {
     // 否则刚绑的目录第一次只能靠 boundProject 兜底、且没有 last_active_at。
     if (lastSeenProject !== undefined && lastSeenProject !== boundProject) { bindData = null; loadProjects(); }
     lastSeenProject = boundProject;
-    // 模型 chip 跟随绑定（c_sbiect）：binding.Model 是刷新后的唯一回读源；
-    // 没覆盖时退回「最近一次 usage 报出的模型」。
     model.binding = s.model || '';
     model.bindingLane = s.lane || '';
     renderModelChip();
     renderChatEmpty();               // 空态跟随绑定态（未绑定 / 已绑定欢迎语）
-    applyWsChip();                   // composer 芯片/占位符跟随绑定态（W6-4）
+    applyWsChip();
     return true;
   } catch (e) { setStatus('连不上 /state：' + e, false); return false; }
 }
 
-// ---- 流式 run 折叠（W2.1，feature-web-frontend §2.4/§2.5 客户端半边）----
-// 服务端把一次 seek 运行的 jsonLine 折成命名 SSE 事件：delta {run,text}、
-// tool {run,id,name,phase,ok}、usage {run,…}（W2.3 状态栏的入项，本卡不
-// 消费——EventSource 对未注册的命名事件静默忽略）；终答走默认事件 reply
-// {conv,text,run?,session_id?}。run id 由服务端铸造（§2.5），页面按 run
-// 聚合：delta 累积进文本块、tool 进单行折叠状态行，按到达顺序交错在
-// 同一个气泡里；带 run 的 reply 到达时整泡替换成权威终文本——客户端
-// 累积只是预览，丢帧/未见过该 run 的 reply 走普通消息路径，天然幂等。
 const runs = new Map();   // runId → {el, cur, tools}
-let lastRun = '';         // 最新流式 run：/cancel 武装的对象（服务端每 conv 至多一个活跃 run，即最新泡）
-let stopping = '';        // 已发 /cancel 待收口的 run id：它的 run-bearing reply 走保留式中断收口（c_5m3fm6）
+let lastRun = '';
+let stopping = '';
 let raf = 0;
 const dirty = new Set();  // 本帧待重渲的 run（SSE 突发合帧，一帧最多渲一次）
 
-// ---- 发送/停止键态（c_5m3fm6，对齐 dsh InputBar 中断语义）----
-// 生成中（本 conv 有活跃 run——首个 delta/tool 事件起、reply 收口止）发送键
-// 变停止键；键态只跟 runs 表走，流事件开、收口关，无生成时恒为发送键。
-//
-// 空草稿禁用（c_jf3grt）：非生成态下「发送」只在有内容可发时可点——草稿
-// 非空白，或托盘里有还没失败的附件（附件可以不带正文直接发）。停止键
-// 不受这条约束：生成中永远要给出一条中断出口。
-// posting 是在途 POST /msg 的防重入位，与「可否发送」解耦——早先两者共用
-// send.disabled，键一禁用就把 /new、/bind 选择器这些同走 sendText 的入口
-// 一并锁死（按钮不吃输入框的草稿）。
-//
-// 看历史闸（W6-5 做③）：看历史时这个 composer 的对象是所看的会话，不是正在
-// 生成的那个。当前会话生成中 → 发送钮禁用（停止去实时视图做——这里的键点了
-// 也停不了别人：/cancel 会被懒收口分岔拦下），占位文案说明原因。视图切换
-// （openSession/viewLive）与 run 起落都要重算，所以 renderSend 一并管占位。
 const GATE_TEXT = '当前会话生成中——停止或等它完成后再在这里发';
 function viewingOther() { return document.body.classList.contains('viewing'); }
 function gatedNow() { return runs.size > 0 && viewingOther(); }
@@ -2207,8 +1627,6 @@ function syncSend() {
 function renderSend() {
   const busy = runs.size > 0;
   const gated = gatedNow();
-  // 圆形图标钮（W6-4）：arrow-up=发送、square=停止；语义在 aria-label 与
-  // title（icon-only button 必须 aria-label），文字「停止/发送」由这两个属性承载。
   swapIcon(send, busy ? 'square' : 'arrow-up');
   send.setAttribute('aria-label', gated ? '发送（当前会话生成中，暂不可用）' : busy ? '停止' : '发送');
   send.title = gated ? GATE_TEXT + '（回实时视图可停止）'
@@ -2237,19 +1655,12 @@ function runBubble(id) {
   r = { el, cur: null, tools: new Map(), tick: 0 };  // tick: 耗时跳动 interval id
   runs.set(id, r);
   lastRun = id;
-  renderSend();               // 首个流事件即键态切换（c_5m3fm6）
-  dropChatEmpty();            // 流式泡也是消息：空态让位（c_jf3grt）
+  renderSend();
+  dropChatEmpty();
   appendPinned(list, el);
   return r;
 }
 
-// 幻影 run 收口（c_6mbjfq）：SSE 不回放，run 的收口帧一旦落在断连窗口就永久丢了
-// ——页面这边只剩 runs 表里的一条记录和它的半截气泡，键态于是永远停在停止态。
-// 重连本身给不出判据（服务端 /state 不报活跃 run；按 run 龄盲清会截断仍在跑的
-// 气泡，见 docs/pitfalls.md），唯一的自愈信号是：本页为这个 run 发过 /cancel，
-// 回来的却是一条 run-less 应答——服务端都没得中断了，它早结束了，只是收口丢了。
-// 收口沿用 c_5m3fm6 的保留式（半截就是内容）：关流式、尾部标注、从表里删——
-// 键态只跟表走，删掉即走 renderSend 的 runs.size=0 分支回「发送」。
 function closePhantom(id) {
   const r = runs.get(id);
   if (!r) return;
@@ -2272,9 +1683,6 @@ function flushRuns() {
   raf = 0;
   const pin = nearBottom();
   for (const d of dirty) {
-    // 流式重渲（W5 轻量路径）：seekMD.render 清块后重渲累积全文——
-    // 线性单趟、rAF 合帧（SSE 突发一帧最多渲一次），聊天级文本亚毫秒；
-    // 未闭合围栏/半截 [ ` 保持字面可渲，故过程态与收口同一条渲染线。
     if (d.cur) renderBody(d.cur.el, d.cur.text);
   }
   dirty.clear();
@@ -2296,15 +1704,6 @@ function onDelta(ev) {
   schedule(r);
 }
 
-// 工具行 → 调用树（c_ux7lvk，对齐 dsh 的工具调用树呈现；§2.5 线不变：
-// args/result 服务端不下发，tool_end.result 可以巨大）。每次调用一行 =
-// 名称+耗时：耗时是 start/end 两帧到达的墙钟差（SSE 逐帧即时转发，目测
-// 级足够），在途每 300ms 跳动、end 冻结；未见 start 的 end（丢帧）行照
-// 补但无耗时。嵌套缩进 = 区间包含：start 时刻在途（已 start 未 end）调
-// 用数即深度——seek 分区派发让只读调用并发，重叠区间呈现为父子缩进
-// （火焰图口径：呈现重叠，不主张因果；串行运行的区间不嵌，树保持平）。
-// 行按 tool id 幂等。树渲染抛错时退 toolPlainRow（升级前的名称+状态
-// 单行折叠）——流式面不白屏。
 function onTool(ev) {
   let d;
   try { d = JSON.parse(ev.data); } catch (e) { return; }
@@ -2328,9 +1727,6 @@ function trowPaint(n, now) {
     const ms = (end ? n.t1 : (now || performance.now())) - n.t0;
     if (ms >= 0) dur = '· ' + fmtDur(ms);
   }
-  // 状态前缀走 sprite 图标（c_25d2ey）：在途 loader / 成功 check / 失败 x，
-  // 结构在行创建时装好（iconEl + .nm + .dur），这里只换 href 与文本。
-  // 失败态 = 红 x 图标 + 红字（.tcall.bad），与 dsh 的红点红字同语义。
   swapIcon(n.el, end ? (n.ok ? 'check' : 'x') : 'loader');
   n.el.querySelector('.nm').textContent = n.name + (end ? '' : ' …');
   n.el.querySelector('.dur').textContent = dur;
@@ -2357,9 +1753,6 @@ function toolTreeRow(d) {
     r.tools.set(d.id, n);
   }
   n.phase = d.phase === 'end' ? 'end' : 'start';
-  // ok 是 omitempty 布尔（webToolEvent wire 契约）：end 帧只在成功时带
-  // ok:true，失败帧整个键缺席——判定必须按「true 才算成功」读，旧代码
-  // 的 d.ok? 把失败帧也读成成功（c_ux7lvk 随调用树一并修正）。
   n.ok = d.ok === true;
   if (n.phase === 'end') {
     n.t1 = performance.now();
@@ -2409,12 +1802,6 @@ function toolPlainRow(d) {
   n.el.classList.toggle('bad', end && d.ok !== true);   // omitempty：失败帧无 ok 键
 }
 
-// ---- 审批卡片（W5 卡 c_n37tnr，§3.4 远程审批）----
-// 服务端审批 hub 的浏览器半边：SSE approval 事件（pending 弹卡 /
-// resolved|cancelled 撤卡）+ /rpc approval/decide（y|n|a 对齐 permission
-// 语义）。幂等：卡按 id 增删；点击即整卡禁用（防抖不双发）。空态零侵入
-// （角标 hidden、卡栈 :empty 隐藏）。重连快照重建走墓碑集——快照可能取在
-// 回执前，直接回填会复活刚撤的卡（subagents 面板同款竞态）。
 const apBox = document.getElementById('approvals');
 const apBadge = document.getElementById('ap-badge');
 const apCards = new Map();   // id → {root, done}
@@ -2438,7 +1825,6 @@ function apDrop(id) {
   apBadgeRender();
 }
 
-// 命令摘要按模型产物处理：textContent-only，无 HTML 解析面（§5.5）。
 function apAdd(v) {
   if (!v || !v.id || apCards.has(v.id)) return;
   const root = document.createElement('div');
@@ -2460,7 +1846,6 @@ function apAdd(v) {
   }
   const bar = document.createElement('div');
   bar.className = 'apb';
-  // 三档落位（c_25d2ey）：允许 = 主操作 .btn-primary；拒绝/总是允许 = 次操作。
   for (const [dec, icon, label, tip, cls] of [
     ['y', 'check', '允许', '允许这一次', 'btn-primary'],
     ['n', 'x', '拒绝', '拒绝；拒绝仍是工具结果，不是致命错', ''],
@@ -2518,38 +1903,25 @@ async function apResync() {
   } catch (e) { /* 快照拉不到不算错：卡片栈靠推送维持 */ }
 }
 
-// SSE 下行。EventSource 不能设头，conv 走查询参数；鉴权走 cookie（换票
-// 后）或 TOKEN 查询参数（旧形态），两者服务端同权。W2.1 起消费 W1.4 的
-// 事件族：命名事件 delta/tool 折进流式气泡；默认事件里带 run 的 reply
-// 是流式收口（整泡替换），无 run 的照旧普通消息。（重）连上即刷一次绑定
-// 状态（W2.2）；断线态由连接灯+提示条表达（W5 c_oyp2qf），绑定行不被
-// 占位——重连后 onopen 的刷新自然收敛。listen 幂等（旧连接先 close），
-// 手动重连钮与启动挂流同走这一条，绝不双连。
 let es = null;
 function listen() {
   if (es) es.close();
   es = new EventSource(q('/events?conv=' + encodeURIComponent(CONV)));
   es.addEventListener('delta', onDelta);
   es.addEventListener('tool', onTool);
-  es.addEventListener('approval', onApproval);   // W5 c_n37tnr：审批卡族
+  es.addEventListener('approval', onApproval);
   es.onopen = () => { connSet(true); refreshState(); apResync(); };  // 重连即快照重建卡片栈
   es.onmessage = ev => {
     let m;
     try { m = JSON.parse(ev.data); } catch (e) { addMsg('hint', '（无法解析的回复）'); return; }
     const r = m.run && runs.get(m.run);
-    if (r) {   // 收口：替换成服务端权威终文本（§2.4 客户端按 run 幂等）；
-               // renderBody 自带清空——整泡重渲即「收口重渲」（W5）
+    if (r) {
       runs.delete(m.run);
       r.cur = null;                    // 停掉在途的合帧渲染
       if (r.tick) { clearInterval(r.tick); r.tick = 0; }   // 停掉耗时跳动
       const pin = nearBottom();
       r.el.classList.remove('streaming');
       if (m.run === stopping) {
-        // 中断收口（c_5m3fm6）：这份 run-bearing reply 是 /cancel 的 ack——
-        // 文本只是回执，已累积的半截才是被中断 run 的内容。保留气泡 + 尾部
-        // 标注中断，不做权威替换；服务端终态「run 已中断。」随后 run-less
-        // 独立成条。ack/终态谁先带 run 不定（服务端只保「恰一条」），两条
-        // 路径在此同形。
         stopping = '';
         const cut = document.createElement('div');
         cut.className = 'cut';
@@ -2562,31 +1934,21 @@ function listen() {
         r.el.remove();
       }
       if (pin) list.scrollTop = list.scrollHeight;
-      renderSend();                    // 收口即键态复位（c_5m3fm6）
+      renderSend();
     } else if (m.text) {
       addMsg('seek', m.text);   // 指令应答 / 丢帧回退：普通消息路径
-      // 幻影 run 自愈（c_6mbjfq）：本页为某个 run 发过 /cancel，回来的却是
-      // run-less 应答——服务端已无 run 可中断 = 它早已结束，收口帧落在断连
-      // 窗口里丢了（SSE 不回放）。把那条永不收口的表项按保留式收掉，键态随之
-      // 回「发送」。正常中断里 run-bearing 那条（ack 或终态）先到，stopping
-      // 已被清、此分支空转。
-      // 武装窗口内的其它指令应答（run-less，如 /projects）也会走到这里：那个
-      // run 反正已被本页发出的 /cancel 杀掉，差别只是它的 ack 随后落到普通消息
-      // 路径、多出一条回执气泡——宁可多一条气泡，也不让键永久卡在停止态。
       if (stopping) {
         const phantom = stopping;
         stopping = '';
         closePhantom(phantom);
       }
     }
-    if (m.session_id) {         // W2.3：agent_end 终值——run 收口带 sid
+    if (m.session_id) {
       meter.sid = m.session_id;
       renderMeter();
     }
     refreshState();             // 回复可能改了绑定（/bind 等）
   };
-  // usage（源=turn_end）：多 turn 逐次累加，turn 间即实时上屏；W5 起
-  // 同帧带 ContextMeter 三件（model/lane/ctx_limit）——末轮占用即时刷新。
   es.addEventListener('usage', ev => {
     try {
       const u = JSON.parse(ev.data);
@@ -2599,9 +1961,6 @@ function listen() {
         ctx.model = u.model;
         ctx.lane = u.lane || '';
         ctx.limit = u.ctx_limit || 0;
-        // 模型 chip 的第二路（c_sbiect）：服务端按 agent_start.model 报的
-        // 实际运行模型——绑定覆盖时 chip 显示覆盖值（就是它跑的那只），
-        // 无覆盖时它是唯一可信来源。
         model.seen = u.model;
         model.seenLane = u.lane || '';
         renderModelChip();
@@ -2611,19 +1970,12 @@ function listen() {
     } catch (e) { /* 坏帧跳过——计量不因单帧畸形中断 */ }
   });
   es.addEventListener('model_migrated', ev => {
-    // 网关把本会话的模型下线了（HTTP 410），子进程按网关给的替换 id 重发
-    // 同一回合——回合继续流式，所以这是一条提示而不是错误。服务端已在同帧
-    // 之前把 run.model 重指到新 id，后续 usage 帧带的 model/lane/ctx_limit
-    // 自然是新值；这里只是让用户看见"为什么换了模型"。
     try {
       const d = JSON.parse(ev.data);
       addMsg('hint', '（模型已被下线：' + d.from + ' → ' + d.to + (d.reason ? ' — ' + d.reason : '') + '）');
     } catch (e) { /* 坏帧跳过 */ }
   });
   es.onerror = () => connSet(false);   // 灯转黄+提示条；EventSource 自带 3s 重试
-  // push-to-talk（voice V2）：转写回显与失败面。命名事件不进 onmessage
-  // （SSE 设计，旧页面零感知）；voice conv 的 seek 回复走上面的默认事件
-  // 路径（无 run id → 普通气泡）。
   es.addEventListener('voice', ev => {
     try { const d = JSON.parse(ev.data); if (d.text) addMsg('you', d.text); } catch (e) {}
   });
@@ -2631,23 +1983,8 @@ function listen() {
     try { const d = JSON.parse(ev.data); addMsg('hint', '（' + (d.error || '语音识别失败') + '）'); } catch (e) {}
   });
 }
-// 手动重连（W5 c_oyp2qf）：断线提示条上的出口——不等 3s 自动重试，立即
-// 重建连接（listen 幂等，先 close 旧的）。服务端仍不可用则新连接照旧
-// onerror 转黄、提示条保持，可反复点。
 document.getElementById('reconn').addEventListener('click', () => listen());
 
-// 上行共用路径（W2.2 抽出）：表单提交与指令快捷按钮同走这一条 POST /msg
-// 纯文本透传——按钮与手打完全同权。fromInput 才清空输入框（按钮直发不动
-// 用户打了一半的草稿）。指令（"/" 开头）POST 成功后即时刷一次 /state：
-// 绑定类指令改的是 bindings 表，不等 SSE 回复先把状态行对齐；回复到达时
-// onmessage 的刷新再收敛（两次幂等，竞态最多短暂显示旧值）。
-// atts（W5 c_56yrcj）非空时把每个已就绪附件的路径拼成「@<path>」追加进
-// 正文——这就是平面与 CLI 之间唯一的附件协议，child 的 imgrefs/filerefs
-// 路由器照旧认领。
-// 懒收口（W6-5）：看历史时发消息 = 先切再发。/resume（或懒新会话的
-// /new、/bind）必须落在正文**之前**——执行器按 Conv 串行，顺序由它保证；
-// 页面侧的保证是这两步都在本函数内按序 await，不并发。切换失败时保留
-// 草稿并在转录区出一行红字，正文绝不明发。
 async function ensureContext(text) {
   if (viewSid && viewSid !== boundSession) {
     const sid = viewSid;
@@ -2681,22 +2018,17 @@ async function ensureContext(text) {
 }
 
 async function sendText(text, fromInput, atts) {
-  if (posting) return;   // 在途重入闸（c_jf3grt：与「空草稿禁用」解耦）
+  if (posting) return;
   const refs = (atts || []).filter(a => a.status === 'done' && a.path);
   const tokens = refs.map(a => '@' + a.path).join('\n');
   const body = text ? (tokens ? text + '\n' + tokens : text) : tokens;
   if (!body) return;
-  // 未绑定直发普通文本（W6-4 ④）：不发给服务端吃「未绑定」报错，就地打开
-  // 目录浏览器把人带到正确的第一步；/ 指令（/bind 等）照常可发。
   if (!boundProject && !pendingFresh && !body.trim().startsWith('/')) {
     addMsg('hint', '（先选一个工作区——已为你打开目录浏览器）');
     openDirPicker();
     if (fromInput) input.value = '';
     return;
   }
-  // 懒收口（W6-5）：看历史/懒新会话时，先 /resume（或 /new、/bind）再发
-  // 正文；失败保草稿、红字提示，正文不发。生成中不开新上下文（③）。
-  // 提示一律走 ctxNotice：看历史态 #list 是隐藏的，写进去没人看得见。
   if ((viewSid && viewSid !== boundSession) || pendingFresh) {
     if (runs.size) {
       ctxNotice('hint', '（' + GATE_TEXT + '）');
@@ -2709,9 +2041,6 @@ async function sendText(text, fromInput, atts) {
       return;
     }
   }
-  // /cancel（停止键、顶栏按钮、手打三入口同此一条）：武装被中断的 run——
-  // 它的 run-bearing ack 走保留式收口而非权威替换（c_5m3fm6）。无活跃 run
-  // 时无从武装，ack 自会以普通消息路径给出「当前没有正在运行的任务。」。
   if (body.trim() === '/cancel') stopping = runs.size ? lastRun : '';
   addMsg('you', text, refs);
   if (fromInput) input.value = '';
@@ -2739,7 +2068,7 @@ async function sendText(text, fromInput, atts) {
     }
   } catch (e) { addMsg('hint', '（发送失败：' + e + '）'); }
   posting = false;
-  syncSend();          // 收口回「发送」；草稿空则保持禁用（c_jf3grt）
+  syncSend();
 }
 
 // pendingAttachments 等在途上传收口，分出可用与失败两组。
@@ -2773,16 +2102,6 @@ form.addEventListener('submit', async ev => {
   input.focus();
 });
 
-// ---- 输入增强（c_7lsngm；对齐 dsh ui-input-trigger + ui-commands）----
-// 全挂在输入框这条 input/keydown 线上，不碰全局键：Enter 发送 /
-// Shift+Enter 原生换行；'/' 指令补全（候源 = 下面这张注册表）；
-// '@' 最近会话（session/list），选中落 @<sid> 并发 /resume <sid>。
-// 工作区/项目的选择已经整体搬进左栏两级树（见「工作区树」一节），
-// 所以这张注册表只剩「树里没有对应手势」的两条：/resume（历史会话的
-// 显式续接，@ 引用也走它）与 /cancel（键盘党的中断）。/bind /projects /
-// /switch /new 仍是平面指令（router.go，Telegram/飞书靠它们说话），只是
-// 页面不再列出、也不再提供任何入口——树就是它们的 UI。
-// 弹层开着时导航键就地消化，关掉即全部放行（Esc 不劫持页面）。
 const CMDS = [
   { name: '/resume', args: true,  desc: '续到某个历史会话（@ 引用也是它）' },
   { name: '/cancel', args: false, desc: '中断本会话运行中的任务' },
@@ -2796,13 +2115,11 @@ function closeMenu() {
   menu.replaceChildren();
   menuItems = [];
   menuHl = -1;
-  dirMode = null;     // 目录模式随层一起关（c_heffj3）
-  modelTag.setAttribute('aria-expanded', 'false');   // 模型层也随层一起关（c_sbiect）
+  dirMode = null;
+  modelTag.setAttribute('aria-expanded', 'false');
 }
 
 function renderMenu() {
-  // 目录模式（c_heffj3）：层头与行容器分离——层头不随行重绘整体重建，
-  // 否则 ↑↓ 一次就把过滤框的焦点打飞；这里只清行容器。
   const scope = menu.querySelector('.dirrows') || menu;
   scope.replaceChildren();
   menuItems.forEach((it, i) => {
@@ -2810,7 +2127,7 @@ function renderMenu() {
     row.className = 'mi' + (i === menuHl ? ' hl' : '');
     row.setAttribute('role', 'option');
     row.setAttribute('aria-selected', i === menuHl ? 'true' : 'false');
-    if (it.icon) row.appendChild(iconEl(it.icon));   // 行首图标（c_25d2ey：文件夹 emoji → folder sprite）
+    if (it.icon) row.appendChild(iconEl(it.icon));
     for (const [cls, text] of [['nm', it.label], ['ds', it.desc], ['sid', it.meta]]) {
       if (!text) continue;
       const span = document.createElement('span');
@@ -2922,15 +2239,6 @@ function applyAt(sid) {
   sendText('/resume ' + sid, false);
 }
 
-// ---- 新建工作区：目录浏览器（原 c_heffj3 的 fs/list 入口）----
-// 入口已从「手打 /bind 后的参数期」改成侧栏头的「工作区」钮（工作区树卡）：
-// 树只列**已经有痕迹**的工作区（project/list ∪ serve.projects ∪ session cwd），
-// 而「第一个工作区」必然还没痕迹——这枚钮是树的补集，不是树的重复。
-// 目录模式复用同一个 #menu 弹层与 ↑↓/Enter/Esc/Tab 导航：层头（路径 + ↑
-// 上一级 + 选这个目录 + 过滤框）是 .dirhead，行渲染进 .dirrows 仍走
-// menuItems/pick 机制；不新增任何全局键盘监听（过滤框的导航键是元素级监听）。
-// 「选这个目录」发的仍是 /bind <path> 指令文本——平面只有这一条写绑定路径，
-// 页面只是不再让任何人手打它。
 let dirMode = null;   // {path, parent, dirs, filter, err, pending, el}
 let dirSeq = 0;       // 异步竞态闸：只认最后一次 loadDir
 
@@ -2975,9 +2283,6 @@ function buildDirHead() {
     closeMenu();
     input.value = '';               // 草稿里的 '/bind ' 已被目录选择取代
     menuCtx = '';                   // 清了草稿就要同步作废 ctx 闸：否则同款
-                                     // '/bind ' 再打一次会被「ctx 未变」误判
-                                     // 成弹层已开（closeMenu 特意不重置它，
-                                     // 是为 Esc 后 keyup 不复弹——两难在这拆）
     grow();
     sendText('/bind ' + path, false);
   });
@@ -3083,21 +2388,8 @@ function leftEllipsis(s, max) {
   return s.length > max ? '…' + s.slice(s.length - max) : s;
 }
 
-// ---- 工作区候选（原 c_lnsdvu 的两个只读候源，现在喂树而不是弹层）----
-// 组 = project/list 的 root（W4.3，带会话数）∪ settings/get 的 projects
-// （config serve.projects——配了但 seek 尚未打开过的目录），按 clean 后的
-// 绝对路径去重；树另外把 session/list 的 cwd 并进来（第三个来源，见
-// wsGroups——manifest 丢了的老会话不该沦为孤儿）。
-// 目录存在性不预检（页面无 stat）：project/list 的 root 是 manifest 的
-// last_seen 位置，可能已移动/删除——点了由 Router 的「绑定失败：目录不
-// 存在：<abs>」应答如实透传到聊天面。
 let bindData = null, bindErr = null, bindPending = false;
 
-// 去重键：清尾随斜杠与空白，并把连续分隔符并成一个（`T//proj` 与 `T/proj`
-// 是同一个目录——manifest 的 abs_path 可能带 `//` 而 session 的 cwd 不带；
-// 不归一就会出现两个同名组头、各挂一半会话）。页面做不了绝对化/展开
-// （无 stat、不知 home），'~/x' 与展开后的路径不去重是接受的边（点了也能
-// 绑，Router 会展开）。
 function cleanRoot(p) {
   return String(p || '').trim().replace(/\/{2,}/g, '/').replace(/\/+$/, '');
 }
@@ -3146,8 +2438,6 @@ function ctxNow() {
 
 function updateMenu() {
   if (dirMode) return;   // 目录模式独占弹层：'/' '@' 触发不抢；Esc/点别处照旧关
-  // 模型层（c_sbiect）同样独占：打字期间不抢走候选行，也不把它当 '/' '@'
-  // 的上下文重算——下一次真触发（ctx 变化）时才换回普通候选。
   if (menuCtx === 'models' && !menu.hidden) return;
   let items = slashHits();
   if (items === null) items = atToken() ? atHits() : null;
@@ -3167,7 +2457,6 @@ input.addEventListener('input', () => { grow(); updateMenu(); syncSend(); });
 input.addEventListener('keyup', () => updateMenu());
 input.addEventListener('click', () => updateMenu());
 input.addEventListener('blur', ev => {
-  // 焦点移进弹层内（目录过滤框/层头按钮，c_heffj3）不关层；点别处的旧语义不变
   if (ev.relatedTarget && menu.contains(ev.relatedTarget)) return;
   if (ev.relatedTarget === modelTag) return;   // chip 点开模型层：别在它自己弹层前先关掉
   setTimeout(closeMenu, 0);
@@ -3194,12 +2483,6 @@ input.addEventListener('keydown', ev => {
   }
 });
 
-// 生成中的发送键=停止键（c_5m3fm6）：分岔放在 click 层——submit 事件无法
-// 区分按钮点击与回车（Enter 的隐式提交 submitter 同是本键），点击先于
-// submit 触发，preventDefault 吞掉提交后只发 /cancel（草稿不动）。回车带
-// 草稿仍走上面的 submit 原路：conv 闸排队是既有语义，本卡不收窄。
-// （c_7lsngm 的 Enter 走 form.requestSubmit()，不经按钮 click——与这条
-//   停止分岔天然互不触发。）
 send.addEventListener('click', ev => {
   if (!runs.size) return;            // 非生成中：照常提交（发送）
   ev.preventDefault();               // 生成中：本次点击=停止，不进 submit
@@ -3244,32 +2527,12 @@ document.addEventListener('paste', async ev => {
   await addFiles(cd.files);
 });
 
-// 指令快捷钮退役（工作区树卡）：顶栏原来那五个斜杠钮（/bind /projects
-// /switch /new /cancel）连同 wireCmd 一起撤掉——工作区=点组头、换绑=点
-// 另一个组头、新会话=组头 ＋、中断=生成中的发送键变「停止」。页面不再
-// 提供任何「发送斜杠指令」的按钮，只剩 '#' 补全菜单里的 /resume /cancel
-// 两条，是给**想打字的人**留的入口，不是给不学指令的人准备的替代路。
-// 面（见 buildWorkspaceGroup / treeBind / treeNewSession）。
-
-// 侧栏头的「＋ 工作区」：树只列已经有痕迹的工作区（project/list ∪
-// serve.projects ∪ session cwd），而第一个工作区必然还没痕迹——这枚钮是
-// 树的补集。开的是 fs/list 目录浏览器（openDirPicker，逐级下钻），
-// 「选这个目录」发的仍是 /bind <path> 指令文本。
 document.getElementById('side-ws-new').addEventListener('click', () => {
   if (posting) return;
   input.focus();
   openDirPicker();
 });
 
-// ---- 按住说话（voice V2 入站，PRD feature-deepseek-app-api §4.3）----
-// 流程：按住麦克风钮 → getUserMedia + MediaRecorder；松开（或 120s 到点自动
-// 收口）→ decodeAudioData 解任意容器 → OfflineAudioContext 重采样 16 kHz
-// 单声道 → 本地编 16-bit PCM WAV → POST /voice。设备身份与录音身份都是
-// 浏览器自铸 uuid（与 CONV 同源的 mint），一次按下一个录音 id——服务端
-// 拿它当 EventID 去重，同一次录音怎么重传都只进一条。转写文本与回复都
-// 从本页 web conv 的 SSE 下行（voice/voice-error 命名事件 + 默认 reply）。
-// 麦克风要 secure context：localhost 天然是；tailnet IP 走明文 http 不是
-// （浏览器拒发 getUserMedia）——手机远端请用 https 前置（tailscale serve）。
 const mic = document.getElementById('mic');
 const DEVICE_KEY = 'seek-voice-device';
 let DEVICE = null;
@@ -3302,7 +2565,7 @@ async function startRec() {
     const timer = setTimeout(stopRec, 120000);  // ASR 硬上限：到点等同松开
     rec = { mr, chunks, stopped, timer, stream };
     mic.classList.add('rec');
-    setBtnIcon(mic, 'square');   // 录音中换「停」方块（c_25d2ey 图标语义化）
+    setBtnIcon(mic, 'square');
     mic.setAttribute('aria-label', '录音中，松开发送');
   } catch (e) {
     addMsg('hint', '（麦克风不可用：' + e + '）');
@@ -3335,9 +2598,6 @@ async function endRec() {
   voiceBusy = false;
 }
 
-// 任意容器音频 → 16 kHz 单声道 16-bit PCM WAV（ASR 的输入形状；16k 单声道
-// 下 120s ≈ 3.8 MiB，稳在 8 MiB 上限内）。两步都是纯标准 API：decodeAudioData
-// 吃 webm/ogg，OfflineAudioContext 一次性重采样混单声道。
 async function toWav16k(buf) {
   const ac = new (window.AudioContext || window.webkitAudioContext)();
   let decoded;
@@ -3395,17 +2655,8 @@ mic.addEventListener('pointerup', endRec);
 mic.addEventListener('pointerleave', endRec);
 mic.addEventListener('contextmenu', ev => ev.preventDefault());
 
-// ---- 会话侧栏（W5 卡 c_txz6vz——W4.4 会话弹出面板在此常驻化）----
-// 消费 W4.2 已合并的 /rpc method 集：session/list 驱动侧栏列表（updated
-// 倒序、标题子串过滤、30 条一页「加载更多」）、session/get 出元信息行、
-// session/messages 沿 next_cursor 逐页翻（50/页，「加载更多」追加）。
-// W5 c_rqcuaa 增写面：session/rename（行内改名，Enter 提交）+
-// session/archive（归档=列表过滤位；归档行默认隐藏，侧栏脚「显示归档」
-// 切换，切开后归档行沉底 + 变淡 + ⤴ 取消归档）。
-// DOM 只装已翻进的页——长 transcript 的常驻渲染量级与虚拟滚动同级，
-// 服务端与页面都不整读。渲染纪律与聊天面同源：textContent-only。
 const sessList = document.getElementById('sess-list');
-const sessMsgs = document.getElementById('hist');       // W6-5：历史渲进 #hist
+const sessMsgs = document.getElementById('hist');
 const sessFoot = document.getElementById('hist-foot');
 const sideErrEl = document.getElementById('side-err');
 const sideEl = document.getElementById('side');
@@ -3418,10 +2669,6 @@ const convProj = document.getElementById('conv-proj');
 const convProjName = document.getElementById('conv-proj-name');
 const sideVer = document.getElementById('side-ver');
 const MSG_PAGE = 50;
-// 调用树登记表（c_ux7lvk，随 sel 同生命周期——openSession 清空）：
-// 行按 call id（assistant 的 tool_calls[].id ↔ tool 消息的 tool_call_id，
-// 同一 deepseek.ToolCall.ID）；结果全文存 JS 表——DOM 只装摘要（复制全文
-// 从这里取，超长不进 DOM 是硬界）。
 const treeRows = new Map();     // call id → {row, rs, args}
 const treeResults = new Map();  // call id → 结果全文（string；空串=空结果）
 const TREE_SUMMARY_MAX = 4000;  // 进 DOM 的摘要字符上限
@@ -3429,21 +2676,12 @@ const SESS_PAGE = 30;   // 侧栏一页行数（「加载更多」累加，与�
 let sel = null;         // 打开中的会话分页游标 {sid, next, done, busy}
 let allSessions = [];   // session/list 当前快照（过滤 + 分页的唯一来源）
 let shownSessions = SESS_PAGE;
-// 归档可见位（c_rqcuaa）：默认隐藏；记忆进 localStorage，刷新后保持——
-// 与收起位同款退化（隐私模式走内存值）。
 const ARCH_KEY = 'seek-show-archived';
 function readShowArch() {
   try { return localStorage.getItem(ARCH_KEY) === '1'; } catch (e) { return false; }
 }
 let showArchived = readShowArch();
 
-// 收起状态记忆（验收②）：bit 落 localStorage，刷新后保持。首次访问按
-// 侧栏开合（W6-2 搬家 / W6-8 图标轨）。三个事实源——
-//   sidePref   用户点过折叠钮的偏好（localStorage；没点过是 null）；
-//   视口       <1024px 自动收成轨，变宽回偏好——自动收起不写偏好；
-//   sideDrawer ≤480px 轨常驻，点标识把完整侧栏以抽屉盖出（独立于收起态）。
-// 存储不可用（隐私模式）时偏好只活在本次页面生命周期——不因存储异常让
-// 侧栏失去可操作性。
 const SIDE_KEY = 'seek-side-collapsed';
 function readSidePref() {
   try {
@@ -3459,7 +2697,6 @@ let sideDrawer = false;
 let sideNarrow = window.innerWidth < 1024;
 let sideTimer = null;
 const sideMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
-// 抽屉断点（c_lqtt2m → W6-8）：≤480px 轨常驻；数值与样式表的 max-width 保持同一个 480。
 const sideMQ = window.matchMedia ? window.matchMedia('(max-width: 480px)') : null;
 function applySide() {
   const b = document.body.classList;
@@ -3467,8 +2704,6 @@ function applySide() {
   b.toggle('side-rail', sideCollapsed && sideSettled && !sideDrawer);
   b.toggle('side-drawer', sideDrawer);
   b.toggle('side-fading', !sideSettled);
-  // 折叠钮图标随态换（c_25d2ey）：轨里悬停换展开图标由样式表管，这里只定
-  // 常态那枚。≤480px 点标识是开抽屉，文案跟着说。
   const label = sideDrawer ? '收起会话侧栏' : sideCollapsed ? '展开会话侧栏' : '收起会话侧栏';
   swapIcon(sideToggle, sideCollapsed && !sideDrawer ? 'panel-open' : 'panel-close');
   sideToggle.title = label;
@@ -3509,21 +2744,16 @@ window.addEventListener('resize', () => {
   setSide(narrow ? true : sidePref === true, false);
 });
 
-// 窄屏抽屉（c_lqtt2m → W6-8）：抽屉是浮层，遮罩点击、选中会话都要收——
-// 否则抽屉盖住刚打开的正文。
 document.getElementById('side-scrim').addEventListener('click', () => setDrawer(false));
 function drawerClose() {
   if (sideDrawer) setDrawer(false);
 }
 applySide();
 
-// 归档可见切换（c_rqcuaa）：头部图标钮——侧栏脚留给「加载更多」
-// （c_txz6vz 无头断言探的就是 #side-foot button，别占位）。点按翻转
-// showArchived 并整表重拉（include_archived 走服务端过滤口径）。
 const sideArch = document.getElementById('side-arch');
 function applyArchBtn() {
   sideArch.classList.toggle('on', showArchived);
-  sideArch.setAttribute('aria-pressed', String(showArchived));   // c_jkyu7a：开关态不只靠底色
+  sideArch.setAttribute('aria-pressed', String(showArchived));
   sideArch.title = showArchived ? '隐藏归档会话' : '显示归档会话';
 }
 sideArch.addEventListener('click', () => {
@@ -3534,9 +2764,6 @@ sideArch.addEventListener('click', () => {
 });
 applyArchBtn();
 
-// ＋ 新会话（W6-5 懒执行）：已绑定 → 落「新会话空态」，第一条消息发出前
-// 不发 /new（翻一眼/取消零成本）；未绑定 → 打开目录浏览器（与空态引导
-// 同一个入口）。
 sideNew.addEventListener('click', () => {
   if (posting) return;
   if (boundProject) {
@@ -3548,20 +2775,14 @@ sideNew.addEventListener('click', () => {
   } else openDirPicker();
   drawerClose();
 });
-// 搜索切换（W6-2）：#side-search 默认收起，点搜索图标展开并聚焦；再点
-// 收起。aria-pressed 记开关态（color-not-only 的非色承载）。
 sideFind.addEventListener('click', () => {
   const open = sideEl.classList.toggle('search-open');
   sideFind.classList.toggle('on', open);
   sideFind.setAttribute('aria-pressed', String(open));
   if (open && (!sideCollapsed || sideDrawer)) sideSearch.focus();
 });
-// composer 工作区芯片（W6-4）：绑定=目录名（title=完整路径），未绑定=
-// 「选择工作区」高亮；点击开目录浏览器（换绑/首绑同一条路）。
 const wsChip = document.getElementById('ws-chip');
 const wsChipN = document.getElementById('ws-chip-n');
-// 窄屏占位（c_xhwykc）：≤640px 字号 16px 下 390px 内容宽仅 260px，长占位折行后
-// 被 rows=1 的 24px 整行裁掉——窄屏换短文案，桌面保留完整提示。
 const inputNarrowMQ = window.matchMedia ? window.matchMedia('(max-width: 640px)') : null;
 const PLACE_LONG = '直接发消息；/ 看指令，@ 引用历史会话';
 const PLACE_NARROW = '发消息，/ 看指令';   // ≤640px：390px 一行放得下
@@ -3577,19 +2798,13 @@ function applyWsChip() {
     wsChip.classList.add('pick');
     input.placeholder = '选择一个工作区开始';
   }
-  if (gatedNow()) input.placeholder = GATE_TEXT;   // 看历史 + 生成中：占位说明（W6-5 做③）
+  if (gatedNow()) input.placeholder = GATE_TEXT;
 }
 wsChip.addEventListener('click', () => { openDirPicker(); drawerClose(); });
-// 模型 chip（c_sbiect）：点开候选 = #menu 的模型行（第三种用法：'/' 指令、
-// '@ 引用之外），不新增弹层。输入框的 blur 会 closeMenu，所以 chip 的点击
-// 必须在 input 失焦前把层留住——chip 不是 input，mousedown 已 preventDefault
-// 的约定只对层内行成立；这里直接 openModelPicker，层内行照旧走 pick()。
 modelTag.addEventListener('click', () => { openModelPicker(); drawerClose(); });
 // 跨 640px（转屏 / 拖窗）即时换占位——不重绘的话窄屏转宽会留着短文案。
 if (inputNarrowMQ) inputNarrowMQ.addEventListener('change', applyWsChip);
-applyWsChip();   // 初渲染（W6-4；refreshState 会随后纠正）——放在声明后防 TDZ
-// 品牌行版本小字（W6-2）：settings/get 的快照里带 serve 版本——一次性
-// 拉取填 #side-ver，失败静默隐藏（读不到版本不该影响页面）。
+applyWsChip();
 async function loadVersion() {
   try {
     const r = await rpc('settings/get', {});
@@ -3608,29 +2823,6 @@ async function loadVersion() {
     }
   } catch (e) { /* 未鉴权/方法缺失：版本位留空 */ }
 }
-
-// ---- 工作区树 ----
-// 两级：组头（工作区）+ 组内会话行。组 = project/list 的 root ∪ serve.projects
-// ∪ 本机 session 的 cwd ∪ 当前绑定（最后这个保证「刚绑的工作区立刻在树上」）。
-// 会话行沿用 W4.4/W5 的行渲染（标题 / 时间 · 轮数 · 模型 / $ 列 / 改名 / 归档），
-// 只是缩进一档并挂在组下。
-//
-// 两个手势的语义（这是整棵树最容易被抄错的一处，写在代码里）：
-//   · 点组头 = 「去那个工作区」：当前已在该组 → 空操作（绝不能再发 /bind，
-//     /bind 的语义是 start over，会当场清掉你正在进行的对话）；该组有会话
-//     → 发 /resume <最新一条>（cmdResume 会把绑定跟到该会话的 cwd，等价于
-//     「回到我在那儿的地方」）；该组还空 → 发 /bind <root>（新工作区第一次
-//     绑定，本来就没有上下文可丢）。
-//   · 组头的 ＋ = 「在该工作区开新会话」：绑定在别处 → /bind <root>（自然是
-//     新会话）；已在该组 → /new（项目不变、会话重置，与旧 ＋新建 同一条）。
-// 会话行点击 = openSession（W6-5 点会话即进入：历史渲进主转录区）。
-// 「翻一眼不该换掉正在进行的对话」的旧安全理由由懒 resume 保留：看不动
-// 绑定，只有真的发出第一条消息时才先发 /resume <sid> 再发正文（见
-// sendText 的 ensureResume 分岔）——别把 /resume 挪回点击事件。
-//
-// 折叠位（哪些组收起了）与归档可见位同款：localStorage，刷新保持，隐私模式
-// 退化为内存值。分页（30 条一页的「加载更多」）改成**全树合计**的行数帽，
-// 组头不受影响——切工作区不需要先翻页。
 
 const WS_CLOSED_KEY = 'seek-ws-closed';
 function readWsClosed() {
@@ -3662,9 +2854,6 @@ function wsLabels(roots) {
   return out;
 }
 
-// 空 cwd 的老会话（schema_version 早于 cwd 落地、或从别处搬来的）不能
-// 沦为孤儿：单独一个「未记录目录」组，只可浏览/续接，不可绑定（绑定必须
-// 有真实目录，Router 会拒空路径）。
 const NO_ROOT = '\u0000no-root';
 
 // 全量组：{root, sessions[]}。排序 = 当前绑定组第一，其余按组内最新活动
@@ -3725,9 +2914,6 @@ function sortedSessions() {
 
 // 当前项 = 主区打开的那条，退化为已绑定的会话（两者都是「你正在看的」）。
 function curSid() { return (sel && sel.sid) || boundSession; }
-// .cur 与 aria-current 同一真源（c_jkyu7a）：选中态的视觉指示是「选中底 + 左缘竖条」，
-// 读屏读 aria-current——两者出自同一个布尔，不各写各的。会话行 / 组头 / 记忆行 /
-// 后台行的每一次选中变更都走这里。
 function setCur(el, on) {
   el.classList.toggle('cur', !!on);
   if (on) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');
@@ -3743,16 +2929,11 @@ function markCur() {
   }
   renderConvHead();
 }
-// 会话头（W6-2）：标题跟随「你正在看的」会话（侧栏打开的或已绑定的），
-// 项目芯片承载可见绑定信息（原 #status 横栏的职责，title=完整路径）。
-// 未绑定时芯片退场、标题回落「新会话」——与空态引导（renderChatEmpty）
-// 同一个口径。
 function renderConvHead() {
   const cur = curSid();
   const s = cur && allSessions.find(x => x.sid === cur);
   convTitle.textContent = (s && s.title) || (cur ? '（无标题）' : '新会话');
   convTitle.title = (s && s.title) || '';
-  // 看历史（W6-5）：芯片跟「正在看的」会话自记的 cwd；实时视图跟绑定。
   const proj = (viewSid && s && s.cwd) || boundProject;
   if (proj) {
     convProjName.textContent = baseOf(proj);
@@ -3769,12 +2950,7 @@ function buildWsHead(g) {
   head.className = 'ws-head';
   head.dataset.root = g.root;
   head.tabIndex = 0;
-  // role=button（c_jkyu7a）：Enter/Space 早就实现了（下方 keydown），差的只是
-  // 声明——CSS 注释一直写的是 role=button，读屏却只见到一个裸 div。
   head.setAttribute('role', 'button');
-  // 可访问名要自己给：role=button 的名字默认从内容拼，而内容第一项是折叠箭头钮的
-  // aria-label——读屏会把整行念成「收起这个工作区 proj 3」（Chrome 无障碍树实测），
-  // 行真正的作用却是「去这个工作区」。aria-label 在位，名字就不再从内容拼。
   head.setAttribute('aria-label', (g.noBind ? '工作区 ' : '切换到工作区 ') + g.name
     + '（' + g.sessions.length + ' 个会话）');
   const collapsed = wsClosed.has(g.root);
@@ -3820,9 +2996,6 @@ function buildWsHead(g) {
   return head;
 }
 
-// 「去这个工作区」。已在该组 → 空操作（不能发 /bind：它会重置会话）。
-// 该组有会话 → /resume 最新一条（绑定跟着会话自己记的 cwd 走，上下文不丢）。
-// 空组 → /bind（第一次进来，本来就无上下文可丢）。
 function treeBind(root) {
   if (posting) return;
   const here = boundProject ? cleanRoot(boundProject) : '';
@@ -3834,8 +3007,6 @@ function treeBind(root) {
   input.focus();
 }
 
-// 组头的 ＋（W6-5 懒执行）：已在该组 → fresh 空态（发第一条才 /new）；
-// 不在 → 记懒 /bind（发第一条才切组开新会话）。
 function treeNewSession(root) {
   if (posting) return;
   const here = boundProject ? cleanRoot(boundProject) : '';
@@ -3885,7 +3056,7 @@ function renderSessRows() {
   if (rendered < visible) {
     const more = document.createElement('button');
     more.type = 'button';
-    more.className = 'ws-more';   // W6-2：翻页钮随列表走（侧栏脚现在是导航区）
+    more.className = 'ws-more';
     more.textContent = '加载更多（已显示 ' + rendered + ' 条 / 共 ' + visible + ' 条）';
     more.addEventListener('click', () => { shownSessions = rendered + SESS_PAGE; renderSessRows(); });
     sessList.appendChild(more);
@@ -3901,14 +3072,11 @@ function buildSessRow(s) {
   row.className = 'sess-row' + (s.archived ? ' arch' : '');
   row.dataset.sid = s.sid;
   row.tabIndex = 0;
-  row.setAttribute('role', 'button');   // c_jkyu7a：键盘路径在下面（Enter/Space）
+  row.setAttribute('role', 'button');
   setCur(row, s.sid === curSid());
   const t1 = document.createElement('span');
   t1.className = 't1';
   t1.textContent = s.title || '（无标题）';
-  // 单行行面（W6-2）：标题 + 相对时间；日期短格式/轮数/模型/$（c_jf3grt 与
-  // c_6xktw4 的 per-session 计量）移进行 title 提示——绝对时间与成本在
-  // 提示里仍然一伸手就有（无 last_at 时不留孤儿分隔符）。
   const bits = [];
   if (s.archived) bits.push('已归档');
   const when = fmtWhen(s.last_at);
@@ -3956,8 +3124,6 @@ function buildSessRow(s) {
   return row;
 }
 
-// 侧栏写面错误位（W6-2 起是 #side-foot 里的静态 #side-err，不动列表本体；
-// 下一次 renderSessRows 重置）。
 function sideErrReset() { sideErrEl.hidden = true; sideErrEl.textContent = ''; }
 function sideErr(msg) {
   sideErrEl.hidden = false;
@@ -3965,9 +3131,6 @@ function sideErr(msg) {
   sideErrEl.textContent = msg;
 }
 
-// 行内改名（c_rqcuaa）：改名钮把行切进编辑态，Enter 提交（改了才发
-// session/rename，成功后整表刷新——排序键是 last_at，改名原位更新）、
-// Esc/失焦取消。输入框 click/keydown 都拦冒泡，别触发「点行开会话」。
 function startRename(row, s) {
   if (row.classList.contains('editing')) return;
   row.classList.add('editing');
@@ -3999,6 +3162,7 @@ function startRename(row, s) {
   inp.addEventListener('blur', () => finish(false));
 }
 
+// 会话列表走 session/list + session/messages（元信息已在列表行，不另调 session/get）。
 async function loadSessions() {
   if (!allSessions.length) paneHint(sessList, '加载中…');
   try {
@@ -4012,12 +3176,6 @@ async function loadSessions() {
 // 搜索框：输入即过滤（本地子串，不打服务端）；每次过滤从第一页重开。
 sideSearch.addEventListener('input', () => { shownSessions = SESS_PAGE; renderSessRows(); });
 
-// 打开一条：主区切到会话正文（聊天面/输入框让位），三个资产面板同时收起
-// ——「同时只亮一个面」的口径从四面板闸沿用到这里。
-// 点会话即进入（W6-5，c_mo7quv）：点行 = 把这条历史渲进主转录区（#hist，
-// 与实时同一套四形态），composer 可用但发的是「懒 resume」——看不动绑定，
-// 第一条消息发出时才切（见 sendText 的 ensureResume 分岔）。点当前绑定
-// 会话行 = 回实时视图（live DOM 一直在，流式增量不丢）。
 let viewSid = null;          // 正在看的会话（null=实时视图）
 let pendingFresh = null;     // 懒新会话位：null | {kind:'new'} | {kind:'bind', root}
 function cancelFresh() {
@@ -4031,7 +3189,7 @@ async function openSession(sid) {
     sel = { sid, next: '', done: false, busy: false };
     viewSid = sid;
     histMi = 0;
-    treeRows.clear();      // 调用树登记表随会话同生命周期（c_ux7lvk）
+    treeRows.clear();
     treeResults.clear();
     document.body.classList.add('viewing');
     document.body.classList.remove('browsing');
@@ -4045,7 +3203,7 @@ async function openSession(sid) {
   } else {
     viewLive();
   }
-  drawerClose();   // 窄屏抽屉态下选中会话即收抽屉，正文才露出来（c_lqtt2m）
+  drawerClose();
 }
 function viewLive() {
   sel = null;
@@ -4059,8 +3217,6 @@ function viewLive() {
   input.focus();
 }
 
-// JSON-RPC 2.0 envelope（W4.1）：一次 POST 一个调用；错误以异常上抛，
-// 由各窗格自行展示。id 用自增整数——浏览器不重投，无需全局唯一。
 let rpcSeq = 1;
 async function rpc(method, params) {
   const r = await fetch(q('/rpc'), {
@@ -4092,8 +3248,6 @@ async function loadMsgs() {
     const res = await rpc('session/messages', params);
     if (sel !== me) return;  // 翻页期间切了会话：旧游标作废
     for (const raw of res.messages) appendMsg(raw);
-    // W6-3 起 role=tool 并入调用行、不再单独成块——children 数 ≠ 消息数，
-    // 翻页/末尾的计数口径改为「已载入的消息条数」（无头验收也读它）。
     me.loaded = (me.loaded || 0) + res.messages.length;
     sessMsgs.dataset.loaded = String(me.loaded);
     if (res.next_cursor) {
@@ -4113,12 +3267,6 @@ async function loadMsgs() {
   me.busy = false;
 }
 
-// ---- 历史渲染（W6-3 与实时收敛为同一套四形态）----
-// 逐条降级：正常渲染抛错 → 灰行字面落地（不再有第二套「老形态」——两套
-// 渲染器就是本卡要删的东西）→ 不白屏。role=tool 的消息并入对应调用行的
-// 结果区（treeResults + 行尾规模），不再单独成块；孤儿（无对应行）退灰行
-// 提示。messages 元素是服务端的 json.RawMessage——经 r.json() 已是对象；
-// string 分支只是防御（jse 一致性由 W4.2 的服务端测试钉）。
 let histMi = 0;   // 已处理的历史消息序号（1 起；openSession 重开清零）
 function appendMsg(raw) {
   let m;
@@ -4130,8 +3278,6 @@ function appendMsg(raw) {
   } catch (e) {
     const d = document.createElement('div');
     d.className = 'msg hint';
-    // 渲染机制全灭时只落固定占位（不透传 content——降级路径不重复审核
-    // 模型产物的渲染纪律，c_ux7lvk 兜底契约原样）。
     d.textContent = '（消息渲染失败）';
     sessMsgs.appendChild(d);
   }
@@ -4160,7 +3306,7 @@ function histTurn(m, mi) {
   }
   const el = document.createElement('div');
   el.className = 'msg ' + histRole(m);
-  if (mi) el.dataset.mi = String(mi);   // 消息序号（W6-3 起块数≠消息数，断言按它取）
+  if (mi) el.dataset.mi = String(mi);
   if (m.role === 'user') {           // 历史用户消息：同一颗气泡（无附件线）
     const bub = document.createElement('div');
     bub.className = 'bub';
@@ -4192,9 +3338,6 @@ function histTurn(m, mi) {
   }
 }
 
-// 一个调用节点 = 行按钮 + 懒建展开面板（首点才装内容——长结果不进 DOM
-// 直到用户要看）。textContent-only 纪律与全页一致（模型产物零 HTML 面）。
-// 只构建、不登记——登记由 histTurn 在落 DOM 后统一做。
 function callNode(tc) {
   const fn = (tc && typeof tc === 'object' && tc.function) || {};
   const id = (tc && tc.id) || '';
@@ -4284,11 +3427,6 @@ function clipOneLine(text, max) {
   return t.length <= max ? t : t.slice(0, max) + '…';
 }
 
-// 参数摘要（c_jf3grt）：树行只给「首个键=值」，其余键折成 +N——原始 JSON
-// 直出（{"path":"…","offset":100}）在行里既噪又吃宽度，读者要的是「读了
-// 哪个文件」不是序列化形态。首值是嵌套对象/数组时改出键名列表（值的形状
-// 塞进摘要没有信息量）；解析失败退回单行原文。JSON.parse 必须 try：参数
-// 是模型产物，畸形串不是异常面（行还得照常渲染）。全文见展开面板。
 function argSummary(args) {
   if (!args) return '（无参数）';
   let obj;
@@ -4305,9 +3443,6 @@ function argSummary(args) {
   return clipOneLine(keys.join(', '), 72);
 }
 
-// 复制全文：secure context 走 clipboard API；tailnet 明文 http 不是
-// secure context（页头 voice 段同一条纪律——getUserMedia/clipboard 同源
-// 限制），退 execCommand 兜底。按钮文案即时反馈，1.5s 后还原。
 function copyBtn(text) {
   const b = document.createElement('button');
   b.type = 'button';
@@ -4345,12 +3480,6 @@ function fallbackCopy(text) {
   } catch (e) { return false; }
 }
 
-// ---- 任务面板（W3.3 编排 P1 可视化）----
-// 消费 W3.1 的 GET /subagents（列表 + ?sub= 详情）与 W3.2 的 SSE topic。
-// 面板协议 = 先订阅、再取快照：专用 /events 连接带 ?topic=subagents 且
-// 只 addEventListener('subagents')、不设 onmessage——同连接上捎带的聊天帧
-// 被浏览器静默丢弃，不会与主连接重复渲染。推送按 sub_sid 合并（列表序
-// = 服务端 newest-first，新行 unshift）；终态推送顺手刷新打开中的详情。
 const agentsBtn = document.getElementById('agents-btn');
 const agList = document.getElementById('ag-list');
 const agMeta = document.getElementById('ag-meta');
@@ -4371,25 +3500,14 @@ memBtn.addEventListener('click', () => togglePane('memory'));
 statBtn.addEventListener('click', () => togglePane('stats'));
 agentsBtn.addEventListener('click', () => togglePane('agents'));
 settingsBtn.addEventListener('click', toggleSettings);
-// 审计入口接线（c_25d2ey 补）：1c79c3ab 加过，后续合并把这一行丢了——
-// 顶栏 #hk-btn 点不动、hooks 面板只能靠驱动直挂类才打得开（page-review
-// 驱动里有 2026-11-22 的首跑实录）。五个入口同权，缺一根线就是死入口。
 hkBtn.addEventListener('click', () => togglePane('hooks'));
 
-// 三面板共用的开合闸（W4.5 的「browsing=隐聊天 + 恰好一个 *-view 亮面板」；
-// W3.3 的任务面板并入同一闸）。W5 侧栏卡把 sessions 从这组闸里摘出去——
-// 会话列表现在是常驻左栏，不再抢中栏。中栏面板互斥：会话正文
-// （viewing 历史视图）、记忆/统计/后台/审计任选其一、或聊天面（默认）。
-// 设置不在这组栅里（W6-6：设置是模态，走 toggleSettings）；closePanes 顺手
-// 收起它——开别的面板时模态不该浮在上面。
 const panes = {
   memory:   { btn: memBtn,    icon: 'brain',    label: '记忆', cls: 'mem-view',      load: loadMemPane },
   stats:    { btn: statBtn,   icon: 'chart',    label: '统计', cls: 'stat-view',     load: loadStatPane },
   agents:   { btn: agentsBtn, icon: 'tasks',    label: '后台', cls: 'agents-view',   load: loadAgentsPane },
   hooks:    { btn: hkBtn,     icon: 'activity', label: '审计', cls: 'hooks-view',    load: loadHooksPane },
 };
-// 面板头的关闭钮与「‹ 返回列表」（W6-7）：关闭钮走 togglePane 的「已开即关」；
-// 返回 = 清选中回列表（详情不出场，面板挂的 .has-sel 摘掉）。
 for (const b of document.querySelectorAll('.pane-x, .pane-back')) {
   b.addEventListener('click', () => {
     if (b.classList.contains('pane-x')) return togglePane(b.dataset.pane);
@@ -4404,12 +3522,12 @@ function closePanes() {
     setBtn(p.btn, p.icon, p.label);
   }
   document.body.classList.remove('browsing');
-  document.body.classList.remove('viewing');   // 面板让位时历史视图退场（W6-5）
+  document.body.classList.remove('viewing');
   viewSid = null;
-  sel = null;   // 历史视图的分页游标一起退场：curSid() 读它，不清则会话头/高亮留着刚看的会话
+  sel = null;
   sessMsgs.hidden = true;
   if (wasViewing) markCur();   // 侧栏高亮与会话头回到实时口径
-  renderSend();   // 离开看历史态：看历史闸解除（生成中的停止键恢复可点、占位复位）
+  renderSend();
 }
 function togglePane(name) {
   const active = !document.body.classList.contains(panes[name].cls);
@@ -4427,23 +3545,12 @@ function togglePane(name) {
   syncHooksStream();
 }
 
-// 进任务面板（原三视图 setView 的 agents 分支，随四面板闸并入
-// togglePane）：先订阅再取快照（W3.2 协议序——锚点在订阅时刻，订阅→GET
-// 之间的追加靠推送补、不靠快照重读）。卡 c_4doebx 起数据源换成 /rpc 的
-// subagent/list|get（inspect-rpc §6 #12 收口）；旧 GET /subagents 仍是
-// 兼容口（同一份磁盘折叠，别的消费者照旧可用）。
 function loadAgentsPane() {
   syncTopicStream();
   loadAgents();
   syncAgSel();   // 未选中 = 只有列表：详情不出场，不再摆一行占位
 }
 
-// 状态徽标三态（卡 c_4doebx）：running / done / error。颜色由类名承载
-// （CSS 一处定义），dataset.status 保留折叠原值——验收与用户读到同一份
-// 状态。细分标签仍按折叠状态给：killed 是用户主动终止，算 done 不算
-// error；orphaned 是 owner 崩了，算 error。
-// merge main（2026-11-20）：本卡早先的「JS 里直接给 var(--seek-*)」写法
-// 被 c_4doebx 的类名承载结构取代——色源仍在 CSS token 层，没有第二套。
 const AG_STATUS = {
   active:    { label: '在跑',   cls: 'st-running', kind: 'running' },
   completed: { label: '完成',   cls: 'st-done',    kind: 'done' },
@@ -4454,12 +3561,6 @@ const AG_STATUS = {
 };
 const agStatusView = s => AG_STATUS[s] || { label: s || '?', cls: 'st-error', kind: 'error' };
 
-// 面板刷新（卡 c_4doebx 的「定时刷新或事件驱动刷新」，两条都要）：
-//   事件驱动 = W3.2 的 subagents topic（live 追加的推送，下面的
-//   syncTopicStream）；定时 = 本 ticker 兜底，因为推送只在订阅之后、
-//   且跨进程写盘没有 in-process 信号（Follower 本身也是 1s 轮询）。
-// 面板关掉即停——后台 tab 不空转。10s 对任务面板是零感知成本（一次
-// 磁盘折叠），比 SSE 断流后一直显示旧状态好。
 const AG_REFRESH_MS = 10000;
 let agTimer = null;
 let agLoads = 0;      // 快照重载计数（无头验收读它证明定时器真的在跑）
@@ -4529,7 +3630,6 @@ function renderAgList() {
     badge.dataset.status = s.status || '';
     badge.textContent = (s.background ? 'bg·' : '') + st.label;
     if (s.notified) {
-      // 已通知 = check sprite（c_25d2ey）：对勾字符是 UI 图标位的文字符号。
       badge.appendChild(iconEl('check'));
       badge.title = '通知已投递';
     }
@@ -4551,9 +3651,6 @@ function renderAgList() {
   }
 }
 
-// 详情（卡 c_4doebx「详情展开」）：/rpc subagent/get —— 折叠行 + 子
-// transcript 末条 assistant，与旧 /subagents?sub= 同信息量（summary 单源：
-// 索引不带 summary，子自己的 transcript 才是全文）。
 async function openAgent(sid) {
   agOpen = sid; syncAgSel();
   for (const row of agList.children) setCur(row, row.dataset.sid === sid);
@@ -4567,9 +3664,6 @@ async function openAgent(sid) {
   } catch (e) { agMeta.textContent = '详情读取失败：' + e.message; }
 }
 
-// renderAgDetail 画详情栏：#ag-meta 一行摘要 + #ag-fields 字段表 +
-// #ag-last transcript 尾。d._keepLast=true 时（定时刷新带回来的行）不动
-// transcript 尾——那是 openAgent 的活，刷新只更新状态。
 function renderAgDetail(d) {
   const s = d.sub || {};
   const st = agStatusView(s.status);
@@ -4613,10 +3707,6 @@ function renderAgDetail(d) {
     ? '子代理还在跑，还没有落盘的输出' : '没有可读的 transcript');
 }
 
-// topic 订阅生命周期：面板开着且已绑定才连；面板关掉即断；换绑项目后
-// 重连跟随新项目（服务端口径：订阅锚定订阅时的项目，重订阅才跟新）。
-// 未绑定时不开——W3.2 对未绑定 conv 的 topic 请求是 400，EventSource 会
-// 无限重连刷屏（与 W1.2 不挂未鉴权 SSE 同一条纪律）。
 function syncTopicStream() {
   const want = document.body.classList.contains('agents-view') && boundProject;
   if (topicES && topicProject !== boundProject) { topicES.close(); topicES = null; }
@@ -4638,16 +3728,6 @@ function syncTopicStream() {
   if (!want && topicES) { topicES.close(); topicES = null; topicProject = null; }
 }
 
-// ---- hooks 审计面板（W5 c_xz2bey 实时审计视图）----
-// 消费 /events 的 hooks topic（webfrontend_hookstopic.go：全局审计日志
-// tail-follow，帧=审计行 verbatim）+ /rpc hooks/audit/tail 快照。协议与任务
-// 面板同序：先订阅（锚点在订阅时刻）、再取快照；期间到达的推送先入队，
-// 快照落地后补放（hkSeen 整行去重——审计行没有行内唯一 id，断线重连的
-// 补拉快照与实时推送靠整行相等折叠；真正的全同重复行会被误折，这是
-// method 面契约的边界，不是本视图能修的）。
-// 三交互：滚动追加（贴底自动跟随，上翻不拽回、计数提示，点计数或滚回
-// 贴底即补渲染漏掉的行）、暂停/恢复（冻结渲染不冻结积累，恢复即补齐）、
-// 按 hook 名子串过滤（大小写不敏感）。
 const hkLog = document.getElementById('hk-log');
 const hkFilterEl = document.getElementById('hk-filter');
 const hkPauseBtn = document.getElementById('hk-pause');
@@ -4728,10 +3808,6 @@ function hkUpdateCnt() {
 hkCnt.addEventListener('click', () => {  // 有积压时可点跳底（fresh 态才有意义）
   if ((hkFreeze ? hkRows.length - hkFreeze.length : hkUnread) > 0) hkJump();
 });
-// 跳底必须走补渲染而非只设 scrollTop：上翻期间的新行只入了 hkRows 不在
-// DOM（hkAppend 不贴底不渲染），纯滚到底滚的是旧内容的底，漏行要等下一
-// 次推送才出现。hkRender(true) 从持有行全量补画并贴底（行已在客户端，
-// 无需重拉；冻结态则渲染冻结快照，跳到冻结视图的底，语义不变）。
 function hkJump() { hkRender(true); }
 
 // 追加若干行（推送/快照补放共用）：整行去重入窗，贴底即渲染跟随，否则
@@ -4762,11 +3838,6 @@ function hkSeed(rows) {
   if (!hkFreeze) hkRender(true);
 }
 
-// 取快照并整窗重播（首次打开与断线重连共用——EventSource 的 retry:3000
-// 自动重连后 onopen 再触发一次，补拉即把断线窗口漏掉的行捞回来，验收②
-// 「断线重连不丢行」的页面半边）。在途期间推送入队，落地后 hkAppend 补放：
-// 队里的行要么晚于快照末行（直接追加，序不变），要么已在快照里（整行
-// 去重折叠）——两条路都不乱序不重复。
 function hkSync() {
   hkFetchBusy = true;
   hkSyncChain = hkSyncChain.then(async () => {
@@ -4813,7 +3884,7 @@ hkPauseBtn.addEventListener('click', () => {
     hkFreeze = null;
     setBtn(hkPauseBtn, 'pause', '暂停');
     hkPauseBtn.classList.remove('held');
-    hkPauseBtn.setAttribute('aria-pressed', 'false');   // c_jkyu7a：冻结态不只靠底色
+    hkPauseBtn.setAttribute('aria-pressed', 'false');
     hkRender(true);  // 恢复：补齐到最新并回贴底
   } else {
     hkFreeze = hkRows.slice();
@@ -4825,18 +3896,10 @@ hkPauseBtn.addEventListener('click', () => {
 });
 
 hkFilterEl.addEventListener('input', () => hkRender(hkAtBottom()));
-// 手动滚回贴底与点计数跳底同一条纪律：hkUnread>0 即 DOM 缺行，须补渲染
-// （hkRender(true) 渲染后重设 scrollTop 会再触发本监听器，届时 hkUnread
-// 已被清零，无循环）。冻结态不补——恢复按钮才解冻。
 hkLog.addEventListener('scroll', () => {
   if (hkAtBottom() && !hkFreeze && hkUnread) hkRender(true);
 });
 
-// ---- 记忆浏览器（W4.5 资产面 UI·二）----
-// 消费 W4.3 的 memory/projects|list|get：项目下拉（memory/projects，新→旧）
-// 挑 project_id，列表出该项目的条目（memory/list，含 stale 标记），点开
-// 单条详情（memory/get，正文走聊天面同一 renderBody）。渲染纪律不变：
-// textContent-only。memSel 防「响应回来前已切走」的串台（与 sel 同构）。
 const memProj = document.getElementById('mem-proj');
 const memCnt = document.getElementById('mem-cnt');
 const memList = document.getElementById('mem-list');
@@ -4844,9 +3907,6 @@ const memMeta = document.getElementById('mem-meta');
 const memTags = document.getElementById('mem-tags');
 const memContent = document.getElementById('mem-content');
 const memoryEl = document.getElementById('memory');
-// 窄屏下拉（c_b6chn5）：≤480px 的 .pane-bar select 只有 38vw 宽，装不下
-// 「id · N 条 · 日期」——尾巴被裁后「11-22」只剩首位，读起来像「1 条」。
-// 窄屏选项不带日期，宽屏照旧；断点变化就地换文案，不重拉 memory/projects。
 const paneNarrowMQ = window.matchMedia ? window.matchMedia('(max-width: 480px)') : null;
 let memProjects = [];   // 最近一次 memory/projects 的结果（断点切换时的换文案源）
 function memOptLabel(p) {
@@ -4904,7 +3964,7 @@ async function loadMemList(proj) {
       row.dataset.name = m.name;
       const t1 = document.createElement('span');
       t1.className = 't1';
-      if (m.pinned) t1.appendChild(iconEl('pin'));   // 常驻 = pin sprite（c_25d2ey）
+      if (m.pinned) t1.appendChild(iconEl('pin'));
       const nm = document.createElement('span');
       nm.className = 'nm';
       nm.textContent = m.name;
@@ -4960,19 +4020,11 @@ if (paneNarrowMQ) paneNarrowMQ.addEventListener('change', () => {
   if (memProjects.length) renderMemOpts();
 });
 
-// ---- 统计视图（W4.5 资产面 UI·二）----
-// 消费 W4.3 的 stats/cache（cost_usd 服务端算——「client never prices」，
-// 页面永不带费率卡）+ W4.2 的 session/list 当会话选择器（缺省最新）。
-// 命中率条宽经 CSSOM（el.style.width）设置——style 属性才归 CSP 管，
-// CSSOM 不受 style-src 限制，且宽度只可能是数字。
 const statSess = document.getElementById('stat-sess');
 const statCards = document.getElementById('stat-cards');
 const trendPlot = document.getElementById('trend-plot');
 const trendTools = document.getElementById('trend-tools');
 
-// 与服务端成本展示同刻度的格式化（只排版数值，不携带任何费率——费率
-// 只住在服务端的费率表里）：
-// $0 / 4 位小数（分以下）/ 3 位（一美元内）/ 2 位。
 function fmtUSD(c) {
   if (!c) return '$0';
   if (c < 0.01) return '$' + c.toFixed(4);
@@ -4993,8 +4045,6 @@ async function loadStatPane() {
     for (const s of res.sessions) {
       const opt = document.createElement('option');
       opt.value = s.sid;
-      // 标题截断 + 短日期（c_jf3grt）：option 没有 ellipsis，整段用户消息
-      // 原文会把下拉撑爆、日期反被裁掉；截到一行可读长度，全文仍在侧栏。
       const when = fmtWhen(s.last_at);
       opt.textContent = clipOneLine(s.title || s.sid.slice(0, 8), 28) + (when ? ' · ' + when : '');
       statSess.appendChild(opt);
@@ -5064,11 +4114,6 @@ function statRow(k, v, usd) {
   return row;
 }
 
-// ---- 主题运行时（W5 卡 c_ni7mzw）----
-// 首屏那一步在 <head> 的内联 bootstrap 里（防 FOUC：样式表解析前
-// data-theme 已落定）。这里只管「用户点切换」与「system 态跟随系统」：
-// 三态选择 = light / dark / 不写记忆位（跟随系统）。属性是唯一开关，
-// 颜色全在 CSS 变量层（:root / :root[data-theme="light"]）。
 const THEME_KEY = 'seek-theme';
 const themeMQ = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
 
@@ -5093,7 +4138,7 @@ function applyTheme() {
   for (const b of document.querySelectorAll('#set-theme button')) {
     const on = b.dataset.mode === (storedTheme() || 'system');
     b.classList.toggle('on', on);
-    b.setAttribute('aria-pressed', String(on));   // c_jkyu7a：三选一的开关态不只靠底色
+    b.setAttribute('aria-pressed', String(on));
   }
   syncThemeNote();   // 说明行随每次应用翻新（面板未开/未建 note 时它自 no-op；
                      // 收在这里而非 setThemeMode，system 态的实时跟随也同步刷）
@@ -5115,10 +4160,6 @@ if (themeMQ) {
   else if (themeMQ.addListener) themeMQ.addListener(onSystemTheme);
 }
 
-// ---- 设置模态框（W5 c_ni7mzw → W6-6 c_ekuuof 换模态）----
-// 三个 tab：通用=外观三态 / 服务配置=settings/get 快照 + 逐项可编辑控件
-// （c_o4v4h7：settings/set 立刻写、settings/models 供模型下拉）/ 关于=版本 +
-// token 后 6 位 + 会话 id；遮罩 / 关闭钮 / Esc 都关，焦点进框、关后回「设置」行。
 const setBody = document.getElementById('set-body');
 const setTabs = document.getElementById('set-tabs');
 const setClose = document.getElementById('set-close');
@@ -5189,28 +4230,6 @@ function syncThemeNote() {
   note.textContent = storedTheme() ? '当前：' + now : '跟随系统 · 当前为' + now;
 }
 
-// 服务配置 tab（c_o4v4h7）：逐项可编辑。选的是「改完立刻写」——每个控件
-// 在 change（失焦/回车/选择项变化）时立刻 POST settings/set 一个只含该项的
-// 平铺对象，没有攒批的保存按钮：写口本身是逐键白名单，攒批只会多一层
-// dirty 态（第三份状态要跟快照对账），而「哪一组返回 live/restart」本来就是
-// 逐次回答的。失败 = 服务端 -32602 的原因进 #set-save-err，并把整段表单按
-// 上一次成功快照重画（控件回到原值，不假装改成功）。
-//
-// 顶部说明是动态口径，按 live 组的**真实语义**分三档（返工第 2 轮，与
-// c_rek5gq 的 live 组返工同源）：
-//   - 默认模型 = **新对话的默认值**。`-resume` 载入且会话已粘住 model 的旧对话
-//     不受它影响（session 存 model；只有显式 flag 能压过它），那要靠 composer
-//     的模型 chip——这里绝不承诺「改了旧对话就换模型」。
-//   - 默认 provider / 温度 / 自动压缩 → 下一条消息生效。温度**没有**模型那层
-//     粘性（session 不存 temperature），所以照旧逐条生效。
-//   - restart 组（并发上限 / yolo / web 监听 / 候选项目）→ 重启 seek serve 生效。
-// 每次保存后在表单末尾给两行结果（live / restart 各一行，逐键点名），空组写
-// 「本次未改」——绝不假装改了就当生效。
-//
-// 依赖已落地：c_rek5gq 的返工（拆掉 executor 的启动快照转抄，argv 只留
-// binding 级覆盖）已随 main（a1ffba40）并入本分支，所以「默认模型 = 新对话
-// 默认」是真语义、不是目标态——executor 不再给每个子进程硬塞启动快照的
-// --model，resumed 会话的模型照旧压过 config。
 const SET_KEY_NAMES = {
   'default_provider': '默认 provider',
   'model': '默认模型',
@@ -5297,7 +4316,6 @@ async function renderServe() {
     if (!r) throw new Error('serve 侧未挂设置方法');
     const cat = await settingsModels();
 
-    // ---- 默认 provider：有凭据车道的下拉（凭据判定在服务端，页面不自建）----
     {
       if (cat && cat.lanes && cat.lanes.length) {
         const sel = setCtl('select', { id: 'set-provider', name: 'default_provider', 'data-key': 'default_provider' });
@@ -5322,7 +4340,6 @@ async function renderServe() {
       }
     }
 
-    // ---- 默认模型：settings/models 按车道分组的 optgroup 下拉 ----
     {
       const cur = r.model || '';
       if (cat && cat.lanes && cat.lanes.length) {
@@ -5364,7 +4381,6 @@ async function renderServe() {
       }
     }
 
-    // ---- 温度：空 = 不发 temperature 键（前缀缓存口径，绝不写 0）----
     {
       const inp = setCtl('input', { id: 'set-temp', name: 'temperature', 'data-key': 'temperature',
         type: 'number', step: '0.1', min: '0', max: '2', cls: 'set-num',
@@ -5374,7 +4390,6 @@ async function renderServe() {
       setBody.appendChild(setRow('温度', inp, '留空 = 车道默认，请求体不发 temperature 键'));
     }
 
-    // ---- 并发上限（restart）----
     {
       const inp = setCtl('input', { id: 'set-conc', name: 'max_concurrency', 'data-key': 'serve.max_concurrency',
         type: 'number', min: '0', max: '16', cls: 'set-num', placeholder: '0 = 执行器默认（4）' });
@@ -5387,7 +4402,6 @@ async function renderServe() {
       setBody.appendChild(setRow('并发上限', inp, '同时运行的子进程数（1–16，0 = 默认）'));
     }
 
-    // ---- yolo（restart）----
     {
       const wrap = document.createElement('span');
       wrap.className = 'set-inline';
@@ -5404,7 +4418,6 @@ async function renderServe() {
       setBody.appendChild(setRow('yolo（子进程权限）', wrap, '关 = 受权限闸（默认）'));
     }
 
-    // ---- web 监听（restart）----
     {
       const inp = setCtl('input', { id: 'set-addr', name: 'web_addr', 'data-key': 'serve.web_addr',
         placeholder: '127.0.0.1:8790' });
@@ -5413,7 +4426,6 @@ async function renderServe() {
       setBody.appendChild(setRow('web 监听', inp, '仅 loopback / tailnet CGNAT；重启 serve 生效'));
     }
 
-    // ---- 自动压缩：开关 + 「按 token 数 / 按比例」二选一 + 一个数字框 ----
     {
       const wrap = document.createElement('div');
       wrap.className = 'set-inline';
@@ -5490,7 +4502,6 @@ async function renderServe() {
       setBody.appendChild(setRow('自动压缩', wrap, '默认关；比例 (0,1] · token 数 ≥1000'));
     }
 
-    // ---- 候选项目：逐项移除 + 输入框添加（restart）----
     {
       const wrap = document.createElement('div');
       wrap.style.display = 'flex';
@@ -5585,8 +4596,6 @@ async function loadSetPane() {
   await showSetTab(setTab);
 }
 
-// ---- 设置模态开合（W6-6 ①）----
-// 开合：先收起别的面板，挂类后焦点落关闭钮；关闭时摘类、焦点回「设置」行。
 let setOpener = null;
 
 function openSettings(opener) {
@@ -5618,17 +4627,9 @@ setTabs.addEventListener('click', ev => {
   const b = ev.target.closest('.set-tab');
   if (b) showSetTab(b.dataset.tab);
 });
-// Esc 与焦点圈养：开着才挂到 document、关时摘掉（页面不常驻全局键盘监听）。
-// 只挂对话框上不够——aria-modal 拦不住键盘 Tab，点框内空白焦点还会掉回
-// body，这两种 Esc 都收不到（真实输入探针实测）。
 function modalKeys(ev) {
   if (ev.key === 'Escape') { ev.preventDefault(); closeSettings(); return; }
   if (ev.key !== 'Tab') return;
-  // 可聚焦面包含表单控件（c_o4v4h7 起设置 tab 里有 select/input/checkbox）——
-  // 只圈 button 会让 Tab 停在控件之间时把焦点甩出框外。
-  // 链接限定 a[href]：裸 [href] 把 SVG 图标里的 <use href="#i-x"> 也算进来，
-  // 它们不可聚焦却排在列表末尾，末尾判定永远撞不上，Tab 就不绕回了
-  // （c_o4v4h7 返工第 1 轮实测：正向 Tab 失败、Shift+Tab 假绿）。
   const f = settingsModal.querySelectorAll(
     'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]');
   if (!f.length) return;
@@ -5641,13 +4642,6 @@ function modalKeys(ev) {
 
 statSess.addEventListener('change', () => showStats(statSess.value));
 
-// ---- 跨会话趋势图（W5 卡 c_6xktw4）----
-// 数据源 = stats/trend（近 N 会话的 header fold，服务端算 cost_usd——页面
-// 仍然永不计价）；绘图 = 手绘 SVG，零 vendor、无 canvas（§4.2 零构建链）。
-// 三行小图共用一条 x 轴：tokens（prompt+completion）/ $ / cache 命中率。
-// 三条曲线量纲不同，各占一行、各自归一到自己的行——不硬塞进同一根 y 轴
-// （那会让「$ 曲线」在 token 量级下压成一条贴底的直线）。悬停=最近点
-// guide 线 + tooltip（指针事件挂在一层透明 rect 上，索引按 x 反算）。
 const TREND_WINDOWS = [10, 20, 50];
 const trend = { win: 20, data: null, busy: false };
 
@@ -5664,7 +4658,7 @@ function renderTrendTools() {
     b.type = 'button';
     b.className = 'tbtn' + (w === trend.win ? ' on' : '');
     b.dataset.win = String(w);
-    b.setAttribute('aria-pressed', String(w === trend.win));   // c_jkyu7a：开关态不只靠底色
+    b.setAttribute('aria-pressed', String(w === trend.win));
     b.textContent = '近 ' + w + ' 会话';
     b.addEventListener('click', () => { trend.win = w; loadTrend(); });
     seg.appendChild(b);
@@ -5702,10 +4696,6 @@ function renderTrend() {
   if (!pts.length) {
     return paneHint(trendPlot, '还没有历史会话，先跑几个会话再来看');
   }
-  // 每行 = 标签一行（上 14px）+ 折线带。标签原先在折线左端（x=2），而折线从
-  // x=30 就起笔——「成本 $0.0017」这类长标签被同色折线从数字中间划穿
-  //（W6-7 并入项 D）。挪到折线上方后，任何宽度都不相交；折线还拿回了左端
-  // 30px 的横向跨度（390px 下约多一成半）。
   const BAND = 38, R = 4, T = 4, B = 12, LAB = 16;
   const H = T + BAND * 3 + B;
   const W = Math.max(trendPlot.clientWidth || 300, 160);
@@ -5743,8 +4733,6 @@ function renderTrend() {
       visibility: 'hidden' }));
     svg.appendChild(guides[guides.length - 1]);
   });
-  // x 轴两端的时间（中间点靠 tooltip 说）：MM-DD 手拼，不吃 locale
-  // （c_jf3grt：toLocaleDateString 在窄图里可能挤成无分隔的一串数字）。
   const day = fmtDay;
   const xl = svgEl('text', { x: 0, y: H - 2, class: 'tlab' });
   xl.textContent = day(pts[0].at);
@@ -5804,19 +4792,12 @@ function renderTrend() {
   trendPlot.appendChild(svg);
 }
 
-// 侧栏收起/展开会改中栏宽度：重画一次（只用已取到的数据，不打服务端）。
-// 面板没亮时不画——隐藏元素的 clientWidth 是 0，此时画出来的图会窄成 300px
-// 直到下一次 resize，打开面板就会看到一张挤扁的图。
 window.addEventListener('resize', () => {
   if (trend.data && document.body.classList.contains('stat-view')) renderTrend();
 });
 
-// 探测式启动（W1.2）：是否有有效凭证（cookie 或 URL token）由 /state 的
-// 响应判定；未鉴权就不挂 SSE——EventSource 对 401 会无限重连刷屏。侧栏
-// 是常驻面（W5），鉴权通过后即拉一次 session/list 与项目候选（后者让
-// 「空工作区」也有组头；不再等用户点按钮）。
 refreshState().then(ok => { if (ok) { listen(); loadSessions(); loadProjects(); } });
-loadVersion();   // 品牌行版本小字（W6-2）：与鉴权无关，失败自隐
+loadVersion();
 </script>
 </body>
 </html>

@@ -15,7 +15,7 @@
 |---|---|---|
 | ① | 形态 | `seek serve --frontend=web`（c_qucxtu 已注册）：Frontend 端口的 SSE+POST 映射，Run=浏览器事件流下行进平面、Send=回复上行回浏览器；浏览器即渠道，ConvID=会话键（§2）；**演进而非重写**已交付 MVP（§1.4） |
 | ② | 分期 | MVP 聊天 → P2 任务面板（编排 P1 可视化）→ P3 资产面；**P3 结论=并入 inspect-rpc 数据面、替代其 transport+tarball 两部分**（§3） |
-| ③ | 零依赖 | 纯 stdlib + go:embed 单二进制，无 node 链；CI 体积 gate <200KB；超预算的 escape hatch=build tag（§4） |
+| ③ | 零依赖 | 纯 stdlib + go:embed 单二进制，无 node 链；`web-gate.sh` 双闸守门（前端源 ≤280KB + 二进制净增 <200KB）；否决 build tag（§4） |
 | ④ | 鉴权 | 对齐 butler `/today`：单 token + `?token=` 303 换 HttpOnly cookie + Bearer；**比 /today 多一道写面 CSRF 防护**（本渠道能驱动执行）（§5） |
 | ⑤ | 与 ACP 关系 | **不复用 acpBackend 会话栈，走平面子进程执行器**——per-session cwd 靠进程 chdir，单进程单会话才成立，与多会话并发冲突（§6） |
 | ⑥ | dsh 参考 | 借「从会话事件流渲染」的形态；不抄 React/bundle/Cordis 运行时（两赛道论）（§7） |
@@ -248,23 +248,20 @@ CI 守门：repo 根无 `package.json`/`node_modules`/锁文件（脚本 grep �
 ### 4.3 go:embed 进单二进制 + 体积 gate + escape hatch
 
 - 现状是单文件 `webfrontend.html` 直 embed（零构建链已成立）；页面膨胀后再拆 `static/` 目录（仍 `//go:embed`，不引入构建链），CSP/gzip 见 §5.5。
-- **体积 gate**：CI binary-size diff 报警，净增 **<200KB**（直接继承 inspect-rpc §6.13/§8 的预算口径；net/http server 侧代码 + 资产合计预估 ~100–150KB）。
-- **escape hatch（决策点写死）**：资产若因 P2/P3 膨胀突破 gate，降级为 build tag `web`（`go build -tags web` 得 seek-with-web，feishu D-F1 同款先例）——**不回头做 tarball**（tarball 已被 §3.3 否决，理由是安装摩擦而非体积）。
-- **处置结论（c_tlkp4n，2026-12-03）：前端减法已到底（清单见下）；`web` build tag 评审结论=**今天不启用**（hatch 条文保留——二进制净增真的突破 200KB 时仍按上一条处置，本卡结论只是它不该为「源码合计线」而启用）；源码合计线**退役为趋势读数**，体积预算的唯一可执行口径仍是 `web-gate.sh` 的二进制净增。**
-  - **① 减法清单（本卡实际删掉的，共 −579B）**：`#menu .mh` 规则（3 行 CSS，c_lnsdvu 的弹层头行，落位后已无 `<div class="mh">` 调用点）、`filteredSessions()` 兼容壳（2 行 JS，唯一调用点早已改叫 `sortedSessions`）、`i-paperclip` sprite symbol（1 行，W6-4 起附着入口是圆形 ＋ 钮、托盘文档行用 `i-file-text`）。三处都在 `6c6cb998`（wip 保险提交）里，**未删任何断言**：`webfrontend_test.go` 只改了两条针脚的注释文案（paperclip 那句说明过期、设置面读屏口径），`webPageSHA256` 随页面同步。首轮实测**死代码存量已清空**——脚本扫过 CSS 选择器（162 个类名，未引用 2 个：`focus-visible`/`mjs` 都是伪类/文件名词误匹配）、164 个顶层函数（无零引用）、33 枚 sprite（`href` 静态引用 18 + 代码字符串引用覆盖其余，无孤儿）。再往下只能动功能或动注释。
-  - **② escape hatch 评审：不启用 build tag。** (a) web 是 `seek serve` **唯一面向用户的已交付** frontend（`frontends` 表里另外两个：`fake` 是 M1b 验收桩、`voice` 只是挂在 web 页面上的录音入口；guide-serve 全篇按 `--frontend=web` 写），且 **voice 依赖它**——`internal/servecli` 的 `buildFrontends` 对「`--frontend=voice` 但无 web」直接 `exit 2`（voice 拿 web 页面做录音 UI）。把 web 降级到 `-tags web`＝把录音也一起降级，安装摩擦远大于体积收益，正是 §3.3 否决 tarball 的同一条理由。(b) 真正被执行的那条闸始终绿：`scripts/web-gate.sh` 本树 delta **+51 089B / 204 800B**（pin 32 140 336，built 32 191 425，2026-12-03 终测），只用了预算的 25%。(c) 降级换不来它承诺的收益：这条线只有两个物理杠杆——删注释，或把 frontend 整个拿出构建。前者实测不可用（删注释当场红 5 个测试，见③）；后者省下的是 embed 的 ~321KB raw / ~111KB gzip9（页面 106 718 + `static/markdown.js` 4 886），代价是默认二进制里没有 web 页面、连带 voice 一起消失，而二进制预算那边**还剩 153 711B 余量**（51089/204800）。用一个可用功能换一段本来就用不完的预算，是亏本交换——正是 §3.3 否决 tarball 的同一条理由。
-  - **③ 为什么 raw 合计线不可达、也不该当线**：raw 合计 **321 457B**（页面 309 707 + `static/markdown.js` 11 750，本树 2026-12-03 终测）里 **124 275B（38.7%）是注释**——实测分桶（脚本逐字符剥、按引号/模板串状态跳过 `//`，只算真正丢弃的字节）：html `<!-- -->` 18 516 + style 块注 `/* */` 31 691 + 页内 JS `/* */` 587 + 页内 JS `//` 整行注 59 851 + 页内 JS 尾注 9 304 + `static/markdown.js` 整行注 3 618 + 尾注 708。剔除注释后 **197 182B**，raw 线（204 800B）之内，余 **7 618B**。也就是说这条线今天是**被注释撑破的**，要它达标唯一的物理路径是删注释；而本仓的注释是设计理由载体（§13.3 多张卡的「注释非杠杆」实测都撞过同一条），**且测试直接钉注释文案**——c_tlkp4n 实测把注释剥净、只改 `webPageSHA256` 后重跑 `go test ./internal/controlplane/`，**当场红 5 个测试**：`TestWeb_PageIconSystem`（钉 `vendored 自 Lucide` / `ISC License` 两处许可证注释）、`TestWeb_PageSessionsBrowser`（钉 `session/get` 的说明句）、`TestWeb_PageSettingsModalW66`（针脚整串含行尾注 `// 快照作废`）、`TestWeb_PageInputEnhancements`（钉 `Shift+Enter` 的说明）、`TestWeb_StructureGuardDetectsSlashComment`（拿 `.hk-row` 上方块注的首尾串当取样锚点）。删注释＝删断言，等于用断言覆盖换字节，方向与本仓纪律相反。
-  - **实况读数（raw 口径 = html + js + css + vendor 相加；单位 B，差值 = 实测 − 204 800）**：
+- **体积 gate**：CI/合并闸 `scripts/web-gate.sh` 守两条独立红线：① 全部前端源（`webfrontend.html` + `static/*`）raw **≤280KB（286,720 B）**（c_tlkp4n 2026-12-03 自原 `<200KB` 草案线重锚并入机器硬闸，与下条永不混用）；② `linux/amd64` 二进制对 `scripts/web-size-baseline.txt` pin 净增 **<200KB（204,800 B）**。
+- **escape hatch 评审（c_tlkp4n，2026-12-03 拍板否决 `build tag web`）**：原稿预留「突破 gate 时降级为 `-tags web`」，经评审正式**否决**：web 是 `seek serve` 唯一面向用户的已交付 frontend 且 `voice` 强依赖 `web`（`internal/servecli` 的 `buildFrontends` 对 `--frontend=voice` 但无 web 直接 `exit 2`），整包占比仅 ~1%（清理前 ~321KB raw / ~111KB gzip，清理后 ~215KB raw）。再超源码上限或二进制预算**不再启用 `build tag web`（也不回头做 tarball）**，改触发**前端减法 / 冗余审计评审**。
+- **c_tlkp4n 减法与重锚实况（2026-12-03）**：
+  - **① 前端减法（−101,946 B 总源；零删断言）**：保留既有 3 处死代码删除（−579 B：`#menu .mh` / `filteredSessions()` / `i-paperclip`，扫过 162 CSS 类名、164 顶层函数、33 枚 sprite 无孤儿），并清理开头 ~12KB 全史综述、卡片考古（`c_xxxxxx`/`W1–W6`）与 PRD 复述注释（`webfrontend.html` `309,707 → 210,324 B`、`static/markdown.js` `11,750 → 9,766 B`，合计 `321,457 → 220,090 B`，净省 `101,367 B`），保留非显而易见 why 注释、Lucide ISC License 归属与全部 5 处测试锚点（`TestWeb_PageIconSystem` / `TestWeb_PageSessionsBrowser` / `TestWeb_PageSettingsModalW66` / `TestWeb_PageInputEnhancements` / `TestWeb_StructureGuardDetectsSlashComment`），只同步更新 `webPageSHA256`。
+  - **② 机器硬闸 + 向下棘轮**：`scripts/web-gate.sh` 新增第 2 段 `frontend-src` 硬闸（`frontend-src ≤ 286,720 B` + `--check-source` 入口，与 `no-node`、`size-gate` 并列三项检查；`scripts/web-gate-test.sh` `⑧` 补 5 项夹具测试）；同时按同路径实测二进制缩水 `−106,288 B`（`32,228,037 → 32,121,749 B`；`-trimpath` 交叉核 `−102,600 B`）执行 `scripts/web-gate.sh --ratchet -106288`，pin 自 `32,140,336 → 32,034,048 B`。
+  - **③ 实况读数（raw 口径 = html + static/*，单位 B，差值 = 实测 − 286,720）**：
 
-    | 时点 | 页面源 | `static/markdown.js` | 合计 | 差值 |
+    | 时点 | 页面源 | `static/markdown.js` | 合计 | 对 286,720 线 |
     |---|---|---|---|---|
-    | main `a1ffba40`（本卡起点） | 292 148 | 11 750 | 303 898 | 超 99 098 |
-    | `c_o4v4h7` 尖端 `08cb912a`（= main `7fa943a5`） | 310 286 | 11 750 | 322 036 | 超 117 236 |
-    | 本树终测（`746a477f` 解完 merge 冲突 + 本卡 −579B 减法后） | 309 707 | 11 750 | **321 457** | 超 116 657 |
-    | 同上，注释剥净（非注释字节） | 189 758 | 7 424 | **197 182** | **线内，余 7 618** |
+    | `c_o4v4h7` 尖端（= main `7fa943a5`） | 310,286 | 11,750 | 322,036 | +35,316（原 200KB 线超 117,236） |
+    | 本卡 merge main + 死代码减法（`746a477f`） | 309,707 | 11,750 | 321,457 | +34,737 |
+    | **本卡清考古注释终态（2026-12-03）** | **210,324** | **9,766** | **220,090** | **线内，余 66,630 B** |
 
-  - **口径结论（本卡拍板）**：`<200KB` 这条源码合计线自设线起**没有任何门读它**（`web-gate.sh` 量二进制、不量源码；全仓无 204 800 的源码断言，见 `docs/pitfalls/web-frontend-asset-plane/「页面源-NB…」` 条目），于是零红灯漂过 99KB。它与 `web-gate.sh` 的 204 800B **同名不同义**（一个是源码绝对量、一个是二进制相对 pin 的净增，方向还可能相反：注释不计入前者却计入后者），继续并列只会继续被混用。因此**退役源码合计线，降级为每张 web 卡的「趋势读数」写法（照记 raw 与注释分桶，不作红线、不触发 escape hatch）**；体积预算唯一可执行口径＝`web-gate.sh` 的二进制净增（§13.3 的配额表亦然）。要在源码侧重新立一条**可执行**红线，须另立卡给它一个 assert（源码字节断言进 CI）——本卡不做（改动只落在文档 + 一处死代码，零新增常驻机制）。
-  - **口径分家（勿混用，写死给后来人）**：`web-gate.sh` 的 204 800B = 二进制**净增**（相对 pin）；本卡退役的那条 = 前端**源码**字节合计。两者都是 200KB 量级，混读会得出相反结论。
+  - **口径分家（勿混用）**：`web-gate.sh` 同时独立守「前端源 raw ≤ 286,720 B（280KB）」与「二进制对 pin 净增 < 204,800 B（200KB）」，输出分行明示。
 
 
 ### 4.4 默认不监听公网
@@ -356,7 +353,7 @@ httptest + fake seek 桩（脚本吐分批 JSONL 行）+ 真实 controlplane 组
 - **Run 委托回归**：`Run(req)` 与 `RunStream(ctx, req, nil)` 结果字节一致；现有 executor/router 测试零修改通过。
 - **持久化**：serve 重启后同 conv-uuid 续接（bindings round-trip + web 层一条 e2e）。
 - **embed**：静态资产 hash 进测试（防手改部署态漂移）；CSP 头存在；无外链断言。
-- **体积 gate**：CI binary-size diff <200KB；repo 无 package.json。
+- **体积 gate**：`scripts/web-gate.sh` 三闸同守——repo 无 `package.json`、全前端源 `≤280KB (286,720 B)`（`--check-source` + `web-gate-test.sh` `⑧`）、linux/amd64 二进制对 pin 净增 `<200KB (204,800 B)`。
 
 ## 9. 实现计划（2h 卡粒度）
 
@@ -418,7 +415,7 @@ httptest + fake seek 桩（脚本吐分批 JSONL 行）+ 真实 controlplane 组
 | SSE 在代理/ tailscale serve 下的缓冲（事件攒着不吐） | chunked+flush 每事件立即写；X-Accel-Buffering:no；验收含经 TCP 转发的手测 |
 | token 泄露=全项目驱动面 | §5.5 权限级明示；默认非 yolo；轮换路径一行文档 |
 | cookie 写面 CSRF 残余面 | Origin/X-Token 双闸 + SameSite=Lax；验收 403 用例 |
-| embed 资产膨胀破二进制预算 | §4.3 gate + escape hatch 写死（build tag，不回 tarball） |
+| embed 资产膨胀破体积预算 | §4.3 `web-gate.sh` 双闸守门（前端源 ≤280KB + 二进制净增 <200KB）；超线触发前端减法 / 冗余审计评审（否决 build tag 与 tarball） |
 | 与 inspect-rpc 双活设计打架 | §3.3 状态注记本次落（inspect-rpc 头部指回本文）；method 名不改，契约单一权威 |
 | P2 抢跑 orchestration 语义 | W3 卡显式依赖 P1；W3.1 表驱动用柱 G 现有事件 + 形状前瞻双夹具，P1 落地后核对（W3.3 内含；已核对 2026-11-16 c_ujgmpu：真 Manager 事件行与 reader 夹具一致——started 带 background 标记、completed 带 tokens；`notified` 读面就绪、写面仍属未做的 M-O1.3） |
 | 多 tab 同 conv 的 Send 与 SendStream 乱序 | hub 单 goroutine per conv 保序（发送序=executor emit 序）；验收含序断言 |
@@ -480,9 +477,9 @@ seek 现状=W4 完工面（本卡开工时 main）；「精确对应」= dsh 包
 - **WebSocket**：W5 的全部新增交互形状仍是「下行=事件流（SSE，含 topic 化）、上行=POST」——审批决定是一次 POST、附件上传是一次 POST（/voice 先例）、面板数据是 GET+SSE。没有出现需要双向低延迟帧的需求（编辑器协作类），§2.2 的论证原样成立；为 W5 引入 WS 等于为一个不存在的需求重造鉴权/CSRF/背压语义。
 - **多用户/发言人隔离**：审批卡片把「决定权」送到了浏览器，但决定者仍是同一单人（token 持有者）——单人自用的 D-C5 立场不变，`Sender` 字段继续休眠。第二个审批者才需要身份隔离，那是 D-C5 的重开条件，不是 W5 的。
 
-### 13.3 体积预算分配（<200KB gate；pin 现值不在此处抄——以 `scripts/web-size-baseline.txt` 首个非注释行为准，2026-12-03 = 32140336B）
+### 13.3 体积预算分配（双闸：前端源 ≤280KB + 二进制净增 <200KB；pin 现值以 `scripts/web-size-baseline.txt` 首个非注释行为准，2026-12-03 = 32034048B）
 
-`scripts/web-size-baseline.txt` 的 pin 现值**以文件首个非注释行为准**（2026-12-03 = **32140336B**；下列 delta 链只记历史，别当现值抄——`30521979B` 已过期）：自 c_f6ayyg 202ad58 的 30480715B 起按 delta 追加：c_x2au4t +14109B、c_txz6vz +8192B、c_oyp2qf +14891B、c_5m3fm6 +4072B、c_6mbjfq −16B；W2.4 的 30246587B 与 voice/W4.5/W4.6 增长已并入）。gate（§4.3）=linux/amd64 构建对基线**净增 <200KB**；配额=该卡全部净增上限（含编译产物与 embed 资产，后者按源字节 1:1）：
+`scripts/web-size-baseline.txt` 的 pin 现值**以文件首个非注释行为准**（2026-12-03 = **32034048B**，c_tlkp4n 清注释缩水 −106288B 向下棘轮自 32140336B；下列 delta 链只记历史，别当现值抄——`30521979B` 已过期）：自 c_f6ayyg 202ad58 的 30480715B 起按 delta 追加：c_x2au4t +14109B、c_txz6vz +8192B、c_oyp2qf +14891B、c_5m3fm6 +4072B、c_6mbjfq −16B；W2.4 的 30246587B 与 voice/W4.5/W4.6 增长已并入）。gate（§4.3）=linux/amd64 构建对基线**净增 <200KB**；配额=该卡全部净增上限（含编译产物与 embed 资产，后者按源字节 1:1）：
 
 | 卡 | 配额 | 备注 |
 |---|---|---|
@@ -502,10 +499,10 @@ seek 现状=W4 完工面（本卡开工时 main）；「精确对应」= dsh 包
 | **合计** | **175KB** | 名义余 25KB（12.5%）。**已交付五卡实测 ≈120KB/175KB**，超配额 ~31KB；包内实余 ~55KB、剩余 8 卡名义配额 86KB——按实测收紧。（200KB 总闸现值 29,395,228B 远低于基线，未棘轮。） |
 | c_lnsdvu 项目点选（W5 组后增卡，不入上列合计） | 卡面预估 +3~5KB | **实际 +8200B**（1.27.3 same-path，2026-11-22：页面源 +6193B，无新 Go、零新 method）；超预估 ~1.2~3KB（注释与固定文案占大头），超在记账。gate 另有**先存未棘轮** +237996B（base 269f682a 对 pin 31332461B，c_qjaksw/eval/bash-grep 等合并卡未棘轮）——非本卡所致（web-size-baseline.txt 2026-11-22 注释记了 same-path 测量口径 pitfall） |
 | c_25d2ey 图标/按钮体系统一（W5 组后补卡，不入上列合计） | 卡面预估页面 +8~15KB | **实际 +4993B**（205603→210596B：30 枚 Lucide `<symbol>` sprite + 三档按钮 CSS + 动态面接线；无新 Go/method）。页面源 210596B（当时；本轮 c_tlkp4n 实测该读数早已过期，见 §4.3 处置结论实况表）。`web-gate.sh` 过：pin 31557490B → built 31696345B = +138855B < 204800B（本卡 ~4.4KB，余为既有未棘轮合并债），只记账。机制预算**不适用**——纯前端资产替换 + 脚本断言扩容 |
-| c_o4v4h7 设置面板可编辑（W5 组后增卡，不入上列合计） | 卡面未给配额（「合理最小完成」口径） | **实际 +27617B（-trimpath 同口径）**（2026-12-01：基线 c_rek5gq 654489e8 = 32007603B → 本卡尖端 32035220B；页面源 284822→301508B = +16686B，其余是 `internal/modelcap/menu.go` 的 curation 表 + `settings/models` 注册 + `settings/get` 投影接线）。**全前端源合计**（§4.3 口径 = html + js + css + vendor 相加，与二进制净增闸不是一回事）：四处读数全在 §4.3 的 204800B 线外（差值 = 实测量 − 204800）：① 本卡起始基线 c_rek5gq 654489e8：284822+11750 = 296572（超 91 772B）；② 本卡分支机构合并前所对的 main（41a5a6ad）：292148+11750 = **303898**（超 99 098B，验收钉的就是这个数）；③ 本卡交付面（返工前尖端 e964a969）：301508+11750 = 313258（超 108 458B）；④ merge main 吸收 c_sbiect 模型 chip 后：310217+11750 = 321967（超 117 167B）；⑤ 再 merge main 吸收 c_rek5gq 写口返工 + c_wi7hzl 守卫后的本卡尖端（2026-12-03，含本卡一句注释改写的 +69B）：310286+11750 = **322036**（超 117 236B）；⑥ **c_tlkp4n 处置后的本树**（merge main `7fa943a5` + 落 −579B 死代码减法，`746a477f`，2026-12-03 终测）：309707+11750 = **321457**（超 116657；同树剥净注释 197182B，线内余 7618）。——本条只记账不抖线；**超线处置见 §4.3「处置结论（c_tlkp4n）」**：源码合计线已退役为趋势读数（超线大头是注释，且删注释＝删断言），体积红线只剩 `web-gate.sh` 的二进制净增。**别混用两个口径**：二进制净增闸 `web-gate.sh` 的 204 800B 预算量的是「构建产物相对 pin 的净增」，与「前端源字节合计」无关；它本卡过闸：pin 31895229 → 31922846（只认本卡 delta，同 c_lf2qrc 归因），merge main 后 pin 随 main 至 32077112（c_scmwbi 结清），本树实测 built 32173840B → delta +96728B < 204800B（返工第 2 轮的 +~1.4KB 页面落在该余量内，未再抖 pin）；再 merge main 吸收 c_wi7hzl 的 no-remote 守卫与 c_rek5gq 写口返工后（2026-12-03 本树终测），pin 已随 main 棘轮到 32140336B（c_rek5gq 结清），本树 built 32191281B → delta **+50945B** < 204800B，仍过闸；前端源只比我方上一版多 69B（一句注释改写，守卫与写口改的都是 Go 侧）。机制预算：**零**（菜单表复用 modelcap 既有 curation 表，不是第三份模型表）。**超线处置已落地（c_tlkp4n，2026-12-03）**：前端减法到底（−579B，死代码清空，见 §4.3 处置结论①）；escape hatch 评审结论=不启用 build tag（②）；源码合计线退役为趋势读数，体积预算唯一可执行口径仍是 `web-gate.sh` 的二进制净增（本树 delta +51 089B / 204 800B，绿）。本卡体积账面**只纠正不改线**。 |
+| c_o4v4h7 设置面板可编辑（W5 组后增卡，不入上列合计） | 卡面未给配额（「合理最小完成」口径） | **实际 +27617B（-trimpath 同口径）**（2026-12-01：基线 c_rek5gq 654489e8 = 32007603B → 本卡尖端 32035220B；页面源 284822→301508B = +16686B，其余是 `internal/modelcap/menu.go` 的 curation 表 + `settings/models` 注册 + `settings/get` 投影接线）。**全前端源合计**（§4.3 口径 = html + js + css + vendor 相加，与二进制净增闸不是一回事）：本卡阶段读数均超原 204800B 草案线（① 起始 296572；② main 41a5a6ad = **303898**；③ 交付面 e964a969 = 313258；④ merge c_sbiect = 321967；⑤ merge c_rek5gq/c_wi7hzl = **322036**；⑥ **c_tlkp4n 处置终态**：死代码 −579B + 考古注释瘦身 −101,367B → `210324+9766` = **220090B**，远低于 §4.3 重锚后的 **280KB（286720B）** 机器硬闸，余 66630B）。**别混用两个口径**：二进制净增闸 `web-gate.sh` 量的是「构建产物相对 pin 的净增」，与「前端源字节合计」分项判定；本卡阶段过闸（pin 31895229→31922846→main 32140336，built 32191281，delta +50945B），c_tlkp4n 清理注释后再随实测缩水向下棘轮 `−106288B`（pin 32140336→32034048，built 32121749，delta +87701B < 204800B）。机制预算：**零**。**超线处置已落地（c_tlkp4n，2026-12-03）**：见 §4.3（减法 −101,946B + 否决 `build tag web` + 源码上限重锚 ≤280KB 并写入 `web-gate.sh` 硬闸）。 |
 
 
-参照系：W2.1–W4.6 十卡合计净增 29790B（均 ~3KB/卡）——配额是宽松上限不是目标，**超配额即超 gate**，卡内先做减法（每 minor 一刀的减法纪律）再谈棘轮。源码侧读数（**趋势，非 gate**——c_tlkp4n 退役了「全部前端源 <200KB」这条线，理由与实况见 §4.3 处置结论）：`webfrontend.html` 309707B + `static/markdown.js` 11750B = 321457B raw（2026-12-03 本树终测；注释占 124275B，非注释 197182B）。体积红线只有一条、可执行的那条：`scripts/web-gate.sh` 的二进制净增 <204800B。
+参照系：W2.1–W4.6 十卡合计净增 29790B（均 ~3KB/卡）——配额是宽松上限不是目标，**超配额即超 gate**，卡内先做减法（每 minor 一刀的减法纪律）再谈棘轮。源码侧现由 `scripts/web-gate.sh` 的 `frontend-src` 硬闸守门（**≤280KB = 286,720 B**，见 §4.3，c_tlkp4n 重锚）：终态 `webfrontend.html` 210,324B + `static/markdown.js` 9,766B = **220,090B** raw（余 66,630B）；二进制对 pin 净增 **<200KB（204,800 B）** 独立并列判定。
 
 ### 13.4 W4.5 交付标注核对
 
