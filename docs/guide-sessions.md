@@ -119,7 +119,7 @@ Long sessions accumulate token cost. `/compact` summarises the history into one 
 
 Run `/compact` before a long task if you're near your context limit.
 
-**Auto-compact** (`auto_compact` in `~/.seek/config.json`, or `$SEEK_AUTO_COMPACT` for one launch) runs the same thing by itself when the context crosses a configured point — `{"at_tokens": 350000}` or `{"at_fraction": 0.35}`. It fires only at rest (no queued message, no pending steer, no `/goal` loop, not after Esc), and inherits the fork-snapshot behaviour. See [guide-budget.md](guide-budget.md) §2.5.
+**Auto-compact** (`auto_compact` in `~/.seek/config.json`, or `$SEEK_AUTO_COMPACT` for one launch) runs the same thing by itself when the context crosses a configured point — `{"at_tokens": 350000}` or `{"at_fraction": 0.35}`. In the TUI it fires only at rest (no queued message, no pending steer, no `/goal` loop, not after Esc); in `-p` / `-json` it fires once at process end (a cancelled run never rewrites history), which is also how `seek serve`'s per-message child gets it. ACP does not compact — the client owns that session. Either way it inherits the fork-snapshot behaviour. Per-lane behaviour table: [guide-budget.md](guide-budget.md) §2.5.
 
 ### Measuring whether compaction helped
 
@@ -131,7 +131,7 @@ Three instruments, all local, none requiring a real key:
 | Over real history: how much gets compressed, and what does the child re-read? | `scripts/transcript-stats` — its `compact 链` section builds `parent_id` chains and reports compression ratio, entity recall, and the child's first-K known re-reads against a no-compaction baseline |
 | Does a *specific* summary still carry the facts a task needs? | `eval/cases/compact-ab` — same prompt over full history vs the summary pair; the scripted endpoint answers extractively, so "answered the facts" can only come from the history |
 
-`/compact` runs only in the interactive TUI (auto-compact likewise), so `seek -p` has no compact command — that is why the eval case is built from seeded session files rather than a live compaction.
+There is still no `/compact` **command** in print mode: `-p` / `-json` compact only automatically at process end, when `auto_compact` crosses its trigger (see [guide-budget.md](guide-budget.md) §2.5). That is why the eval case is built from seeded session files rather than driving a live compaction on demand.
 
 ## Distilling with /distill
 

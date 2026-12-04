@@ -2199,6 +2199,21 @@ func run() error {
 		return runGoal(ctx, ag, dsClient, sessionModel, cond)
 	}
 
+	// Auto-compact trigger (the STANDING posture read): config's `auto_compact` section (or
+	// $SEEK_AUTO_COMPACT for one launch), resolved per model at call time
+	// so a /model switch moves a fraction-configured trigger with the
+	// window. Loaded once — the section is read at startup like every
+	// other standing posture; the ENV override is re-read on each call so
+	// a shell that exports it always wins.
+	autoCompactCfg, _ := config.Load()
+	autoCompactAt := autoCompactCfg.AutoCompactThreshold
+
+	//
+	// Declared BEFORE the print/json route because BOTH lanes judge the
+	// trigger: the TUI at turn end (Options.AutoCompactAt) and print/json at
+	// process end (compact_lane.go). One resolver, so the two can never
+	// disagree about what "at_tokens: 350000" means.
+
 	// Route: --rpc → JSON-RPC 2.0 server; -json / -p / piped stdin → print; otherwise TUI.
 	if *jsonOut || *prompt != "" || stdinIsPiped() {
 		text, err := resolvePrompt(*prompt)
@@ -2239,9 +2254,17 @@ func run() error {
 				relay.grant = policy.SetAlwaysAllow
 				policy.SetAskFn(relay.askFn(ctx))
 			}
-			return runJSON(ctx, ag, tracker, *model, *yolo, *plan, text, imageParts, fileParts, activeSession, store, relay)
+			return runJSON(ctx, ag, tracker, *model, *yolo, *plan, text, imageParts, fileParts, activeSession, store, relay, endCompact{
+				threshold: autoCompactAt,
+				hooks:     hooksReg,
+				noSave:    *noSave,
+			})
 		}
-		return runPrint(ctx, ag, tracker, *model, *yolo, *plan, text, imageParts, fileParts, activeSession, store)
+		return runPrint(ctx, ag, tracker, *model, *yolo, *plan, text, imageParts, fileParts, activeSession, store, endCompact{
+			threshold: autoCompactAt,
+			hooks:     hooksReg,
+			noSave:    *noSave,
+		})
 	}
 
 	// Now that we know we're entering the TUI, upgrade the policy
@@ -2374,15 +2397,6 @@ func run() error {
 	if cfg, cerr := config.Load(); cerr == nil {
 		sessionNotifySeconds = cfg.SessionNotifySecondsOrDefault()
 	}
-
-	// Auto-compact trigger: config's `auto_compact` section (or
-	// $SEEK_AUTO_COMPACT for one launch), resolved per model at call time
-	// so a /model switch moves a fraction-configured trigger with the
-	// window. Loaded once — the section is read at startup like every
-	// other standing posture; the ENV override is re-read on each call so
-	// a shell that exports it always wins.
-	autoCompactCfg, _ := config.Load()
-	autoCompactAt := autoCompactCfg.AutoCompactThreshold
 
 	// /goal judge (M-goal.2): a cheap per-turn "is the condition met?" call.
 	// Uses the session model for now (guaranteed valid); a dedicated cheap
@@ -2609,7 +2623,7 @@ func stdinIsPiped() bool {
 // tool indicators + stats footer to stderr. Suitable for piping.
 // The session is saved after every TurnEnd so a crash or interrupt
 // mid-run preserves progress up to the last completed turn.
-func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model string, yolo, plan bool, text string, images []deepseek.ImagePart, files []deepseek.FilePart, activeSession *session.Session, store *session.Store) error {
+func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model string, yolo, plan bool, text string, images []deepseek.ImagePart, files []deepseek.FilePart, activeSession *session.Session, store *session.Store, ec endCompact) error {
 	tier := pricing.CurrentTier(time.Now())
 	nextTier, nextAt := pricing.NextTransition(time.Now())
 	fmt.Fprintf(os.Stderr, "\x1b[2mtier: %s → next %s at %s\x1b[0m\n",
@@ -2696,6 +2710,16 @@ func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, mode
 	}
 
 	fmt.Println()
+	// Process-end auto-compact — same judgement point and same mechanism as
+	// runJSON (see its comment and compact_lane.go); print mode has no JSONL
+	// to advertise it on, so the notice goes to stderr with the TUI's wording.
+	if child, rep, err := ec.maybeCompactAtProcessEnd(ctx, ag, tracker, model, activeSession, store); err != nil {
+		warnCompactFailure(err)
+		_ = child
+	} else if child != nil {
+		activeSession = child
+		noticeCompact(rep)
+	}
 	c := tracker.Cumulative()
 	// Cumulative cost is summed from per-turn locked-in amounts in the
 	// tracker, not re-derived from cumulative tokens at the current
@@ -2748,6 +2772,10 @@ func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, mode
 //	                   content and the turn's only text_delta was the
 //	                   in-band placeholder marker — card c_jxwsfz)
 //	agent_end        — run complete; cumulative stats; session_id if saved
+//	                   (after a process-end auto-compact this names the CHILD
+//	                   session — the snapshot is on the compact line)
+//	compact          — process-end auto-compaction ran (trigger/session ids +
+//	                   the summariser's own usage); card c_to53xf, additive
 //	error            — fatal error; message is the error string
 //	approval_request — a gated action awaits a human decision; req_id keys
 //	                   the round-trip, kind/summary/command/diff describe it
@@ -2786,6 +2814,19 @@ type jsonLine struct {
 	// agent_end only
 	Turns     int    `json:"turns,omitempty"`
 	SessionID string `json:"session_id,omitempty"`
+	// compact only (card c_to53xf): the process-end auto-compaction that ran
+	// after the answer was already streamed. Purely additive — a consumer
+	// that does not know the type ignores the line (internal/controlplane's
+	// fold switches on known types and drops the rest), and the run's outcome
+	// is still told by agent_end. session_id on that line already names the
+	// CHILD session, so the same line is the signal that history was rewritten.
+	//
+	// trigger is "auto" today (the only producer is the process-end judgement;
+	// the TUI's trigger never reaches this stream). SnapshotID is the session
+	// holding the FULL pre-compact history — the ParentID of the child in
+	// session_id.
+	Trigger    string `json:"trigger,omitempty"`
+	SnapshotID string `json:"snapshot_id,omitempty"`
 	// approval_request / approval_cancel only (W5 c_n37tnr; the field set
 	// mirrors controlplane.RunEvent 1:1 — additive, consumers ignore
 	// unknown keys). ReqID keys the decision line that comes back on
@@ -2813,7 +2854,7 @@ type jsonLine struct {
 // encoder — two encoders on stdout could interleave a card line inside
 // an event line — and withdraws any still-pending card when the run
 // ends so the browser never keeps a throwaway prompt up.
-func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model string, yolo, plan bool, text string, images []deepseek.ImagePart, files []deepseek.FilePart, activeSession *session.Session, store *session.Store, approval *approvalRelay) error {
+func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model string, yolo, plan bool, text string, images []deepseek.ImagePart, files []deepseek.FilePart, activeSession *session.Session, store *session.Store, approval *approvalRelay, ec endCompact) error {
 	enc := json.NewEncoder(os.Stdout)
 
 	// One mutex for every write to stdout: json.Encoder is not safe for
@@ -2918,6 +2959,34 @@ func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model
 			emit(jsonLine{Type: "error", Error: e.Err.Error()})
 			return e.Err
 		}
+	}
+
+	// Process-end auto-compact (card c_to53xf): the point in this lane that
+	// is equivalent to the TUI's "turn ended and we are at true rest". It runs
+	// AFTER the loop (the answer has already gone out on stdout) and BEFORE
+	// agent_end, because agent_end.session_id must name the session the
+	// conversation continues on — after a compaction that is the forked child.
+	// The control plane binds by that id (router.go "res.SessionID !=
+	// b.SessionID → b.SessionID = res.SessionID"), so nothing in
+	// internal/controlplane needs to know compaction exists.
+	//
+	// A failure here is ONE stderr warning and no change to the session: the
+	// exit code is whatever the answer already earned. The TUI's wording and
+	// the shared fork mechanics live in compact_lane.go / internal/compact.
+	if child, rep, err := ec.maybeCompactAtProcessEnd(ctx, ag, tracker, model, activeSession, store); err != nil {
+		warnCompactFailure(err)
+		_ = child
+	} else if child != nil {
+		activeSession = child
+		noticeCompact(rep)
+		emit(jsonLine{
+			Type:             "compact",
+			Trigger:          "auto",
+			PromptTokens:     rep.PromptTokens,
+			CompletionTokens: rep.CompletionTokens,
+			SessionID:        rep.ChildID,
+			SnapshotID:       rep.SnapshotID,
+		})
 	}
 
 	c := tracker.Cumulative()

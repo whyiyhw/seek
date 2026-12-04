@@ -8,7 +8,9 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/whyiyhw/seek/internal/compact"
 	"github.com/whyiyhw/seek/internal/pricing"
+	"github.com/whyiyhw/seek/internal/session"
 	"github.com/whyiyhw/seek/internal/suggester"
 	"github.com/whyiyhw/seek/internal/titlesug"
 	"github.com/whyiyhw/seek/internal/uitrace"
@@ -901,38 +903,40 @@ func (m *Model) handleCompactDone(msg compactDoneMsg) []tea.Cmd {
 
 	var snapshotID string
 
-	// When session persistence is active: flush the full history to disk
-	// under the current session ID (the "snapshot"), then fork a child
-	// session that will hold only the compact summary. This preserves every
-	// message ever exchanged and makes the chain inspectable via --list.
+	// The snapshot → fork → reset → write-child dance lives in
+	// internal/compact, shared with the print/json lane's process-end check.
+	// It is one implementation on purpose (ordering + the bootstrap wording
+	// are wire-visible); see that package's doc.
+	//
+	// With persistence off there is no snapshot, so there is no fork either:
+	// manual /compact still replaces the history (the user asked for it,
+	// knowing --no-save). Auto-compact never reaches here without a session
+	// (maybeAutoCompact refuses).
 	if m.opts.Session != nil && m.opts.Store != nil {
-		// 1. Write full history to the current (snapshot) session.
-		m.persistSession()
 		snapshotID = m.opts.Session.ID
-
-		// 2. Fork: new session, ParentID → snapshot. Counters reset to 0
-		//    so the child's stats reflect only post-compact activity.
-		child := m.opts.Session.Fork()
-		m.opts.Session = child
-		m.resetSessionCounters()
+		child, err := compact.ForkSnapshot(m.opts.Session, m.opts.Store, m.opts.Agent, msg.summary,
+			m.fillSessionHeader,
+			func(child *session.Session) {
+				// Adopt the fork, then zero the counters so the child's header
+				// reflects only post-compact activity (fillSessionHeader reads
+				// them).
+				m.opts.Session = child
+				m.resetSessionCounters()
+			})
+		if err != nil {
+			// A failed snapshot Save aborts (nothing was reset — the history
+			// is intact); a failed child Save leaves the run on the in-memory
+			// summary pair with a stale disk copy. Both are scrollback errors,
+			// same posture persistSession has always had.
+			if child == nil {
+				return []tea.Cmd{m.appendHistory(styleErr.Render("  ! compact failed: " + err.Error()))}
+			}
+			m.lastErr = err
+		}
+	} else {
+		m.opts.Agent.Reset(compact.Bootstrap(msg.summary))
 	}
 
-	// The user→assistant bootstrap pair is what upstream pi / Claude
-	// Code does: the next real user message slots in cleanly after an
-	// assistant turn, no role-ordering weirdness for the API.
-	m.opts.Agent.Reset([]deepseek.Message{
-		{
-			Role:    deepseek.RoleUser,
-			Content: "Here is a summary of our earlier conversation. Continue from this context:\n\n" + msg.summary,
-		},
-		{
-			Role:    deepseek.RoleAssistant,
-			Content: "Understood — I have the context. Ready to continue.",
-		},
-	})
-
-	// 3. Write summary messages to the child session.
-	m.persistSession()
 	// Remember the post-compact history size so the next few turns can't
 	// immediately re-trigger on the same tiny history.
 	m.compactedMsgs = len(m.opts.Agent.Messages())
@@ -958,31 +962,42 @@ func (m *Model) handleCompactDone(msg compactDoneMsg) []tea.Cmd {
 	return []tea.Cmd{m.appendHistory(styleMuted.Render(notice))}
 }
 
-// persistSession snapshots the agent's current message history,
-// counters, and usage into Options.Session and saves via Options.Store.
-// No-op when either is nil (ephemeral run / --no-save).
-func (m *Model) persistSession() {
-	if m.opts.Session == nil || m.opts.Store == nil || m.opts.Agent == nil {
+// fillSessionHeader is the session-header projection WITHOUT the write: it
+// stamps Messages/counters/usage/model/posture onto sess. Split out of
+// persistSession so the compact fork (internal/compact, which owns the
+// write ordering) can stamp the same fields at the same moments.
+func (m *Model) fillSessionHeader(sess *session.Session) {
+	if sess == nil || m.opts.Agent == nil {
 		return
 	}
-	m.opts.Session.Messages = m.opts.Agent.Messages()
-	m.opts.Session.Turns = m.turns
-	m.opts.Session.ToolCalls = m.toolCalls
+	sess.Messages = m.opts.Agent.Messages()
+	sess.Turns = m.turns
+	sess.ToolCalls = m.toolCalls
 	if m.opts.Tracker != nil {
-		m.opts.Session.Usage = m.opts.Tracker.Cumulative()
+		sess.Usage = m.opts.Tracker.Cumulative()
 	}
-	m.opts.Session.Model = m.opts.Model
-	m.opts.Session.Yolo = m.opts.Yolo
+	sess.Model = m.opts.Model
+	sess.Yolo = m.opts.Yolo
 	// Persist the /plan toggle so -resume inherits it. Yolo was already
 	// written here; Plan was not, so a session that entered /plan mid-run
 	// resumed as "plan off" — the header projection of the workflow axis
 	// never reflected runtime changes (c_n2k6qi §1.1, fixed here as the
 	// persist side of the same wire-through gap reconstruct had).
-	m.opts.Session.Plan = m.opts.Plan
-	m.opts.Session.Effort = m.opts.Effort
+	sess.Plan = m.opts.Plan
+	sess.Effort = m.opts.Effort
 	// Persist the active /goal so -resume continues it; empty when no goal
 	// is running (clearGoal zeroes goalCond), which clears it on disk.
-	m.opts.Session.Goal = m.goalCond
+	sess.Goal = m.goalCond
+}
+
+// persistSession snapshots the agent's current state onto Options.Session
+// and writes it. No-op when Session / Store / Agent is missing (ephemeral
+// run / --no-save).
+func (m *Model) persistSession() {
+	if m.opts.Session == nil || m.opts.Store == nil || m.opts.Agent == nil {
+		return
+	}
+	m.fillSessionHeader(m.opts.Session)
 	if err := m.opts.Store.Save(m.opts.Session); err != nil {
 		// Surface to scrollback so the user knows persistence broke;
 		// they can keep working but should investigate before losing
