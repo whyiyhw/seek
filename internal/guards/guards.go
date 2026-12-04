@@ -9,20 +9,20 @@
 //
 // The three guards, and the prose rule each replaces:
 //
-//   - kernelEdges: the kernel must not import non-kernel packages
+//   - KernelEdges: the kernel must not import non-kernel packages
 //     (scripts/kernel-packages.txt admission rule, docs/prd/v8.md §3).
 //     scripts/kernel-deps.sh reports this advisory-only (exit code stays
-//     0 by design), so nothing ever went red when an edge appeared;
-//     pkg/agent -> internal/hooks is the one accepted inversion, and the
-//     pin below makes both a NEW edge and a STALE pin a hard failure.
+//     0 by design), so nothing ever went red when an edge appeared. The
+//     accepted inversions are pinned by the CALLER (see kernelEdgesPinned
+//     in guards_test.go), so both a NEW edge and a STALE pin fail.
 //
-//   - schemaShapeViolations: every Tool.Schema() must return a
+//   - SchemaShapeViolations: every Tool.Schema() must return a
 //     package-level constant or a struct field — never a call or literal.
 //     Rebuilding the bytes per call breaks DeepSeek's prefix cache
 //     (PRD §4.8.1); the per-tool idempotency tests only cover tools that
 //     already exist, this covers the one being added.
 //
-//   - homeIsolationViolations: a test that reaches a home-rooted
+//   - HomeIsolationViolations: a test that reaches a home-rooted
 //     internal/paths helper must pin SEEK_HOME, or it writes into the
 //     real ~/.seek (docs/pitfalls/testing/ "A test that builds a project
 //     asset store writes into the real ~/.seek unless SEEK_HOME is set").
