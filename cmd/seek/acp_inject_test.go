@@ -354,3 +354,170 @@ func TestACPBackend_PromptDuringTurn_NoRoundRunning(t *testing.T) {
 		t.Fatal("injection with no running round must fail")
 	}
 }
+
+// TestACPBackend_PromptDuringTurn_InjectedThenOriginalStillEnds is the
+// card's second named acceptance, split out from the headline test so a
+// regression names itself: the running turn must end EXACTLY as it
+// would have without the injection — same response stopReason, same
+// single termination frame in its own stream, and no injected text
+// surfacing as a second round's receipt.
+func TestACPBackend_PromptDuringTurn_InjectedThenOriginalStillEnds(t *testing.T) {
+	srv := newBlockingSSE(t)
+	b := injectBackend(t, srv.srv.URL)
+	ns, nsErr := b.NewSession(acp.NewSessionParams{Cwd: multiDir(t)})
+	if nsErr != nil {
+		t.Fatalf("session/new: %v", nsErr)
+	}
+	sid := ns.SessionID
+
+	var turns updateCollector
+	var wg sync.WaitGroup
+	var res acp.PromptResult
+	var err error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		res, err = b.Prompt(context.Background(), acp.PromptParams{
+			SessionID: sid,
+			Prompt:    []acp.ContentBlock{{Type: "text", Text: "keep going"}},
+		}, turns.send)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		srv.mu.Lock()
+		hits := srv.hits
+		srv.mu.Unlock()
+		if hits > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("turn never reached the upstream")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	var injected updateCollector
+	if _, ierr := b.PromptDuringTurn(context.Background(), acp.PromptParams{
+		SessionID: sid,
+		Prompt:    []acp.ContentBlock{{Type: "text", Text: "one more thing"}},
+	}, injected.send); ierr != nil {
+		t.Fatalf("PromptDuringTurn: %v", ierr)
+	}
+
+	// The text is QUEUED, not committed: at this instant the running
+	// turn's history must not carry it yet. Committing early would make
+	// the injection a second round (and break the tool_calls ↔ tool
+	// pairing the drain sites exist to protect).
+	for _, m := range b.ag.Messages() {
+		if m.Role == deepseek.RoleUser && strings.HasPrefix(m.Content, "one more thing") {
+			t.Fatal("injected text landed in history BEFORE the inference boundary")
+		}
+	}
+
+	srv.open()
+	wg.Wait()
+	if err != nil {
+		t.Fatalf("original turn: %v", err)
+	}
+	if res.StopReason != acp.StopEndTurn {
+		t.Errorf("original turn stopReason = %q, want end_turn — an injection must not rewrite how the round ended", res.StopReason)
+	}
+	frames := stopFrames(turns.snapshot())
+	if len(frames) != 1 || frames[0].StopReason != acp.FrameStopEndTurn {
+		t.Fatalf("original turn frames = %+v, want exactly one end_turn (the injected frame belongs to the injected prompt's own response)", frames)
+	}
+}
+
+// TestACPBackend_PromptDuringTurn_CapExceeded_FallsBackToQueue pins the
+// cap edge. The card named this test before c_n3hdal landed; the
+// "fall back to the queue" wording is now historical — c_n3hdal made
+// silent queueing illegal, so the fall-back is the transport's
+// between-turns rejection (its own test:
+// TestServer_DuplicatePrompt_DecliningInjectorStillRejects). What this
+// test owns is the backend half: over the per-turn count cap or the
+// 8 KiB per-message cap the injector declines, emits NO injected frame,
+// and leaves both the history and the running turn untouched.
+func TestACPBackend_PromptDuringTurn_CapExceeded_FallsBackToQueue(t *testing.T) {
+	srv := newBlockingSSE(t)
+	b := injectBackend(t, srv.srv.URL)
+	ns, nsErr := b.NewSession(acp.NewSessionParams{Cwd: multiDir(t)})
+	if nsErr != nil {
+		t.Fatalf("session/new: %v", nsErr)
+	}
+	sid := ns.SessionID
+
+	var turns updateCollector
+	var wg sync.WaitGroup
+	var res acp.PromptResult
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		res, _ = b.Prompt(context.Background(), acp.PromptParams{
+			SessionID: sid,
+			Prompt:    []acp.ContentBlock{{Type: "text", Text: "hold"}},
+		}, turns.send)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		srv.mu.Lock()
+		hits := srv.hits
+		srv.mu.Unlock()
+		if hits > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("turn never reached the upstream")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Size cap first: one message over 8192 bytes is refused on its own
+	// (QueueUserMessage checks size before queue depth).
+	var noFrames updateCollector
+	if _, err := b.PromptDuringTurn(context.Background(), acp.PromptParams{
+		SessionID: sid,
+		Prompt:    []acp.ContentBlock{{Type: "text", Text: strings.Repeat("x", 8193)}},
+	}, noFrames.send); err == nil {
+		t.Fatal("an over-size injection must be refused")
+	}
+	if f := stopFrames(noFrames.snapshot()); len(f) != 0 {
+		t.Fatalf("a refused injection emitted a frame: %+v (a client would read it as success)", f)
+	}
+
+	// Count cap: four short ones fit, the fifth does not.
+	for i := 0; i < 4; i++ {
+		if _, err := b.PromptDuringTurn(context.Background(), acp.PromptParams{
+			SessionID: sid,
+			Prompt:    []acp.ContentBlock{{Type: "text", Text: "note " + string(rune('a'+i))}},
+		}, func(acp.SessionUpdate) {}); err != nil {
+			t.Fatalf("injection %d of 4 within the cap was refused: %v", i+1, err)
+		}
+	}
+	if _, err := b.PromptDuringTurn(context.Background(), acp.PromptParams{
+		SessionID: sid,
+		Prompt:    []acp.ContentBlock{{Type: "text", Text: "fifth"}},
+	}, func(acp.SessionUpdate) {}); err == nil {
+		t.Fatal("the fifth injection must be refused (4 pending per turn is the cap)")
+	}
+
+	srv.open()
+	wg.Wait()
+	if res.StopReason != acp.StopEndTurn {
+		t.Errorf("original turn stopReason = %q, want end_turn", res.StopReason)
+	}
+
+	var injected int
+	for _, m := range b.ag.Messages() {
+		if m.Role == deepseek.RoleUser && strings.HasPrefix(m.Content, "note ") {
+			injected++
+		}
+	}
+	if injected != 4 {
+		t.Fatalf("history carries %d accepted injections, want exactly 4 (the fifth and the over-size one must not land)", injected)
+	}
+	for _, m := range b.ag.Messages() {
+		if strings.HasPrefix(m.Content, "fifth") || strings.HasPrefix(m.Content, strings.Repeat("x", 16)) {
+			t.Fatalf("a refused injection still reached history: %.40q…", m.Content)
+		}
+	}
+}

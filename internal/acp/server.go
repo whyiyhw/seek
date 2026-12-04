@@ -910,6 +910,13 @@ func (s *Server) handlePrompt(ctx context.Context, req request, p PromptParams, 
 // busy reports whether a turn is in flight for a session — the same
 // probe set_config_option / set_mode / session/new make, now also the
 // gate for a second session/prompt (c_n3hdal).
+func (s *Server) busy(sessionID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.cancels[sessionID]
+	return ok
+}
+
 // anyBusy reports whether ANY session has a turn in flight — the probe
 // the between-turns methods (load, set_config_option, set_mode, MCP
 // attach) share.
@@ -917,13 +924,6 @@ func (s *Server) anyBusy() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.cancels) > 0
-}
-
-func (s *Server) busy(sessionID string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, ok := s.cancels[sessionID]
-	return ok
 }
 
 // turnReg is one in-flight turn's registration. The pointer identity
