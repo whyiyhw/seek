@@ -2,7 +2,7 @@
 
 **所属版本**：独立 feature（平台化线，挂在 remote-control-plane 之下）
 **前置阅读**：[`feature-remote-control-plane.md`](feature-remote-control-plane.md)（父设计——Frontend 端口 / M2 路由 / M3 执行器 / D-C1…D-C5 全部本文复用；其 §8「未来增强」第一条「网页（WS+SSE）」即本文）、[`feature-orchestration.md`](feature-orchestration.md)（P2 任务面板对齐对象）、[`feature-inspect-rpc.md`](feature-inspect-rpc.md)（P3 并入评估对象）、[`docs/dsh-analysis.md`](../dsh-analysis.md) §7/§8.0（dsh web app 参考与两赛道论）、[`docs/guide-serve.md`](../guide-serve.md)
-**状态**：📐 设计稿（2026-11-13，卡 c_7pptol；同日返工：对齐 c_qucxtu 已交付的 web MVP，全文口径改为「吸收/就地演进」，见 §1.4）；2026-11-19 增补 §13「W5 对齐 dsh web UI」（卡 c_zdkwoa——本组 14 张卡的唯一口径源），§2.6 三项翻案随之生效
+**状态**：🧊 **冻结期（仅修 bug，禁止新功能扩张）**——2026-12-04 起 30 天，解冻门槛见 [`v8.md`](v8.md) §10（一次过率稳定 ≥75% 且人审中位 ≤30min）。设计稿（2026-11-13，卡 c_7pptol；同日返工对齐已交付 web MVP，见 §1.4）；2026-11-19 增补 §13「W5 对齐 dsh web UI」（卡 c_zdkwoa）。W0–W4 全部卡已交付，逐卡细节在 §13.1；冻结期内只修缺陷与减法
 **定位依据**：用户 2026-11-13 指认——多端通用主轴的关键缺口是「无 web 页」；同日飞书 adapter（M4/M5）撤销排期、首个 frontend 选型开放，web 是第一个落地的真实渠道。最小聊天回路已随卡 c_qucxtu 落地并进 main（§1.4），本文是它的完整化设计。
 
 ---
@@ -355,54 +355,48 @@ httptest + fake seek 桩（脚本吐分批 JSONL 行）+ 真实 controlplane 组
 - **embed**：静态资产 hash 进测试（防手改部署态漂移）；CSP 头存在；无外链断言。
 - **体积 gate**：`scripts/web-gate.sh` 三闸同守——repo 无 `package.json`、全前端源 `≤280KB (286,720 B)`（`--check-source` + `web-gate-test.sh` `⑧`）、linux/amd64 二进制对 pin 净增 `<200KB (204,800 B)`。
 
-## 9. 实现计划（2h 卡粒度）
+## 9. 实现计划（2h 卡粒度，全部已交付）
 
-> 依赖链：W0（平面缝）→ W1/W2（MVP，可两条线并行：W1 后端、W2 前端在 W1.3 后进场）→ W3（P2，依赖 orchestration P1 落地）→ W4（P3，只依赖 W1 骨架）。每卡独立可验收。
+> 依赖链：W0（平面缝）→ W1/W2（MVP）→ W3（P2，依赖 orchestration P1）→ W4（P3）。逐卡交付细节见 §13.1。
 
-### Phase 0 — 平面缝（前置，~3 卡）
+### Phase 0 — 平面缝（~3 卡）
 
-| 卡 | 内容 | 验收 |
-|---|---|---|
-| **W0.1** | executor `RunStream` + 导出 `RunEvent`（bufio 行级读、emit 逐行、末态聚合/自愈不变；`Run` 委托 `RunStream(nil)`） | 流式单测（桩分批吐行，emit 序列断言）；现有 executor 测试零修改绿 |
-| **W0.2** | `StreamSender` sibling 接口 + router upcast 接线（命中走 RunStream→SendStream，未命中字节不变） | fake frontend 回归绿；fake StreamSender 录制断言事件序 |
-| **W0.3** | `agent_start` 加 `model` 字段（cmd/seek jsonLine，additive）+ 单测 | `--json` 现有消费者（executor parse）零感知；schema 注释更新 |
+W0.1 `RunStream`/`RunEvent`（`Run` 委托 `RunStream(nil)`）；W0.2 `StreamSender` sibling + router upcast；W0.3 `agent_start` additive `model`。硬验收：流式单测、fake frontend 零回归、`--json` 消费者零感知。
 
-### Phase MVP-后端（W1，~5 卡；全部= 在 webfrontend.go 之上就地演进，§1.4）
+### Phase MVP-后端（W1，~5 卡；全部就地演进 `webfrontend.go`，§1.4）
 
-| 卡 | 内容 | 验收 |
-| **W1.1** | 配置面：servecli 构造器携带 config（**已交付** `serve.web_addr` b769535；`--listen` **已交付** c_jxhkbr，`effectiveServe` 折 flag > config）+ web_addr scope 闸（**已交付** 76ed883，原「非 loopback 强制 token」被 2026-11-15 取代为限段拒启，§4.4）。不建新包、不搬家（§2.1） | 默认口 8790 零回归（`TestWeb_DefaultAddrPinned`）；`0.0.0.0`/LAN IP 拒启 exit-2（`TestServePlane_BadWebAddrFails`）；`seek serve --frontend=web` 冒烟 |
-| **W1.2** | 鉴权演进（§5.1–5.3；token/0600/Bearer/constant-time **已交付不动**）：`?token=` 首跳 303 换票 + HttpOnly cookie + URL 擦净、写面 Origin/X-Token 闸、Host 校验（**已交付** c_w5lidm——`webfrontend_auth.go`：`authKind` cookie 第三凭证、`writeGate` 仅卡 cookie（curl 零感知）、`gateHost` 白名单；页面探测式启动吃 cookie） | §8 鉴权增量表驱动测试；`TestWeb_MsgRequiresToken` 等零回归 |
-| **W1.3** | per-conv 演进：`X-Seek-Conversation` 头 conv-uuid（D-W3）、SSE hub per-conv 订阅、`Send` 按 conv 寻址、`/state` per-conv、存量 `web:default` 兼容 | 双 conv 隔离 + 多 tab 同 conv 扇出一致；leaktest；未鉴权 SSE 401 零回归 |
-| **W1.4** | 流式接线（§2.4 缝）：router SendStream→`/events` `delta`/`tool`/`usage` 事件族（服务端 pricing 算 $）/run 生命周期；`reply` 带 session_id（**已交付** c_qcmul4——`webfrontend_stream.go`：run id 服务端铸造、named event 不扰旧页 onmessage、usage $ 走 `internal/pricing`、`X-Accel-Buffering:no`+逐事件 flush；`RunEvent` 补 `model`） | 桩 seek 流式 e2e（§8，`TestWeb_StreamE2EEventFamily` 按序+活性+二 run 换 id）；/cancel 收口（`TestWeb_StreamCancelClosesRun`） |
-| **W1.5** | 页面资产管线：沿单文件 `webfrontend.html` 生长（膨胀再拆 static/，§4.3）、CSP 头、gzip handler、CI 检查（无 package.json + 体积 gate）（**已交付** c_ph2zax——`webfrontend_static.go`：CSP 以 sha256 钉内联块（§5.5）+ gzip 惰性中间件（SSE 永不压缩）；`scripts/web-gate.sh` + CI `web-gate` job：无 node 链断言 + linux/amd64 对 `scripts/web-size-baseline.txt` 净增 <200KB） | 资产 hash 测试；`curl /` 得 CSP 头 |
+| 卡 | 交付面 |
+|---|---|
+| W1.1 | 配置面 + web_addr scope 闸（b769535 / c_jxhkbr / 76ed883，§4.4） |
+| W1.2 | 鉴权演进（c_w5lidm：`webfrontend_auth.go` cookie 第三凭证、cookie-only 写闸、Host 白名单；§5.1–5.3） |
+| W1.3 | per-conv：conv-uuid 头、SSE per-conv hub、`/state` 按 conv、`web:default` 兼容 |
+| W1.4 | 流式接线（c_qcmul4：`webfrontend_stream.go` named event、pricing $、`/cancel` 收口） |
+| W1.5 | 资产管线（c_ph2zax：CSP sha256 + gzip、`scripts/web-gate.sh` + CI `web-gate`） |
 
-### Phase MVP-前端（W2，依赖 W1.3/W1.5，~4 卡）
+### Phase MVP-前端（W2，~4 卡）
 
-| 卡 | 内容 | 验收 |
-|---|---|---|
-| **W2.1** | 聊天 UI 增量：流式气泡 delta 累积→reply 替换、工具行折叠、conv-uuid localStorage（**已交付** c_5xtm74——delta 按 run 累积 + `⚙ read …` 单行折叠行、带 run 的 reply 整泡替换（丢帧回退普通消息），rAF 合帧、贴底跟随；conv-uuid 属 W1.3 不在本卡） | `scripts/web-stream-manual.sh` + `web-stream-headless.mjs`（SSE 族序/§2.5 过滤 + CDP 断言流式态/收口/XSS 不执行/cancel）；XSS 用例 `<script>` 转义（`TestWeb_PageStreamingBubble` + 静态 sink 检查） |
-| **W2.2** | 会话指令 UI：/bind /projects /switch /new /cancel 按钮 + 绑定状态常显（`GET /state`）（**已交付** c_evbzyh——零参直发、带参预填，同一 sendText；POST 成功即刷 /state、SSE 重连恢复） | 指令 e2e（`TestWeb_CommandE2E` 真 Router + 桩 seek） |
-| **W2.3** | 状态栏：turn_end tokens 累积 + $（usage）+ agent_end 终值/session_id 短显（**已交付** c_npafpi——`#usage` 逐 turn 累计，$ 恒为服务端 cost_usd、客户端不算价；`sid xxxxxxxx`；顺手修 `#status .ok/.warn` 死选择器） | 桩 seek 多 turn e2e 数值断言（`TestWeb_MultiTurnUsageAccumulates` + `TestWeb_PageUsageMeter`） |
-| **W2.4** | 文档收尾：guide-serve.md §web（启动/token/tailnet/安全清单）+ README 一行 + 体积 gate 上线（**已交付** c_mn2wdp——guide-serve 新 §5「Web frontend」（76ed883 限段口径保留，Telegram 顺移 §6）；README/README.zh 控制面行刷新；`web-size-baseline` 棘轮至 30246587B——W1.5 钉 30216797 后 W2.1–W4.6 增 29790B） | 文档 review |
+| 卡 | 交付面 |
+|---|---|
+| W2.1 | 流式气泡 + 工具行折叠（c_5xtm74；`web-stream-manual.sh`/`-headless.mjs`） |
+| W2.2 | 指令按钮 + 绑定状态（c_evbzyh） |
+| W2.3 | 状态栏 token/$（c_npafpi） |
+| W2.4 | guide-serve §web + 基线棘轮（c_mn2wdp） |
 
-### Phase P2 — 任务面板（依赖 orchestration P1，~3 卡）
+### Phase P2 — 任务面板（~3 卡，依赖 orchestration P1）
 
-| 卡 | 内容 | 验收 |
-|---|---|---|
-| **W3.1** | `subagents.jsonl` 只读 reader（fold 状态投影）+ `GET /subagents?parent=` | 手造 jsonl 的表驱动测试（含柱 G 现有事件 + D1/D3 新事件形状前瞻） |
-| **W3.2** | SSE topic `subagents`（tail-follow + 推送，hub 满丢老） | follow 断开注销测试 |
-| **W3.3** | 任务面板 UI（后台子列表/状态/tokens + 详情读子 transcript 末条）+ orchestration 落地后事件形状核对（**已交付** c_ujgmpu——面板互斥 + 专属 topic 只听命名事件；`GET /subagents?sub=` 详情 + `subagent.LastAssistant` 尾读；e2e `TestWeb_PanelE2EBackgroundSpawn` 真 Manager(stub Runner)。详情不走 `session/messages`：子 transcript 在项目树不在平铺 store，`?sub=` 是同一只读 reader 的详情面。合并注 2026-11-16：并入 W4.5 四面板 togglePane 闸（`agents-view`），topic 订阅开合挂 `syncTopicStream`） | e2e：spawn background 子（stub Runner）→面板实时出条目 |
+| 卡 | 交付面 |
+|---|---|
+| W3.1/W3.2 | `subagents.jsonl` 只读 fold + SSE topic `subagents` |
+| W3.3 | 面板 UI（c_ujgmpu，并入 W4.5 四面板 togglePane 闸；详情走 `?sub=` 尾读） |
 
 ### Phase P3 — 资产面（并入 inspect-rpc 数据面，~5 卡）
 
-| 卡 | 内容 | 验收 |
-|---|---|---|
-| **W4.1** | `POST /rpc` JSON-RPC 2.0 envelope + method registry（inspect-rpc §3.2 形状）+ 错误码（§3.5） | envelope 表驱动测试；未知 method -32601 |
-| **W4.2** | session method 集：`session/list`/`session/get`/`session/messages`（cursor 分页、tail 读不锁） | 分页遍历=全文件顺序（inspect-rpc §6.4 验收口径） |
-| **W4.3** | memory/projects/stats method 集（`memory/list|get|projects`、`project/list|get`、`stats/cache`） | 临时 SEEK_HOME 夹具表驱动 |
-| **W4.4** | 资产面 UI·一：sessions 浏览器（列表 + 消息 cursor 分页）（**已交付** c_hinacy——master-detail：`session/list` 列表面（标题=首条用户消息首行）+ `session/get` 元信息 + `session/messages` next_cursor 50/页「加载更多」，DOM 只装已翻页、工具结果 CSS 限高，textContent-only；c_n63pat 补无头半边 `scripts/web-sessions-headless.mjs`（进面板让位/首页恰 50/翻页 1234 页界连续/切换无串台/XSS 不执行/回聊天零回归）） | `scripts/web-sessions-manual.sh` + `web-sessions-headless.mjs`（curl 分页契约 + 无头全绿，翻页 max 106ms/页）；长 transcript 分页不卡 |
-| **W4.5** | 资产面 UI·二：memory 浏览器 + stats 视图（cache/cost）（**已交付** c_wno3o3 / ed9bb04，2026-11-16 进 main：🧠/📊 双面板挂 W4.4 browsing gate（class 隐藏、恰一 pane 点亮，均不卸载）；memory=projects 选择器（LastSeen 新者先）+ 条目列表（📌 pinned / ⚠ stale）+ `memory/get` 走 markdown-lite；stats=session 选择器（复用 W4.2）+ `stats/cache` 卡片（hit/miss、hit_ratio 双色条 width 走 CSSOM、累计 tokens、$）；`rpc/methods/stats.go` additive `cost_usd`（查询时点 tier 估价，客户端不算价，§2.5）；`TestWeb_PageMemoryStats` 钉 method 名/双选择器/cost_usd；gate +12753B 预算内。标注核对 c_zdkwoa 2026-11-19） | `scripts/web-memory-manual.sh` + 体积 gate 复核 |。**W6-7 c_w74tuo（2026-11-28）统一四个资产面板的形状**（记忆 / 统计 / 后台 / 审计）：面板头同 `#conv-head` 款（名 + 条数 | 工具 + 关闭钮），内容进 768 阅读列；记忆 / 后台未选中只有列表，选中后 ≥1200px 列表 320 + 详情并排、更窄时详情替换列表；数据面与 id 不变。
-| **W4.6** | hooks/audit 只读 + `hooks/list`；feature-inspect-rpc.md 状态注记核对（本卡 §3.3 已预写）（**已交付** c_igze7m——`internal/rpc/methods/hooks.go`：`hooks/list` 合并 project+user 两层 hooks.toml 按 dispatch 序（只读面不跑 trust gate / bash -n，static-skip 经 audit tail 呈现）；`hooks/audit/tail` 读全局 audit JSONL——`from_ts` RFC3339 截断（坏 ts 保留）、`limit` 缺省 100/上限 1000、`project_id` 经 session header CWD 归属（fork 计入；失联降级不失败）、`follow:true` -32602 拒；inspect-rpc.md 状态头 + §3.1/§6 已按 W4.1–W4.6 逐条注记） | inspect-rpc §6 搬运核对（已核 #2/#4/#8(口径替代)/#9/#10(取消替代)/#13/#14/#15；开放 #1/#3/#5(口径替代)/#6/#7/#11/#12） |
+| 卡 | 交付面 |
+|---|---|
+| W4.1–W4.3 | `POST /rpc` envelope + session/memory/project/stats method 集 |
+| W4.4 | sessions 浏览器（c_hinacy；`web-sessions-headless.mjs` 无头半边） |
+| W4.5 | memory+stats 面板（c_wno3o3/ed9bb04）；W6-7 c_w74tuo 统一四面板形状 |
+| W4.6 | hooks/audit 只读（c_igze7m；inspect-rpc §3.1/§6 逐条注记） |
 
 **估时合计**：Phase 0 ~1 天 · MVP ~3 天 · P2 ~1.5 天 · P3 ~3 天。
 
@@ -442,7 +436,7 @@ httptest + fake seek 桩（脚本吐分批 JSONL 行）+ 真实 controlplane 组
 
 ## 13. W5——对齐 dsh web UI（2026-11-19 增补；本组 14 张卡的唯一口径源）
 
-> **增补记录**（卡 c_zdkwoa）：W0–W4 全线交付后（§9 表逐卡「已交付」标注），web 渠道进入「向 dsh（deepseek-harness）web UI 的能力面收敛」阶段。本节是本组 **14 张卡**（本 docs 卡 + §13.1 表中 13 张实现卡）的唯一口径源：能力映射（§13.1）、范围翻案（§13.2）、体积预算（§13.3）、W4.5 标注核对（§13.4）、串行序（§13.5）、设计规范双 skill 必读（§13.6）全在本节，后续 web 卡以本节为验收参照——引用本节即自动带上 §13.6 的动工前必读口径，不在各自卡里另立标准；与 §1–§12 冲突处以本节为准（§2.6 已就地翻案对齐）。
+> **增补记录**（卡 c_zdkwoa）：W0–W4 全线交付后（逐卡交付面见 §9 计划表与 §13.1），web 渠道进入「向 dsh（deepseek-harness）web UI 的能力面收敛」阶段。本节是本组 **14 张卡**（本 docs 卡 + §13.1 表中 13 张实现卡）的唯一口径源：能力映射（§13.1）、范围翻案（§13.2）、体积预算（§13.3）、W4.5 标注核对（§13.4）、串行序（§13.5）、设计规范双 skill 必读（§13.6）全在本节，后续 web 卡以本节为验收参照——引用本节即自动带上 §13.6 的动工前必读口径，不在各自卡里另立标准；与 §1–§12 冲突处以本节为准（§2.6 已就地翻案对齐）。
 >
 > dsh 侧包名以本机 clone（`~/code/github/deepseek-harness`，dsh-analysis 同源树）`packages/client/` 实测为准——实测 **38 个 `ui-*` 包**，dsh-analysis §7 只点名其中 13 个（「30+」是对的，点名清单不全），本表一律用实测名。
 
@@ -477,36 +471,34 @@ seek 现状=W4 完工面（本卡开工时 main）；「精确对应」= dsh 包
 - **WebSocket**：W5 的全部新增交互形状仍是「下行=事件流（SSE，含 topic 化）、上行=POST」——审批决定是一次 POST、附件上传是一次 POST（/voice 先例）、面板数据是 GET+SSE。没有出现需要双向低延迟帧的需求（编辑器协作类），§2.2 的论证原样成立；为 W5 引入 WS 等于为一个不存在的需求重造鉴权/CSRF/背压语义。
 - **多用户/发言人隔离**：审批卡片把「决定权」送到了浏览器，但决定者仍是同一单人（token 持有者）——单人自用的 D-C5 立场不变，`Sender` 字段继续休眠。第二个审批者才需要身份隔离，那是 D-C5 的重开条件，不是 W5 的。
 
-### 13.3 体积预算分配（双闸：前端源 ≤280KB + 二进制净增 <200KB；pin 现值以 `scripts/web-size-baseline.txt` 首个非注释行为准，2026-12-03 = 32034048B）
+### 13.3 体积预算（双闸：前端源 ≤280KB + 二进制净增 <200KB）
 
-`scripts/web-size-baseline.txt` 的 pin 现值**以文件首个非注释行为准**（2026-12-03 = **32034048B**，c_tlkp4n 清注释缩水 −106288B 向下棘轮自 32140336B；下列 delta 链只记历史，别当现值抄——`30521979B` 已过期）：自 c_f6ayyg 202ad58 的 30480715B 起按 delta 追加：c_x2au4t +14109B、c_txz6vz +8192B、c_oyp2qf +14891B、c_5m3fm6 +4072B、c_6mbjfq −16B；W2.4 的 30246587B 与 voice/W4.5/W4.6 增长已并入）。gate（§4.3）=linux/amd64 构建对基线**净增 <200KB**；配额=该卡全部净增上限（含编译产物与 embed 资产，后者按源字节 1:1）：
+pin 现值**以 `scripts/web-size-baseline.txt` 首个非注释行为准**（2026-12-03 = **32,034,048B**，c_tlkp4n 清注释向下棘轮自 32,140,336B）；delta 链与逐卡读数见 §4.3 处置结论实况表与本表「超在记账」列。gate（§4.3）= linux/amd64 构建对基线**净增 <200KB**；配额 = 该卡全部净增上限（含编译产物与 embed 资产，后者按源字节 1:1）：
 
-| 卡 | 配额 | 备注 |
-|---|---|---|
-| c_x2au4t markdown 渲染 | ≤30KB | 大头先占位：vendor 渲染器 ≤25KB + 接线/样式 ~5KB；static/ 拆分与 embed 骨架计本卡 |
-| c_ux7lvk 工具调用树 | ≤15KB | tool 载荷扩展（服务端）+ 树 UI |
-| c_5m3fm6 停止按钮 | ≤3KB | 纯 composer UX。**实际 +4072B**（go1.25.8，2026-11-20，页面 CSS/JS/markup ~4.7KB source）；超 ~1KB，按 c_n37tnr/c_oyp2qf 先例吃 W5 包余量；跟进 c_6mbjfq −16B |
-| c_7lsngm 输入增强 | ≤10KB | '/' 候选菜单。**实际 ~13KB**（`-trimpath` +13195B，2026-11-20 同尺同路径：页面 12296B + `/resume` 缝 899B）；超 ~3KB，gate 余 1.2MB 未棘轮 |
-| c_56yrcj 附件上传 | ≤20KB | 平面缝 + 前端预览 |
-| c_txz6vz 会话侧栏 | ≤20KB | 布局骨架 + 会话树 |
-| c_rqcuaa 重命名归档 | ≤8KB | 服务端小 method。**实际 ~52.9KB**（go1.25.8，2026-11-20：UI embed ~6.7KB + 两 method/sessmeta store 编译本体 ~44KB，注释非杠杆）；累计 ~127KB/175KB，gate 钉余 ~1.1MB——超在记账 |
-| c_4doebx 子代理面板 | ≤8KB | W3.3 面上增量 |
-| c_xz2bey hooks 审计 | ≤10KB | 审计面板（服务端 W4.6 已全）。**实际 ~23.7KB**（go1.25.8，2026-11-20：follow.go + hookstopic.go ~14KB + 面板 ~9KB）；累计 ~107KB/175KB，gate ~1.1MB 未棘轮——超在记账 |
-| c_6xktw4 统计趋势 | ≤12KB | usage fold + 无依赖图表。**终测 +26 664B**（go1.27.3/linux-amd64，2026-11-21 同树对照 main@1d921d45：31 501 923→31 528 587；首测 +17 520B，session.go→title.go 重构多 ~9KB、卡零新码）：页面三件 ~8.2KB（JS 6.6KB 手绘 SVG、CSS 1.1KB、标记 0.5KB）+ Go 编译本体。超 ~14.7KB——**B 案：超在记账**；基线**不棘轮**（2026-11-22：pin 31 332 461，+169 462B 系 main 35 commits 未棘轮；闸门 196 126B / 204 800B，PASS、余 8 674B，后续合并按本卡 delta `scripts/web-gate.sh --ratchet +<delta>`（`--update-baseline` 已于 2026-12-01 c_scmwbi 退役）） |
-| c_n37tnr 审批卡片 | ≤25KB | 平面缝 + 卡片 UI（本组最重）。**实际 ~46KB**（钉 GOTOOLCHAIN，2026-11-20：注释仅省 200B，余为 hub/RPC/UI 编译本体）；累计 ~60KB/175KB，gate 1.25MB 未棘轮。**子进程半边 +47 683B**（同口径复测 2026-11-20：031f099→29 247 246→29 294 929B；上会话 +52 059B 不可复现，a5b420f 基点 +59 966B，其中 +12 283B 是 031f099 吸收的 c_idisqf/compact_rescue 等无关内容），累计 ~94KB、W5 包 ~108KB/175KB，gate 余 1.2MB |
-| c_oyp2qf 顶栏 ContextMeter | ≤6KB | 计量条。**实际 ~14.9KB**（go1.25.8，2026-11-20：页面三件 ~4.4KB + modelcap 车道表/usage 三字段编译本体）；gate ~1.16MB |
-| c_heffj3 /bind 目录浏览器（W5 后增补） | 卡面预估页面 3~4KB + Go ~4KB | **实际 +38.0KB**（go1.27.3，2026-11-22：main 269f682a 31557849B → 本分支 31595882B）：页面 embed +7878B（webfrontend.html 161590→169468B）+ `fs.go`/config/servecli 编译本体；超卡面预估，超在记账（c_xz2bey/c_rqcuaa 先例）。**gate 现况**：trip +263421B，其中 +225388B 是 main 既有欠棘轮（c_o3osoh 紧钉 31332461 后主干未记账），本卡 +38KB 在 200KB 内；baseline 只加注释 |
-| **合计** | **175KB** | 名义余 25KB（12.5%）。**已交付五卡实测 ≈120KB/175KB**，超配额 ~31KB；包内实余 ~55KB、剩余 8 卡名义配额 86KB——按实测收紧。（200KB 总闸现值 29,395,228B 远低于基线，未棘轮。） |
-| c_lnsdvu 项目点选（W5 组后增卡，不入上列合计） | 卡面预估 +3~5KB | **实际 +8200B**（1.27.3 same-path，2026-11-22：页面源 +6193B，无新 Go、零新 method）；超预估 ~1.2~3KB（注释与固定文案占大头），超在记账。gate 另有**先存未棘轮** +237996B（base 269f682a 对 pin 31332461B，c_qjaksw/eval/bash-grep 等合并卡未棘轮）——非本卡所致（web-size-baseline.txt 2026-11-22 注释记了 same-path 测量口径 pitfall） |
-| c_25d2ey 图标/按钮体系统一（W5 组后补卡，不入上列合计） | 卡面预估页面 +8~15KB | **实际 +4993B**（205603→210596B：30 枚 Lucide `<symbol>` sprite + 三档按钮 CSS + 动态面接线；无新 Go/method）。页面源 210596B（当时；本轮 c_tlkp4n 实测该读数早已过期，见 §4.3 处置结论实况表）。`web-gate.sh` 过：pin 31557490B → built 31696345B = +138855B < 204800B（本卡 ~4.4KB，余为既有未棘轮合并债），只记账。机制预算**不适用**——纯前端资产替换 + 脚本断言扩容 |
-| c_o4v4h7 设置面板可编辑（W5 组后增卡，不入上列合计） | 卡面未给配额（「合理最小完成」口径） | **实际 +27617B（-trimpath 同口径）**（2026-12-01：基线 c_rek5gq 654489e8 = 32007603B → 本卡尖端 32035220B；页面源 284822→301508B = +16686B，其余是 `internal/modelcap/menu.go` 的 curation 表 + `settings/models` 注册 + `settings/get` 投影接线）。**全前端源合计**（§4.3 口径 = html + js + css + vendor 相加，与二进制净增闸不是一回事）：本卡阶段读数均超原 204800B 草案线（① 起始 296572；② main 41a5a6ad = **303898**；③ 交付面 e964a969 = 313258；④ merge c_sbiect = 321967；⑤ merge c_rek5gq/c_wi7hzl = **322036**；⑥ **c_tlkp4n 处置终态**：死代码 −579B + 考古注释瘦身 −101,367B → `210324+9766` = **220090B**，远低于 §4.3 重锚后的 **280KB（286720B）** 机器硬闸，余 66630B）。**别混用两个口径**：二进制净增闸 `web-gate.sh` 量的是「构建产物相对 pin 的净增」，与「前端源字节合计」分项判定；本卡阶段过闸（pin 31895229→31922846→main 32140336，built 32191281，delta +50945B），c_tlkp4n 清理注释后再随实测缩水向下棘轮 `−106288B`（pin 32140336→32034048，built 32121749，delta +87701B < 204800B）。机制预算：**零**。**超线处置已落地（c_tlkp4n，2026-12-03）**：见 §4.3（减法 −101,946B + 否决 `build tag web` + 源码上限重锚 ≤280KB 并写入 `web-gate.sh` 硬闸）。 |
+| 卡 | 配额 → 实测（超在记账） |
+|---|---|
+| c_x2au4t markdown 渲染 | ≤30KB：vendor 渲染器 ≤25KB + 接线/样式 ~5KB + static/ 拆分 |
+| c_ux7lvk 工具调用树 | ≤15KB：tool 载荷扩展（服务端）+ 树 UI |
+| c_5m3fm6 停止按钮 | ≤3KB → +4072B（跟进 c_6mbjfq −16B） |
+| c_7lsngm 输入增强 | ≤10KB → ~13KB（`-trimpath` +13195B） |
+| c_56yrcj 附件上传 | ≤20KB：平面缝 + 前端预览 |
+| c_txz6vz 会话侧栏 | ≤20KB：布局骨架 + 会话树 |
+| c_rqcuaa 重命名归档 | ≤8KB → ~52.9KB（UI embed ~6.7KB + 两 method/sessmeta ~44KB） |
+| c_4doebx 子代理面板 | ≤8KB：W3.3 面上增量 |
+| c_xz2bey hooks 审计 | ≤10KB → ~23.7KB（follow.go + hookstopic.go ~14KB + 面板 ~9KB） |
+| c_6xktw4 统计趋势 | ≤12KB → +26,664B（同为 B 案超在记账；`--ratchet +<delta>`，`--update-baseline` 已退役） |
+| c_n37tnr 审批卡片 | ≤25KB → web ~46KB + 子进程半边 +47,683B（031f099→终态） |
+| c_oyp2qf 顶栏 ContextMeter | ≤6KB → ~14.9KB |
+| c_heffj3 /bind 目录浏览器 | 预估 ~7KB → +38.0KB（页面 embed +7878B + `fs.go`/config/servecli 编译本体） |
+| c_lnsdvu 项目点选（不入合计） | 预估 +3~5KB → +8200B（页面源，无新 Go） |
+| c_25d2ey 图标/按钮体系（不入合计） | 预估 +8~15KB → +4993B（纯前端资产替换） |
+| c_o4v4h7 设置面板可编辑（不入合计） | 无卡面配额 → +27,617B；前端源终态 220,090B / 硬闸 286,720B |
+| **合计** | **175KB**（W2.1–W4.6 十卡基线 29,790B，均 ~3KB/卡）。超配额即超 gate：先做减法再谈棘轮（c_tlkp4n 超线处置见 §4.3）。 |
 
-
-参照系：W2.1–W4.6 十卡合计净增 29790B（均 ~3KB/卡）——配额是宽松上限不是目标，**超配额即超 gate**，卡内先做减法（每 minor 一刀的减法纪律）再谈棘轮。源码侧现由 `scripts/web-gate.sh` 的 `frontend-src` 硬闸守门（**≤280KB = 286,720 B**，见 §4.3，c_tlkp4n 重锚）：终态 `webfrontend.html` 210,324B + `static/markdown.js` 9,766B = **220,090B** raw（余 66,630B）；二进制对 pin 净增 **<200KB（204,800 B）** 独立并列判定。
-
+参照系与口径分家：`scripts/web-gate.sh` 同时独立守「前端源 raw ≤ 286,720 B（280KB）」与「二进制对 pin 净增 < 204,800 B（200KB）」；终态 `webfrontend.html` 210,324B + `static/markdown.js` 9,766B = 220,090B raw（余 66,630B）——两个口径永不混用。
 ### 13.4 W4.5 交付标注核对
 
-§9 W4.5 行此前缺「已交付」标注，本卡核对补齐（详见该行注）：**已交付，c_wno3o3（ed9bb04，2026-11-16 进 main）**——memory/stats 双面板 + `stats/cache` additive `cost_usd`；gate 复核 +12753B 预算内未棘轮。W3.3 合并注「吸收 main 的 W4.5 后任务面板并入其四面板 togglePane 闸」所指即此卡——该合并注与 W4.5 交付自证一致，无悬空引用。W4.5 的浏览器清单人工项按无人值守车道规矩留人工（commit body 记录在案），不属本卡补证范围。
+W4.5 交付标注（c_wno3o3 / ed9bb04，2026-11-16 进 main）：memory + stats 双面板挂 W4.4 browsing gate，`stats/cache` additive `cost_usd`，gate +12,753B 预算内。W3.3 合并注所指即此卡，无悬空引用；浏览器清单人工项按无人值守车道规矩留人工（commit body 记录在案）。
 
 ### 13.5 串行序（调度器判序的硬边 + 软序建议）
 
