@@ -105,6 +105,11 @@ func KernelEdges(root, mod string, kernels, gooses []string) ([]string, error) {
 	for _, goos := range gooses {
 		ctxt := build.Default
 		ctxt.GOOS = goos
+		// CgoEnabled is derived from the host environment at init; pinning it
+		// keeps a `//go:build cgo` kernel file's imports visible regardless of
+		// where the test runs (a host-dependent edge set would make the gate
+		// flaky across CI runners).
+		ctxt.CgoEnabled = true
 		for _, from := range kernels {
 			dir := filepath.Join(root, filepath.FromSlash(from))
 			ents, err := os.ReadDir(dir)
