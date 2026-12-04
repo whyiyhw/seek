@@ -13,6 +13,7 @@
 - c_oxcixv：重试预算重做：传输层重试收敛到 pkg/retry（5 次阶梯 + 失败分类 + Retry-After）
 - c_u4bukb：cmd/seek 的 guard 用例被 ambient SEEK_REMOTE_GUARD 污染——补 t.Setenv 与子进程隔离，让派单车道 go test 不再假红
 - c_tlkp4n：seek: 前端源超 §4.3「全部前端源 <200KB」线 ~114KB——处置（前端减法 or escape hatch 评审）
+- c_xo4ih4：减法/止血：在 PRD 中写死 30 天冻结期（Web/controlplane 与自进化元系统仅修 bug）
 
 ## v0.14.0（2026-12-01）
 
