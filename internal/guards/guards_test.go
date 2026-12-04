@@ -19,6 +19,15 @@ func repoRoot(t *testing.T) string {
 	return filepath.Clean(filepath.Join(filepath.Dir(here), "..", ".."))
 }
 
+// releaseTargets is the GOOS/GOARCH matrix CI cross-builds (ci.yml
+// cross-build job). Scanning it — rather than the host — is what makes an
+// edge declared in a platform-tagged file visible at all.
+var releaseTargets = []string{
+	"linux/amd64", "linux/arm64",
+	"darwin/amd64", "darwin/arm64",
+	"windows/amd64", "windows/arm64",
+}
+
 // kernelEdgesPinned is the allowlist of accepted kernel -> non-kernel
 // edges. Every entry here is a KNOWN inversion, not an endorsement:
 //
@@ -58,7 +67,7 @@ func TestGuardKernelEdges_RealTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := KernelEdges(root, mod, kernels, []string{"darwin", "linux", "windows"})
+	got, err := KernelEdges(root, mod, kernels, releaseTargets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +104,7 @@ func TestGuardKernelEdges_FixtureCatchesViolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := KernelEdges(root, "fixture.example/kdep", kernels, []string{"linux"})
+	got, err := KernelEdges(root, "fixture.example/kdep", kernels, []string{"linux/amd64"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +125,7 @@ func TestGuardKernelEdges_CleanFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := KernelEdges(root, "fixture.example/clean", kernels, []string{"linux"})
+	got, err := KernelEdges(root, "fixture.example/clean", kernels, []string{"linux/amd64"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,19 +152,73 @@ func TestGuardKernelEdges_BuildTaggedFileIsPerGOOS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	linuxOnly, err := KernelEdges(root, "fixture.example/tagged", kernels, []string{"linux"})
+	linuxOnly, err := KernelEdges(root, "fixture.example/tagged", kernels, []string{"linux/amd64"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(linuxOnly) != 0 {
 		t.Fatalf("linux-only scan = %v, want none (file is windows-tagged)", linuxOnly)
 	}
-	multiOS, err := KernelEdges(root, "fixture.example/tagged", kernels, []string{"linux", "windows"})
+	multiOS, err := KernelEdges(root, "fixture.example/tagged", kernels, []string{"linux/amd64", "windows/amd64"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(multiOS) != 1 || multiOS[0] != "kernel -> outside" {
 		t.Fatalf("multi-GOOS scan = %v, want [kernel -> outside]", multiOS)
+	}
+}
+
+// TestGuardKernelEdges_ArchTaggedFileIsPerGOARCH pins the GOARCH half of
+// the target matrix: an edge in a `_arm64.go` file must be seen when arm64
+// is scanned and not when only amd64 is. scripts/kernel-deps.sh (and any
+// `go list` based check) can only ever see the host's GOARCH.
+func TestGuardKernelEdges_ArchTaggedFileIsPerGOARCH(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, map[string]string{
+		"go.mod":                      "module fixture.example/arch\n\ngo 1.21\n",
+		"scripts/kernel-packages.txt": "kernel\n",
+		"kernel/k.go":                 "package kernel\n",
+		"kernel/k_arm64.go":           "//go:build arm64\n\npackage kernel\n\nimport _ \"fixture.example/arch/outside\"\n",
+		"outside/o.go":                "package outside\n",
+	})
+	kernels, err := ReadKernelPackages(filepath.Join(root, "scripts", "kernel-packages.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	amdOnly, err := KernelEdges(root, "fixture.example/arch", kernels, []string{"linux/amd64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(amdOnly) != 0 {
+		t.Fatalf("amd64-only scan = %v, want none (file is arm64-tagged)", amdOnly)
+	}
+	withArm, err := KernelEdges(root, "fixture.example/arch", kernels, []string{"linux/amd64", "linux/arm64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(withArm) != 1 || withArm[0] != "kernel -> outside" {
+		t.Fatalf("amd64+arm64 scan = %v, want [kernel -> outside]", withArm)
+	}
+}
+
+// TestGuardKernelEdges_MalformedTargetIsLoud: a target without a GOARCH
+// must error rather than silently scanning fewer files than the release
+// matrix (a short matrix would be a gate with a hole).
+func TestGuardKernelEdges_MalformedTargetIsLoud(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, map[string]string{
+		"go.mod":                      "module fixture.example/badtarget\n\ngo 1.21\n",
+		"scripts/kernel-packages.txt": "kernel\n",
+		"kernel/k.go":                 "package kernel\n",
+	})
+	kernels, err := ReadKernelPackages(filepath.Join(root, "scripts", "kernel-packages.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"linux", "", "/amd64", "linux/"} {
+		if _, err := KernelEdges(root, "fixture.example/badtarget", kernels, []string{bad}); err == nil {
+			t.Errorf("target %q accepted as a goos/goarch pair", bad)
+		}
 	}
 }
 
@@ -172,7 +235,7 @@ func TestGuardKernelEdges_MissingKernelPackageIsLoud(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := KernelEdges(root, "fixture.example/gone", kernels, []string{"linux"}); err == nil {
+	if _, err := KernelEdges(root, "fixture.example/gone", kernels, []string{"linux/amd64"}); err == nil {
 		t.Fatal("KernelEdges accepted a kernel list naming a package that does not exist")
 	}
 }

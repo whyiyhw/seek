@@ -86,15 +86,18 @@ func ReadKernelPackages(path string) ([]string, error) {
 // KernelEdges returns every in-module "kernel -> non-kernel" import edge
 // as "from -> to" (module-relative, one entry per pair, sorted).
 //
-// It parses production files directly instead of asking `go list`, for
-// two reasons: (a) no toolchain spawn, so this runs inside `go test`
-// cheaply; (b) gooses lets the same tree be checked under several GOOS —
-// `go list` only ever sees the host's, so a reverse dependency declared
-// in a windows-only file is invisible to scripts/kernel-deps.sh on Linux.
+// targets are "goos/goarch" pairs (e.g. "linux/amd64"): the guard scans the
+// release matrix rather than the host, for two reasons. (a) It parses
+// production files directly instead of asking `go list`, so there is no
+// toolchain spawn and this runs inside `go test` cheaply. (b) `go list` and
+// scripts/kernel-deps.sh only ever see the host's GOOS/GOARCH, so an edge
+// declared in a `_windows.go` or `_amd64.go` file is invisible from a
+// darwin/arm64 checkout — every target whose files the toolchain would
+// compile has to be scanned, or the gate silently covers half the tree.
 //
 // _test.go imports are excluded on purpose: kernel tests borrowing
 // non-kernel helpers is explicitly out of scope in kernel-deps.sh.
-func KernelEdges(root, mod string, kernels, gooses []string) ([]string, error) {
+func KernelEdges(root, mod string, kernels, targets []string) ([]string, error) {
 	kernelSet := make(map[string]bool, len(kernels))
 	for _, k := range kernels {
 		kernelSet[k] = true
@@ -102,9 +105,13 @@ func KernelEdges(root, mod string, kernels, gooses []string) ([]string, error) {
 	seen := map[string]bool{}
 	var edges []string
 	fset := token.NewFileSet()
-	for _, goos := range gooses {
+	for _, target := range targets {
 		ctxt := build.Default
-		ctxt.GOOS = goos
+		goos, goarch, ok := strings.Cut(target, "/")
+		if !ok || goos == "" || goarch == "" {
+			return nil, fmt.Errorf("target %q is not a goos/goarch pair", target)
+		}
+		ctxt.GOOS, ctxt.GOARCH = goos, goarch
 		// CgoEnabled is derived from the host environment at init; pinning it
 		// keeps a `//go:build cgo` kernel file's imports visible regardless of
 		// where the test runs (a host-dependent edge set would make the gate
