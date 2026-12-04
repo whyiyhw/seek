@@ -12,6 +12,7 @@
 - c_to53xf：seek: print/json 车道补上进程收尾的自动压缩判定 —— `seek serve` 每轮派生的 `seek -p … --json` 子进程终于会执行面板里开着的 `auto_compact`；fork 机制收进 `internal/compact` 单一实现，JSONL 增 additive 的 `compact` 行，`agent_end.session_id` 指向新子会话（控制面据此回绑，executor 零改动）
 - c_oxcixv：重试预算重做：传输层重试收敛到 pkg/retry（5 次阶梯 + 失败分类 + Retry-After）
 - c_u4bukb：cmd/seek 的 guard 用例被 ambient SEEK_REMOTE_GUARD 污染——补 t.Setenv 与子进程隔离，让派单车道 go test 不再假红
+- c_tlkp4n：seek: 前端源超 §4.3「全部前端源 <200KB」线 ~114KB——处置（前端减法 or escape hatch 评审）
 
 ## v0.14.0（2026-12-01）
 

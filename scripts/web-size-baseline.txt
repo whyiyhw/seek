@@ -2,9 +2,10 @@
 # compares a GOOS=linux GOARCH=amd64 CGO_ENABLED=0 build of ./cmd/seek
 # against (feature-web-frontend §4.3: net increase budget 200KB,
 # inheriting inspect-rpc §6.13's口径). Headroom note: the embedded web
-# page + net/http serving stack are the budget's subject; if the gate
-# ever trips from P2/P3 asset growth, the written-down escape hatch is
-# the `web` build tag (feishu D-F1 precedent) — never a tarball.
+# page + net/http serving stack are the budget's subject; frontend raw
+# source itself has an independent 280KB (286,720B) gate in web-gate.sh
+# (c_tlkp4n, 2026-12-03: `web` build tag vetoed; crossing either line
+# triggers subtraction / redundancy audit rather than splitting default build).
 #
 # Update this number IN THE SAME COMMIT that intentionally grows the
 # binary, and BY DELTA ONLY: scripts/web-gate.sh --ratchet +<bytes>
@@ -180,7 +181,15 @@
 #  主会话在主检出重跑 gate 自会落回该值。
 #  本次同时结清 ①+② 而非只抬 ①：合并闸是绝对字节数对 pin，留着 ② 不抬则闸
 #  恒红且无从 --force 之外落地（先例 c_vxh4ro 一次吸收 62 提交漂移，同姿势）。
-32140336
+32034048
+# 2026-12-03 c_tlkp4n 向下棘轮：−106288B（DELTA-added，32140336 → 32034048）。
+# 同路径非 -trimpath 实测（linux/amd64 CGO_ENABLED=0，本 worktree）：
+# 32228037B → 32121749B（−106288B）；-trimpath 交叉核：32150971B → 32048371B
+# （−102600B，差 ~3.7KB 为 embed 段 ~4KB 台阶）。增量全部来自前端源考古注释
+# 清理（webfrontend.html 309707→210324B、static/markdown.js 11750→9766B，
+# 合计 321457→220090B，净省 101367B，保留 why 注释 / Lucide 归属与全部测试
+# 锚点；另有既有 −579B 死代码减法）。不吸收 main 侧既有未棘轮漂移（+87701B
+# 在 204800B 预算内，按「谁长谁棘轮」归因）。
 # 2026-12-02 c_rek5gq 吸收 main 的合并点：main 的 pin 32077112B + 本卡自己的
 # delta 63224B = 32140336B（本卡既有的 c_rek5gq 注释块在文件末尾，逐条记了那
 # 63224B 的读数与归因）。合并时只做这一笔位移——不重测绝对值、不吸收别的漂移：
