@@ -164,7 +164,9 @@ ACP 仍在演进。实施前**锁定一个目标 spec 版本**（Zed 当前 ACP�
 - **B（回 `{stopReason:"cancelled"}`）**：语义撒谎——没人 cancel；客户端会以为本轮被中断、可能重发同一句话。
 - **C（新增 `_seek` 方法 `session/steer`）**：没有客户端实现，等于自造一个死方法。
 
-**落点顺序（实现细节，改这条路径的人容易搞错）**：`acpBackend.Prompt` 里注入判定必须在**抢 turn 门之前**（否则语义退化成"等前一轮跑完"，和旧的吞掉没区别），但必须在 `buildACPPromptText` 与**空文本判定之后**（空 prompt 不该注入，与既有的 `end_turn` + "empty prompt" 分支一致）。**并且要在 `b.askUser.beginTurn` / `b.ask.beginTurn` 之前**——注入不产生自己的轮次，就不该抢走按 ctx 绑定的审批作用域，否则会把在跑那轮的表单挤掉。
+**落点顺序（实现细节，改这条路径的人容易搞错）**：判定必须在**抢 turn 门之前**（否则语义退化成"等前一轮跑完"，和旧的吞掉没区别），但必须在 `buildACPPromptText` 与**空文本判定之后**（空 prompt 不该注入，与既有的 `end_turn` + "empty prompt" 分支一致），**并且要在 `b.askUser.beginTurn` / `b.ask.beginTurn` 之前**——注入不产生自己的轮次，就不该抢走按 ctx 绑定的审批作用域，否则会把在跑那轮的表单挤掉。
+
+**落地位置与卡面文字的偏差（据实记录）**：卡面写的是"在 `acpBackend.Prompt` 里、turn 门之前调用 `QueueUserMessage`"，实际落点是**传输层 dispatch + 后端 `PromptDuringTurn` 两段**（见下"分层"）。理由：c_n3hdal 的硬约束是"绝不排队静默"，而"本 session 是否有一轮在飞"的唯一权威是传输层的 `cancels` 表——内联进 `Prompt` 的话，第二条 prompt 会先阻塞在 turn 门上（旧行为），等门开了才发现前一轮已经结束，语义既不是注入也不是拒绝。两条约束在新位置仍成立：`PromptDuringTurn` 不抢 turn 门、且在 `beginTurn` 之前调用。
 
 **分层（两半各在哪）**：`internal/acp` dispatch 探测「本 session 是否有一轮在飞」（`busy(sessionID)`，与 `session/new`/`set_config_option`/`set_mode` 同一张 `cancels` 表的同一把锁），有则问可选兄弟接口 `TurnInjector`；它拒绝就回 `-32000` **回合间拒绝**（绝不排队静默——那是 c_n3hdal 的 bug 本体）。后端 `acpBackend.PromptDuringTurn` 判断**这具体一句**能否注入。
 
@@ -174,7 +176,7 @@ ACP 仍在演进。实施前**锁定一个目标 spec 版本**（Zed 当前 ACP�
 
 **与 c_n3hdal 的关系**：那张卡修「第二条 prompt 该被拒还是该被吞」；本卡加了注入路径后，它的拒绝分支自动变成"注入路径优先、注入失败才拒绝"。两张卡落在同一个提交（f1c8877a），因为改的是同一条路径的两半（`cancels` 的注销身份 + 第二条 prompt 的去向）。
 
-**测试**：`internal/acp/duplicate_prompt_test.go`（无注入器拒绝 / 注入接受 / 注入器拒绝仍拒 / 异会话不受影响）、`cmd/seek/acp_inject_test.go`（注入进 transcript 且原轮 stopReason 不变 / 轮内文本在边界前不进 history / 跨会话拒绝 / 图片与文档拒绝 / 无回合拒绝 / cap 超限不落帧不落史）、`scripts/acp-smoke-test.sh` 的 mid-turn 探针（真二进制 × `DELAY_MS` 挂住的假上游，断言 `frames=['injected','end_turn']`）。
+**测试**：`internal/acp/duplicate_prompt_test.go`（无注入器拒绝 / 注入接受 / 注入器拒绝仍拒 / 异会话不受影响）、`cmd/seek/acp_inject_test.go` 六例（注入进 transcript 且原轮 stopReason 不变 / 轮内文本在边界前不进 history / 跨会话拒绝 / 图片与文档拒绝 / 无回合拒绝 / cap 超限不落帧不落史——后两例按卡面点名新增）、`scripts/acp-smoke-test.sh` 的 mid-turn 探针（真二进制 × `DELAY_MS` 挂住的假上游，断言 `frames=['injected','end_turn']`）。
 
 **机制预算**：零常驻、零新脚本、零新包、零新 env。新增面三处：`internal/acp` 的 `TurnInjector`（可选兄弟接口，未接入的车道字节不变）+ dispatch 的一个 in-flight 分支 + `*turnReg` 指针身份；`internal/acp/stopreason.go` 的 `FrameStopInjected` 常量；`cmd/seek` 的 `PromptDuringTurn`。体积：生产代码 +196/−26 行（`server.go` +122/−23、`stopreason.go` +9/−3、`main.go` +65/−0），测试 +587 行。
 
