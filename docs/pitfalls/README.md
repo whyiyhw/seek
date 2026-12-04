@@ -18,8 +18,8 @@ pattern of every branch appending to one file and colliding in a merge conflict
 - **Refs**: optional — file paths, external docs, related entries
 ```
 
-Keep entries **terse**: if you're writing a paragraph, the lesson is hiding in it.
-The file starts with the `### ` heading — no frontmatter, no metadata line.
+Keep entries **terse**: a paragraph usually hides the lesson. The file starts with the
+`### ` heading — no frontmatter, no metadata line.
 
 ## Policy
 
@@ -32,8 +32,8 @@ The file starts with the `### ` heading — no frontmatter, no metadata line.
   entry format (heading + Saw/Why/Fix/Lesson bullets, legal directory names, no
   duplicate slugs). No `--write`, no generated block.
 - **Sections = directories**, the kebab-case form of the old `## ` name (`Hook / memory`
-  → `hook-memory/`). Reuse an existing one when the category fits; one prefix, one
-  directory — don't spawn `tui-2/`.
+  → `hook-memory/`). Reuse an existing one when it fits; one prefix, one directory —
+  don't spawn `tui-2/`.
 - **Slugs** come from the title (lowercase, non-`[a-z0-9]`/CJK folded to `-`); CJK is
   kept so Chinese titles stay greppable. A collision gets a `-2` suffix.
 - Appends only. Editing an old entry is fine when it fixes a fact; moving it to
@@ -80,8 +80,8 @@ AGENTS.md 2026-11-14 under a budget ratchet; AGENTS.md keeps the core + a pointe
   Use the purpose-built tool (`git` not `bash("git log")`, `webfetch` not `curl`).
 - **Check local context first.** `list_dir docs/` + `grep` before asking for a paste —
   the CWD often answers it; the repo is closer than the internet.
-- **Re-frame to source.** "I can't fetch the docs to answer Y" usually becomes
-  "I can answer Y from the code" — for behaviour, the source beats the docs.
+- **Re-frame to source.** "I can't fetch the docs to answer Y" → "I can answer Y from
+  the code": for behaviour, the source beats the docs.
 - **Actually blocked? Ask SPECIFIC questions** via `ask_user` with a 2–4 option picker,
   not free-form — shifting lookup work to the user inverts seek's value proposition.
 
