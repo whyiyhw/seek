@@ -22,7 +22,7 @@
 //     (PRD §4.8.1); the per-tool idempotency tests only cover tools that
 //     already exist, this covers the one being added.
 //
-//   - HomeIsolationViolations: a test that reaches a home-rooted
+//   - HomeIsolationCheck: a test that reaches a home-rooted
 //     internal/paths helper must pin SEEK_HOME, or it writes into the
 //     real ~/.seek (docs/pitfalls/testing/ "A test that builds a project
 //     asset store writes into the real ~/.seek unless SEEK_HOME is set").
