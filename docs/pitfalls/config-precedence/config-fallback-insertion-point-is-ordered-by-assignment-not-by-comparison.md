@@ -1,4 +1,4 @@
-### 同一 config 键在 main.go 里有两个插入点，因为 -resume 的继承夹在中间
+### 同一 config 键在 main.go 里有两个插入点，因 -resume 的继承夹在中间
 
 - **Saw**: 给 `--model` / `--temperature` 加 config 回落时，温度那段紧挨 `parseTemperatureFlag` 就行，模型那段必须放到 `if *model == ""` 的**第二个**分支；放同一处会让 `-resume` 的会话模型被 config 顶掉，而单测一个都不会红。
 - **Why**: `cmd/seek/main.go` 的 `*model` 三级来源的赋值顺序就是优先级：`--model`（flag.Parse）→ `loaded.Model`（第一处，`-resume` 粘性）→ 车道默认（第二处）。config 要落在「flag 之下、车道默认之上、高于 resumed session.Model」，只能插第二处。
