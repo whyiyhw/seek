@@ -287,59 +287,71 @@ var homeHelpers = map[string]bool{
 	"TrustedProjectsJSON": true, "HooksAuditLog": true, "UITraceLog": true,
 }
 
-// HomeIsolationViolations reports test/benchmark/fuzz functions that
-// reach a home-rooted paths helper without also pinning SEEK_HOME
-// somewhere on the same call path.
+// HomeIsolationReport is one HomeIsolationCheck run's outcome.
+type HomeIsolationReport struct {
+	// Violations are the leaking test functions, "pkg: TestName — why".
+	Violations []string
+	// Reaching is how many test functions in the module reach a home-rooted
+	// helper; Isolated how many of those also pin SEEK_HOME. Both exist so a
+	// caller can prove the check is not vacuously green — a broken matcher
+	// reports zero violations over zero inspected tests, which looks exactly
+	// like a clean tree.
+	Reaching, Isolated int
+}
+
+// HomeIsolationCheck reports test/benchmark/fuzz functions that reach a
+// home-rooted paths helper without also pinning SEEK_HOME somewhere on the
+// same call path.
 //
-// The scope is deliberately per-package: helper functions in THIS
-// package's test files are followed transitively (a shared fixture like
-// newTestWeb or withSeekHome is exactly how the original leak travelled —
-// the helper's hidden requirement does not appear in the failing test's
-// body). Cross-package helpers are out of reach for a static check; the
+// The scope is deliberately per-package: helper functions in THIS package's
+// test files are followed transitively (a shared fixture like newTestWeb or
+// withSeekHome is exactly how the original leak travelled — the helper's
+// hidden requirement does not appear in the failing test's body).
+// Cross-package helpers are out of reach for a static check; the
 // per-package rule still covers the recurrence the pitfall documents.
 //
-// internal/paths itself is exempt (see the note inside).
-func HomeIsolationViolations(root, mod string) ([]string, error) {
+// internal/paths is exempt: it DEFINES Home(), and its tests must exercise
+// the no-override default. Its tests are still counted in Reaching/Isolated
+// — they are the densest population of home-reaching call sites.
+func HomeIsolationCheck(root, mod string) (HomeIsolationReport, error) {
+	var rep HomeIsolationReport
 	dirs, err := testDirs(root)
 	if err != nil {
-		return nil, err
+		return rep, err
 	}
 	pathsImport := mod + "/internal/paths"
-	// internal/paths is exempt: it DEFINES Home() and its tests must
-	// exercise the no-override default (TestHome_DefaultsToDotSeek,
-	// TestHome_IgnoresXDG) — that is the package's job, and every other
-	// test there pins the override via withEnv. See the doc comment above.
 	pathsDir := filepath.Join(root, "internal", "paths")
 	fset := token.NewFileSet()
-	var out []string
 	for _, dir := range dirs {
-		if filepath.Clean(dir) == filepath.Clean(pathsDir) {
-			continue
-		}
+		exempt := filepath.Clean(dir) == filepath.Clean(pathsDir)
 		ents, err := os.ReadDir(dir)
 		if err != nil {
-			return nil, err
+			return rep, err
 		}
+		rel, _ := filepath.Rel(root, dir)
 		for _, pkgName := range testPackageClauses(fset, dir, ents) {
 			funcs, err := collectTestFuncs(fset, dir, ents, pkgName, pathsImport)
 			if err != nil {
-				return nil, err
+				return rep, err
 			}
-			rel, _ := filepath.Rel(root, dir)
 			for _, name := range sortedTestFuncs(funcs) {
 				if !reaches(funcs, name, func(f *testFunc) bool { return f.home }, 0) {
 					continue
 				}
+				rep.Reaching++
 				if reaches(funcs, name, func(f *testFunc) bool { return f.seekHome }, 0) {
+					rep.Isolated++
 					continue
 				}
-				out = append(out, fmt.Sprintf("%s: %s reaches a home-rooted paths helper without pinning SEEK_HOME — it would read/write the real ~/.seek",
-					rel, name))
+				if exempt {
+					continue
+				}
+				rep.Violations = append(rep.Violations, fmt.Sprintf("%s: %s reaches a home-rooted paths helper without pinning SEEK_HOME — it would read/write the real ~/.seek", rel, name))
 			}
 		}
 	}
-	sort.Strings(out)
-	return out, nil
+	sort.Strings(rep.Violations)
+	return rep, nil
 }
 
 // testDirs lists every directory under root that holds *_test.go files,
@@ -552,43 +564,4 @@ func sortedTestFuncs(funcs map[string]*testFunc) []string {
 	}
 	sort.Strings(names)
 	return names
-}
-
-// HomeIsolationStats returns (reaching, isolated): how many test functions
-// in the module reach a home-rooted paths helper, and how many of those
-// also pin SEEK_HOME. Callers use it to prove the guard is not vacuously
-// green — reaching==0 would mean the matcher broke, not that the tree is
-// clean.
-func HomeIsolationStats(root, mod string) (reaching, isolated int) {
-	dirs, err := testDirs(root)
-	if err != nil {
-		return 0, 0
-	}
-	pathsImport := mod + "/internal/paths"
-	fset := token.NewFileSet()
-	for _, dir := range dirs {
-		// The gate exempts internal/paths, but its tests are the densest
-		// population of home-reaching call sites — counting them keeps the
-		// vacuity check honest.
-		ents, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		for _, pkgName := range testPackageClauses(fset, dir, ents) {
-			funcs, err := collectTestFuncs(fset, dir, ents, pkgName, pathsImport)
-			if err != nil {
-				continue
-			}
-			for _, name := range sortedTestFuncs(funcs) {
-				if !reaches(funcs, name, func(f *testFunc) bool { return f.home }, 0) {
-					continue
-				}
-				reaching++
-				if reaches(funcs, name, func(f *testFunc) bool { return f.seekHome }, 0) {
-					isolated++
-				}
-			}
-		}
-	}
-	return reaching, isolated
 }

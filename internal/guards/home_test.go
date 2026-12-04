@@ -17,13 +17,13 @@ func TestGuardHomeIsolation_RealTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	viol, err := HomeIsolationViolations(root, mod)
+	rep, err := HomeIsolationCheck(root, mod)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(viol) != 0 {
+	if len(rep.Violations) != 0 {
 		t.Errorf("tests reaching home-rooted paths helpers must pin SEEK_HOME (t.Setenv(\"SEEK_HOME\", t.TempDir())):\n  %s",
-			strings.Join(viol, "\n  "))
+			strings.Join(rep.Violations, "\n  "))
 	}
 
 	// Guard-of-the-guard: a clean result must not be a vacuous one. If the
@@ -32,12 +32,14 @@ func TestGuardHomeIsolation_RealTree(t *testing.T) {
 	// green while checking nothing — the failure mode the ledger already
 	// recorded for CI ("a self-skipping test suite makes a missing secret
 	// look like a pass").
-	reaching, isolated := HomeIsolationStats(root, mod)
-	if reaching < 10 {
-		t.Errorf("only %d test functions reach a home-rooted helper — the guard's matcher looks broken (expect dozens across the repo)", reaching)
+	if rep.Reaching < 10 {
+		t.Errorf("only %d test functions reach a home-rooted helper — the guard's matcher looks broken (expect dozens across the repo)", rep.Reaching)
 	}
-	if isolated < 10 {
-		t.Errorf("only %d of those recognised SEEK_HOME isolation — the guard's matcher looks broken (expect the same order of magnitude)", isolated)
+	if rep.Isolated < 10 {
+		t.Errorf("only %d of those recognised SEEK_HOME isolation — the guard's matcher looks broken (expect the same order of magnitude)", rep.Isolated)
+	}
+	if rep.Isolated > rep.Reaching {
+		t.Errorf("isolated=%d exceeds reaching=%d — impossible, the matcher is double counting", rep.Isolated, rep.Reaching)
 	}
 }
 
@@ -208,27 +210,27 @@ func TestDocs(t *testing.T) {}
 // shape above must be reported, by name, with its package path.
 func TestGuardHomeIsolation_FlagsLeaks(t *testing.T) {
 	root := homeFixture(t)
-	viol, err := HomeIsolationViolations(root, "fixture.example/home")
+	rep, err := HomeIsolationCheck(root, "fixture.example/home")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(viol) != 4 {
-		t.Fatalf("got %d violations, want 4 (bare / helper-hidden / dot-import / aliased):\n  %s", len(viol), strings.Join(viol, "\n  "))
+	if len(rep.Violations) != 4 {
+		t.Fatalf("got %d violations, want 4 (bare / helper-hidden / dot-import / aliased):\n  %s", len(rep.Violations), strings.Join(rep.Violations, "\n  "))
 	}
 	wants := []string{"TestBare", "TestViaHelper", "TestDotImport", "TestAliased"}
 	for _, want := range wants {
 		found := false
-		for _, v := range viol {
+		for _, v := range rep.Violations {
 			if strings.Contains(v, want) {
 				found = true
 				break
 			}
 		}
 		if !found {
-			t.Errorf("leak %s not reported:\n  %s", want, strings.Join(viol, "\n  "))
+			t.Errorf("leak %s not reported:\n  %s", want, strings.Join(rep.Violations, "\n  "))
 		}
 	}
-	for _, v := range viol {
+	for _, v := range rep.Violations {
 		if !strings.Contains(v, "SEEK_HOME") {
 			t.Errorf("violation %q does not name the fix (SEEK_HOME)", v)
 		}
@@ -242,12 +244,12 @@ func TestGuardHomeIsolation_FlagsLeaks(t *testing.T) {
 // already have isolation, or to stop using fixtures.
 func TestGuardHomeIsolation_AcceptsIsolatedShapes(t *testing.T) {
 	root := homeFixture(t)
-	viol, err := HomeIsolationViolations(root, "fixture.example/home")
+	rep, err := HomeIsolationCheck(root, "fixture.example/home")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, ok := range []string{"TestClean", "TestCleanHelper", "TestDefaultNoOverride"} {
-		for _, v := range viol {
+		for _, v := range rep.Violations {
 			if strings.Contains(v, ok) {
 				t.Errorf("isolated test %s falsely flagged: %s", ok, v)
 			}
@@ -279,12 +281,12 @@ import (
 func TestDotted(t *testing.T) { _, _ = dotted.Home() }
 `,
 	})
-	viol, err := HomeIsolationViolations(root, "fixture.example/alias")
+	rep, err := HomeIsolationCheck(root, "fixture.example/alias")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(viol) != 1 || !strings.Contains(viol[0], "TestDotted") {
-		t.Fatalf("aliased import not followed: %v", viol)
+	if len(rep.Violations) != 1 || !strings.Contains(rep.Violations[0], "TestDotted") {
+		t.Fatalf("aliased import not followed: %v", rep.Violations)
 	}
 }
 
@@ -316,12 +318,12 @@ func TestUnrelated(t *testing.T) {
 }
 `,
 	})
-	viol, err := HomeIsolationViolations(root, "fixture.example/unrelated")
+	rep, err := HomeIsolationCheck(root, "fixture.example/unrelated")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(viol) != 0 {
-		t.Fatalf("bare same-name call without the import was treated as a home reach: %v", viol)
+	if len(rep.Violations) != 0 {
+		t.Fatalf("bare same-name call without the import was treated as a home reach: %v", rep.Violations)
 	}
 }
 
@@ -349,12 +351,12 @@ func TestHome(t *testing.T) {
 }
 `,
 	})
-	viol, err := HomeIsolationViolations(root, "fixture.example/exempt")
+	rep, err := HomeIsolationCheck(root, "fixture.example/exempt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(viol) != 0 {
-		t.Fatalf("internal/paths must be exempt, got: %v", viol)
+	if len(rep.Violations) != 0 {
+		t.Fatalf("internal/paths must be exempt, got: %v", rep.Violations)
 	}
 }
 
@@ -382,12 +384,12 @@ import (
 func TestFixtureTree(t *testing.T) { _, _ = paths.Home() }
 `,
 	})
-	viol, err := HomeIsolationViolations(root, "fixture.example/scope")
+	rep, err := HomeIsolationCheck(root, "fixture.example/scope")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(viol) != 0 {
-		t.Fatalf("testdata walked: %v", viol)
+	if len(rep.Violations) != 0 {
+		t.Fatalf("testdata walked: %v", rep.Violations)
 	}
 }
 
