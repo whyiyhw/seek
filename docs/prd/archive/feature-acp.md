@@ -166,7 +166,7 @@ ACP 仍在演进。实施前**锁定一个目标 spec 版本**（Zed 当前 ACP�
 
 **落点顺序（实现细节，改这条路径的人容易搞错）**：判定必须在**抢 turn 门之前**（否则语义退化成"等前一轮跑完"，和旧的吞掉没区别），但必须在 `buildACPPromptText` 与**空文本判定之后**（空 prompt 不该注入，与既有的 `end_turn` + "empty prompt" 分支一致），**并且要在 `b.askUser.beginTurn` / `b.ask.beginTurn` 之前**——注入不产生自己的轮次，就不该抢走按 ctx 绑定的审批作用域，否则会把在跑那轮的表单挤掉。
 
-**落地位置与卡面文字的偏差（据实记录）**：卡面写的是"在 `acpBackend.Prompt` 里、turn 门之前调用 `QueueUserMessage`"，实际落点是**传输层 dispatch + 后端 `PromptDuringTurn` 两段**（见下"分层"）。理由：c_n3hdal 的硬约束是"绝不排队静默"，而"本 session 是否有一轮在飞"的唯一权威是传输层的 `cancels` 表——内联进 `Prompt` 的话，第二条 prompt 会先阻塞在 turn 门上（旧行为），等门开了才发现前一轮已经结束，语义既不是注入也不是拒绝。两条约束在新位置仍成立：`PromptDuringTurn` 不抢 turn 门、且在 `beginTurn` 之前调用。
+**落地位置与卡面文字的偏差（据实记录）**：卡面写的是"在 `acpBackend.Prompt` 里、turn 门之前调用 `QueueUserMessage`"，实际落点是**传输层 dispatch + 后端 `PromptDuringTurn` 两段**（见下"分层"）。理由：c_n3hdal 的硬约束是"绝不排队静默"，而"本 session 是否有一轮在飞"的唯一权威是传输层的 `cancels` 表——内联进 `Prompt` 的话，第二条 prompt 会先阻塞在 turn 门上（旧行为），等门开了才发现前一轮已经结束，语义既不是注入也不是拒绝。两条约束在新位置仍成立：`PromptDuringTurn` 不抢 turn 门、且在 `beginTurn` 之前调用。副作用一处，据实记：空文本的第二条 prompt 在这一层答 `-32000`（"empty prompt" 拒绝，客户端可重试），**不**走第一个 prompt 的 `end_turn` + "empty prompt" 分支——后者是"这条 prompt 什么都没做"的收尾，用在回合中的第二条上会让客户端以为它被吞了。
 
 **分层（两半各在哪）**：`internal/acp` dispatch 探测「本 session 是否有一轮在飞」（`busy(sessionID)`，与 `session/new`/`set_config_option`/`set_mode` 同一张 `cancels` 表的同一把锁），有则问可选兄弟接口 `TurnInjector`；它拒绝就回 `-32000` **回合间拒绝**（绝不排队静默——那是 c_n3hdal 的 bug 本体）。后端 `acpBackend.PromptDuringTurn` 判断**这具体一句**能否注入。
 
