@@ -147,65 +147,95 @@ func KernelEdges(root, mod string, kernels, gooses []string) ([]string, error) {
 	return edges, nil
 }
 
-// SchemaShapeViolations reports Tool.Schema() implementations whose body
-// is anything other than a single `return <package-level value | struct
-// field>`.
-//
-// The prefix-cache contract (pkg/tools doc, PRD §4.8.1) needs byte
-// stability across turns. A Schema() that calls a builder or returns a
-// literal recomputes the bytes at each call site's mercy and is the
-// shape that historically drifted; returning a package-level value makes
-// stability a property of the declaration, not of discipline.
-//
-// dirs are walked recursively; _test.go files are skipped so fixture
-// stubs (which legitimately return `json.RawMessage(`{"type":"object"}`)`)
-// do not trip the guard.
-func SchemaShapeViolations(root string, dirs []string) ([]string, error) {
+// walkGoFiles parses every .go file under root/dirs and hands each to fn.
+// testFiles selects _test.go (true) or production files (false) — the two
+// guard kinds look at opposite halves of the tree.
+func walkGoFiles(root string, dirs []string, testFiles bool, fn func(path string, f *ast.File, fset *token.FileSet)) error {
 	fset := token.NewFileSet()
-	var out []string
 	for _, rel := range dirs {
 		base := filepath.Join(root, filepath.FromSlash(rel))
 		err := filepath.Walk(base, func(path string, info os.FileInfo, err error) error {
 			if err != nil {
 				return err
 			}
-			if info.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			if info.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") != testFiles {
 				return nil
 			}
 			f, err := parser.ParseFile(fset, path, nil, 0)
 			if err != nil {
 				return err
 			}
-			for _, decl := range f.Decls {
-				fn, ok := decl.(*ast.FuncDecl)
-				if !ok || fn.Recv == nil || fn.Name.Name != "Schema" || fn.Body == nil {
-					continue
-				}
-				pos := fset.Position(fn.Pos())
-				if len(fn.Body.List) != 1 {
-					out = append(out, fmt.Sprintf("%s: Schema() body has %d statements, want exactly one `return <const|field>` (schemas must not be rebuilt per call)",
-						pos, len(fn.Body.List)))
-					continue
-				}
-				rs, ok := fn.Body.List[0].(*ast.ReturnStmt)
-				if !ok || len(rs.Results) != 1 {
-					out = append(out, fmt.Sprintf("%s: Schema() body is not a single-value return", pos))
-					continue
-				}
-				switch rs.Results[0].(type) {
-				case *ast.Ident, *ast.SelectorExpr:
-					// package-level schema value, or a field copied at
-					// construction time (struct value type) — both stable.
-				default:
-					out = append(out, fmt.Sprintf("%s: Schema() returns a computed expression (%s), not a package-level value or struct field — wire bytes would be rebuilt per call and the prefix cache would collapse",
-						pos, exprKind(rs.Results[0])))
-				}
-			}
+			fn(path, f, fset)
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
+	}
+	return nil
+}
+
+// schemaMethods walks dirs and reports each declared `Schema()` method via
+// fn (nil fn = count only). Shared so the shape guard and the
+// "did it scan anything" counter can never disagree about which methods
+// exist.
+func schemaMethods(root string, dirs []string, fn func(f *ast.File, decl *ast.FuncDecl, fset *token.FileSet)) (int, error) {
+	n := 0
+	err := walkGoFiles(root, dirs, false, func(_ string, f *ast.File, fset *token.FileSet) {
+		for _, decl := range f.Decls {
+			m, ok := decl.(*ast.FuncDecl)
+			if !ok || m.Recv == nil || m.Name.Name != "Schema" {
+				continue
+			}
+			n++
+			if fn != nil {
+				fn(f, m, fset)
+			}
+		}
+	})
+	return n, err
+}
+
+// SchemaShapeViolations reports Tool.Schema() implementations whose body
+// is anything other than a single `return <package-level value | struct
+// field>`.
+//
+// The prefix-cache contract (internal/tools doc, PRD §4.8.1) needs byte
+// stability across turns. A Schema() that calls a builder or returns a
+// literal recomputes the bytes at each call site's mercy and is the shape
+// that historically drifted; returning a package-level value makes
+// stability a property of the declaration, not of discipline.
+//
+// _test.go files are skipped so fixture stubs that legitimately inline a
+// one-line schema do not trip the guard.
+func SchemaShapeViolations(root string, dirs []string) ([]string, error) {
+	var out []string
+	_, err := schemaMethods(root, dirs, func(_ *ast.File, fn *ast.FuncDecl, fset *token.FileSet) {
+		pos := fset.Position(fn.Pos())
+		if fn.Body == nil || len(fn.Body.List) != 1 {
+			n := 0
+			if fn.Body != nil {
+				n = len(fn.Body.List)
+			}
+			out = append(out, fmt.Sprintf("%s: Schema() body has %d statements, want exactly one `return <const|field>` (schemas must not be rebuilt per call)", pos, n))
+			return
+		}
+		rs, ok := fn.Body.List[0].(*ast.ReturnStmt)
+		if !ok || len(rs.Results) != 1 {
+			out = append(out, fmt.Sprintf("%s: Schema() body is not a single-value return", pos))
+			return
+		}
+		switch rs.Results[0].(type) {
+		case *ast.Ident, *ast.SelectorExpr:
+			// package-level schema value, or a field copied at construction
+			// time (struct value type) — both stable.
+		default:
+			out = append(out, fmt.Sprintf("%s: Schema() returns a computed expression (%s), not a package-level value or struct field — wire bytes would be rebuilt per call and the prefix cache would collapse",
+				pos, exprKind(rs.Results[0])))
+		}
+	})
+	if err != nil {
+		return nil, err
 	}
 	sort.Strings(out)
 	return out, nil
@@ -216,33 +246,7 @@ func SchemaShapeViolations(root string, dirs []string) ([]string, error) {
 // prove the schema guard inspects a non-empty set — "no violations" is
 // meaningless if nothing was scanned.
 func CountSchemaMethods(root string, dirs []string) (int, error) {
-	fset := token.NewFileSet()
-	n := 0
-	for _, rel := range dirs {
-		err := filepath.Walk(filepath.Join(root, filepath.FromSlash(rel)), func(path string, info os.FileInfo, err error) error {
-			if err != nil {
-				return err
-			}
-			if info.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			f, err := parser.ParseFile(fset, path, nil, 0)
-			if err != nil {
-				return err
-			}
-			for _, decl := range f.Decls {
-				fn, ok := decl.(*ast.FuncDecl)
-				if ok && fn.Recv != nil && fn.Name.Name == "Schema" {
-					n++
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return 0, err
-		}
-	}
-	return n, nil
+	return schemaMethods(root, dirs, nil)
 }
 
 func exprKind(e ast.Expr) string {
