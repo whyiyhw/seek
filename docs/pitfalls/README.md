@@ -1,12 +1,11 @@
 # seek pitfalls log
 
-Things that surprised us, and what we learned. **Single source of truth** — when
-something non-obvious bites, write it here. Since 2026-11-20 (card c_uxznyn) the
-ledger is **one entry per file** under this directory: `<section>/<slug>.md` for
-live entries, `absorbed/` for superseded ones. The old single file
+Things that surprised us, and what we learned — **single source of truth**. Since
+2026-11-20 (card c_uxznyn) the ledger is **one entry per file**: `<section>/<slug>.md`
+for live entries, `absorbed/` for superseded ones. The old single file
 [`docs/pitfalls.md`](../pitfalls.md) is a static pointer stub — the split ended the
-pattern where every branch appending to one file met every other branch in a merge
-conflict (31 of 46 conflict events in one week, 2026-11).
+pattern of every branch appending to one file and colliding in a merge conflict
+(31 of 46 conflict events in one week, 2026-11).
 
 ## Format
 
@@ -58,8 +57,8 @@ title: `grep -rl '<entry title>' docs/pitfalls/`.
 - **Live pitfall = any `### ` heading without the `[已吸收]` prefix, outside
   `absorbed/`.** `scripts/pitfall-to-eval.sh` scaffolds only from live entries.
 - **Archive pass**: marked entries stay in their section until a periodic pass moves
-  them verbatim into `absorbed/` (the 2026-11-19 pass created `docs/pitfalls-archive.md`
-  — 15 entries, 26 031 B — and the 2026-11-20 split folded it into `absorbed/`, `git log -- docs/pitfalls-archive.md` keeps the pass header).
+  them verbatim into `absorbed/` (2026-11-19 created `docs/pitfalls-archive.md` — 15
+  entries, 26 031 B — and 2026-11-20 folded it into `absorbed/`; `git log -- docs/pitfalls-archive.md` keeps the pass header).
 - `Reading order for newcomers` below is prose navigation, not entries — not counted.
 
 ## Reading order for newcomers
@@ -88,7 +87,6 @@ AGENTS.md 2026-11-14 under a budget ratchet; AGENTS.md keeps the core + a pointe
 
 ## Split mechanics (for maintainers)
 
-`scripts/pitfalls-split.sh` did the one-time conversion and stays re-runnable on
-purpose: a branch still carrying old-format entries runs it once after merging main,
-and the entries become normal files (already-migrated ones are skipped byte-identically).
-The stub in `docs/pitfalls.md` says the same.
+`scripts/pitfalls-split.sh` did the one-time conversion and stays re-runnable: a branch
+still carrying old-format entries runs it once after merging main, and the entries
+become normal files (already-migrated ones are skipped byte-identically).
