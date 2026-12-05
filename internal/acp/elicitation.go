@@ -46,13 +46,19 @@ const (
 // encoding/json), so a client with more capabilities than this struct
 // describes loses nothing.
 //
-// The struct is deliberately small: seek only ever gates on
-// `elicitation.form`. fs/terminal are carried because they are the two
-// neighbours every client sends and having them here makes the trace
-// readable — nothing reads them yet.
+// The struct is deliberately small: seek gates on `elicitation.form`
+// (the ask_user lane) and `terminal` (the terminal channel — see
+// SupportsTerminal in terminal.go). fs is carried for trace readability
+// only; nothing reads it.
 type ClientCapabilities struct {
 	Elicitation *ElicitationCapabilities `json:"elicitation,omitempty"`
-	Terminal    bool                     `json:"terminal,omitempty"`
+	// Terminal is the client's terminal-channel advertisement (schema:
+	// ClientCapabilities.terminal). Read through SupportsTerminal (the
+	// gate), never directly: the _meta switch can revoke it.
+	Terminal bool `json:"terminal,omitempty"`
+	// Meta carries the client's `_meta` object raw; the terminal lane
+	// reads the `terminal_output` kill switch out of it (terminal.go).
+	Meta map[string]json.RawMessage `json:"_meta,omitempty"`
 }
 
 // ElicitationCapabilities mirrors the schema: an OBJECT whose sub-fields

@@ -73,6 +73,7 @@ seek 出现在 **Agent 面板**里，不在 Extensions：
 - ✅ **取消**：Zed 中断一轮 → seek 收到 `session/cancel`，干净停。
 - ✅ **终止可观测**（2026-11-21，c_vfgeam）：每轮 `session/prompt` 结束时，seek 在响应帧**之前**发一条结构化终止通知，`stopReason` 五值枚举 + 可读 detail + 原始 `finishReason`——断流/静默死亡不再无声，见 §4.1。
 - ✅ **上下文余量上报（2026-11-21，卡 c_uzlczr）**：每个完成的模型回合通过 `session/update` 发一帧 ACP 的 `usage_update`，客户端据此显示余量条/百分比。字段是**协议自己的**（[RFC/RFD "Session Context Size and Cost"](https://agentclientprotocol.com/rfds/session-usage)）：`used`（当前上下文占用量）+ `size`（该模型窗口大小），余量与百分比由客户端自己算（`size - used` / `used/size`）。seek 额外把 `percent` / `severity` 放在协议预留的 `_meta.seek.ctx` 里，近阈值那一帧再多 `alert` + 一句 `notice`（详见 §5.6）。数字口径与 TUI 状态栏 `formatBudget`、Web 顶栏 ctxmeter **同源**：占用 = **末个回合**的 prompt+completion（累计值会随历史逐轮重发二次膨胀），窗口 = `internal/budget.Limit(model)`，阈值 = `budget.Classify` 的 0.60/0.75。零新数据源、零新表。
+- ✅ **bash 走客户端终端（2026-12-04，卡 c_jvz5cu）**：客户端申报 `clientCapabilities.terminal:true` 时，前台的 bash 命令**交给客户端自己的终端**执行（`terminal/create` → `terminal/wait_for_exit` → `terminal/output` → `terminal/release`），卡片里带协议的 `{type:"terminal",terminalId}` 内容块——Paseo/Zed 因此渲染真终端流而不是一段纯文本；退出码/输出仍进模型侧工具结果，且与本地执行**逐字节同形**。不申报 / create 失败（如 -32601）→ 该会话熔断回本地，回合不失败（§5.8）。
 
 ---
 
@@ -419,6 +420,39 @@ acp: mcp closed 1 server(s)
 - 因此**在双路落地前，本机 Paseo 车道从未真正跑起来过一次 ask_user**：`/tmp/seek-acp.log`（345 MB / 10170 次真实握手）里 seek→client 的 `elicitation/create` 是 0 帧——那段历史正是本卡（c_7bqiq5）存在的原因。
 - **zcode bridge 已实现同一条判断**（`zcode-acp-server/dist/server.js:1313` 的 `supportsElicitationForm()`，注释自述"When true, AskUserQuestion / ExitPlanMode can use the richer elicitation/create form UI; otherwise they fall back to session/request_permission"）——它和我们走的是同一条双路：有表单用表单，没有就退 request_permission。真 Zed 依旧走表单，行为不变。
 - **Paseo 里活着的那条通道就是 `session/request_permission`**（它的客户端实现了 `requestPermission`；`isACPChooserRequest(options)` 专门判「同种 allow 重复出现」并把 `toolCall.content` 当题干渲染，正是给 chooser 形态准备的）。这就是上面那条 fallback 的实证依据——不是推测，是它自己的代码在等这种形状。
+
+### 5.8 bash 走客户端终端 / Terminal channel（卡 c_jvz5cu）
+
+**一句话**：客户端申报 `clientCapabilities.terminal:true` → 前台 bash 的执行交给客户端的终端（`terminal/*` 五方法），卡片嵌真终端流；不申报或任何一步失败 → 该会话熔断回本地执行，模型侧结果逐字节不变。
+
+**能力闸（seek 侧唯一判据）**：`internal/acp/terminal.go` 的 `ClientCapabilities.SupportsTerminal()`——`terminal:true` 且 `_meta.terminal_output` 未显式关。Paseo 0.17.4 的基线 `BASE_ACP_CLIENT_CAPABILITIES` 恒含 `terminal:true`，所以它天然走这条；`initialize` 时先打印 `acp: terminal channel enabled (client advertises terminal)`。
+
+**请求序列（seek → 客户端，全部复用 `Server.Call` 的 id/超时通道）**：
+
+```json
+{"jsonrpc":"2.0","id":"p1","method":"terminal/create","params":{
+  "sessionId":"20261204-…","command":"/bin/sh","args":["-c","go test ./…"],
+  "cwd":"/abs/project","outputByteLimit":16384}}
+// → {"terminalId":"<client-minted>"}
+
+{"jsonrpc":"2.0","id":"p2","method":"terminal/wait_for_exit","params":{"sessionId":"…","terminalId":"…"}}
+// → {"exitCode":0}   (或 {"signal":"..."})
+
+{"jsonrpc":"2.0","id":"p3","method":"terminal/output","params":{"sessionId":"…","terminalId":"…"}}
+// → {"output":"…","truncated":false,"exitStatus":{"exitCode":0}}
+```
+
+超时档位（`internal/acp/terminal.go`）：create 30s、output 5s、kill 5s、release 5s；`wait_for_exit` 用**该命令自己的 timeout**（bash 已夹到 100ms–10m）。命令超时 → `terminal/kill` 并照本地路径的形态报 `TIMED OUT`。`release` 只在**最后一次 `tool_call_update` 写出之后**发（Paseo 的 `extractTerminalContent(content, terminals)` 按 terminalId 查它自己的活表，release 早了卡片就空）。
+
+**卡片**：bash 的收尾 `tool_call_update` 追加 `content:[{"type":"terminal","terminalId":"…"}]`。`rawOutput` 仍在（模型侧文本兜底，也是没有终端通道的客户端的唯一来源）。`buildShellToolDetail` 优先读 terminal 的 output/exitCode，其次回落 rawOutput，两级共存。
+
+**模型侧无感**：只有「前台 + runner 提供」才外委；deny 守卫 / 权限 / 参数校验 / 后台任务分支**一律本地跑**。结果字符串由**同一个 formatter**（`bash.go` 的 `formatResult`）产出（`$ cmd` + `(exit=N, elapsed=…)` + output + hint + sandbox 段），所以本地和终端两条路逐字节同形——唯 `elapsed` 是真实时钟。
+
+**熔断（永久，按会话）**：`terminal/create` 任何失败（-32601 / 超时 / 断线 / 别的客户端错误）→ stderr 一行 `acp: terminal channel disabled for this session: …`，此后该会话每个 bash 都本地跑，回合绝不失败。**create 成功之后不再允许回退本地**——命令已经在客户端跑起来了，再本地跑一次就是重复执行副作用；后续步骤（wait/output/kill）尽力而为，runner 仍报 handled。
+
+**车道闸**：runner 只在 `runACP`（`main.go` 的 `acpLane == true`）里装。TUI / print / rpc / benchmark / goal 车道 `terminals` 为 nil、`goalBash` 无 runner——零行为变化。`--no-save` 下照常（terminal 通道不依赖 store）。
+
+**已知边界（环境）**：客户端终端是 agent 进程的**兄弟进程**，继承的是客户端自己的启动环境，不是 seek 的 `childenv.Sanitized` 环境——也就是说本地执行那条「模型命令看不到 `DEEPSEEK_API_KEY` / `GH_TOKEN`」的擦除，在终端通道上不适用（`terminal/create` 的 `env` 只能覆盖、不能删除变量）。这是「命令在你的终端里跑」这一件事本身带来的，和 `internal/hooks` 的 shell 片段同级信任；不接受这一点的客户端可用 `_meta.{"terminal_output":false}` 关掉整条通道（回到本地执行）。
 
 ---
 

@@ -68,6 +68,14 @@ func (p InitializeParams) SupportsElicitationForm() bool {
 	return p.ClientCapabilities != nil && p.ClientCapabilities.SupportsElicitationForm()
 }
 
+// SupportsTerminal is the nil-safe gate for the client terminal channel
+// (terminal.go). A client that declares no capabilities, or declares
+// `terminal` without meaning it, answers false — and every bash call then
+// runs locally, exactly as before this channel existed.
+func (p InitializeParams) SupportsTerminal() bool {
+	return p.ClientCapabilities != nil && p.ClientCapabilities.SupportsTerminal()
+}
+
 type InitializeResult struct {
 	ProtocolVersion   int               `json:"protocolVersion"`
 	AgentCapabilities AgentCapabilities `json:"agentCapabilities"`
@@ -534,7 +542,9 @@ func (s *Server) deliverResponse(f *request) {
 	s.mu.Unlock()
 	if ok {
 		if f.Error != nil {
-			ch <- callResult{err: fmt.Errorf("acp: client error on request %s: %d %s", id, f.Error.Code, f.Error.Message)}
+			// Typed so callers can classify (the terminal lane's circuit
+			// breaker keys on -32601 — see IsMethodNotFound).
+			ch <- callResult{err: &ClientError{ID: id, Code: f.Error.Code, Message: f.Error.Message}}
 		} else {
 			ch <- callResult{raw: f.Result}
 		}

@@ -160,6 +160,61 @@ type Tool struct {
 	// advisory caps the success-path [hint:] trailer to one firing per
 	// class per session. Nil in a zero-value Tool (tests) → uncapped.
 	advisory *advisoryLimiter
+	// runner optionally delegates FOREGROUND execution to an out-of-process
+	// executor — the ACP lane's client terminal (acp_terminal.go). Nil on
+	// every other lane, so their behaviour is byte-for-byte unchanged.
+	runner Runner
+}
+
+// RunnerRequest is everything an out-of-process executor needs to reproduce
+// the local execution contract for one command.
+type RunnerRequest struct {
+	// Command is the command as the local shell would run it (after
+	// stripRedundantCD — the same text the local path hands /bin/sh).
+	Command string
+	// Cwd is the policy's pinned working directory ("" = the runner's own).
+	Cwd string
+	// Timeout is the clamped deadline the caller expects the command to
+	// finish within.
+	Timeout time.Duration
+	// CallID is the agent's tool-call id, read from the ctx
+	// (tools.CallIDFromContext). Runners that must tie side state to a
+	// tool call (the ACP terminal id) key on it. May be empty in tests.
+	CallID string
+}
+
+// Result is what a Runner reports back. The fields are deliberately the
+// same facts the local path derives from os/exec, so the caller can format
+// ONE result string shape regardless of who executed.
+type Result struct {
+	Output   string
+	ExitCode int
+	// TimedOut marks a command the runner had to kill at the deadline —
+	// it rides the header as ", TIMED OUT" exactly like the local path.
+	TimedOut bool
+	// Truncated marks output the runner bounded by its own byte limit.
+	// Honest annotation, model-visible, so a cut tail is never mistaken
+	// for the command's real ending.
+	Truncated bool
+}
+
+// Runner executes a command somewhere else (a client-owned terminal). The
+// bool reports whether it handled the call; false means "fall back to
+// local execution" (unarmed lane, circuit breaker tripped, …).
+type Runner func(ctx context.Context, req RunnerRequest) (Result, bool)
+
+// WithRunner installs the optional out-of-process executor. Guards (deny /
+// permission), argument validation and the background branch ALL still run
+// here — only a foreground execution is delegable, and only when the runner
+// says it handled it. Result formatting is shared with the local path, so
+// the model sees the same bytes either way.
+//
+// The ACP lane is the only caller today: its client (paseo/Zed) can run the
+// command in a terminal it renders, which is what makes the tool card show a
+// real terminal stream instead of a text blob (card c_jvz5cu).
+func (t Tool) WithRunner(r Runner) Tool {
+	t.runner = r
+	return t
 }
 
 // WithEnvPassthrough names variables that survive the credential scrub
@@ -321,6 +376,29 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 	cctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Millisecond)
 	defer cancel()
 
+	// Out-of-process execution: the ACP lane's client terminal (c_jvz5cu).
+	// Only a FOREGROUND command is delegable — every guard above already
+	// ran — and a runner that declines (unarmed / circuit-broken) falls
+	// straight through to the local path below. The result is assembled by
+	// the SAME formatter, so the model reads identical bytes either way.
+	if t.runner != nil {
+		start := time.Now()
+		if r, ok := t.runner(ctx, RunnerRequest{
+			Command: execCommand,
+			Cwd:     t.policy.CWD(),
+			Timeout: time.Duration(timeout) * time.Millisecond,
+			CallID:  tools.CallIDFromContext(ctx),
+		}); ok {
+			return t.formatResult(a.Command, execCommand, a, execOutcome{
+				output:          []byte(r.Output),
+				exitCode:        r.ExitCode,
+				timedOut:        r.TimedOut,
+				dur:             time.Since(start),
+				clientTruncated: r.Truncated,
+			}), nil
+		}
+	}
+
 	shell, shArgs := t.shellArgv(execCommand)
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
@@ -387,7 +465,7 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 	}()
 	dur := time.Since(start)
 
-	output, elidedBytes := clampOutput(buf.snapshot())
+	output := buf.snapshot()
 
 	exitCode := 0
 	timedOut := false
@@ -405,17 +483,50 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 			exitCode = ee.ExitCode()
 		} else if !forcedExit {
 			// Non-exit error (e.g. shell not found). Surface verbatim so
-			// the model can adjust.
-			return "", fmt.Errorf("bash: %w (output: %s)", err, string(output))
+			// the model can adjust. The output is clamped here only so the
+			// error text stays within the same budget.
+			errOut, _ := clampOutput(output)
+			return "", fmt.Errorf("bash: %w (output: %s)", err, string(errOut))
 		}
 	}
 
-	header := fmt.Sprintf("$ %s\n(exit=%d, elapsed=%s", a.Command, exitCode, dur.Round(time.Millisecond))
-	if timedOut {
+	return t.formatResult(a.Command, execCommand, a, execOutcome{
+		output:   output,
+		exitCode: exitCode,
+		timedOut: timedOut,
+		dur:      dur,
+	}), nil
+}
+
+// execOutcome is the raw material both execution paths produce, kept in
+// one shape so the result formatter has exactly one implementation (the
+// byte-identity requirement of the Runner seam).
+type execOutcome struct {
+	output          []byte
+	exitCode        int
+	timedOut        bool
+	dur             time.Duration
+	clientTruncated bool // runner-reported truncation (its own byte limit)
+}
+
+// formatResult renders the model-visible tool result: the `$ cmd` /
+// `(exit=…)` header, the (clamped) output, the advisory hint, and the
+// sandbox attribution. Shared by the local and runner paths — the fast-path
+// assertion in the card is that these are byte-for-byte identical.
+func (t Tool) formatResult(shownCommand, execCommand string, a Args, o execOutcome) string {
+	// Both paths funnel through the same budget: a runner reports output
+	// bounded by its own client-side limit, the local path by pipes — the
+	// clamp is what makes the two results byte-comparable.
+	output, elidedBytes := clampOutput(o.output)
+	header := fmt.Sprintf("$ %s\n(exit=%d, elapsed=%s", shownCommand, o.exitCode, o.dur.Round(time.Millisecond))
+	if o.timedOut {
 		header += ", TIMED OUT"
 	}
 	if elidedBytes > 0 {
 		header += fmt.Sprintf(", %d bytes elided mid-output (head+tail kept)", elidedBytes)
+	}
+	if o.clientTruncated {
+		header += ", output truncated by the client terminal's byte limit"
 	}
 	if a.strippedCD {
 		header += ", ran without the redundant `cd` prefix"
@@ -435,10 +546,10 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 	// expensive under autopilot where nobody is watching the model retry
 	// a path it will never be allowed to write. Appended (not
 	// substituted) so the command's own output stays intact.
-	if diag, hint := diagnoseSandbox(t.sandbox, exitCode, result); diag != sandboxDiagNone {
+	if diag, hint := diagnoseSandbox(t.sandbox, o.exitCode, result); diag != sandboxDiagNone {
 		result += "\n[sandbox: " + hint + "]\n"
 	}
-	return result, nil
+	return result
 }
 
 // runBackground launches the command detached and returns immediately

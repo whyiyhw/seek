@@ -1793,6 +1793,10 @@ func (a *Agent) runTurnLLM(ctx context.Context, out chan<- Event) (deepseek.Mess
 // piped through as ToolDelta events so the TUI can render reasoner
 // chain-of-thought live instead of staring at a spinner for 30+ seconds.
 func (a *Agent) dispatchTool(ctx context.Context, tc deepseek.ToolCall, out chan<- Event) (string, error) {
+	// The tool-call id rides the ctx so a tool that ties side state to the
+	// call (bash's ACP terminal runner, c_jvz5cu) can key on it without a
+	// Sink/interface change.
+	ctx = tools.WithCallID(ctx, tc.ID)
 	out <- ToolExecStart{
 		CallID: tc.ID,
 		Name:   tc.Function.Name,
