@@ -42,9 +42,14 @@ const (
 
 // Frame stopReason values — the seek-side enum carried on the
 // _seek_turn_stop termination frame. Superset of the response enum's
-// reachable values plus the two states only the frame can name:
-// silent_timeout (upstream went quiet and the HTTP deadline fired) and
-// internal_error (anything else that killed the turn).
+// reachable values plus the three states only the frame can name:
+// silent_timeout (upstream went quiet and the HTTP deadline fired),
+// internal_error (anything else that killed the turn), and injected
+// (this session/prompt's text was folded into a turn that was already
+// running — the prompt never produced a turn of its own, so the
+// response is the spec's end_turn while this frame carries the truth
+// the spec enum has no value for; see Prompt's mid-turn injection
+// branch).
 const (
 	FrameStopEndTurn       = "end_turn"
 	FrameStopMaxTokens     = "max_tokens"
@@ -52,6 +57,7 @@ const (
 	FrameStopSilentTimeout = "silent_timeout"
 	FrameStopCancelled     = "cancelled"
 	FrameStopInternalError = "internal_error"
+	FrameStopInjected      = "injected"
 )
 
 // TurnStopSessionUpdate is the sessionUpdate tag of the termination
