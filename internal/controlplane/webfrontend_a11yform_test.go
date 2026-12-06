@@ -18,10 +18,11 @@ package controlplane
 // 三条守卫各管一段，缺一条其余两条就成了半截修法：
 //
 //	L 可编程名称：主脚本里每一个 setCtl() 造的控件都有名称来源——行标签（直接作
-//	  setRow 第二参，setRow 给它落 <label for> 并把行说明经 aria-describedby 挂上）、
-//	  开关盒 <label class="set-switch">（checkbox 放进盒里）、或自带 aria-label
-//	  （控件组里没有可见文字可引用的下拉 / 阈值 / 新增框）；.set-row .k 规则仍在
-//	  （标签靠它保住原视觉）。
+//	  setRow 第二参，setRow 给它落 <label for> 并把行说明经 aria-describedby 挂上；
+//	  搜索窗按变量名收口到它的下一次声明）、开关盒 <label class="set-switch">
+//	  （checkbox 放进盒里）、或自带 aria-label（控件组里没有可见文字可引用的下拉 /
+//	  阈值 / 新增框）；.set-row .k 规则仍在（标签靠它保住原视觉）。同 id 的两次构造
+//	  只有在 if / else 互斥分支里才算一个控件，判不出就当重复（宁红勿绿）。
 //	H 标题层级：静态标记恰一个 <h1>（会话标题 #conv-title）；每个 .pane-bar 的标题是
 //	  <h2 class="pane-title">；静态标记里的 <h3> 之前有面板的 h2；主脚本不另造 h1；
 //	  两条标题规则带着 margin:0 与原有的字号 / 字重（换标签不改视觉）。面板标题落
@@ -31,8 +32,9 @@ package controlplane
 //	B 框线对比度：--seek-line-ctl 两套主题都在场，对 modal / inset / panel 实算
 //	  >= 3:1；.set-ctl 与开关 checkbox 的框线走它（checkbox 先 appearance:none——
 //	  原生框线颜色跟系统主题走，作者管不到）；.set-ctl:focus-visible 的环色对新框线
-//	  与底面也 >= 3:1（石板灰的 --seek-line-focus 对新框线只剩约 1.4:1）；行分隔线
-//	  仍走 --seek-line-2，--seek-line / --seek-line-2 两个 token 的值一字未动。
+//	  与底面也 >= 3:1（石板灰的 --seek-line-focus 对新框线只剩约 1.4:1）；自绘的
+//	  勾选态填充 --seek-cta 对底面、勾 --seek-cta-fg 对填充 >= 3:1；行分隔线仍走
+//	  --seek-line-2，--seek-line / --seek-line-2 两个 token 的值一字未动。
 //
 // 静态断言管不到真实读屏与像素，那部分由 scripts/web-page-review.sh 的镜头
 // 10/17/24/31（1440/390 亮暗）人眼过目。消息 / 记忆正文里的 markdown 标题级别由
@@ -129,17 +131,25 @@ func jsFuncSrc(js, name string) string {
 // (「默认 provider」的 select 与兜底 input 同 id，但一个在 if 里、一个在 else 里，
 // 运行时只存在其一). Braces are counted outside string literals and comments;
 // only the stretch between two same-id constructions is ever scanned.
+//
+// 认不出就判「不互斥」（宁红勿绿）：除法与正则字面量共用一个 /，这里不猜——遇到不是
+// 注释开头的 /、或模板字面量的反引号，直接返回 false，由失败信息点名「先扩守卫」。
 func jsElseBranch(js string, a, b int) bool {
 	depth, inElse := 0, false // depth 相对 a 所在的那一层
 	for i := a; i < b; i++ {
 		switch c := js[i]; {
-		case c == '\'' || c == '"' || c == '`':
+		case c == '\'' || c == '"':
 			for i++; i < b && js[i] != c; i++ {
 				if js[i] == '\\' {
 					i++
 				}
 			}
-		case c == '/' && i+1 < b && (js[i+1] == '/' || js[i+1] == '*'):
+		case c == '`':
+			return false // 模板字面量的插值里什么都可能有，不替它作保
+		case c == '/':
+			if i+1 >= b || (js[i+1] != '/' && js[i+1] != '*') {
+				return false // 除法还是正则字面量，分不清
+			}
 			block := js[i+1] == '*'
 			for i += 2; i < b; i++ {
 				if block {
@@ -168,7 +178,8 @@ func jsElseBranch(js string, a, b int) bool {
 }
 
 // TestWeb_JsElseBranch pins the duplicate-id exemption's judge on miniatures:
-// only a then/else pair with no early exit counts as exclusive.
+// only a then/else pair with no early exit counts as exclusive, and syntax the
+// scanner cannot read never earns the exemption.
 func TestWeb_JsElseBranch(t *testing.T) {
 	const (
 		thenDecl = `const s = setCtl('select', { id: 'x', text: '{' });`
@@ -185,6 +196,10 @@ func TestWeb_JsElseBranch(t *testing.T) {
 		{"else 块先关上了", "if (a) {\n" + thenDecl + "\n} else {\n f();\n}\n" + elseDecl, false},
 		{"同一个块里", "{\n" + thenDecl + "\n" + elseDecl + "\n}", false},
 		{"catch 不是 else", "if (a) {\n" + thenDecl + "\n} catch (e) {\n" + elseDecl + "\n}", false},
+		// 正则字面量里的引号 / 花括号会被数错——认不出就不给豁免。
+		{"正则字面量", "if (a) {\n" + thenDecl + "\n h(/['{]/);\n} else {\n" + elseDecl + "\n}", false},
+		{"除法", "if (a) {\n" + thenDecl + "\n h(n / 2);\n} else {\n" + elseDecl + "\n}", false},
+		{"模板字面量", "if (a) {\n" + thenDecl + "\n h(`${a}`);\n} else {\n" + elseDecl + "\n}", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, b := strings.Index(tc.js, thenDecl), strings.Index(tc.js, elseDecl)
@@ -322,7 +337,7 @@ func setFormLabelProblems(page []byte) []string {
 
 	// 每个控件恰靠三种来源之一拿到名称。
 	seen := map[string]int{} // id → 首次构造的位置
-	for n, m := range decls {
+	for _, m := range decls {
 		varName, attrs := js[m[2]:m[3]], js[m[6]:m[7]]
 		id := setAttrID(attrs)
 		if id == "" {
@@ -330,7 +345,7 @@ func setFormLabelProblems(page []byte) []string {
 			continue
 		}
 		if at, dup := seen[id]; dup && !jsElseBranch(js, at, m[0]) {
-			probs = append(probs, fmt.Sprintf("设置控件 id %s 重复——两处构造不在 if / else 的互斥分支里，<label for> 只会指到第一处（c_uolixi）", id))
+			probs = append(probs, fmt.Sprintf("设置控件 id %s 重复——两处构造不在 if / else 的互斥分支里，或中间有守卫认不出的语法（除法 / 正则字面量 / 模板字面量）；<label for> 只会指到第一处，确属互斥就先扩守卫（c_uolixi）", id))
 		} else if !dup {
 			seen[id] = m[0]
 		}
@@ -341,10 +356,8 @@ func setFormLabelProblems(page []byte) []string {
 				probs = append(probs, fmt.Sprintf("#%s 的 aria-label 是空串——空名称等于没名称（c_uolixi）", id))
 			}
 		}
-		end := len(js) // 到下一个控件构造为止：这一段里的 setRow 第二参才是它的行标签
-		if n+1 < len(decls) {
-			end = decls[n+1][0]
-		}
+		// 行标签的搜索窗：到这个变量名下一次声明为止（兄弟块会复用 inp 这个名字）。
+		end := setDeclWindowEnd(js, varName, m[1])
 		for _, a := range setRowCtlArgRE.FindAllStringSubmatch(js[m[1]:end], -1) {
 			named = named || a[1] == varName
 		}
@@ -366,6 +379,51 @@ func setAttrID(attrs string) string {
 		return m[1]
 	}
 	return ""
+}
+
+// setDeclWindowEnd returns where the search for a control's row label stops:
+// at the next declaration of the same variable name, or the end of the
+// script. Bounding by the VARIABLE rather than by the next control lets a
+// block declare two controls first and label both afterwards, while a sibling
+// block reusing the name (`inp`) still closes the window.
+func setDeclWindowEnd(js, varName string, from int) int {
+	re := regexp.MustCompile(`\b(?:const|let|var)\s+` + regexp.QuoteMeta(varName) + `\b`)
+	if m := re.FindStringIndex(js[from:]); m != nil {
+		return from + m[0]
+	}
+	return len(js)
+}
+
+// TestWeb_SetDeclWindowEnd pins the row-label search window on a miniature.
+func TestWeb_SetDeclWindowEnd(t *testing.T) {
+	js := "const a = setCtl('input', { id: 'a' });\n" +
+		"const b = setCtl('input', { id: 'b' });\n" +
+		"setRow('A', a, 'x');\nsetRow('B', b, 'x');\n" +
+		"const inp = setCtl('input', { id: 'c' });\nsetRow('C', inp, 'x');\n" +
+		"const inp = setCtl('input', { id: 'd' });\nsetRow('D', inp, 'x');\n"
+	firstInp := strings.Index(js, "const inp =")
+	for _, tc := range []struct {
+		name     string
+		varName  string
+		from     int
+		hasLabel string // 窗口里必须找得到 / 找不到的 setRow 第二参
+		want     bool
+	}{
+		{"先声明两个控件、再逐个落行标签——第一个的窗口不截在第二个控件上", "a", strings.Index(js, "const b ="), "setRow('A', a,", true},
+		{"复用的变量名：前一个 inp 的窗口到下一个 const inp 为止", "inp", firstInp + len("const inp = setCtl('input', { id: 'c' });"), "setRow('D', inp,", false},
+		{"复用的变量名：前一个 inp 的窗口里有它自己的行标签", "inp", firstInp + len("const inp = setCtl('input', { id: 'c' });"), "setRow('C', inp,", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			end := setDeclWindowEnd(js, tc.varName, tc.from)
+			if got := strings.Contains(js[tc.from:end], tc.hasLabel); got != tc.want {
+				t.Errorf("window js[%d:%d] contains %q = %v, want %v", tc.from, end, tc.hasLabel, got, tc.want)
+			}
+		})
+	}
+	// 名字是前缀关系时 \b 要拦住：in 的窗口不能停在 const inp 上。
+	if end := setDeclWindowEnd(js, "in", 0); end != len(js) {
+		t.Errorf("window for %q stopped at %d on a longer identifier, want the end of the script", "in", end)
+	}
 }
 
 // TestWeb_PageSetFormLabels is the GOOD state: the embedded page as shipped
@@ -433,6 +491,20 @@ func TestWeb_SetFormLabelGuardDetects(t *testing.T) {
 		}
 		if probs := setFormLabelProblems([]byte(relaxed)); len(probs) > 0 {
 			t.Errorf("属性换序不改变名称来源，守卫不该红，得：%s", strings.Join(probs, "\n"))
+		}
+	})
+
+	// 反向：块里先声明两个控件、再落行标签——行标签的搜索窗按变量名收口，不截在
+	// 下一个控件上（「声明一个、贴一个标签」不是唯一合理的写法）。
+	t.Run("先声明后落标签不误红", func(t *testing.T) {
+		relaxed := strings.Replace(page,
+			"setBody.appendChild(setRow('温度', inp,",
+			"const extra = setCtl('input', { id: 'set-extra', 'aria-label': 'x' });\n      setBody.appendChild(setRow('温度', inp,", 1)
+		if relaxed == page {
+			t.Fatalf("锚点漂了：「温度」行的 setRow 调用在页面上不是这个形状——换仍存在的锚点")
+		}
+		if probs := setFormLabelProblems([]byte(relaxed)); len(probs) > 0 {
+			t.Errorf("先声明后落标签不改变名称来源，守卫不该红，得：%s", strings.Join(probs, "\n"))
 		}
 	})
 }
@@ -609,6 +681,20 @@ func ctlBorderProblems(page []byte) []string {
 		if r := wcagContrast(ring, modal); r < 3 {
 			probs = append(probs, fmt.Sprintf("%s：焦点环 %s 对弹窗底 %s = %.2f:1，want >= 3:1（焦点指示器对相邻色）", theme.name, ring, modal, r))
 		}
+		// 勾选态是本卡新画的：填充对底面（状态指示）、勾对填充（图形对象）都要过 3:1。
+		cta, _ := cssToken(block, "--seek-cta")
+		ctaFg, _ := cssToken(block, "--seek-cta-fg")
+		ctaHex, err := blendOver(cta, modal)
+		if err != nil || !strings.HasPrefix(ctaFg, "#") {
+			probs = append(probs, fmt.Sprintf("%s：--seek-cta %q / --seek-cta-fg %q 解析不了：%v", theme.name, cta, ctaFg, err))
+			continue
+		}
+		if r := wcagContrast(ctaHex, modal); r < 3 {
+			probs = append(probs, fmt.Sprintf("%s：勾选态填充 %s 对弹窗底 %s = %.2f:1，want >= 3:1（自绘 checkbox 的选中态只靠它识别）", theme.name, ctaHex, modal, r))
+		}
+		if r := wcagContrast(ctaFg, ctaHex); r < 3 {
+			probs = append(probs, fmt.Sprintf("%s：勾色 %s 对勾选态填充 %s = %.2f:1，want >= 3:1（图形对象对其相邻色，WCAG 1.4.11）", theme.name, ctaFg, ctaHex, r))
+		}
 	}
 
 	// 载体半：规则两侧对得上。
@@ -668,6 +754,8 @@ func TestWeb_CtlBorderGuardDetects(t *testing.T) {
 		{name: "checkbox 交回原生画法", from: "{ appearance: none; -webkit-appearance: none; margin: 0; padding: 0;", to: "{ margin: 0; padding: 0;", want: "appearance: none;"},
 		{name: "checkbox 框线退回分隔线档", from: "border: 1px solid var(--seek-line-ctl); border-radius: 8px; background: var(--seek-inset); }", to: "border: 1px solid var(--seek-line); border-radius: 8px; background: var(--seek-inset); }", want: "拿分隔线 token"},
 		{name: "焦点环退回石板灰", from: ".set-ctl:focus-visible { outline: 2px solid var(--seek-fg); outline-offset: 1px; }", to: ".set-ctl:focus-visible { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }", want: "焦点环"},
+		{name: "勾选态填充被调淡", from: "--seek-cta:   #3565d2;", to: "--seek-cta:   #9dbcff;", want: "勾选态填充"},
+		{name: "勾色与填充靠拢", from: "--seek-cta-fg:#ffffff;", to: "--seek-cta-fg:#9dbcff;", want: "勾色"},
 		{name: "行分隔线被抬亮", from: "border-bottom: 1px solid var(--seek-line-2); }\n  .set-row:last-child", to: "border-bottom: 1px solid var(--seek-line-ctl); }\n  .set-row:last-child", want: "行分隔线"},
 		{name: "分隔线 token 被改值", from: "--seek-line-2:rgba(0,0,0,.04);", to: "--seek-line-2:rgba(0,0,0,.08);", want: "列表分隔线保持原淡线"},
 		{name: "forced-colors 回退被删", from: "@media (forced-colors: active) { .set-switch input[type=\"checkbox\"] { appearance: auto; -webkit-appearance: auto; } }", to: "", want: "forced-colors"},
