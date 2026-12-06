@@ -786,6 +786,11 @@
   /* 开关：原生 checkbox 放大到 18px（触屏最小可点面），标签跟在其后。 */
   .set-switch { display: inline-flex; align-items: center; gap: 8px; }
   .set-switch input { width: 18px; height: 18px; accent-color: var(--seek-brand); }
+  /* checkbox 也带 .set-ctl：.set-row .set-ctl 的 width:100%（0,2,0）压过上面这条
+     （0,1,1），把它撑成占满宽度的 flex 项、标签只剩残余宽度折成竖条（c_o5s667）
+     ——以更高特异性夺回 18px。不分断点：桌面与手机宽同一成因。flex:none：行宽
+     不够时让标签折行，checkbox 不参与收缩（少了它窄行里会被压到 11px）。 */
+  .set-row .set-switch input.set-ctl { width: 18px; flex: none; }
   .set-proj { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .set-proj .p { font-family: var(--seek-mono); font-size: 13px; color: var(--seek-fg-soft);
                  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
