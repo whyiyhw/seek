@@ -150,8 +150,9 @@ func chatTableNarrowProblems(page []byte) []string {
 	}
 
 	// B
+	code := cssCommentRE.ReplaceAllString(string(page), " ") // 只认代码：注释里留着基线原文不算在场
 	for _, base := range tableBaseRules {
-		if !bytes.Contains(page, []byte(base)) {
+		if !strings.Contains(code, base) {
 			probs = append(probs, fmt.Sprintf("表格基线规则漂了 %q——本卡不动桌面基线；要改须另立卡并同步本断言（c_wmiifc）", base))
 		}
 	}
@@ -244,6 +245,13 @@ func TestWeb_ChatTableNarrowGuardDetects(t *testing.T) {
 			from: ".md-tbl { max-width: 100%; overflow-x: auto; margin: 6px 0; }",
 			to:   ".md-tbl { margin: 6px 0; }",
 			want: "overflow-x: auto",
+		},
+		{
+			// 基线被删、只在注释里留了原文：搜原始页面会命中注释，基线其实已经不在了。
+			name: "基线被删只剩注释",
+			from: tableBaseRules[1],
+			to:   "/* " + tableBaseRules[1] + " */",
+			want: "本卡不动桌面基线",
 		},
 		{
 			name: "让位的长串被改成不折",
