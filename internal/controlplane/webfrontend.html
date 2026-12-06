@@ -833,10 +833,21 @@
     #ctx .bar { width: 36px; }
    
     #composer-meta { padding: 4px 16px 8px 12px; }
-    #ws-chip { max-width: 44vw; }
-   
-    #model-tag { max-width: 38vw; }
-   
+
+    /* 手机宽 composer 行（卡 c_whhdvj）：390px 下扣掉附件、麦克风、发送与间距后只剩
+       约 140px 给两个 chip，「选择工作区」121px +「模型 ⌄」63px = 184px，必有让位。
+       原先让的是模型 chip（min-width:0 →「模…」，两边都长时压成空白药丸）和两枚圆钮。
+       改成：模型 chip 刚性——flex:none，「模型」两字恒完整；上限 38vw 收到 24vw（320px
+       起仍给工作区 chip 留出图标位，长 id 照旧省略号）。工作区 chip 让位：min-width:0，
+       文字出省略号；caret 收掉——它有文件夹图标可辨，省下的 17px 让模型 chip 的上限
+       放得下 24vw（「glm-5.3…」而不是「glm…」）。模型 chip 的 caret 留着：它没有图标，
+       下拉示意全靠它。44vw 上限不动：模型 chip 刚性后它恒不起作用（残余宽度小于
+       44vw），让位靠的是 min-width:0。 */
+    #ws-chip { max-width: 44vw; min-width: 0; }
+    #ws-chip .caret { display: none; }
+
+    #model-tag { max-width: 24vw; flex: none; }
+    
     form { width: calc(100% - 24px); margin: 4px 12px 8px; }
    
     body.side-drawer #side { position: absolute; top: 0; bottom: 0; left: 0; z-index: 30;
@@ -850,12 +861,25 @@
     .pane-bar .ch-l { min-width: 0; }
     .pane-bar select, #hk-filter { max-width: 38vw; }
    
-    #hk-filter { max-width: 30vw; }
+    /* 审计栏：占位符「按 hook 名过滤…」放不进 30vw 的过滤框（390px 下只有 117px），末字被切
+       一半。无头像素实测：文字 106px，Chrome 的 search 输入框还给清除钮常留约 14px，连边框
+       内边距要 139px——按文字宽度算会少估。过滤框改按 142px 起步；这一栏的标题「审计」不再
+       让位，右簇可缩——行宽不够时先缩过滤框（下限 96px，占位符重新省略），再轮到右簇整体
+       右溢，标题永远不被压。按卡面只给 min-width 不行：计数一宽（「128 行 · 3 新行」）
+       过滤框就盖到标题上（390px 下即如此）。 */
+    #hooks .pane-bar .ch-l { min-width: 32px; }
+    #hooks .pane-bar .ch-r { flex: 0 1 auto; }
+    #hk-filter { flex-basis: 142px; min-width: 96px; }
     #hk-pause { width: 26px; height: 26px; padding: 0; }
     #hk-pause span { display: none; }
     #mem-body, #agents-body, #stat-body, #hk-log {
       padding-left: 16px; padding-right: 16px; }
-   
+
+    /* 后台行 meta 出省略号：.t2 是 flex 容器，裸文本被包成匿名 flex 项，压不进
+       max-width:46%，.t2 自己的 text-overflow 够不着它——右缘硬切。文本包进 .tx
+       （同记忆行），这里给它省略号。只进窄屏块：桌面零变化。 */
+    .ag-row .t2 .tx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    
     .hk-row { flex-wrap: wrap; }
     .hk-row .hk-ev { flex: 0 1 auto; min-width: 0; overflow: hidden;
                      text-overflow: ellipsis; }
@@ -3675,10 +3699,13 @@ function renderAgList() {
     t1.appendChild(desc);
     const t2 = document.createElement('span');
     t2.className = 't2';
+    const tx = document.createElement('span');   // 包一层：裸文本节点上省略号不生效（同 .mem-row 的 .tx）
+    tx.className = 'tx';
     const toks = agTokensText(s.tokens);
-    t2.textContent = (s.type || '?') + ' · '
+    tx.textContent = (s.type || '?') + ' · '
       + fmtWhen(s.started_at)
       + (toks ? ' · ' + toks : '');
+    t2.appendChild(tx);
     row.appendChild(t1);
     row.appendChild(t2);
     row.addEventListener('click', () => openAgent(s.sub_sid));
