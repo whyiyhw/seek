@@ -91,6 +91,13 @@ func startACPChild(t *testing.T, backendURL, workDir string, extraEnv ...string)
 		"SEEK_NO_WEBFETCH=1",
 		"SEEK_NO_WEBSEARCH=1",
 		"SEEK_AUTO_DISTILL=0",
+		// Ambient guard posture must not leak in: drive sessions pin
+		// SEEK_REMOTE_GUARD=acp=on (internal/drive remoteGuardACP), which
+		// would mount the no-remote guard on this child's acp lane and
+		// refuse the tool call these lanes are asserting on. Empty =
+		// no opinion (internal/autopilot parseGuardEnv), so config+compiled
+		// default decide — exactly what a clean shell gets.
+		"SEEK_REMOTE_GUARD=",
 	)
 	cmd.Env = append(cmd.Env, extraEnv...)
 	stdin, err := cmd.StdinPipe()

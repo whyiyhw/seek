@@ -11,6 +11,13 @@
 - c_o4v4h7：seek: 设置面板从只读改为可编辑（8 行 + 模型下拉 + 自动压缩阈值）
 - c_to53xf：seek: print/json 车道补上进程收尾的自动压缩判定 —— `seek serve` 每轮派生的 `seek -p … --json` 子进程终于会执行面板里开着的 `auto_compact`；fork 机制收进 `internal/compact` 单一实现，JSONL 增 additive 的 `compact` 行，`agent_end.session_id` 指向新子会话（控制面据此回绑，executor 零改动）
 - c_oxcixv：重试预算重做：传输层重试收敛到 pkg/retry（5 次阶梯 + 失败分类 + Retry-After）
+- c_u4bukb：cmd/seek 的 guard 用例被 ambient SEEK_REMOTE_GUARD 污染——补 t.Setenv 与子进程隔离，让派单车道 go test 不再假红
+- c_tlkp4n：seek: 前端源超 §4.3「全部前端源 <200KB」线 ~114KB——处置（前端减法 or escape hatch 评审）
+- c_xo4ih4：减法/止血：在 PRD 中写死 30 天冻结期（Web/controlplane 与自进化元系统仅修 bug）
+- c_wmiifc：seek·手机宽：对话里的 Markdown 表格列被压碎（表头「待办数」竖排三行）
+- c_mrdc7c：seek·手机宽：工具调用代码块长行不折行、右侧被裁且无滚动提示
+- c_o5s667：seek·设置：服务配置里两个复选框的标签被挤成窄列、折成 3 行
+- c_whhdvj：seek·手机宽：composer 的「模型」按钮被挤成「模…」/「模」
 
 ## v0.14.0（2026-12-01）
 

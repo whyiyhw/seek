@@ -1,23 +1,27 @@
 #!/usr/bin/env bash
 #
-# web-gate.sh — the W1.5 zero-build-chain gate (card c_ph2zax,
-# feature-web-frontend §4.2/§4.3/§8): two assertions that keep the web
-# frontend's asset pipeline free of a node toolchain and inside its
-# binary-size budget.
+# web-gate.sh — the web frontend asset-plane gate (W1.5 c_ph2zax; updated
+# c_tlkp4n 2026-12-03): three assertions that keep the web frontend free of
+# a node build chain, inside its raw source ceiling, and inside its
+# binary-size delta budget.
 #
 #   1. no node build chain  — repo root must carry none of
 #      package.json / package-lock.json / yarn.lock / pnpm-lock.yaml /
 #      bun.lockb / node_modules. The page is vanilla JS served from
 #      go:embed; the day any of these appears, the zero-build-chain
 #      premise (§4.2's chosen row) is gone and this gate says so.
-#   2. binary size gate     — a linux/amd64 CGO_ENABLED=0 build of
+#   2. frontend source gate — raw bytes of webfrontend.html + static/*
+#      must stay <= 280KB (286,720B, feature-web-frontend §4.3, re-anchored
+#      in c_tlkp4n; build tag `web` vetoed). Crossing this triggers a
+#      frontend subtraction / redundancy audit review. Distinct from the
+#      binary delta gate below.
+#   3. binary size gate     — a linux/amd64 CGO_ENABLED=0 build of
 #      ./cmd/seek must not exceed the pin in
-#      scripts/web-size-baseline.txt by more than 200KB. Fail =
-#      shrink, or ratchet the pin by the card's OWN measured delta
-#      (the escape hatch for asset-line growth is the `web` build tag,
-#      §4.3 — not this ratchet).
+#      scripts/web-size-baseline.txt by more than 200KB (204,800B).
+#      Fail = shrink, or ratchet the pin by the card's OWN measured delta.
 #
-# Usage:  scripts/web-gate.sh                     (gate; exit 1 on trip)
+# Usage:  scripts/web-gate.sh                     (all 3 gates; exit 1 on trip)
+#         scripts/web-gate.sh --check-source      (checks 1+2 only, no go build)
 #         scripts/web-gate.sh --ratchet <BYTES>   (move the pin BY DELTA:
 #                            +N when this change grew the binary by N,
 #                            -N when it shrank; comments survive)
@@ -30,17 +34,20 @@
 #                            the CI line then runs that much looser than
 #                            the 200KB this gate claims. It errors out —
 #                            use --ratchet.
-# Env:    WEB_SIZE_BASELINE  baseline file
-#                            (default scripts/web-size-baseline.txt; the
-#                            override exists so this gate's own pin
-#                            arithmetic can be exercised without touching
-#                            the real pin)
+# Env:    WEB_SIZE_BASELINE        baseline file
+#                                  (default scripts/web-size-baseline.txt)
+#         WEB_FRONTEND_DIR         frontend asset dir
+#                                  (default internal/controlplane)
+#         WEB_FRONTEND_SRC_BUDGET  frontend source cap in bytes
+#                                  (default 286720 = 280KB)
 #
 # Bash 3.2 compatible (no assoc arrays, no mapfile); macOS ships 3.2.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BASELINE_FILE="${WEB_SIZE_BASELINE:-$ROOT/scripts/web-size-baseline.txt}"
+FRONTEND_DIR="${WEB_FRONTEND_DIR:-$ROOT/internal/controlplane}"
+FRONTEND_SRC_BUDGET="${WEB_FRONTEND_SRC_BUDGET:-$((280 * 1024))}"
 BUDGET=$((200 * 1024))
 
 # ---- 1. no node build chain (repo root) ----
@@ -53,7 +60,29 @@ for f in package.json package-lock.json yarn.lock pnpm-lock.yaml bun.lockb node_
 done
 echo "no-node: repo root clean (no package.json / lockfiles / node_modules)"
 
-# ---- 2. binary size gate ----
+# ---- 2. frontend source gate (raw bytes, distinct from binary delta) ----
+check_frontend_source() {
+  local html_file="$FRONTEND_DIR/webfrontend.html"
+  local static_dir="$FRONTEND_DIR/static"
+  if [ ! -f "$html_file" ]; then
+    echo "::error::frontend source missing: $html_file"
+    exit 1
+  fi
+  local html_bytes static_bytes total
+  html_bytes="$(wc -c < "$html_file" | tr -d '[:space:]')"
+  static_bytes=0
+  if [ -d "$static_dir" ]; then
+    static_bytes="$(find "$static_dir" -type f -exec cat {} + | wc -c | tr -d '[:space:]')"
+  fi
+  total=$(( html_bytes + static_bytes ))
+  if [ "$total" -gt "$FRONTEND_SRC_BUDGET" ]; then
+    echo "::error::frontend source total ${total}B exceeds ${FRONTEND_SRC_BUDGET}B (280KB, feature-web-frontend §4.3) by $(( total - FRONTEND_SRC_BUDGET ))B (html ${html_bytes}B + static ${static_bytes}B) — run frontend subtraction / redundancy audit (raw source cap, distinct from binary delta gate)"
+    exit 1
+  fi
+  echo "frontend-src: ${total}B (html ${html_bytes}B + static ${static_bytes}B, budget ${FRONTEND_SRC_BUDGET}B = 280KB; raw source, distinct from binary delta) — ok"
+}
+
+# ---- 3. binary size gate ----
 baseline() {
   # first non-comment line of the baseline file ([[:space:]] not \s —
   # the GNU/mawk regex dialects on ubuntu-latest don't take \s)
@@ -124,6 +153,11 @@ if [ "${1:-}" = "--ratchet" ]; then
     { print }
   ' "$BASELINE_FILE" > "$BASELINE_FILE.tmp" && mv "$BASELINE_FILE.tmp" "$BASELINE_FILE"
   echo "pin ratcheted: ${old}B → ${new}B（delta ${delta}B，$(basename "$BASELINE_FILE")）—— 同一次提交里把这笔增量与理由写进文件注释（只认 delta，不认绝对值重测）"
+  exit 0
+fi
+
+check_frontend_source
+if [ "${1:-}" = "--check-source" ]; then
   exit 0
 fi
 

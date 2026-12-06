@@ -63,6 +63,11 @@ func TestResolveGuardPolicy_TranslatesSectionAndEnv(t *testing.T) {
 // not install a WithDeny at all", which is how a disabled lane behaves
 // exactly like a lane that never had a guard.
 func TestGuardFor_NilWhenDisabled(t *testing.T) {
+	// resolveGuardPolicy reads os.Getenv, so an ambient SEEK_REMOTE_GUARD
+	// (drive sessions pin `acp=on`) lands on top of the file's lanes and
+	// flips the acp lane back on. Pin it empty: this case tests the file
+	// + compiled default, not the shell it was launched from.
+	t.Setenv(autopilot.GuardEnvVar, "")
 	p, _ := resolveGuardPolicy(config.Config{RemoteGuard: &config.RemoteGuardConfig{
 		Lanes: map[string]bool{"acp": false, "goal": false},
 	}})
@@ -101,12 +106,19 @@ func TestResolveGuardPolicy_EmptyEnvIsNoOpinion(t *testing.T) {
 }
 
 // os.Getenv is what cmd/seek actually uses; assert the constant it keys
-// on so a rename can't silently disconnect the override.
+// on so a rename can't silently disconnect the override. Nothing here
+// depends on the caller's shell — a drive session pins
+// SEEK_REMOTE_GUARD=acp=on — so no ambient-value skip: skipping was
+// the same as not testing it at all.
 func TestResolveGuardPolicy_EnvVarName(t *testing.T) {
 	if autopilot.GuardEnvVar != "SEEK_REMOTE_GUARD" {
 		t.Fatalf("GuardEnvVar = %q — docs and CI scripts key on the literal", autopilot.GuardEnvVar)
 	}
+	// "empty = no opinion" is the reading resolveGuardPolicy relies on; pin
+	// it at the os.Getenv layer too, so the constant is proven to be the
+	// key the code reads (not merely a string that happens to match).
+	t.Setenv(autopilot.GuardEnvVar, "")
 	if v := os.Getenv(autopilot.GuardEnvVar); v != "" {
-		t.Skip("ambient SEEK_REMOTE_GUARD set in this shell; the table test covers precedence")
+		t.Fatalf("os.Getenv(%q) = %q after t.Setenv \"\" — the constant is not the key being read", autopilot.GuardEnvVar, v)
 	}
 }
