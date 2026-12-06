@@ -85,7 +85,7 @@ const (
 .ch-l { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
 .pane-bar { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 12px 20px 0; border-bottom: 1px solid var(--seek-line); }
 .pane-bar .ch-l { gap: 8px; }
-.pane-title { flex: none; font-size: 16px; line-height: 24px; font-weight: 600; white-space: nowrap; }
+.pane-title { flex: none; font-size: 16px; line-height: 24px; font-weight: 600; white-space: nowrap; margin: 0; }
 .pane-bar .cnt { color: var(--seek-fg-dim); font-size: 13px; white-space: nowrap; }
 .pane-bar .ch-r { flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; }
 .pane-bar select, #hk-filter { background: var(--seek-inset); color: inherit; border: 1px solid var(--seek-line); border-radius: 8px; padding: 4px 8px; font: inherit; min-width: 0; max-width: 280px; }
