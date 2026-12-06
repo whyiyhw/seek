@@ -3,4 +3,4 @@
 - **Why**: `Origin` zero value IS `OriginBuiltin`, and the spawn resolver discriminates custom-vs-builtin by `def.Origin != OriginBuiltin` (file defs always get an explicit origin from `Load`; only hand-built ones don't). Zero-Origin defs fall through to the compile-time template table, miss, and read as unknown.
 - **Fix**: test builder sets `Origin: OriginProject` explicitly (`internal/subagent/custom_test.go` `def()` helper).
 - **Lesson**: when a sentinel enum's zero value is a meaningful category, constructors that bypass the loader must set it explicitly; consider making the zero value the "unset/invalid" case for new enums.
-- **Refs**: `internal/agenttypes/agenttypes.go` (`Origin`), `internal/subagent/manager.go` (`resolveType`)
+- **Refs**: `internal/agenttypes/agenttypes.go`, `internal/subagent/manager.go` (`resolveType`)

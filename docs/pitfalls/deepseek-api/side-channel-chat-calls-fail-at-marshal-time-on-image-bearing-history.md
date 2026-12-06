@@ -3,4 +3,4 @@
 - **Why**: the main send path resolves Assets via `Config.ImageLoader` at the `StripReasoningContent` station; side channels (Summarise, think, memory distill, goal judge) build their own `ChatRequest` from history and know nothing about images.
 - **Fix**: Summarise runs `deepseek.WithoutImages(StripReasoningContent(history))`; the in-band `[image: …]` markers stay in Content, so the transcript remains self-describing. Pinned by `TestSummarise_StripsImages`
 - **Lesson**: any path marshalling agent history into a `ChatRequest` must either `ResolveImages` (loader available) or `WithoutImages` (side-channel). Keep the loud marshal error — handle it at the call site, never by weakening `toWire`
-- **Refs**: `pkg/deepseek/vision.go` (`ResolveImages`/`WithoutImages`/`toWire`), `pkg/agent/agent.go` (`Summarise`), `pkg/agent/vision_test.go`
+- **Refs**: `pkg/deepseek/vision.go`, `pkg/agent/agent.go`, `pkg/agent/vision_test.go`

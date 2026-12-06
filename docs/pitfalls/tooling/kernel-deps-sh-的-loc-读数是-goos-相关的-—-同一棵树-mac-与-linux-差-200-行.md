@@ -3,4 +3,4 @@
 - **Why**: 报告用 `go list -f '{{range .GoFiles}}…'` 数非测试文件，`.GoFiles` 按当前目标平台过滤；`internal/sandbox`（`sandbox_{darwin,linux,other}.go`）与 `internal/tools/bash`（`bash_{unix,windows}.go`、`proc_{linux,other_unix}.go`）有对称构建约束——darwin 11168 / linux 11369，差 201 行全在这两个包。
 - **Fix**: 不改脚本（是口径没写明）；`docs/prd/v8.md` §9.6 读数表双列记录 darwin / `GOOS=linux`；卡片与 PRD 引用一并写平台。
 - **Lesson**: 跨机器比对 LOC 先固定 `GOOS`（CI 跑 Linux，本机多半 darwin）；差几百行先查构建约束。违例集合与 GOOS 无关（改前 9 条、改后 1 条，darwin/linux/windows/freebsd 逐字相同），只有 LOC 变。
-- **Refs**: `scripts/kernel-deps.sh:92`（`{{range .GoFiles}}`）、`docs/prd/v8.md` §9.6 读数表、card c_3acz3q。
+- **Refs**: `scripts/kernel-deps.sh:92`、`docs/prd/v8.md` §9.6 读数表、card c_3acz3q。

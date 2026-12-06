@@ -3,4 +3,4 @@
 - **Why**: 提示按 `LaneOf` 判 lane、条目按实收 id 判——两套判据。
 - **Fix**: c_tnzudu：条目改 `menuIDs` 单源；补齐 `deepseek` 条目；先问 `laneListsModel(lane, model)` 才给 `pass provider=`；`TestResolveRoute_NoDeadEndHints` 要求照办即不被拒。
 - **Lesson**: 「照做应成功」的提示须用同一份事实验证并钉成测试。
-- **Refs**: `internal/subagent/routing.go`（`knownModels` / `laneListsModel`）、`internal/subagent/routing_test.go`（`TestResolveRoute_NoDeadEndHints` / `TestResolveRoute_MenusAreRoutable`）、`internal/modelcap/lane.go`（`LaneOf` / `Serves`）、`internal/pricing/pricing.go`（`OpenCodeGoModels` / `OpenDesignModels` / `ModelV4Pro`）、`docs/guide-config.md` §3；同族 `docs/pitfalls/lane-guards-refusal-wording/闸的拒绝文案是给模型的指令面——写错场合等于教模型绕过.md`
+- **Refs**: `internal/subagent/routing.go`、`internal/subagent/routing_test.go`（`TestResolveRoute_MenusAreRoutable`）、`internal/modelcap/lane.go`（`Serves`）、`internal/pricing/pricing.go`（`OpenCodeGoModels` / `OpenDesignModels` / `ModelV4Pro`）、`docs/guide-config.md` §3；同族 `docs/pitfalls/lane-guards-refusal-wording/闸的拒绝文案是给模型的指令面——写错场合等于教模型绕过.md`

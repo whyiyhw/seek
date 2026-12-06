@@ -4,4 +4,4 @@
 - **Why**: c_xz2bey 加过 `hkBtn.addEventListener('click', () => togglePane('hooks'))`，后续合并把这一行丢了；`panes.hooks` 仍引用 `hkBtn`，字符串钉子（"id=hk-btn"、panes 表）全绿。`web-page-review` 驱动为截图在 2026-11-22 直接挂类绕过按钮，把「死入口」藏进了驱动。
 - **Fix**: 补回监听（c_25d2ey），并在注释里点名「五入口同权」。验收改走真实 click 的 `web-hooksaudit-headless.mjs` 即为回归网。
 - **Lesson**: 行为接线（addEventListener）不是字符串能钉住的资产；入口表里每个 btn 都要有一条真实点击的 e2e。驱动为绕缺陷写的 fallback 等于给缺陷盖被子——该修页面，别在驱动里兜。
-- **Refs**: `internal/controlplane/webfrontend.html`（`hkBtn.addEventListener`）、`scripts/web-hooksaudit-headless.mjs`、`scripts/web-page-review-headless.mjs`
+- **Refs**: `internal/controlplane/webfrontend.html`、`scripts/web-hooksaudit-headless.mjs`、`scripts/web-page-review-headless.mjs`

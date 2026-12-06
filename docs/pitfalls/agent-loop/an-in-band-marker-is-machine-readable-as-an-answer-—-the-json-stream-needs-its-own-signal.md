@@ -3,4 +3,4 @@
 - **Why**: the self-heal (c_jdel6u) books the marker as assistant content (history must stay legal; it must stream as a `text_delta`); the JSON contract had no other trace: `finish_reason=stop`, like a real answer.
 - **Fix**: `TurnEnd.Finish` + `jsonLine.finish_reason` (additive, `omitempty`) report `agent.FinishEmptyResponse` (`"empty_response"`) on placeholder turns; `AgentEnd.Finish` keeps the upstream vocabulary (ACP stopReason, hooks `PostTurn` unchanged); documented in `docs/guide-commands.md` § "`--json` event-stream contract".
 - **Lesson**: a self-heal that turns "nothing" into bytes owes the structured channel a typed field — else every consumer re-implements a Chinese string prefix.
-- **Refs**: `pkg/agent/events.go` (`FinishEmptyResponse`), `pkg/agent/agent.go` (`placeholderTurn`), `cmd/seek/main.go` (`jsonLine.FinishReason`), `cmd/seek/json_empty_test.go`, cards c_jdel6u, c_jxwsfz
+- **Refs**: `pkg/agent/events.go`, `pkg/agent/agent.go` (`placeholderTurn`), `cmd/seek/main.go` (`jsonLine.FinishReason`), `cmd/seek/json_empty_test.go`, cards c_jdel6u, c_jxwsfz

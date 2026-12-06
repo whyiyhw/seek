@@ -3,4 +3,4 @@
 - **Why**: 「看」零代价可取消，「切」是状态变更——/resume 换掉本 conv 绑定，上下文随之丢。
 - **Fix**: 懒 resume（W6-5 c_mo7quv）：点行只设 `viewSid` 渲进 #hist；真发消息时 `sendText → ensureContext` 先 POST `/resume <sid>`、等 /state 确认再发正文；新会话同理（`pendingFresh`，首条才 /new 或 /bind）。
 - **Lesson**: 交互约束被产品形态推翻时，先找**安全实质**再用新机制保住：把切换推迟到**不可逆的发出动作**。
-- **Refs**: `internal/controlplane/webfrontend.html`（`ensureContext`、`viewSession`/`openSession`）、`scripts/web-sessions-headless.mjs`、`docs/notes-web-w6-dsh-shell.md` §0④
+- **Refs**: `internal/controlplane/webfrontend.html`（`viewSession`/`openSession`）、`scripts/web-sessions-headless.mjs`、`docs/notes-web-w6-dsh-shell.md` §0④

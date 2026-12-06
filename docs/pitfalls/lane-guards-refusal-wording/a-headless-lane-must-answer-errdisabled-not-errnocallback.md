@@ -3,4 +3,4 @@
 - **Why**: `askPolicy := askuser.New(askuser.ModeAsk)` 在分支前构造、全车道共用，只有 TUI 在 `tui.Run` 前 `SetAskFn`；`acpOptions` 无此字段——两种情形落进同一分支。
 - **Fix**: 默认反转：出生即 `askuser.ModeDisabled`，TUI 入口显式 `SetMode(askuser.ModeAsk)`；无头车道拿 `ErrDisabled`（"interactive question not available in this mode — rephrase as a plain-text question in your reply"）。真二进制测试断言含 rephrase 且不含 `no callback registered`。
 - **Lesson**: 两个错误值受众不同时默认站多数车道；给模型的错误必须可执行。
-- **Refs**: `cmd/seek/main.go`（`askPolicy` 构造点 + TUI 接线）、`internal/askuser/askuser.go`（`ErrDisabled` / `ErrNoCallback`）、`cmd/seek/askuser_lane_test.go`、`docs/guide-zed.md` §5.3、`docs/pitfalls-triage.md` FC-1
+- **Refs**: `cmd/seek/main.go`（`askPolicy` 构造点 + TUI 接线）、`internal/askuser/askuser.go`、`cmd/seek/askuser_lane_test.go`、`docs/guide-zed.md` §5.3、`docs/pitfalls-triage.md` FC-1

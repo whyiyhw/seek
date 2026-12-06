@@ -4,4 +4,4 @@
 - **Why**: "I did not supply a filter" (empty list) and "I want nothing" shared one code path — a list flag can't encode "none" by being empty: emptiness is already load-bearing.
 - **Fix**: explicit sentinel `-tools none` → `Registry.Clear()` (new method; `Whitelist`'s empty-slice no-op untouched, keeping v8·T1's bare-core lane byte-identical); sentinel is whole-value: `none,read` exits 2 ("sentinel, not a tool"). (card c_lh6tlq)
 - **Lesson**: when an API's zero/empty value already means "unset", "explicitly nothing" needs its OWN spelling (sentinel or separate method) — don't widen the empty case; whole-value-check the sentinel and test the wire (`"tools":` absent from request bytes).
-- **Refs**: `internal/tools/tool.go` (`Clear`), `cmd/seek/main.go` (`toolsNoneSentinel`, `applyToolsWhitelist`), `cmd/seek/tools_flag_test.go`, `docs/prd/feature-judge-engine.md` §2.2 缺口①
+- **Refs**: `internal/tools/tool.go`, `cmd/seek/main.go` (`toolsNoneSentinel`, `applyToolsWhitelist`), `cmd/seek/tools_flag_test.go`, `docs/prd/feature-judge-engine.md` §2.2 缺口①
