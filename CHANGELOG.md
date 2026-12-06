@@ -15,6 +15,7 @@
 - c_tlkp4n：seek: 前端源超 §4.3「全部前端源 <200KB」线 ~114KB——处置（前端减法 or escape hatch 评审）
 - c_xo4ih4：减法/止血：在 PRD 中写死 30 天冻结期（Web/controlplane 与自进化元系统仅修 bug）
 - c_wmiifc：seek·手机宽：对话里的 Markdown 表格列被压碎（表头「待办数」竖排三行）
+- c_mrdc7c：seek·手机宽：工具调用代码块长行不折行、右侧被裁且无滚动提示
 
 ## v0.14.0（2026-12-01）
 

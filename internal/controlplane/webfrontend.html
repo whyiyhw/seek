@@ -857,6 +857,12 @@
    
     .msg.user .bub { max-width: 94%; }
    
+    /* 手机宽工具调用块折行：.tpre 基线写的是折行（pre-wrap + break-all），但 .msg pre 的
+       white-space: pre 特异性更高（0,1,1 > 0,1,0）盖掉了它——参数/结果的长行被右缘硬切，
+       既无可见滚动条也无滑动提示。这里以 .msg pre.tpre（0,1,2）夺回折行；只在窄屏生效，
+       桌面仍走 .msg pre 的横滚。 */
+    .msg pre.tpre { white-space: pre-wrap; word-break: break-all; }
+   
     /* 手机宽表格分列（类名由 mdCols 渲染后打）：基线给每格 overflow-wrap:anywhere，列的最小
        宽度趋近 1 字符，自动布局就把短列压到最小（表头竖排、路径斜杠起行）。短格/表头不折；
        文本按词折、让位的长串任意处折，这两类带下限防竖条；仍放不下由 .md-tbl 横滚。 */
