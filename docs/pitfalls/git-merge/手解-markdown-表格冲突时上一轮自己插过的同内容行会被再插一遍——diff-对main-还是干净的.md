@@ -1,7 +1,6 @@
 ### 手解 markdown 表格冲突时，上一轮自己插过的同内容行会被再插一遍——diff 对 main 还是干净的
-
-- **Saw**: 同一分支 merge main 两轮，第二轮 `docs/guide-config.md` 又冲突在同一张键表上；解完 `diff <(git show main:该文件) 该文件` **零差异**，看似干干净净，但表里 `remote_guard` 这一行出现了 **两次**（一次是我上一轮手动从 main 侧搬进来的，一次是这一轮冲突块给的）。
-- **Why**: 第一轮冲突是「双方各加了一行同内容表格行」。我取 ours 的表、只把 main 那行的第三列（`写口`）丢掉插进 ours —— 位置还插在 `agents` 之后而不是 main 放的位置。于是第二轮 main 前进后，冲突块里的 theirs 又带了那行；「取 theirs」就叠加成两行。而 `diff 对 main` 查不出来：main 只有一行，我这两行**内容**与 main 相同，只剩 duplicate 这一维差异，diff 逐行比看不见。
-- **Fix**: 冲突解完后不用 `diff` 判干净，用 `grep -c '<行首锚点>'` 数行数（表格行按首个 `| \`key\` |` 数）。ccb433b2 里删掉了上一轮遗留的重复行。
-- **Lesson**: 「解冲突 → 与 main 做 diff」只验证了**内容一致**，验证不了**重数**——手解过的文件在后续 merge 里，唯一可信的自检是按锚点计数（每一行/每一节都该恰一次）。表格行尤其危险：重复行渲染出来就是同一个键出现两行，review 时一眼扫过去像格式噪声。
-- **Refs**: `docs/guide-config.md` §2 键表；`docs/pitfalls/git-merge/同一插入点的双方增量，自动合并区会静默取一侧不报冲突——锚点要-grep-幸存核对.md`（同族，那条讲「丢」，这条讲「重」）
+- **Saw**: 同一分支两轮 merge main，第二轮 `docs/guide-config.md` 又冲突在同一张键表；解完 `diff <(git show main:该文件) 该文件` **零差异**，但表里 `remote_guard` 出现了 **两次**。
+- **Why**: 第一轮双方各加一行同内容表格行，我取 ours 的表、只补 main 那行的第三列（`写口`）、插在 `agents` 之后（非 main 位置）；第二轮 theirs 又带那行，取它就叠成两行——`diff 对 main` 看不见：两行**内容**相同，只差 duplicate 一维。
+- **Fix**: 解完不用 `diff` 判干净，用 `grep -c '<行首锚点>'` 数行数（表格行按首个 `| \`key\` |` 数）；ccb433b2 删掉上一轮遗留的重复行。
+- **Lesson**: 「解冲突 → 与 main 做 diff」只验证**内容一致**，验证不了**重数**——手解过的文件后续 merge 只能按锚点计数；表格重复行在 review 里一眼扫过去像格式噪声。
+- **Refs**: `docs/guide-config.md` §2 键表；`docs/pitfalls/git-merge/同一插入点的双方增量，自动合并区会静默取一侧不报冲突——锚点要-grep-幸存核对.md`（同族：讲「丢」vs 讲「重」）
