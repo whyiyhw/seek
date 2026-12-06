@@ -1,6 +1,6 @@
 ### 策略的默认姿态写在车道里、不写死在 pattern 表里——同一张表不该服务两种人群
-- **Saw**: 2026-12-02（c_wi7hzl）`seek acp` + `SEEK_ACP_YOLO=1` 会话里，用户明说要推送，模型仍被 no-remote 闸拒绝，只能让用户自己开终端；这是 c_ajza7r（2026-11-19，只改了拒绝文案）之后的第二轮同族摩擦。
-- **Why**: `internal/autopilot/guard.go` 的 `remotePatterns` 与 `IsRemoteMutatingOnLane` 只有「车道名进文案」这一个参数，**拦不拦**三车道共用一张表、写死。但「有没有人在场」是车道的属性：ACP 人就在编辑器里（push 常是用户当场指令），goal/autopilot 才是无人值守。把两个人群压成同一行为，等于让「无人值守」的安全策略去管「有人值守」的会话。
-- **Fix**: 落成「策略的默认姿态属于车道 + 文件/env 可覆盖」：`LaneGuardDefault(lane)`（acp 关，goal/autopilot/未知 开——fail closed）；`GuardPolicy{defaults < config remote_guard.lanes < $SEEK_REMOTE_GUARD}` 查表；pattern 表仍是编译期默认集，配置只能 append（不能删），所以「不拦 git push」永远只能来自车道被关、不会来自表被截断；拒绝文案三要素不变（c_ajza7r 定稿）。e2e 双向（acp 默认放行 / 配置开回 / autopilot 默认拒 / 配置关掉）。
-- **Lesson**: 一个策略在不同车道有不同结论时，把「结论」做成车道的一等属性（表驱动 + 可覆盖），不要把差异塞进同一条写死规则的文案里；**开关只加不减**（append-only pattern + 显式 lane 开关）能让「为什么没拦」永远有唯一答案。
-- **Refs**: `internal/autopilot/guard.go`（`LaneGuardDefault` / `GuardPolicy` / `ResolveGuardPolicy`）、`internal/config/config.go`（`RemoteGuardConfig`）、`cmd/seek/guard_policy.go`、`cmd/seek/remote_guard_e2e_test.go`、`docs/guide-config.md`「No-remote 守卫」、`docs/guide-zed.md` §5.1；同族 `lane-guards-refusal-wording/闸的拒绝文案是给模型的指令面——写错场合等于教模型绕过.md`
+- **Saw**: 2026-12-02（c_wi7hzl）`seek acp` + `SEEK_ACP_YOLO=1`：用户明说推送，模型仍被 no-remote 闸拒绝；c_ajza7r 只改文案。
+- **Why**: `internal/autopilot/guard.go` 的 `remotePatterns`/`IsRemoteMutatingOnLane` 只有「车道名进文案」一个参数，**拦不拦**三车道共用一张写死的表；而「有没有人在场」是车道属性：ACP 人就在编辑器里（push 常是用户当场指令），goal/autopilot 才是无人值守。
+- **Fix**: `LaneGuardDefault(lane)`（acp 关，goal/autopilot/未知 开——fail closed）；`GuardPolicy{defaults < config remote_guard.lanes < $SEEK_REMOTE_GUARD}`（`ResolveGuardPolicy`）；pattern 表是编译期默认集、配置只能 append，故「不拦 git push」只来自车道被关。e2e 双向（`cmd/seek/remote_guard_e2e_test.go`）。
+- **Lesson**: 策略随车道不同时，把结论做成车道属性（表驱动 + 可覆盖）；开关只加不减让「为什么没拦」只有一个答案。
+- **Refs**: `internal/config/config.go`（`RemoteGuardConfig`）、`cmd/seek/guard_policy.go`、`docs/guide-config.md`、`docs/guide-zed.md` §5.1；同族 `lane-guards-refusal-wording/闸的拒绝文案是给模型的指令面——写错场合等于教模型绕过.md`

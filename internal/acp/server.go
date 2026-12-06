@@ -421,14 +421,54 @@ type Backend interface {
 	SetConfigOption(p SetConfigOptionParams) (SetConfigOptionResult, error)
 }
 
+// TurnInjector is the OPTIONAL sibling interface a backend implements to
+// accept a session/prompt that arrives while that session already has a
+// turn in flight (card c_c26s26). Without it, the transport rejects such
+// a prompt between-turns (c_n3hdal) — correct, but it means the user's
+// second message in an editor either cancels the running turn (the
+// client's own choice) or fails, never "steers" it.
+//
+// The contract, in order:
+//   - the text lands in the RUNNING turn at its next inference boundary
+//     (pkg/agent.QueueUserMessage's semantics: after the current tool
+//     batch's results are committed, never mid-generation) — this is the
+//     same boundary TUI's /steer uses;
+//   - send emits the termination frame the injector itself decides on
+//     (acp.FrameStopInjected). The transport writes the response frame
+//     right after this returns, so frame-before-response still holds;
+//   - the returned PromptResult is what the client sees for THIS
+//     session/prompt. The spec enum has no "injected" value, so the
+//     honest answers are StopEndTurn (this prompt produced no turn of
+//     its own) — the frame carries the finer classification.
+//
+// Returning a non-nil error DECLINES the injection (caps exceeded, the
+// in-flight turn belongs to another session, the agent has no active
+// round); dispatch then falls through to the between-turns rejection
+// rather than queueing silently.
+//
+// Why a sibling interface and not a Backend method: every fake backend
+// in tests keeps compiling, and a lane that has not opted in keeps the
+// exact pre-existing wire behaviour (the optional-sibling rule in
+// AGENTS.md).
+type TurnInjector interface {
+	PromptDuringTurn(ctx context.Context, p PromptParams, send func(SessionUpdate)) (PromptResult, error)
+}
+
 // Server speaks ACP over r/w to a single client.
 type Server struct {
 	enc     *json.Encoder
 	dec     *json.Decoder
 	backend Backend
 
-	mu      sync.Mutex // serialises writes + guards cancels
-	cancels map[string]context.CancelFunc
+	mu sync.Mutex // serialises writes + guards cancels
+	// cancels maps sessionID → the registration of the ONE turn currently
+	// in flight for that session. A second session/prompt for the same
+	// session does NOT overwrite this entry (card c_n3hdal): it takes the
+	// mid-turn path (TurnInjector) or the between-turns rejection. The
+	// value is a pointer so the deregister step can delete only ITS OWN
+	// registration — deleting by key alone let a finishing turn erase the
+	// next turn's cancel (the turn then ran uncancellable).
+	cancels map[string]*turnReg
 
 	// Agent→client request lane (Call). waiters is keyed by the string
 	// ids Call mints; a reply frame with a matching id resolves exactly
@@ -452,7 +492,7 @@ func NewServer(r io.Reader, w io.Writer, b Backend) *Server {
 		enc:     json.NewEncoder(w),
 		dec:     json.NewDecoder(r),
 		backend: b,
-		cancels: map[string]context.CancelFunc{},
+		cancels: map[string]*turnReg{},
 		waiters: map[string]chan callResult{},
 	}
 }
@@ -634,9 +674,7 @@ func (s *Server) dispatch(ctx context.Context, req request) {
 		// its historical behaviour (re-anchor mid-turn is tolerated), so
 		// clients that never send mcpServers see no change at all.
 		if len(p.MCPServers) > 0 {
-			s.mu.Lock()
-			busy := len(s.cancels) > 0
-			s.mu.Unlock()
+			busy := s.anyBusy()
 			if busy {
 				s.replyErr(req.ID, -32000, "session/new rejected: a prompt is in flight (attach MCP servers between turns)")
 				return
@@ -663,9 +701,7 @@ func (s *Server) dispatch(ctx context.Context, req request) {
 		// argument as set_config_option): load swaps the agent's whole
 		// history via Reset, which would yank the floor out from under the
 		// in-flight turn.
-		s.mu.Lock()
-		busy := len(s.cancels) > 0
-		s.mu.Unlock()
+		busy := s.anyBusy()
 		if busy {
 			s.replyErr(req.ID, -32000, "session/load rejected: a prompt is in flight (load between turns)")
 			return
@@ -715,16 +751,52 @@ func (s *Server) dispatch(ctx context.Context, req request) {
 		// swapped lane state. Registration used to live inside
 		// handlePrompt; moving it here closed the spawn-to-register
 		// window (feature-paseo-provider.md C).
+		//
+		// A SECOND prompt for a session that already has one in flight
+		// (card c_n3hdal / c_c26s26) must never overwrite that entry:
+		// the old code did, so the finishing turn's deregister deleted
+		// the newcomer's cancel and session/cancel could no longer
+		// reach the turn actually running. Two outcomes are legal —
+		//
+		//   - the backend opts into mid-turn injection (TurnInjector) and
+		//     takes this text into the RUNNING turn: the prompt is
+		//     answered immediately by the backend itself, no goroutine,
+		//     no registration;
+		//   - otherwise the second prompt is rejected between-turns, the
+		//     same posture set_config_option / set_mode already take.
+		//
+		// The read loop is serial, so the "is one in flight" probe and
+		// the registration below cannot interleave with another
+		// dispatch's — no lock needs to span the injector call.
 		var p PromptParams
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			s.replyErr(req.ID, -32602, "bad prompt params: "+err.Error())
 			return
 		}
+		if s.busy(p.SessionID) {
+			if inj, ok := s.backend.(TurnInjector); ok {
+				// context.WithoutCancel: the injection targets the RUNNING
+				// turn, whose own ctx is what cancels it. Inheriting the
+				// transport's ctx here would let a shutdown race drop the
+				// text after the injector accepted it.
+				if res, err := inj.PromptDuringTurn(context.WithoutCancel(ctx), p, func(u SessionUpdate) { s.notify("session/update", u) }); err == nil {
+					s.reply(req.ID, res) // the backend already emitted its termination frame
+					return
+				}
+				// An injector that declines (cap exceeded, no live turn for
+				// this session, cross-session mismatch) falls through to
+				// the rejection below rather than queueing silently —
+				// "silently swallowed" is the bug card c_n3hdal describes.
+			}
+			s.replyErr(req.ID, -32000, "prompt rejected: a turn is in flight for this session (send between turns)")
+			return
+		}
 		pctx, cancel := context.WithCancel(ctx)
+		reg := &turnReg{cancel: cancel}
 		s.mu.Lock()
-		s.cancels[p.SessionID] = cancel
+		s.cancels[p.SessionID] = reg
 		s.mu.Unlock()
-		go s.handlePrompt(pctx, req, p, cancel)
+		go s.handlePrompt(pctx, req, p, reg)
 	case "session/set_config_option":
 		var p SetConfigOptionParams
 		if err := json.Unmarshal(req.Params, &p); err != nil {
@@ -739,9 +811,7 @@ func (s *Server) dispatch(ctx context.Context, req request) {
 		// is under mu for the same race argument as above — a prompt
 		// registered after this point was spawned after dispatch returns,
 		// hence sees the post-swap state by construction.
-		s.mu.Lock()
-		busy := len(s.cancels) > 0
-		s.mu.Unlock()
+		busy := s.anyBusy()
 		if busy {
 			s.replyErr(req.ID, -32000, "config change rejected: a prompt is in flight (switch models between turns)")
 			return
@@ -772,9 +842,7 @@ func (s *Server) dispatch(ctx context.Context, req request) {
 			s.replyErr(req.ID, -32601, "method not handled: session/set_mode (no session modes)")
 			return
 		}
-		s.mu.Lock()
-		busy := len(s.cancels) > 0
-		s.mu.Unlock()
+		busy := s.anyBusy()
 		if busy {
 			s.replyErr(req.ID, -32000, "mode change rejected: a prompt is in flight (switch modes between turns)")
 			return
@@ -822,12 +890,18 @@ func (s *Server) dispatch(ctx context.Context, req request) {
 // handlePrompt is the prompt goroutine body. Params were parsed and the
 // cancel registered synchronously in dispatch (see the race note there);
 // this func owns the turn itself plus deregistration.
-func (s *Server) handlePrompt(ctx context.Context, req request, p PromptParams, cancel context.CancelFunc) {
+func (s *Server) handlePrompt(ctx context.Context, req request, p PromptParams, reg *turnReg) {
 	defer func() {
 		s.mu.Lock()
-		delete(s.cancels, p.SessionID)
+		// Only deregister if the map still holds OUR registration. Deleting
+		// by key unconditionally was the bug (c_n3hdal): a turn finishing
+		// after a (formerly allowed) second prompt erased that newer
+		// turn's cancel, leaving it uncancellable.
+		if s.cancels[p.SessionID] == reg {
+			delete(s.cancels, p.SessionID)
+		}
 		s.mu.Unlock()
-		cancel()
+		reg.cancel()
 	}()
 
 	send := func(u SessionUpdate) { s.notify("session/update", u) }
@@ -843,12 +917,37 @@ func (s *Server) handlePrompt(ctx context.Context, req request, p PromptParams, 
 	s.reply(req.ID, res)
 }
 
+// busy reports whether a turn is in flight for a session — the same
+// probe set_config_option / set_mode / session/new make, now also the
+// gate for a second session/prompt (c_n3hdal).
+func (s *Server) busy(sessionID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.cancels[sessionID]
+	return ok
+}
+
+// anyBusy reports whether ANY session has a turn in flight — the probe
+// the between-turns methods (load, set_config_option, set_mode, MCP
+// attach) share.
+func (s *Server) anyBusy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.cancels) > 0
+}
+
+// turnReg is one in-flight turn's registration. The pointer identity
+// (not the sessionID key) is what lets the finishing turn delete only
+// its own entry: the old map-by-key deletion could erase a newer turn's
+// cancel, after which session/cancel reached nothing.
+type turnReg struct{ cancel context.CancelFunc }
+
 func (s *Server) cancelSession(id string) {
 	s.mu.Lock()
-	cancel := s.cancels[id]
+	reg := s.cancels[id]
 	s.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	if reg != nil {
+		reg.cancel()
 	}
 }
 

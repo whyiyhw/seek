@@ -39,6 +39,7 @@
     --seek-primary-fg:#0f1115;
     --seek-line:  rgba(255,255,255,.12);  /* 主分隔线/边框（l2） */
     --seek-line-2:rgba(255,255,255,.06);  /* 列表行分隔线（l1，更淡一档） */
+    --seek-line-ctl:#6d7686; /* 输入控件框线：对 inset/panel/modal 底 ≥3:1（c_uolixi）；分隔线仍走上面两档 */
    
     --seek-line-focus:#828fa3;
     --seek-fg:    #f9fafb;   /* 正文（dsh bluish-50；inset 17.5:1） */
@@ -82,6 +83,7 @@
     --seek-primary-fg:#ffffff;
     --seek-line:  rgba(0,0,0,.10);
     --seek-line-2:rgba(0,0,0,.04);
+    --seek-line-ctl:#7e8797;    /* 白底 3.62:1 / panel 底 3.46:1 */
     --seek-line-focus:#667085;  
     --seek-fg:    #0f1115;
    
@@ -491,8 +493,10 @@
                padding: 12px 28px 0 20px; min-height: 44px;
                border-bottom: 1px solid var(--seek-line); }
   .ch-l { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+  /* 会话标题是全页唯一的 h1（c_uolixi）：字号 14px / 600 与 span 时代同值，margin:0 只清
+     UA 的 h1 外边距——视觉不变。面板打开时会话头仍在，所以面板标题落 h2 而不是第二个 h1。 */
   #conv-title { min-width: 0; overflow: hidden; text-overflow: ellipsis;
-                white-space: nowrap; font-size: 14px; font-weight: 600; }
+                white-space: nowrap; font-size: 14px; font-weight: 600; margin: 0; }
   #conv-proj { flex: none; display: inline-flex; align-items: center; gap: 5px;
                max-width: 40%; padding: 2px 10px; border-radius: 999px;
                background: var(--seek-soft); color: var(--seek-fg-soft);
@@ -584,7 +588,8 @@
   .pane-bar { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px;
               padding: 12px 20px 0; border-bottom: 1px solid var(--seek-line); }
   .pane-bar .ch-l { gap: 8px; }
-  .pane-title { flex: none; font-size: 16px; line-height: 24px; font-weight: 600; white-space: nowrap; }
+  /* 面板标题是 h2（页面 h1 是常驻的会话标题，c_uolixi）；字号 16px / 行高 24px / 600 同值，margin:0 清 UA 外边距。 */
+  .pane-title { flex: none; font-size: 16px; line-height: 24px; font-weight: 600; white-space: nowrap; margin: 0; }
   .pane-bar .cnt { color: var(--seek-fg-dim); font-size: 13px; white-space: nowrap; }
   .pane-bar .ch-r { flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; }
   .pane-bar select, #hk-filter { background: var(--seek-inset); color: inherit;
@@ -775,17 +780,45 @@
   .set-note { color: var(--seek-fg-dim); font-size: 12px; line-height: 18px;
               padding: 6px 0 10px; }
  
+  /* 框线走 --seek-line-ctl（≥3:1，c_uolixi）：控件的填充与弹窗底同色（亮色同为白），边界只靠
+     这条线识别，分隔线那一档在这里不够；行与行之间的分隔线仍走 .set-row 的 --seek-line-2。 */
   .set-ctl { font: inherit; font-size: 13px; line-height: 20px; color: var(--seek-fg);
-             background: var(--seek-inset); border: 1px solid var(--seek-line);
+             background: var(--seek-inset); border: 1px solid var(--seek-line-ctl);
              border-radius: 8px; padding: 5px 8px; min-width: 0; }
   .set-row .set-ctl { width: 100%; max-width: 22rem; }
-  .set-ctl:focus-visible { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }
-  .set-ctl:disabled { color: var(--seek-fg-dim); }
+  /* 焦点环跟着换墨色（同一张卡）：石板灰的 --seek-line-focus 对新框线只剩约 1.4:1，破掉
+     「焦点指示器 vs 未聚焦态 ≥3:1」这条轴（a11y 基线守卫的另一轴）；墨色对未聚焦框线
+     5.2:1 / 4.4:1（亮 / 暗），对所在底面 ≥16:1。只动静止边框变了的这些控件。 */
+  .set-ctl:focus-visible { outline: 2px solid var(--seek-fg); outline-offset: 1px; }
+  /* 失效控件不在 1.4.11 的管辖内（inactive）：框线退回分隔线档，与暗下来的字一起示弱。 */
+  .set-ctl:disabled { color: var(--seek-fg-dim); border-color: var(--seek-line); }
   .set-num { width: 9em; }
   .set-inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
   /* 开关：原生 checkbox 放大到 18px（触屏最小可点面），标签跟在其后。 */
   .set-switch { display: inline-flex; align-items: center; gap: 8px; }
   .set-switch input { width: 18px; height: 18px; accent-color: var(--seek-brand); }
+  /* checkbox 也带 .set-ctl：.set-row .set-ctl 的 width:100%（0,2,0）压过上面这条
+     （0,1,1），把它撑成占满宽度的 flex 项、标签只剩残余宽度折成竖条（c_o5s667）
+     ——以更高特异性夺回 18px。不分断点：桌面与手机宽同一成因。flex:none：行宽
+     不够时让标签折行，checkbox 不参与收缩（少了它窄行里会被压到 11px）。 */
+  .set-row .set-switch input.set-ctl { width: 18px; flex: none; }
+  /* 开关框线自绘（c_uolixi）：原生 checkbox 的框线颜色跟系统主题走，作者管不到（无头实测
+     亮色约 1.9:1、暗色约 2.73:1），压不到 UI 组件 3:1 的硬底。appearance:none 后框线走
+     --seek-line-ctl，勾形用两层斜向渐变画在 16×16 的内区里——不用伪元素（Safari 不给
+     input 渲染伪元素），不用 data: SVG（勾色要跟 --seek-cta-fg 换主题）。两层的盒子都以
+     x=6 的竖线收口：竖切线过两臂中心线的交点，拼出来的恰是斜接的拐角。这里不写 width：
+     定宽归上面两条规则；圆角取刻度上最近的 8px。 */
+  .set-switch input[type="checkbox"] { appearance: none; -webkit-appearance: none; margin: 0; padding: 0;
+             border: 1px solid var(--seek-line-ctl); border-radius: 8px; background: var(--seek-inset); }
+  .set-switch input[type="checkbox"]:checked { border-color: var(--seek-cta); background-color: var(--seek-cta);
+             background-image:
+               linear-gradient(45deg, transparent 31%, var(--seek-cta-fg) 31%, var(--seek-cta-fg) 69%, transparent 69%),
+               linear-gradient(-45deg, transparent 41%, var(--seek-cta-fg) 41%, var(--seek-cta-fg) 59%, transparent 59%);
+             background-size: 3px 4.5px, 7px 8.5px;
+             background-position: 3px 7.25px, 6px 3.25px;
+             background-repeat: no-repeat; }
+  /* 强制色模式（Windows 高对比）下系统接管填充与框线，渐变勾会消失——交还原生画法。 */
+  @media (forced-colors: active) { .set-switch input[type="checkbox"] { appearance: auto; -webkit-appearance: auto; } }
   .set-proj { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .set-proj .p { font-family: var(--seek-mono); font-size: 13px; color: var(--seek-fg-soft);
                  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -828,10 +861,21 @@
     #ctx .bar { width: 36px; }
    
     #composer-meta { padding: 4px 16px 8px 12px; }
-    #ws-chip { max-width: 44vw; }
-   
-    #model-tag { max-width: 38vw; }
-   
+
+    /* 手机宽 composer 行（卡 c_whhdvj）：390px 下扣掉附件、麦克风、发送与间距后只剩
+       约 140px 给两个 chip，「选择工作区」121px +「模型 ⌄」63px = 184px，必有让位。
+       原先让的是模型 chip（min-width:0 →「模…」，两边都长时压成空白药丸）和两枚圆钮。
+       改成：模型 chip 刚性——flex:none，「模型」两字恒完整；上限 38vw 收到 24vw（320px
+       起仍给工作区 chip 留出图标位，长 id 照旧省略号）。工作区 chip 让位：min-width:0，
+       文字出省略号；caret 收掉——它有文件夹图标可辨，省下的 17px 让模型 chip 的上限
+       放得下 24vw（「glm-5.3…」而不是「glm…」）。模型 chip 的 caret 留着：它没有图标，
+       下拉示意全靠它。44vw 上限不动：模型 chip 刚性后它恒不起作用（残余宽度小于
+       44vw），让位靠的是 min-width:0。 */
+    #ws-chip { max-width: 44vw; min-width: 0; }
+    #ws-chip .caret { display: none; }
+
+    #model-tag { max-width: 24vw; flex: none; }
+    
     form { width: calc(100% - 24px); margin: 4px 12px 8px; }
    
     body.side-drawer #side { position: absolute; top: 0; bottom: 0; left: 0; z-index: 30;
@@ -845,17 +889,44 @@
     .pane-bar .ch-l { min-width: 0; }
     .pane-bar select, #hk-filter { max-width: 38vw; }
    
-    #hk-filter { max-width: 30vw; }
+    /* 审计栏：占位符「按 hook 名过滤…」放不进 30vw 的过滤框（390px 下只有 117px），末字被切
+       一半。无头像素实测：文字 106px，Chrome 的 search 输入框还给清除钮常留约 14px，连边框
+       内边距要 139px——按文字宽度算会少估。过滤框改按 142px 起步；这一栏的标题「审计」不再
+       让位，右簇可缩——行宽不够时先缩过滤框（下限 96px，占位符重新省略），再轮到右簇整体
+       右溢，标题永远不被压。按卡面只给 min-width 不行：计数一宽（「128 行 · 3 新行」）
+       过滤框就盖到标题上（390px 下即如此）。上面那条 38vw 上限对它解除：366px 以下 38vw
+       不足 139px，留着就与计数无关地把占位符再切一次；让位已经由收缩接管。 */
+    #hooks .pane-bar .ch-l { min-width: 32px; }
+    #hooks .pane-bar .ch-r { flex: 0 1 auto; }
+    #hk-filter { flex-basis: 142px; min-width: 96px; max-width: none; }
     #hk-pause { width: 26px; height: 26px; padding: 0; }
     #hk-pause span { display: none; }
     #mem-body, #agents-body, #stat-body, #hk-log {
       padding-left: 16px; padding-right: 16px; }
-   
+
+    /* 后台行 meta 出省略号：.t2 是 flex 容器，裸文本被包成匿名 flex 项，压不进
+       max-width:46%，.t2 自己的 text-overflow 够不着它——右缘硬切。文本包进 .tx
+       （同记忆行），这里给它省略号。只进窄屏块：桌面零变化。 */
+    .ag-row .t2 .tx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    
     .hk-row { flex-wrap: wrap; }
     .hk-row .hk-ev { flex: 0 1 auto; min-width: 0; overflow: hidden;
                      text-overflow: ellipsis; }
    
     .msg.user .bub { max-width: 94%; }
+   
+    /* 手机宽工具调用块折行：.tpre 基线写的是折行（pre-wrap + break-all），但 .msg pre 的
+       white-space: pre 特异性更高（0,1,1 > 0,1,0）盖掉了它——参数/结果的长行被右缘硬切，
+       既无可见滚动条也无滑动提示。这里以 .msg pre.tpre（0,1,2）夺回折行；只在窄屏生效，
+       桌面仍走 .msg pre 的横滚。 */
+    .msg pre.tpre { white-space: pre-wrap; word-break: break-all; }
+   
+    /* 手机宽表格分列（类名由 mdCols 渲染后打）：基线给每格 overflow-wrap:anywhere，列的最小
+       宽度趋近 1 字符，自动布局就把短列压到最小（表头竖排、路径斜杠起行）。短格/表头不折；
+       文本按词折、让位的长串任意处折，这两类带下限防竖条；仍放不下由 .md-tbl 横滚。 */
+    .md-tbl .md-tok { white-space: nowrap; }
+    .md-tbl .md-wrap { overflow-wrap: break-word; }
+    .md-tbl .md-wrap, .md-tbl .md-brk { min-width: calc(4em + 20px); }
    
     #settings { height: calc(100vh - 32px); }
     #set-main { flex-direction: column; }
@@ -944,7 +1015,7 @@
     <div id="connbar" hidden><span>SSE 已断开——正在自动重连…</span><button id="reconn" class="btn-primary" type="button">手动重连</button></div>
     <div id="conv-head">
       <div class="ch-l">
-        <span id="conv-title">新会话</span>
+        <h1 id="conv-title">新会话</h1>
         <span id="conv-proj" hidden><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg><span id="conv-proj-name"></span></span>
       </div>
       <span id="ap-badge" hidden></span>
@@ -961,7 +1032,7 @@
     
     <section id="agents" class="pane" aria-label="后台子代理">
       <div class="pane-bar">
-        <div class="ch-l"><span class="pane-title">后台</span><span class="cnt" id="ag-cnt"></span></div>
+        <div class="ch-l"><h2 class="pane-title">后台</h2><span class="cnt" id="ag-cnt"></span></div>
         <div class="ch-r"><button class="btn-icon pane-x" type="button" data-pane="agents" title="返回对话" aria-label="返回对话"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
       </div>
       <div id="agents-body">
@@ -976,7 +1047,7 @@
     </section>
     <section id="memory" class="pane" aria-label="记忆浏览">
       <div class="pane-bar">
-        <div class="ch-l"><span class="pane-title">记忆</span><span class="cnt" id="mem-cnt"></span></div>
+        <div class="ch-l"><h2 class="pane-title">记忆</h2><span class="cnt" id="mem-cnt"></span></div>
         <div class="ch-r"><select id="mem-proj" aria-label="项目"></select><button class="btn-icon pane-x" type="button" data-pane="memory" title="返回对话" aria-label="返回对话"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
       </div>
       <div id="mem-body">
@@ -991,7 +1062,7 @@
     </section>
     <section id="stats" class="pane" aria-label="会话统计">
       <div class="pane-bar">
-        <div class="ch-l"><span class="pane-title">统计</span></div>
+        <div class="ch-l"><h2 class="pane-title">统计</h2></div>
         <div class="ch-r"><select id="stat-sess" aria-label="会话"></select><button class="btn-icon pane-x" type="button" data-pane="stats" title="返回对话" aria-label="返回对话"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
       </div>
       <div id="stat-body">
@@ -1007,7 +1078,7 @@
     
     <section id="hooks" class="pane" aria-label="hooks 审计日志">
       <div class="pane-bar">
-        <div class="ch-l"><span class="pane-title">审计</span></div>
+        <div class="ch-l"><h2 class="pane-title">审计</h2></div>
         <div class="ch-r">
           <input id="hk-filter" type="search" autocomplete="off"
                  placeholder="按 hook 名过滤…" aria-label="按 hook 名过滤审计行">
@@ -1293,8 +1364,25 @@ function connSet(ok) {
   connBar.hidden = ok || !connEverOpen;
   if (ok) connEverOpen = true;
 }
+// 手机宽表格分列（规则在 ≤480px 块）：CSS 选不出「这一格多长」，渲染后按内容给 th/td 打类。
+// md-wrap 文本（含空白，或非 ASCII 且显示宽 >16）；md-brk 让位的长串（显示宽 >24，且后面还有列
+// 或同表数据格有文本——不让位就把它们挤出首屏）；其余 md-tok（短格、表头、收尾长串）整条不折。
+// 显示宽：ASCII 记 1，其余记 2。
+function mdCols(host) {
+  const wide = t => t.length + (t.match(/[^\x00-\x7f]/g) || []).length;
+  const isText = c => /\s/.test(c.textContent)
+    || (wide(c.textContent) > 16 && /[^\x00-\x7f]/.test(c.textContent));
+  for (const w of host.querySelectorAll('.md-tbl')) {
+    let prose = false;   // 只数数据格：多词表头自己会在空格处折，不算文本列
+    for (const c of w.querySelectorAll('td')) if (isText(c)) prose = true;
+    for (const c of w.querySelectorAll('th,td')) {
+      c.classList.add(isText(c) ? 'md-wrap'
+        : wide(c.textContent) > 24 && (prose || c.nextElementSibling) ? 'md-brk' : 'md-tok');
+    }
+  }
+}
 function renderBody(el, text) {
-  if (window.seekMD) seekMD.render(el, text);
+  if (window.seekMD) { seekMD.render(el, text); mdCols(el); }
   else el.textContent = text;
 }
 
@@ -3640,10 +3728,13 @@ function renderAgList() {
     t1.appendChild(desc);
     const t2 = document.createElement('span');
     t2.className = 't2';
+    const tx = document.createElement('span');   // 包一层：裸文本节点上省略号不生效（同 .mem-row 的 .tx）
+    tx.className = 'tx';
     const toks = agTokensText(s.tokens);
-    t2.textContent = (s.type || '?') + ' · '
+    tx.textContent = (s.type || '?') + ' · '
       + fmtWhen(s.started_at)
       + (toks ? ' · ' + toks : '');
+    t2.appendChild(tx);
     row.appendChild(t1);
     row.appendChild(t2);
     row.addEventListener('click', () => openAgent(s.sub_sid));
@@ -4167,19 +4258,36 @@ const settingsModal = document.getElementById('settings');
 const setScrim = document.getElementById('set-scrim');
 
 // 行式表单：左=标签 + 说明（可空），右=值或控件；{mono:true} 给逐字符比对的值。
+// 标签要可编程取到（c_uolixi；references/accessibility-baseline.md「表单标签」）：
+//   · 右侧直接是带 id 的 input / select / textarea → 标签是 <label for>；
+//   · {for: 控件} → 右侧是控件组（开关盒 / 压缩阈值 / 候选项目）时点名这一行的说明讲的是
+//     哪个控件，说明经 aria-describedby 挂上去。控件组自己的名称由组内的 <label> 或
+//     aria-label 给；行标题仍是 span——不给 yolo 开关添第二个点击面。
+function setLabelable(el) {
+  if (!el || el.nodeType !== 1 || !el.id) return false;
+  if (el.tagName === 'INPUT') return el.type !== 'hidden';
+  return el.tagName === 'SELECT' || el.tagName === 'TEXTAREA';
+}
 function setRow(k, v, desc, opts) {
+  const direct = setLabelable(v);
+  const ctl = direct ? v : (opts && opts.for) || null;   // 本行说明所讲的控件
   const row = document.createElement('div');
   row.className = 'set-row';
   const left = document.createElement('div');
   left.className = 'set-l';
-  const kk = document.createElement('span');
+  const kk = document.createElement(direct ? 'label' : 'span');
   kk.className = 'k';
   kk.textContent = k;
+  if (direct) kk.htmlFor = v.id;
   left.appendChild(kk);
   if (desc) {
     const dd = document.createElement('span');
     dd.className = 'd';
     dd.textContent = desc;
+    if (ctl) {   // 说明是控件的提示：读到控件时连同读出
+      dd.id = 'set-d-' + ctl.id;
+      ctl.setAttribute('aria-describedby', dd.id);
+    }
     left.appendChild(dd);
   }
   row.appendChild(left);
@@ -4405,7 +4513,7 @@ async function renderServe() {
     {
       const wrap = document.createElement('span');
       wrap.className = 'set-inline';
-      const lab = document.createElement('span');
+      const lab = document.createElement('label');
       lab.className = 'set-switch';
       const cb = setCtl('input', { id: 'set-yolo', name: 'yolo', 'data-key': 'serve.yolo', type: 'checkbox' });
       cb.checked = !!r.yolo;
@@ -4415,7 +4523,7 @@ async function renderServe() {
       lab.appendChild(cb);
       lab.appendChild(txt);
       wrap.appendChild(lab);
-      setBody.appendChild(setRow('yolo（子进程权限）', wrap, '关 = 受权限闸（默认）'));
+      setBody.appendChild(setRow('yolo（子进程权限）', wrap, '关 = 受权限闸（默认）', { for: cb }));
     }
 
     {
@@ -4433,7 +4541,7 @@ async function renderServe() {
       wrap.style.alignItems = 'flex-end';
       const row1 = document.createElement('span');
       row1.className = 'set-inline';
-      const lab = document.createElement('span');
+      const lab = document.createElement('label');
       lab.className = 'set-switch';
       const cb = setCtl('input', { id: 'set-compact', name: 'auto_compact', 'data-key': 'auto_compact', type: 'checkbox' });
       const on = (r.auto_compact_tokens || 0) > 0 || (r.auto_compact_fraction || 0) > 0;
@@ -4443,7 +4551,8 @@ async function renderServe() {
       lab.appendChild(cb);
       lab.appendChild(txt);
       row1.appendChild(lab);
-      const mode = setCtl('select', { id: 'set-compact-mode', name: 'auto_compact_mode', 'data-key': 'auto_compact.mode' });
+      const mode = setCtl('select', { id: 'set-compact-mode', name: 'auto_compact_mode', 'data-key': 'auto_compact.mode',
+        'aria-label': '自动压缩阈值类型' });
       for (const [v, t] of [['tokens', '按 token 数'], ['fraction', '按比例']]) {
         const o = document.createElement('option');
         o.value = v;
@@ -4452,6 +4561,7 @@ async function renderServe() {
       }
       mode.value = (r.auto_compact_fraction || 0) > 0 && !(r.auto_compact_tokens > 0) ? 'fraction' : 'tokens';
       const val = setCtl('input', { id: 'set-compact-val', name: 'auto_compact_value', 'data-key': 'auto_compact.value',
+        'aria-label': '自动压缩阈值',
         type: 'number', step: mode.value === 'fraction' ? '0.05' : '1000', cls: 'set-num' });
       const syncCompact = () => {
         const isFrac = mode.value === 'fraction';
@@ -4499,7 +4609,7 @@ async function renderServe() {
       row1.appendChild(mode);
       row1.appendChild(val);
       wrap.appendChild(row1);
-      setBody.appendChild(setRow('自动压缩', wrap, '默认关；比例 (0,1] · token 数 ≥1000'));
+      setBody.appendChild(setRow('自动压缩', wrap, '默认关；比例 (0,1] · token 数 ≥1000', { for: val }));
     }
 
     {
@@ -4531,6 +4641,7 @@ async function renderServe() {
       const add = document.createElement('div');
       add.className = 'set-proj';
       const inp = setCtl('input', { id: 'set-proj-add', 'data-key': 'serve.projects.add',
+        'aria-label': '新增候选项目的绝对路径',
         placeholder: '要新增的项目绝对路径' });
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -4548,7 +4659,7 @@ async function renderServe() {
       add.appendChild(btn);
       wrap.appendChild(add);
       setBody.appendChild(setRow('候选项目', wrap,
-        '可绑定的项目根（' + list.length + ' 条）· 新增/移除后重启 serve 生效'));
+        '可绑定的项目根（' + list.length + ' 条）· 新增/移除后重启 serve 生效', { for: inp }));
     }
   } catch (e) {
     setBody.appendChild(setNote('settings/get 失败：' + e.message + '（serve 侧未挂设置方法时属预期）'));

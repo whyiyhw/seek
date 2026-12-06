@@ -14,6 +14,14 @@
 - c_u4bukb：cmd/seek 的 guard 用例被 ambient SEEK_REMOTE_GUARD 污染——补 t.Setenv 与子进程隔离，让派单车道 go test 不再假红
 - c_tlkp4n：seek: 前端源超 §4.3「全部前端源 <200KB」线 ~114KB——处置（前端减法 or escape hatch 评审）
 - c_xo4ih4：减法/止血：在 PRD 中写死 30 天冻结期（Web/controlplane 与自进化元系统仅修 bug）
+- c_wmiifc：seek·手机宽：对话里的 Markdown 表格列被压碎（表头「待办数」竖排三行）
+- c_mrdc7c：seek·手机宽：工具调用代码块长行不折行、右侧被裁且无滚动提示
+- c_o5s667：seek·设置：服务配置里两个复选框的标签被挤成窄列、折成 3 行
+- c_whhdvj：seek·手机宽：composer 的「模型」按钮被挤成「模…」/「模」
+- c_xghkv5：减法/止血：把最高频 Pitfalls 规则机械化为编译期/单测门禁（不碰 docs/pitfalls）
+- c_c26s26：ACP: 轮内用户输入接线 —— 第二次 prompt 注入到在跑回合（引擎能力已有，缺 wire 契约决策）
+- c_uolixi：seek·通用·改进：设置表单控件无可编程标签、全页无 h1、输入框边框对比度 <3:1
+- c_yu7tfy：docs/pitfalls 超预算 26063B —— 减法：下沉退役主题 + 修死引用 + 压高段条目（压到闸绿即止）
 
 ## v0.14.0（2026-12-01）
 
