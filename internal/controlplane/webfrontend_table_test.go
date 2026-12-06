@@ -17,8 +17,9 @@ package controlplane
 //
 //	A 窄屏规则在场，且在断点块内；
 //	B 桌面基线不动：.md-tbl 横滚容器与单元格基线规则（含 overflow-wrap:anywhere）留在
-//	  断点外，.md-brk 在窄屏块里除下限外不得被改写——让位的长串仍靠基线的 anywhere 折行；
-//	  也不许出现绕过类别的 th/td 一刀切规则；
+//	  所有 @media 块外（抄进 640px/1199px 块同样改桌面/平板形态），.md-brk 在窄屏块里
+//	  除下限外不得被改写——让位的长串仍靠基线的 anywhere 折行；也不许出现绕过类别的
+//	  th/td 一刀切规则；
 //	C 打标器在场且接线：类名在 CSS 与 JS 两侧一一对应，renderBody 渲染后调 mdCols。
 //
 // 静态断言管不到分类阈值与真实折行，那部分由 scripts/web-page-review.sh 的镜头 13/27
@@ -58,7 +59,30 @@ var (
 	mdClassRE = regexp.MustCompile(`\.md-[a-z]+`)
 	// 主脚本里写成字符串字面量的 'md-*' 类名（mdCols 打类用的形状）。
 	mdClassLitRE = regexp.MustCompile(`'(md-[a-z]+)'`)
+	// @media 开块；块正文用 cssCommentRE（webfrontend_test.go）剥注释后再匹配——
+	// 下面的正则与「规则/类名在场」只认代码，注释里提到不算数。
+	mediaOpenRE = regexp.MustCompile(`@media[^{]*\{`)
 )
+
+// mediaBlocks returns every @media block of the page, brace-matched from
+// each opener — the page carries two identical prefers-reduced-motion
+// openers, so a first-occurrence lookup would only ever see one of them.
+func mediaBlocks(page []byte) []string {
+	var blocks []string
+	for _, m := range mediaOpenRE.FindAllIndex(page, -1) {
+		for depth, j := 0, m[1]-1; j < len(page); j++ { // m[1]-1：开括号
+			if page[j] == '{' {
+				depth++
+			} else if page[j] == '}' {
+				if depth--; depth == 0 {
+					blocks = append(blocks, string(page[m[0]:j]))
+					break
+				}
+			}
+		}
+	}
+	return blocks
+}
 
 // mainScriptOf returns the inline <script> block carrying the page logic
 // (the one defining renderBody), "" when it is gone.
@@ -76,11 +100,11 @@ func mainScriptOf(page []byte) string {
 func chatTableNarrowProblems(page []byte) []string {
 	var probs []string
 	const bp = "@media (max-width: 480px)"
-	narrow, err := cssBlockAt(string(page), bp)
+	block, err := cssBlockAt(string(page), bp)
 	if err != nil {
 		return []string{"≤480px 断点块不在场——手机宽表格分列规则无处安放（c_wmiifc）"}
 	}
-	bpAt := bytes.Index(page, []byte(bp))
+	narrow := cssCommentRE.ReplaceAllString(block, " ")
 
 	// A
 	for _, r := range narrowTableRules {
@@ -91,12 +115,16 @@ func chatTableNarrowProblems(page []byte) []string {
 
 	// B
 	for _, base := range tableBaseRules {
-		i := bytes.Index(page, []byte(base))
-		switch {
-		case i < 0:
+		if !bytes.Contains(page, []byte(base)) {
 			probs = append(probs, fmt.Sprintf("表格基线规则漂了 %q——本卡不动桌面基线；要改须另立卡并同步本断言（c_wmiifc）", base))
-		case i >= bpAt:
-			probs = append(probs, fmt.Sprintf("表格基线规则 %q 跑进了 ≤480px 块——桌面表格形态被改（c_wmiifc）", base))
+		}
+	}
+	for _, mb := range mediaBlocks(page) {
+		mb = cssCommentRE.ReplaceAllString(mb, " ")
+		for _, base := range tableBaseRules {
+			if strings.Contains(mb, base) {
+				probs = append(probs, fmt.Sprintf("表格基线规则 %q 跑进了 @media 块——桌面或平板的表格形态被改（c_wmiifc）", base))
+			}
 		}
 	}
 	for _, m := range mdBrkRuleRE.FindAllString(narrow, -1) {
@@ -202,10 +230,28 @@ func TestWeb_ChatTableNarrowGuardDetects(t *testing.T) {
 			want: "没有调 mdCols(el)",
 		},
 		{
-			name: "CSS 改了类名 JS 没跟",
+			name: "CSS 出现未知类名",
 			from: ".md-tbl .md-wrap { overflow-wrap: break-word; }",
 			to:   ".md-tbl .md-text { overflow-wrap: break-word; }",
 			want: ".md-text",
+		},
+		{
+			name: "CSS 整类改名 JS 没跟",
+			from: ".md-tbl .md-tok { white-space: nowrap; }",
+			to:   ".md-tbl .md-keep { white-space: nowrap; }",
+			want: "mdCols 仍打 .md-tok",
+		},
+		{
+			name: "基线被抄进别的断点",
+			from: "@media (max-width: 640px) {",
+			to:   "@media (max-width: 640px) {\n" + tableBaseRules[1],
+			want: "跑进了 @media 块",
+		},
+		{
+			name: "注释里提到类名不算在场",
+			from: ".md-tbl .md-tok { white-space: nowrap; }",
+			to:   "/* .md-tbl .md-tok { white-space: nowrap; } */",
+			want: "短格/表头不折",
 		},
 		{
 			name: "JS 改了类名 CSS 没跟",
