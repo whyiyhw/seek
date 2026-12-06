@@ -14,6 +14,10 @@
 - c_u4bukb：cmd/seek 的 guard 用例被 ambient SEEK_REMOTE_GUARD 污染——补 t.Setenv 与子进程隔离，让派单车道 go test 不再假红
 - c_tlkp4n：seek: 前端源超 §4.3「全部前端源 <200KB」线 ~114KB——处置（前端减法 or escape hatch 评审）
 - c_xo4ih4：减法/止血：在 PRD 中写死 30 天冻结期（Web/controlplane 与自进化元系统仅修 bug）
+- c_wmiifc：seek·手机宽：对话里的 Markdown 表格列被压碎（表头「待办数」竖排三行）
+- c_mrdc7c：seek·手机宽：工具调用代码块长行不折行、右侧被裁且无滚动提示
+- c_o5s667：seek·设置：服务配置里两个复选框的标签被挤成窄列、折成 3 行
+- c_whhdvj：seek·手机宽：composer 的「模型」按钮被挤成「模…」/「模」
 
 ## v0.14.0（2026-12-01）
 
