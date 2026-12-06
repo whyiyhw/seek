@@ -857,6 +857,13 @@
    
     .msg.user .bub { max-width: 94%; }
    
+    /* 手机宽表格分列（类名由 mdCols 渲染后打）：基线给每格 overflow-wrap:anywhere，列的最小
+       宽度趋近 1 字符，自动布局就把短列压到最小（表头竖排、路径斜杠起行）。短格/表头不折；
+       文本按词折、让位的长串任意处折，这两类带下限防竖条；仍放不下由 .md-tbl 横滚。 */
+    .md-tbl .md-tok { white-space: nowrap; }
+    .md-tbl .md-wrap { overflow-wrap: break-word; }
+    .md-tbl .md-wrap, .md-tbl .md-brk { min-width: calc(4em + 20px); }
+   
     #settings { height: calc(100vh - 32px); }
     #set-main { flex-direction: column; }
     #set-tabs { width: auto; flex-direction: row; gap: 4px; padding: 0 12px 8px;
@@ -1293,8 +1300,25 @@ function connSet(ok) {
   connBar.hidden = ok || !connEverOpen;
   if (ok) connEverOpen = true;
 }
+// 手机宽表格分列（规则在 ≤480px 块）：CSS 选不出「这一格多长」，渲染后按内容给 th/td 打类。
+// md-wrap 文本（含空白，或非 ASCII 且显示宽 >16）；md-brk 让位的长串（显示宽 >24，且后面还有列
+// 或同表数据格有文本——不让位就把它们挤出首屏）；其余 md-tok（短格、表头、收尾长串）整条不折。
+// 显示宽：ASCII 记 1，其余记 2。
+function mdCols(host) {
+  const wide = t => t.length + (t.match(/[^\x00-\x7f]/g) || []).length;
+  const isText = c => /\s/.test(c.textContent)
+    || (wide(c.textContent) > 16 && /[^\x00-\x7f]/.test(c.textContent));
+  for (const w of host.querySelectorAll('.md-tbl')) {
+    let prose = false;   // 只数数据格：多词表头自己会在空格处折，不算文本列
+    for (const c of w.querySelectorAll('td')) if (isText(c)) prose = true;
+    for (const c of w.querySelectorAll('th,td')) {
+      c.classList.add(isText(c) ? 'md-wrap'
+        : wide(c.textContent) > 24 && (prose || c.nextElementSibling) ? 'md-brk' : 'md-tok');
+    }
+  }
+}
 function renderBody(el, text) {
-  if (window.seekMD) seekMD.render(el, text);
+  if (window.seekMD) { seekMD.render(el, text); mdCols(el); }
   else el.textContent = text;
 }
 
