@@ -59,23 +59,59 @@ var (
 	mdClassRE = regexp.MustCompile(`\.md-[a-z]+`)
 	// 主脚本里写成字符串字面量的 'md-*' 类名（mdCols 打类用的形状）。
 	mdClassLitRE = regexp.MustCompile(`'(md-[a-z]+)'`)
-	// @media 开块；块正文用 cssCommentRE（webfrontend_test.go）剥注释后再匹配——
-	// 下面的正则与「规则/类名在场」只认代码，注释里提到不算数。
+	// @media 开块；只扫 <style> 块且先剥注释（cssCommentRE，webfrontend_test.go）
+	// 再配对——下面的正则与「规则/类名在场」只认代码，注释里提到不算数。
 	mediaOpenRE = regexp.MustCompile(`@media[^{]*\{`)
 )
 
-// mediaBlocks returns every @media block of the page, brace-matched from
-// each opener — the page carries two identical prefers-reduced-motion
-// openers, so a first-occurrence lookup would only ever see one of them.
+// TestWeb_MediaBlocksScope pins the helper the B group leans on: same-named
+// blocks are all returned, and comment text (in CSS or in a <script>) can
+// neither open a block nor unbalance the brace matching. Synthetic input on
+// purpose — this is the helper's own contract, not a page sample.
+func TestWeb_MediaBlocksScope(t *testing.T) {
+	page := []byte("<style>/* 注释里提到 @media (max-width: 1px) { 还带一个不成对的花括号 } */\n" +
+		"@media (max-width: 480px) { .a { color: red; } }\n" +
+		"/* 另一段注释：}\n */\n" +
+		"@media (prefers-reduced-motion: reduce) { .b { } }\n" +
+		"@media (prefers-reduced-motion: reduce) { .c { } }\n" +
+		"</style>\n<script>/* @media (x) { */ const s = '@media (y) {';</script>")
+	var got []string
+	for _, b := range mediaBlocks(page) {
+		got = append(got, strings.Join(strings.Fields(b), " "))
+	}
+	want := []string{
+		"@media (max-width: 480px) { .a { color: red; }",
+		"@media (prefers-reduced-motion: reduce) { .b { }",
+		"@media (prefers-reduced-motion: reduce) { .c { }",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("mediaBlocks 应只返回 <style> 里剥注释后的三段真块（两段同名都要在），得 %d 段：\n%s", len(got), strings.Join(got, "\n"))
+	}
+	if mediaBlocks([]byte("<script>@media (a) {</script>")) != nil {
+		t.Error("没有 <style> 块时应返回 nil，而不是把脚本里的 @media 当成块")
+	}
+}
+
+// mediaBlocks returns every @media block of the page's <style> block, comments
+// stripped and brace-matched from each opener. Both halves are load-bearing:
+// the page carries two identical prefers-reduced-motion openers, so a
+// first-occurrence lookup would only ever see one of them; and an opener (or
+// a stray brace) named inside a comment must not open or swallow a block — a
+// block that goes missing here is a base rule the B group stops checking.
 func mediaBlocks(page []byte) []string {
+	s, e := bytes.Index(page, []byte("<style>")), bytes.Index(page, []byte("</style>"))
+	if s < 0 || e < s {
+		return nil
+	}
+	style := []byte(cssCommentRE.ReplaceAllString(string(page[s:e]), " "))
 	var blocks []string
-	for _, m := range mediaOpenRE.FindAllIndex(page, -1) {
-		for depth, j := 0, m[1]-1; j < len(page); j++ { // m[1]-1：开括号
-			if page[j] == '{' {
+	for _, m := range mediaOpenRE.FindAllIndex(style, -1) {
+		for depth, j := 0, m[1]-1; j < len(style); j++ { // m[1]-1：开括号
+			if style[j] == '{' {
 				depth++
-			} else if page[j] == '}' {
+			} else if style[j] == '}' {
 				if depth--; depth == 0 {
-					blocks = append(blocks, string(page[m[0]:j]))
+					blocks = append(blocks, string(style[m[0]:j]))
 					break
 				}
 			}
@@ -119,8 +155,7 @@ func chatTableNarrowProblems(page []byte) []string {
 			probs = append(probs, fmt.Sprintf("表格基线规则漂了 %q——本卡不动桌面基线；要改须另立卡并同步本断言（c_wmiifc）", base))
 		}
 	}
-	for _, mb := range mediaBlocks(page) {
-		mb = cssCommentRE.ReplaceAllString(mb, " ")
+	for _, mb := range mediaBlocks(page) { // 已剥注释
 		for _, base := range tableBaseRules {
 			if strings.Contains(mb, base) {
 				probs = append(probs, fmt.Sprintf("表格基线规则 %q 跑进了 @media 块——桌面或平板的表格形态被改（c_wmiifc）", base))
