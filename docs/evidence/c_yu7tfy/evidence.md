@@ -14,7 +14,13 @@
 | 返工第 1 轮：10 条英文条目按 base 英文原文重压（+ 4 处承重句回补） | 523377 | 2799 | ok |
 | 返工第 2 轮：3 条承重句回补（list-file 之外的残余核） | 523491 | 2799 | ok（≤524000，余 509 B；对 533500 预算余 10009 B） |
 | 第 2 轮之后续压中段（29e960c4…fc27848f，HEAD=fc27848f，工作树干净） | 523466 | 2785 | ok |
-| **收尾复读：merge main 后（09cf9277，main 带进 1 条新条目）** | **525835** | 2792 | **ok**（对 533500 预算余 7665 B） |
+| 收尾复读：merge main 后（09cf9277，main 带进 1 条新条目） | 525835 | 2792 | ok（对 533500 预算余 7665 B；**超出 524000 目标线 1835 B**） |
+| 返工第 3 轮开工：再 merge main（9e422b8f，main=`dbd70543` 又带进 2 条新条目 4061 B） | 529896 | 2805 | ok |
+| ① 回补 7 条 + ② 下沉 legacy-aliases（9dd68d0a） | 529293 | 2799 | ok |
+| Refs 去重 74 条（d70dc9c1） | 526643 | 2797 | ok |
+| 再下沉 2 条 + Refs 去重续 2 条（a16c75fe） | 524357 | 2785 | ok |
+| Refs 去重续 31 条（2b64558a） | 523359 | 2785 | ok（≤524000，余 641 B） |
+| **收工：抽读回补 3 处（c00d064d = HEAD，main=`dbd70543`）** | **523492** | **2785** | **ok（≤524000，余 508 B；对 533500 预算余 10008 B）** |
 
 > 收尾复读（2026-12-06，主会话）：下文 §返工 里的 523491 / f3515071 等读数是**返工第 2 轮
 > （f6332175）当时的历史读数**，之后分支又续压了 15 个提交并合入 main，以上表最后一行为准。
@@ -22,6 +28,10 @@
 > 分支自身（fc27848f，合入 main 之前）读数 523466，满足；合入 main 之后读数 525835，超出
 > 524000 共 1835 B。超出的部分来自 main 侧这一窗口新增的 1 条条目
 > （web-frontend-asset-plane/前端源体积超线时先分桶注释……），不是本卡的改动。这一点留给验证判读。
+>
+> 返工第 3 轮（2026-12-06）：上表后 6 行是本轮。525835 是对 main=`3e6302c3` 的读数；执行期间 main
+> 又前进到 `dbd70543`（带进 4061 B 新条目），所以本轮重新 merge main 后从 529896 起压，
+> 收工读数 523492 对 main=`dbd70543` 成立（详见 §返工第 3 轮）。
 
 返工后比 521052 涨 2325 B —— 语言还原成英文必然比中文长（CJK 一字换回英文 ≈ 2–3 B），
 这是修红线的代价，不是新膨胀：重压时同步回补了 4 处先前被削掉的承重句
@@ -193,7 +203,154 @@ base 不存在的新文件，没有新的缺失）。
 `bash scripts/verify-doc-budgets.sh` 在本车道可以跑通（返回 0），与第 1 轮验证侧的
 「not-in-lane」说法不同：它只读、不写盘，白名单放行；上面那条读数就是本轮实跑的。
 
-## 验收
+## 返工第 3 轮（2026-12-06，主会话复核后重开）
+
+复核点名：`f6332175` 之后的续压删掉了 5 个反引号 token，并削掉三处「为什么」。本轮按 main 版原文
+回补，并把体积压回 ≤524000。**四段正文除回补外一字未删**——本轮的减重全部来自下沉与 Refs 去重。
+
+**开工先发现的事：main 是移动靶。** 重开时 main=`3e6302c3`（已在分支里，读数 525835）；执行期间
+共享 checkout 又合入 3 张卡（c_xghkv5 / c_c26s26 / c_uolixi），main 前进到 `dbd70543`，带进 2 条
+新条目（`cancels-map-keyed-by-sessionid…` 2604 B、`a-new-enum-value…` 1457 B，合计 4061 B；未改
+任何既有条目）。验收 A 写的是「在已合入 main 的分支上量」，所以先 `git merge main`（9e422b8f，
+无冲突）再动手：起点读数是 529896 而不是卡面的 525835，要减的量从约 2.1 KB 变成约 5.9 KB。
+
+### ① 回补（7 条，合计 +607 B，逐条按 main 版原文）
+
+| 条目 | 回补内容 | Δ B |
+|---|---|---|
+| `tooling/jq-without-input-files…` | sibling trap 整句（`map(.case)` / `Cannot index string with string "case"`） | +83 |
+| `web-frontend-asset-plane/tolocalestring-是环境态…` | Fix 的调用点清单（侧栏/会话元信息/`@` 候选/子代理/记忆/统计下拉/趋势 tooltip 与 x 轴） | +91 |
+| `web-frontend-asset-plane/SSE 测试里 t.Cleanup…` | `t.Cleanup` → `t.Cleanup(resp.Body.Close)` | +17 |
+| `deepseek-api/reasoning-content-rule…` | `StripReasoningContent` → `pkg/deepseek.StripReasoningContent` | +13 |
+| `lane-guards-refusal-wording/策略的默认姿态属于车道…` | Why 的论证：ACP 人就在编辑器里（push 常是用户当场指令），goal/autopilot 才是无人值守 | +99 |
+| `setup-wizard-provider-menu/tty-means-isatty…` | Why：字符设备只回答「是不是按字节流访问」，不回答「有没有人在敲键盘」；PTY 和 /dev/null 在这一位上完全一样 | +153 |
+| `llm-provider-quirks-m6/网关下线…410…` | Why：厂商给的自救指令被当成不可恢复的故障——订阅池周级翻新，保存了几周的会话必然踩到 | +151 |
+
+tty 与 410 两句卡面写的是「酌情补」，都补了：它们各自是那条的根因句，缺了 Why 只剩现象。
+
+### ② 减重（合计 −6404 B）
+
+| 动作 | 对象 | Δ B |
+|---|---|---|
+| 下沉 | `deepseek-api/deepseek-legacy-aliases-deepseek-chat-deepseek-reasoner-sunset-2026-07-24`（1210 B） | −1210 |
+| 下沉 | `ci-gates/hand-maintained-counts-drift-silently-…`（1104 B） | −1104 |
+| 下沉 | `git-merge/派生生成块的合并冲突不能「挑一侧」…`（1078 B） | −1078 |
+| Refs 去重 | 107 条（74 + 2 + 31） | −3752 |
+| 回补 | ① 7 条 + 抽读 3 处 | +607 / +133 |
+
+**下沉依据**（三条的 Fix 今天都无法执行；正文逐字搬进 `absorbed/`，只加标题前缀与已吸收指针）：
+
+- `deepseek-legacy-aliases…`：标题主语 `deepseek-chat` / `deepseek-reasoner` 两个别名——服务端
+  2026-07-24 下线；客户端常量 `ModelChat`/`ModelReasoner` 随 `6e30cd5f`「remove retired
+  deepseek-chat/reasoner aliases」删除；条目里写的继任默认 `ModelV4Flash` 又随 `a978e918`
+  「collapse the registry to deepseek-flash — retire the V4 ids entirely」退役。现状：
+  `git grep 'ModelChat\|ModelReasoner\|ModelV4Flash' -- ':!docs'` 零命中，`pkg/deepseek/types.go`
+  只剩 `ModelV41Flash`，`ShouldEnableThinking` 仅对它为真——条目 Fix 里「Constants remain …
+  `ShouldEnableThinking(ModelReasoner)` still returns true」已不成立。活形态在
+  `provider-model-alias-sunset-dates-silently-orphan-string-literal-references.md` 与
+  `v4-1-launch-retired-model-ids-keep-answering-…`。
+- 另两条（计数生成块）：Fix 都指向 `docs/pitfalls.md` 头部生成块与
+  `scripts/pitfalls-count.sh --write`。`ca6f46a8`（2026-11-20）的提交信息原话：「Replaces the
+  generated-block machinery … no --write, no stored counts, no header block for two branches to
+  conflict over」。现状：脚本只剩 report / `--check` / `--selftest`（`--write` 只出现在头注释的
+  「已删除」说明里），`docs/pitfalls.md` 是静态桩，全仓无其它 `: BEGIN` 生成块标记。
+- 同族但**没有**下沉的 `deepseek-reasoner-without-thinking…`：别名虽已退役，它规定的判据
+  `ShouldEnableThinking` 与 `runTurnDeepSeek` 的接线仍在（只是成员换成了 `ModelV41Flash`），
+  属「机制仍活、事实过期」，按 README「fix 落地而约束仍成立的不算吸收」留在 live。
+
+**Refs 去重的口径**：Refs 是可选的导航行；条目正文已经逐字写到的路径 / 符号，Refs 里再列一遍
+只是重复。只动 `- **Refs**` 行，两种形态——① 独立的指针项（单个反引号 token）正文已有 → 去掉；
+② 「`文件`（`符号`/…）」组里正文已有的符号从括号里去掉，文件路径留着。正文 = 整条目去掉该
+Refs 行。四段正文一字未动；2 条的 Refs 整行变空后删除。`git diff -U0` 核对：改动行全部是
+`- **Refs**` 行。去重脚本先 dry-run 逐条看过再 apply；三批跑完后复跑均为 0 候选（口径内穷尽）。
+
+**为什么选这两类减重而不是续压正文**：返工的起因正是续压削掉了承重句；前几轮「删连接词」的
+边际收益只有每条 20–30 B，要凑 5.9 KB 得再动约 200 条正文。下沉（每条 ≈1.1 KB）和 Refs 去重
+不碰任何一句 Why / Lesson。
+
+### 机械核验（HEAD=c00d064d，base = main `dbd70543`）
+
+```
+python3 docs/evidence/c_snscbi/verify-facts.py main <list>   （/tmp 只读副本，OUT_DIR 指 /tmp）
+  list = git diff --name-only --diff-filter=AMR main HEAD -- docs/pitfalls   → 381 条路径
+  # base=main checked=375 facts=5541
+  12 个文件 = README（结构误报 2 行）+ 6 个新路径「基线里没有此文件」（5 条 absorbed 下沉件
+        + 1 条本卡新条目）+ 5 条报缺，共 9 个 token，全部是卡面 ② 指定删掉的死引用：
+    internal/config/rawwait.go（拼错文件名 → 改正为 rawwrite）
+    internal/tools/think/think.go:bumpEffort（工具已退役）
+    FIM（工具链已退役，见 ①）
+    internal/drive/changelog.go / :changelogAppend / scripts/deploy.sh / :changelog_promote（不在本仓）
+    cmd/seek/skill_query.go:cmdSkillStats（已迁 internal/skillcli）
+  → 除 ② 之外零缺失
+```
+
+另做一层 verify-facts 覆盖不到的核对（同一事实类扩到 7 类：反引号 / hex / 卡号 / 裸点路径
+标识符 / 下划线标识符 / 带单位数值 / 2 位以上整数），把返工前（8c47c656）与现在逐条对 main 比：
+
+```
+共有条目 444 条：本轮新增缺失 0
+本轮回补：反引号 5 个（即复核点名的 5 个）+ 裸标识符 2 个（deepseek.StripReasoningContent、run.model）
+          + 下划线标识符 1 个（turn_end）
+既有残余（非本轮）：裸标识符/数值口径对 main 仍缺 110 个 token（dot 15 / int 69 / unit 21 / snake 5，
+          分布在 54 条）——开工前是 113 个 / 56 条
+```
+
+每个提交单独跑过 verify-facts（批 1：7 文件 129 token；批 2：74 文件 1083；批 3：4 路径；批 4：
+31 文件 602；批 5：3 文件 81），缺失都只有上表那 9 个死引用里的对应项。批 2/4 另跑裸标识符 /
+数值 / 标题 / 末尾换行 / 语言 / 不膨胀复核（对上一提交）：0 问题；批 3 的 2 个改动文件同样
+0 告警，2 个 absorbed 新路径不在该脚本比对范围。
+
+### 人工抽读（12 条，中英各 6，逐条对 main 版）
+
+中文：410 条目、tty 条目、lane-guards、SSE t.Cleanup、toLocaleString、断点一换方位文案。
+英文：jq-without-input-files、reasoning-content-rule、flag-default、compact-s-own-rescue、
+macos-bash-3-2-has-no-mapfile、every-mismatched-finish。
+
+结论：12 条的 Why 都还载着根因（410：两层预算各漏一半 + 订阅池周级翻新；tty：字符设备判据答非所问；
+lane-guards：共用一张写死的表 vs 在场是车道属性；SSE：defer 先于 Cleanup；断点：字符串钉证不了
+布局；compact-rescue：救援路径自己放不进窗口……），Lesson 的可复用判断都在。
+
+抽读同时发现续压还削掉了 3 处不在复核点名清单里的小事实，按 main 版原文补回（c00d064d，+133 B）：
+410 条目 Fix 的「（并把 run.model 重指，否则之后每个 turn_end 的 $ 都按旧卡算）」；compact-rescue
+Fix 的「elision note in the prompt」（返工第 1 轮 evidence 记过它在，实际已不在——非反引号 token，
+verify-facts 抓不到）；every-mismatched-finish Fix 的「productive turns reset」。三处先对过现存代码
+（`webfrontend_stream.go:102,118`、`compact_rescue.go:193`、`agent.go:1097,1168`）。
+
+### 本轮只登记、不动手
+
+1. **读数对 main=`dbd70543` 成立。** main 在本卡执行期间前进了 18 个提交；验证与合并时若 main
+   又带进新条目，合并后的读数按新增字节数上移（余量 508 B）。
+2. `tui/mouse-drag-to-select-did-nothing.md` 的 `Update (alt-screen era)` 段写着「mouse capture is
+   back on」，与现行代码相反（`internal/tui/run.go:33`：No `tea.WithMouseCellMotion()`）——事实
+   已过期。README 允许「改旧条目修事实」，但不在本轮点名范围，留给主会话定。
+3. 同族多条（下张减法卡的候选；合并与否属编辑决定，需人拍板）：bash 3.2「多字节字符紧跟 $var」
+   有 3 条（`tooling/` 2 条 + `web-frontend-asset-plane/` 1 条）；SSE 测试 `srv.Close()` 挂死有 3 条
+   （`testing/` 2 条 + `web-frontend-asset-plane/` 1 条）。
+4. 「既有残余 110 个裸 token」仍是返工第 1 轮登记的那批（日期改写型假阳性 + 尺寸几何细节 +
+   少数真丢符号），本轮没有扩面也没有清零。
+
+## 验收（返工第 3 轮，HEAD=c00d064d，main=`dbd70543`）
+
+**A) 体积闸** — `bash scripts/weight.sh | grep '^docs/pitfalls'`：
+`docs/pitfalls  523492  2785  533500  ok` → STATUS ok 且 ≤524000（余 508 B；对 533500 余 10008 B）。
+`bash scripts/selftest.sh weight` 车道实跑同一读数、rc=0。在已 merge main（`dbd70543`，比上一轮
+多带进 4061 B 新条目）的分支上量。对 main 的净变化：575269 → 523492（−51777 B）。
+
+**B) 事实不丢** — verify-facts 以 main 为基线零新增缺失：缺失清单只剩卡面 ② 按要求删的 9 个死引用
++ README 结构误报 + 新路径跳过（完整清单见 §返工第 3 轮「机械核验」）。7 类事实对比：本轮新增缺失 0。
+人工抽读 12 条（中英各 6）确认「为什么」没被压没，见 §返工第 3 轮「人工抽读」。
+
+**C) 格式与全量**
+- `bash scripts/pitfalls-count.sh --check` → `pitfalls-count: OK`；`live=446 absorbed=20
+  sections_with_entries=37`，rollup TUI=35 API=45 Go=50 rest=316（main 为 450 / 15：本卡下沉
+  5 条 −5、新增 1 条 +1 → 446；absorbed 15 → 20）。`bash scripts/selftest.sh pitfalls-count` PASS。
+- `bash scripts/verify-doc-budgets.sh` → `verify-doc-budgets: 1 document(s) within budget`（rc=0）。
+- `go test ./...` → exit 0：106 个包 ok、7 个包 no test files、无 FAIL（在 c00d064d 的树上实跑；
+  c00d064d 之后只改了本 evidence 文件）。
+- eval/run.sh **不适用**：本卡 diff 只含 `docs/pitfalls/**` + `docs/evidence/c_yu7tfy/`，无代码路径，
+  eval 用例的输入面（prompt + 工具面）零变化。
+
+### 历史读数（返工第 2 轮，base `7fa943a5`，保留备查）
 
 **A) 体积闸** — `bash scripts/weight.sh | grep '^docs/pitfalls'`（返工第 2 轮复跑）：
 `docs/pitfalls  523491  2799  533500  ok` → STATUS ok 且 ≤524000（目标线也满足，余 509 B）。
