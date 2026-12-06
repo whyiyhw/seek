@@ -120,9 +120,10 @@ If one doesn't apply, fine. If you skip one that does, say why ("real-API behavi
 Coverage is a weak signal but 0% on a function is a strong one. Before claiming a feature done: `go test -race -cover ./...` and look at anything you touched that's not exercised.
 
 Procedurally:
-- `go test -race ./...` before every commit — CI runs the same on three OSes.
+- `go test -race ./...` before every commit — CI runs it on three OSes.
 - If the current mode blocks bash (`deny`, or `plan-analyze` outside the read-only whitelist), don't silently skip verification: say which tests remain unrun and ask the user to switch modes in-session (`Shift+Tab` / `/yolo`) or run them.
-- Tests use `httptest` fake DeepSeek backends — no real API key required for the suite.
+- Tests use `httptest` fake DeepSeek backends — no real API key required.
+- **Repo-wide invariants live as guards in `internal/guards`** — extend those, not prose.
 - For real-API smokes, write the key to `.env` (gitignored) and source it; never put it on the command line.
 
 ## Commit messages

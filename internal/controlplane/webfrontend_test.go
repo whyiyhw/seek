@@ -1522,7 +1522,7 @@ func TestWeb_PageAssetPanelsW67(t *testing.T) {
 	for _, need := range []string{
 		`<section id="agents" class="pane" aria-label="后台子代理">`, // agents joins the .pane family
 		`data-pane="agents"`, `data-pane="memory"`, `data-pane="stats"`, `data-pane="hooks"`,
-		`<span class="pane-title">`,
+		`<h2 class="pane-title">`,
 		"padding: 16px max(32px, calc((100% - 768px) / 2))", // the 768 column
 		".has-sel #mem-list, .has-sel #ag-list { flex: none; width: 320px; }",
 		".has-sel #mem-detail, .has-sel #ag-detail { display: flex; }",

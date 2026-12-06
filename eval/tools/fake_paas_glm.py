@@ -28,6 +28,7 @@ Stdlib only (http.server); env-steered so one file serves all shapes.
 """
 import json
 import os
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 CACHED = int(os.environ.get("CACHED", "600"))
@@ -35,6 +36,11 @@ OMIT = bool(os.environ.get("OMIT_DET", ""))
 PROMPT = int(os.environ.get("PROMPT", "1000"))
 COMPLET = int(os.environ.get("COMPLET", "12"))
 PORT = int(os.environ.get("PORT", "18080"))
+# DELAY_MS holds the FIRST response body for that long (one-shot, so a
+# later turn answers instantly). It exists for the ACP mid-turn-input
+# probe (scripts/acp-smoke-test.sh): the second session/prompt has to
+# arrive WHILE the first turn is genuinely in flight.
+DELAY_MS = int(os.environ.get("DELAY_MS", "0"))
 
 USAGE = {"prompt_tokens": PROMPT, "completion_tokens": COMPLET}
 if not OMIT:
@@ -48,8 +54,15 @@ CHUNKS = [
 ]
 
 
+_held = False
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
+        global _held
+        if DELAY_MS > 0 and not _held:
+            _held = True
+            time.sleep(DELAY_MS / 1000.0)
         n = int(self.headers.get("Content-Length", 0))
         self.rfile.read(n)
         self.send_response(200)

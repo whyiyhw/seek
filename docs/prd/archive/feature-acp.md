@@ -143,3 +143,43 @@ ACP 仍在演进。实施前**锁定一个目标 spec 版本**（Zed 当前 ACP�
 - text + image 混合块：顺序正确、文本不丢。
 - 非图 `mimeType` / 损坏 base64 / 超大图 → 忽略该块、不崩。
 - 真 Zed 附图 e2e（手动，像柱 P 的 Zed 冒烟）。
+
+---
+
+## 9. ACP 轮内输入 / mid-turn input（2026-12-04，卡 c_c26s26 选定 A 案）
+
+**问题**：用户在 Zed / paseo 里给同一线程发第二条消息时，客户端只有两条路——先 `session/cancel`（等于打断），或者第二条 `session/prompt` 被吞（旧实现排队后**零回执**，连"被拒"都收不到）。引擎侧早就有正确的轮内注入（`pkg/agent` 的 `QueueUserMessage`：8192 字节/条、每轮 4 条、落点=工具批结果提交之后），**TUI 是当时唯一的消费者**；ACP 侧零接线。所以这张卡是接线，而接线的真题面是**wire 契约**。
+
+**选定的 wire 契约（A 案，人拍板 2026-12-04）**：注入成功 →
+
+```json
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"…","update":{"sessionUpdate":"_seek_turn_stop","stopReason":"injected","detail":"queued into the running turn at its next inference boundary"}}}
+{"jsonrpc":"2.0","id":7,"result":{"stopReason":"end_turn"}}
+```
+
+即**响应是规范自己的 `end_turn`**（这条 prompt 没有产生自己的轮次，这是实话），细分类交给 `_seek_turn_stop` 扩展帧的 `stopReason:"injected"`。**不新增规范枚举**——v1 客户端（当前 Zed）丢弃未知 tag 的通知并记一行日志，`end_turn` 它本来就认；v2 schema 的下划线命名空间正是为实现方扩展保留的（guide-zed §4.1 已记该行为）。
+
+**为什么否决另两案**：
+
+- **B（回 `{stopReason:"cancelled"}`）**：语义撒谎——没人 cancel；客户端会以为本轮被中断、可能重发同一句话。
+- **C（新增 `_seek` 方法 `session/steer`）**：没有客户端实现，等于自造一个死方法。
+
+**落点顺序（实现细节，改这条路径的人容易搞错）**：判定必须在**抢 turn 门之前**（否则语义退化成"等前一轮跑完"，和旧的吞掉没区别），但必须在 `buildACPPromptText` 与**空文本判定之后**（空 prompt 不该注入，与既有的 `end_turn` + "empty prompt" 分支一致），**并且要在 `b.askUser.beginTurn` / `b.ask.beginTurn` 之前**——注入不产生自己的轮次，就不该抢走按 ctx 绑定的审批作用域，否则会把在跑那轮的表单挤掉。
+
+**落地位置与卡面文字的偏差（据实记录）**：卡面写的是"在 `acpBackend.Prompt` 里、turn 门之前调用 `QueueUserMessage`"，实际落点是**传输层 dispatch + 后端 `PromptDuringTurn` 两段**（见下"分层"）。理由：c_n3hdal 的硬约束是"绝不排队静默"，而"本 session 是否有一轮在飞"的唯一权威是传输层的 `cancels` 表——内联进 `Prompt` 的话，第二条 prompt 会先阻塞在 turn 门上（旧行为），等门开了才发现前一轮已经结束，语义既不是注入也不是拒绝。两条约束在新位置仍成立：`PromptDuringTurn` 不抢 turn 门、且在 `beginTurn` 之前调用。副作用一处，据实记：空文本的第二条 prompt 在这一层答 `-32000`（"empty prompt" 拒绝，客户端可重试），**不**走第一个 prompt 的 `end_turn` + "empty prompt" 分支——后者是"这条 prompt 什么都没做"的收尾，用在回合中的第二条上会让客户端以为它被吞了。
+
+**分层（两半各在哪）**：`internal/acp` dispatch 探测「本 session 是否有一轮在飞」（`busy(sessionID)`，与 `session/new`/`set_config_option`/`set_mode` 同一张 `cancels` 表的同一把锁），有则问可选兄弟接口 `TurnInjector`；它拒绝就回 `-32000` **回合间拒绝**（绝不排队静默——那是 c_n3hdal 的 bug 本体）。后端 `acpBackend.PromptDuringTurn` 判断**这具体一句**能否注入。
+
+**显式拒绝的四类输入**（各有理由，客户端应回合作间重试）：另一个 session 的轮在跑（agent 是进程级单例、共享机器一次只跑一轮，注入会投进**错的会话**——静默错投比拒绝糟得多）、带图片（视觉车道要 `ImageParts`，注入通道只有字符串）、引用文档（要 `FileParts` 上传往返）、空文本或 cap 超限（8 KiB/条、4 条/轮）。
+
+**不做**：mid-generation 注入（`pkg/agent` 的合法边界是工具批之后；往流中间插 user 消息会破坏 `assistant(tool_calls)`↔`tool` 配对，DeepSeek 之后每个请求回 400，见 `docs/pitfalls/agent-loop/` 那条）；图片/附件注入（`QueueUserMessage` 只收 string，且"注入消息只有一个 user role、图片按 order 插哪里"没人定过，确需另立卡）。
+
+**与 c_n3hdal 的关系**：那张卡修「第二条 prompt 该被拒还是该被吞」；本卡加了注入路径后，它的拒绝分支自动变成"注入路径优先、注入失败才拒绝"。两张卡落在同一个提交（f1c8877a），因为改的是同一条路径的两半（`cancels` 的注销身份 + 第二条 prompt 的去向）。
+
+**测试**：`internal/acp/duplicate_prompt_test.go`（无注入器拒绝 / 注入接受 / 注入器拒绝仍拒 / 异会话不受影响）、`cmd/seek/acp_inject_test.go` 六例（注入进 transcript 且原轮 stopReason 不变 / 轮内文本在边界前不进 history / 跨会话拒绝 / 图片与文档拒绝 / 无回合拒绝 / cap 超限不落帧不落史——后两例按卡面点名新增）、`scripts/acp-smoke-test.sh` 的 mid-turn 探针（真二进制 × `DELAY_MS` 挂住的假上游，断言 `frames=['injected','end_turn']`）。
+
+**机制预算**：零常驻、零新脚本、零新包、零新 env。新增面三处：`internal/acp` 的 `TurnInjector`（可选兄弟接口，未接入的车道字节不变）+ dispatch 的一个 in-flight 分支 + `*turnReg` 指针身份；`internal/acp/stopreason.go` 的 `FrameStopInjected` 常量；`cmd/seek` 的 `PromptDuringTurn`。体积：生产代码 +196/−26 行（`server.go` +122/−23、`stopreason.go` +9/−3、`main.go` +65/−0），测试 +587 行。
+
+**文档**：`docs/guide-zed.md` §5.8（用法与边界）+ §5 限制表新增「轮内输入」行（与 TUI `/steer` 的差别也写在那一行）+ §4.1 枚举表补齐 `injected`（同批提交自己引入的滞后，复核实证）。
+
+**本文档放在 archive 的理由**：ACP PRD 本体已归档（`docs/prd/README.md` 归档区），本卡验收要求"新建一节或追加到 ACP 相关 PRD"，追加到这里既保住单一权威，又不给已在预算之上的 `docs/prd/` 活跃区再加一份文件。

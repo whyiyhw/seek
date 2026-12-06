@@ -39,6 +39,7 @@
     --seek-primary-fg:#0f1115;
     --seek-line:  rgba(255,255,255,.12);  /* 主分隔线/边框（l2） */
     --seek-line-2:rgba(255,255,255,.06);  /* 列表行分隔线（l1，更淡一档） */
+    --seek-line-ctl:#6d7686; /* 输入控件框线：对 inset/panel/modal 底 ≥3:1（c_uolixi）；分隔线仍走上面两档 */
    
     --seek-line-focus:#828fa3;
     --seek-fg:    #f9fafb;   /* 正文（dsh bluish-50；inset 17.5:1） */
@@ -82,6 +83,7 @@
     --seek-primary-fg:#ffffff;
     --seek-line:  rgba(0,0,0,.10);
     --seek-line-2:rgba(0,0,0,.04);
+    --seek-line-ctl:#7e8797;    /* 白底 3.62:1 / panel 底 3.46:1 */
     --seek-line-focus:#667085;  
     --seek-fg:    #0f1115;
    
@@ -491,8 +493,10 @@
                padding: 12px 28px 0 20px; min-height: 44px;
                border-bottom: 1px solid var(--seek-line); }
   .ch-l { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+  /* 会话标题是全页唯一的 h1（c_uolixi）：字号 14px / 600 与 span 时代同值，margin:0 只清
+     UA 的 h1 外边距——视觉不变。面板打开时会话头仍在，所以面板标题落 h2 而不是第二个 h1。 */
   #conv-title { min-width: 0; overflow: hidden; text-overflow: ellipsis;
-                white-space: nowrap; font-size: 14px; font-weight: 600; }
+                white-space: nowrap; font-size: 14px; font-weight: 600; margin: 0; }
   #conv-proj { flex: none; display: inline-flex; align-items: center; gap: 5px;
                max-width: 40%; padding: 2px 10px; border-radius: 999px;
                background: var(--seek-soft); color: var(--seek-fg-soft);
@@ -584,7 +588,8 @@
   .pane-bar { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px;
               padding: 12px 20px 0; border-bottom: 1px solid var(--seek-line); }
   .pane-bar .ch-l { gap: 8px; }
-  .pane-title { flex: none; font-size: 16px; line-height: 24px; font-weight: 600; white-space: nowrap; }
+  /* 面板标题是 h2（页面 h1 是常驻的会话标题，c_uolixi）；字号 16px / 行高 24px / 600 同值，margin:0 清 UA 外边距。 */
+  .pane-title { flex: none; font-size: 16px; line-height: 24px; font-weight: 600; white-space: nowrap; margin: 0; }
   .pane-bar .cnt { color: var(--seek-fg-dim); font-size: 13px; white-space: nowrap; }
   .pane-bar .ch-r { flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; }
   .pane-bar select, #hk-filter { background: var(--seek-inset); color: inherit;
@@ -775,12 +780,18 @@
   .set-note { color: var(--seek-fg-dim); font-size: 12px; line-height: 18px;
               padding: 6px 0 10px; }
  
+  /* 框线走 --seek-line-ctl（≥3:1，c_uolixi）：控件的填充与弹窗底同色（亮色同为白），边界只靠
+     这条线识别，分隔线那一档在这里不够；行与行之间的分隔线仍走 .set-row 的 --seek-line-2。 */
   .set-ctl { font: inherit; font-size: 13px; line-height: 20px; color: var(--seek-fg);
-             background: var(--seek-inset); border: 1px solid var(--seek-line);
+             background: var(--seek-inset); border: 1px solid var(--seek-line-ctl);
              border-radius: 8px; padding: 5px 8px; min-width: 0; }
   .set-row .set-ctl { width: 100%; max-width: 22rem; }
-  .set-ctl:focus-visible { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }
-  .set-ctl:disabled { color: var(--seek-fg-dim); }
+  /* 焦点环跟着换墨色（同一张卡）：石板灰的 --seek-line-focus 对新框线只剩约 1.4:1，破掉
+     「焦点指示器 vs 未聚焦态 ≥3:1」这条轴（a11y 基线守卫的另一轴）；墨色对未聚焦框线
+     5.2:1 / 4.4:1（亮 / 暗），对所在底面 ≥16:1。只动静止边框变了的这些控件。 */
+  .set-ctl:focus-visible { outline: 2px solid var(--seek-fg); outline-offset: 1px; }
+  /* 失效控件不在 1.4.11 的管辖内（inactive）：框线退回分隔线档，与暗下来的字一起示弱。 */
+  .set-ctl:disabled { color: var(--seek-fg-dim); border-color: var(--seek-line); }
   .set-num { width: 9em; }
   .set-inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
   /* 开关：原生 checkbox 放大到 18px（触屏最小可点面），标签跟在其后。 */
@@ -791,6 +802,23 @@
      ——以更高特异性夺回 18px。不分断点：桌面与手机宽同一成因。flex:none：行宽
      不够时让标签折行，checkbox 不参与收缩（少了它窄行里会被压到 11px）。 */
   .set-row .set-switch input.set-ctl { width: 18px; flex: none; }
+  /* 开关框线自绘（c_uolixi）：原生 checkbox 的框线颜色跟系统主题走，作者管不到（无头实测
+     亮色约 1.9:1、暗色约 2.73:1），压不到 UI 组件 3:1 的硬底。appearance:none 后框线走
+     --seek-line-ctl，勾形用两层斜向渐变画在 16×16 的内区里——不用伪元素（Safari 不给
+     input 渲染伪元素），不用 data: SVG（勾色要跟 --seek-cta-fg 换主题）。两层的盒子都以
+     x=6 的竖线收口：竖切线过两臂中心线的交点，拼出来的恰是斜接的拐角。这里不写 width：
+     定宽归上面两条规则；圆角取刻度上最近的 8px。 */
+  .set-switch input[type="checkbox"] { appearance: none; -webkit-appearance: none; margin: 0; padding: 0;
+             border: 1px solid var(--seek-line-ctl); border-radius: 8px; background: var(--seek-inset); }
+  .set-switch input[type="checkbox"]:checked { border-color: var(--seek-cta); background-color: var(--seek-cta);
+             background-image:
+               linear-gradient(45deg, transparent 31%, var(--seek-cta-fg) 31%, var(--seek-cta-fg) 69%, transparent 69%),
+               linear-gradient(-45deg, transparent 41%, var(--seek-cta-fg) 41%, var(--seek-cta-fg) 59%, transparent 59%);
+             background-size: 3px 4.5px, 7px 8.5px;
+             background-position: 3px 7.25px, 6px 3.25px;
+             background-repeat: no-repeat; }
+  /* 强制色模式（Windows 高对比）下系统接管填充与框线，渐变勾会消失——交还原生画法。 */
+  @media (forced-colors: active) { .set-switch input[type="checkbox"] { appearance: auto; -webkit-appearance: auto; } }
   .set-proj { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .set-proj .p { font-family: var(--seek-mono); font-size: 13px; color: var(--seek-fg-soft);
                  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -987,7 +1015,7 @@
     <div id="connbar" hidden><span>SSE 已断开——正在自动重连…</span><button id="reconn" class="btn-primary" type="button">手动重连</button></div>
     <div id="conv-head">
       <div class="ch-l">
-        <span id="conv-title">新会话</span>
+        <h1 id="conv-title">新会话</h1>
         <span id="conv-proj" hidden><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg><span id="conv-proj-name"></span></span>
       </div>
       <span id="ap-badge" hidden></span>
@@ -1004,7 +1032,7 @@
     
     <section id="agents" class="pane" aria-label="后台子代理">
       <div class="pane-bar">
-        <div class="ch-l"><span class="pane-title">后台</span><span class="cnt" id="ag-cnt"></span></div>
+        <div class="ch-l"><h2 class="pane-title">后台</h2><span class="cnt" id="ag-cnt"></span></div>
         <div class="ch-r"><button class="btn-icon pane-x" type="button" data-pane="agents" title="返回对话" aria-label="返回对话"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
       </div>
       <div id="agents-body">
@@ -1019,7 +1047,7 @@
     </section>
     <section id="memory" class="pane" aria-label="记忆浏览">
       <div class="pane-bar">
-        <div class="ch-l"><span class="pane-title">记忆</span><span class="cnt" id="mem-cnt"></span></div>
+        <div class="ch-l"><h2 class="pane-title">记忆</h2><span class="cnt" id="mem-cnt"></span></div>
         <div class="ch-r"><select id="mem-proj" aria-label="项目"></select><button class="btn-icon pane-x" type="button" data-pane="memory" title="返回对话" aria-label="返回对话"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
       </div>
       <div id="mem-body">
@@ -1034,7 +1062,7 @@
     </section>
     <section id="stats" class="pane" aria-label="会话统计">
       <div class="pane-bar">
-        <div class="ch-l"><span class="pane-title">统计</span></div>
+        <div class="ch-l"><h2 class="pane-title">统计</h2></div>
         <div class="ch-r"><select id="stat-sess" aria-label="会话"></select><button class="btn-icon pane-x" type="button" data-pane="stats" title="返回对话" aria-label="返回对话"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
       </div>
       <div id="stat-body">
@@ -1050,7 +1078,7 @@
     
     <section id="hooks" class="pane" aria-label="hooks 审计日志">
       <div class="pane-bar">
-        <div class="ch-l"><span class="pane-title">审计</span></div>
+        <div class="ch-l"><h2 class="pane-title">审计</h2></div>
         <div class="ch-r">
           <input id="hk-filter" type="search" autocomplete="off"
                  placeholder="按 hook 名过滤…" aria-label="按 hook 名过滤审计行">
@@ -4230,19 +4258,36 @@ const settingsModal = document.getElementById('settings');
 const setScrim = document.getElementById('set-scrim');
 
 // 行式表单：左=标签 + 说明（可空），右=值或控件；{mono:true} 给逐字符比对的值。
+// 标签要可编程取到（c_uolixi；references/accessibility-baseline.md「表单标签」）：
+//   · 右侧直接是带 id 的 input / select / textarea → 标签是 <label for>；
+//   · {for: 控件} → 右侧是控件组（开关盒 / 压缩阈值 / 候选项目）时点名这一行的说明讲的是
+//     哪个控件，说明经 aria-describedby 挂上去。控件组自己的名称由组内的 <label> 或
+//     aria-label 给；行标题仍是 span——不给 yolo 开关添第二个点击面。
+function setLabelable(el) {
+  if (!el || el.nodeType !== 1 || !el.id) return false;
+  if (el.tagName === 'INPUT') return el.type !== 'hidden';
+  return el.tagName === 'SELECT' || el.tagName === 'TEXTAREA';
+}
 function setRow(k, v, desc, opts) {
+  const direct = setLabelable(v);
+  const ctl = direct ? v : (opts && opts.for) || null;   // 本行说明所讲的控件
   const row = document.createElement('div');
   row.className = 'set-row';
   const left = document.createElement('div');
   left.className = 'set-l';
-  const kk = document.createElement('span');
+  const kk = document.createElement(direct ? 'label' : 'span');
   kk.className = 'k';
   kk.textContent = k;
+  if (direct) kk.htmlFor = v.id;
   left.appendChild(kk);
   if (desc) {
     const dd = document.createElement('span');
     dd.className = 'd';
     dd.textContent = desc;
+    if (ctl) {   // 说明是控件的提示：读到控件时连同读出
+      dd.id = 'set-d-' + ctl.id;
+      ctl.setAttribute('aria-describedby', dd.id);
+    }
     left.appendChild(dd);
   }
   row.appendChild(left);
@@ -4468,7 +4513,7 @@ async function renderServe() {
     {
       const wrap = document.createElement('span');
       wrap.className = 'set-inline';
-      const lab = document.createElement('span');
+      const lab = document.createElement('label');
       lab.className = 'set-switch';
       const cb = setCtl('input', { id: 'set-yolo', name: 'yolo', 'data-key': 'serve.yolo', type: 'checkbox' });
       cb.checked = !!r.yolo;
@@ -4478,7 +4523,7 @@ async function renderServe() {
       lab.appendChild(cb);
       lab.appendChild(txt);
       wrap.appendChild(lab);
-      setBody.appendChild(setRow('yolo（子进程权限）', wrap, '关 = 受权限闸（默认）'));
+      setBody.appendChild(setRow('yolo（子进程权限）', wrap, '关 = 受权限闸（默认）', { for: cb }));
     }
 
     {
@@ -4496,7 +4541,7 @@ async function renderServe() {
       wrap.style.alignItems = 'flex-end';
       const row1 = document.createElement('span');
       row1.className = 'set-inline';
-      const lab = document.createElement('span');
+      const lab = document.createElement('label');
       lab.className = 'set-switch';
       const cb = setCtl('input', { id: 'set-compact', name: 'auto_compact', 'data-key': 'auto_compact', type: 'checkbox' });
       const on = (r.auto_compact_tokens || 0) > 0 || (r.auto_compact_fraction || 0) > 0;
@@ -4506,7 +4551,8 @@ async function renderServe() {
       lab.appendChild(cb);
       lab.appendChild(txt);
       row1.appendChild(lab);
-      const mode = setCtl('select', { id: 'set-compact-mode', name: 'auto_compact_mode', 'data-key': 'auto_compact.mode' });
+      const mode = setCtl('select', { id: 'set-compact-mode', name: 'auto_compact_mode', 'data-key': 'auto_compact.mode',
+        'aria-label': '自动压缩阈值类型' });
       for (const [v, t] of [['tokens', '按 token 数'], ['fraction', '按比例']]) {
         const o = document.createElement('option');
         o.value = v;
@@ -4515,6 +4561,7 @@ async function renderServe() {
       }
       mode.value = (r.auto_compact_fraction || 0) > 0 && !(r.auto_compact_tokens > 0) ? 'fraction' : 'tokens';
       const val = setCtl('input', { id: 'set-compact-val', name: 'auto_compact_value', 'data-key': 'auto_compact.value',
+        'aria-label': '自动压缩阈值',
         type: 'number', step: mode.value === 'fraction' ? '0.05' : '1000', cls: 'set-num' });
       const syncCompact = () => {
         const isFrac = mode.value === 'fraction';
@@ -4562,7 +4609,7 @@ async function renderServe() {
       row1.appendChild(mode);
       row1.appendChild(val);
       wrap.appendChild(row1);
-      setBody.appendChild(setRow('自动压缩', wrap, '默认关；比例 (0,1] · token 数 ≥1000'));
+      setBody.appendChild(setRow('自动压缩', wrap, '默认关；比例 (0,1] · token 数 ≥1000', { for: val }));
     }
 
     {
@@ -4594,6 +4641,7 @@ async function renderServe() {
       const add = document.createElement('div');
       add.className = 'set-proj';
       const inp = setCtl('input', { id: 'set-proj-add', 'data-key': 'serve.projects.add',
+        'aria-label': '新增候选项目的绝对路径',
         placeholder: '要新增的项目绝对路径' });
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -4611,7 +4659,7 @@ async function renderServe() {
       add.appendChild(btn);
       wrap.appendChild(add);
       setBody.appendChild(setRow('候选项目', wrap,
-        '可绑定的项目根（' + list.length + ' 条）· 新增/移除后重启 serve 生效'));
+        '可绑定的项目根（' + list.length + ' 条）· 新增/移除后重启 serve 生效', { for: inp }));
     }
   } catch (e) {
     setBody.appendChild(setNote('settings/get 失败：' + e.message + '（serve 侧未挂设置方法时属预期）'));
