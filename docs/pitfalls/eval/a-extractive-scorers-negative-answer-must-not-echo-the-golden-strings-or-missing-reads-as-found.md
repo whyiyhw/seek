@@ -3,4 +3,4 @@
 - **Why**: fallback 把缺失 fact 串回显进答案；判分是纯 `in text` 抽取匹配（假 key 车道零 judge 的根基），「没答出」恰含「答出了」的全部特征。
 - **Fix**: 否定答案只报计数（`NO-FACTS-AVAILABLE (0/3 facts in history)`），不回显金标串；约束写进端点文件头（"the negative answer must NOT echo the fact strings"）——隐式契约，改一端不改另一端即失效。
 - **Lesson**: 判分器用「答案里有没有 X」判定时，失败输出须与成功输出在特征空间正交——"missing: X, Y" 恰含要找的 X、Y；检查法：成功答案换失败答案，判分必须翻转。
-- **Refs**: `eval/tools/compact-ab-endpoint.py:answer_for`、`eval/cases/compact-ab/runner.sh`、`scripts/eval-compact-ab-test.sh`
+- **Refs**: `eval/tools/compact-ab-endpoint.py:answer_for`、`eval/cases/compact-ab/runner.sh`（`FACTS`）、`scripts/eval-compact-ab-test.sh`
