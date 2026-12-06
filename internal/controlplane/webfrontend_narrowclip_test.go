@@ -29,12 +29,14 @@ package controlplane
 //	D 桌面不动：基线 .t2 规则逐条原样。
 //
 // 审计栏。占位符「按 hook 名过滤…」文字 106px，Chrome 的 search 输入框还给清除钮常留
-// 约 14px，连边框内边距要 139px；30vw 在 ≤416px 不够。只给下限不行：计数一宽
+// 约 14px，连边框内边距要 139px；30vw 要到 463px 才够。只给下限不行：计数一宽
 // （「128 行 · 3 新行」）过滤框就盖到标题上（无头实测 390px 就盖）。修法：
 //
 //	H 过滤框起步宽度：≤480px 块里的 #hk-filter 带px 的 flex-basis ≥ 139px；下限
 //	  min-width 在场、不高于起步（高于起步 = 永不收缩）、不低于 96px（原 30vw 上限在
-//	  320px 的取值，再窄过滤框就成了摆设）；
+//	  320px 的取值，再窄过滤框就成了摆设）；同一条规则须解除块里那条共享的 38vw 上限
+//	  （max-width: none，或不低于起步的 px 值）——上限先于收缩钳住 flex-basis，366px 以下
+//	  38vw 不足 139px，留着就与计数无关地把占位符再切一次；
 //	I 标题不让位、右簇可缩：#hooks 的 .ch-l 带 ≥ 32px 的 min-width（「审计」两字），
 //	  .ch-r 的 flex-shrink ≥ 1。少了前者标题被压，少了后者过滤框不让、右簇整体出屏；
 //	J 载体：占位符文案没换（139px 按它量的，换文案要重量），过滤框在 #hooks 的
@@ -117,6 +119,9 @@ type styleRule struct {
 // sit in the base and again in a block, and a text lookup only ever finds the
 // first. mediaBlocks returns the blocks in document order, each a substring of
 // the comment-stripped style, so a cursor that only moves forward places them.
+// The cursor restarts just AFTER each block's opener, not at its end: two
+// byte-identical sibling blocks are one text twice, and a cursor parked on the
+// end of the first would hand the second one's rules to the desktop.
 func styleRules(page []byte) []styleRule {
 	s, e := bytes.Index(page, []byte("<style>")), bytes.Index(page, []byte("</style>"))
 	if s < 0 || e < s {
@@ -136,11 +141,12 @@ func styleRules(page []byte) []styleRule {
 		if i < 0 {
 			continue
 		}
+		from := cursor + i
 		spans = append(spans, span{
 			name: strings.TrimSpace(strings.TrimSuffix(mb[:strings.Index(mb, "{")+1], "{")),
-			from: cursor + i, to: cursor + i + len(mb),
+			from: from, to: from + len(mb),
 		})
-		cursor += i
+		cursor = from + 1
 	}
 	var out []styleRule
 	for _, m := range cssRuleRE.FindAllStringSubmatchIndex(style, -1) {
@@ -374,12 +380,14 @@ func hooksFilterProblems(page []byte) []string {
 	var probs []string
 	rules := styleRules(page)
 	basis, floor, title, shrink := -1.0, -1.0, -1.0, -1.0
+	cap, hkSeen := "", false
 	for _, r := range rules {
 		if r.media != narrowClipBP {
 			continue
 		}
 		switch r.sel {
 		case "#hk-filter":
+			hkSeen, cap = true, cssDecl(r.body, "max-width")
 			if v, ok := cssPxOf(cssDecl(r.body, "flex-basis")); ok {
 				basis = v
 			}
@@ -400,6 +408,11 @@ func hooksFilterProblems(page []byte) []string {
 		probs = append(probs, "≤480px 块里的 #hk-filter 没有了 px 的 flex-basis 起步宽度——过滤框退回按上限取宽，占位符末字重新被切一半（c_whhdvj）")
 	} else if basis < hkPlaceholderNeed {
 		probs = append(probs, fmt.Sprintf("≤480px 的 #hk-filter 起步宽度 %.0fpx，放不下占位符（连清除钮预留与边框内边距要 %.0fpx）——末字重新被切一半（c_whhdvj）", basis, hkPlaceholderNeed))
+	}
+	if hkSeen && basis >= 0 { // H：起步宽度要真的生效，共享的 38vw 上限须在这条规则里解除
+		if v, ok := cssPxOf(cap); cap != "none" && (!ok || v < basis) {
+			probs = append(probs, fmt.Sprintf("≤480px 的 #hk-filter 没有解除块里共享的 38vw 上限（max-width: %q）——366px 以下 38vw 不足 %.0fpx，占位符与计数无关地再被切一次；起步宽度由收缩接管，写 max-width: none（c_whhdvj）", cap, hkPlaceholderNeed))
+		}
 	}
 	if floor < 0 { // H
 		probs = append(probs, "≤480px 的 #hk-filter 少了 min-width 下限——行宽不够时过滤框会缩没（计数「128 行 · 3 新行」在 320px 下缩到 3px）（c_whhdvj）")
@@ -454,7 +467,7 @@ func TestWeb_NarrowClipGuardDetects(t *testing.T) {
 		modelRule = "#model-tag { max-width: 24vw; flex: none; }"
 		wsRule    = "#ws-chip { max-width: 44vw; min-width: 0; }"
 		agRule    = ".ag-row .t2 .tx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }"
-		hkRule    = "#hk-filter { flex-basis: 142px; min-width: 96px; }"
+		hkRule    = "#hk-filter { flex-basis: 142px; min-width: 96px; max-width: none; }"
 		hkTitle   = "#hooks .pane-bar .ch-l { min-width: 32px; }"
 		hkCluster = "#hooks .pane-bar .ch-r { flex: 0 1 auto; }"
 	)
@@ -508,11 +521,18 @@ func TestWeb_NarrowClipGuardDetects(t *testing.T) {
 			want: "桌面基线少了或改了", probs: agentsMetaProblems,
 		},
 		// ---- 审计栏 ----
-		{name: "起步宽度不够占位符", from: hkRule, to: "#hk-filter { flex-basis: 128px; min-width: 96px; }", want: "放不下占位符", probs: hooksFilterProblems},
-		{name: "起步宽度没了", from: hkRule, to: "#hk-filter { min-width: 96px; }", want: "没有了 px 的 flex-basis", probs: hooksFilterProblems},
-		{name: "少了收缩下限", from: hkRule, to: "#hk-filter { flex-basis: 142px; }", want: "少了 min-width 下限", probs: hooksFilterProblems},
-		{name: "下限高过起步宽度", from: hkRule, to: "#hk-filter { flex-basis: 142px; min-width: 160px; }", want: "高过起步宽度", probs: hooksFilterProblems},
-		{name: "下限低成了摆设", from: hkRule, to: "#hk-filter { flex-basis: 142px; min-width: 40px; }", want: "低于 96px", probs: hooksFilterProblems},
+		{name: "起步宽度不够占位符", from: hkRule, to: "#hk-filter { flex-basis: 128px; min-width: 96px; max-width: none; }", want: "放不下占位符", probs: hooksFilterProblems},
+		{name: "起步宽度没了", from: hkRule, to: "#hk-filter { min-width: 96px; max-width: none; }", want: "没有了 px 的 flex-basis", probs: hooksFilterProblems},
+		{name: "少了收缩下限", from: hkRule, to: "#hk-filter { flex-basis: 142px; max-width: none; }", want: "少了 min-width 下限", probs: hooksFilterProblems},
+		{name: "下限高过起步宽度", from: hkRule, to: "#hk-filter { flex-basis: 142px; min-width: 160px; max-width: none; }", want: "高过起步宽度", probs: hooksFilterProblems},
+		{name: "下限低成了摆设", from: hkRule, to: "#hk-filter { flex-basis: 142px; min-width: 40px; max-width: none; }", want: "低于 96px", probs: hooksFilterProblems},
+		{
+			// 块里更早那条共享的 38vw 上限原样在：起步宽度没解除它，366px 以下就被钳回去。
+			name: "38vw 上限没解除", from: hkRule, to: "#hk-filter { flex-basis: 142px; min-width: 96px; }",
+			want: "38vw 上限", probs: hooksFilterProblems,
+		},
+		{name: "上限又写成 vw", from: hkRule, to: "#hk-filter { flex-basis: 142px; min-width: 96px; max-width: 30vw; }", want: "38vw 上限", probs: hooksFilterProblems},
+		{name: "px 上限低于起步宽度", from: hkRule, to: "#hk-filter { flex-basis: 142px; min-width: 96px; max-width: 128px; }", want: "38vw 上限", probs: hooksFilterProblems},
 		{name: "标题重新让位", from: hkTitle + "\n", to: "", want: "「审计」两字重新让位", probs: hooksFilterProblems},
 		{name: "右簇不再可缩", from: hkCluster + "\n", to: "", want: "不再可缩", probs: hooksFilterProblems},
 		{
@@ -587,10 +607,14 @@ func TestWeb_NarrowClipGuardDetects(t *testing.T) {
 
 // TestWeb_StyleRules pins the helper every group leans on: rules are found by
 // offset, so the base copy and the in-block copy of one text are two rules,
-// each tagged with its own location; comments never open a rule.
+// each tagged with its own location; comments never open a rule; and two
+// byte-identical sibling blocks each keep their own rules.
 func TestWeb_StyleRules(t *testing.T) {
 	page := []byte(`<style>
   #a { color: red; } /* #ghost { color: blue; } */
+  @media (max-width: 480px) {
+    #a { flex: none; }
+  }
   @media (max-width: 480px) {
     #a { flex: none; }
   }
@@ -604,7 +628,7 @@ func TestWeb_StyleRules(t *testing.T) {
 		}
 		got = append(got, r.sel+" @ "+where)
 	}
-	want := []string{"#a @ base", "#a @ @media (max-width: 480px)", ".x @ @media (prefers-reduced-motion: reduce)"}
+	want := []string{"#a @ base", "#a @ @media (max-width: 480px)", "#a @ @media (max-width: 480px)", ".x @ @media (prefers-reduced-motion: reduce)"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("styleRules = %q, want %q", got, want)
 	}

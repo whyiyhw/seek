@@ -866,10 +866,11 @@
        内边距要 139px——按文字宽度算会少估。过滤框改按 142px 起步；这一栏的标题「审计」不再
        让位，右簇可缩——行宽不够时先缩过滤框（下限 96px，占位符重新省略），再轮到右簇整体
        右溢，标题永远不被压。按卡面只给 min-width 不行：计数一宽（「128 行 · 3 新行」）
-       过滤框就盖到标题上（390px 下即如此）。 */
+       过滤框就盖到标题上（390px 下即如此）。上面那条 38vw 上限对它解除：366px 以下 38vw
+       不足 139px，留着就与计数无关地把占位符再切一次；让位已经由收缩接管。 */
     #hooks .pane-bar .ch-l { min-width: 32px; }
     #hooks .pane-bar .ch-r { flex: 0 1 auto; }
-    #hk-filter { flex-basis: 142px; min-width: 96px; }
+    #hk-filter { flex-basis: 142px; min-width: 96px; max-width: none; }
     #hk-pause { width: 26px; height: 26px; padding: 0; }
     #hk-pause span { display: none; }
     #mem-body, #agents-body, #stat-body, #hk-log {
