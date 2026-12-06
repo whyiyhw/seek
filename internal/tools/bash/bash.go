@@ -181,6 +181,20 @@ type RunnerRequest struct {
 	// (tools.CallIDFromContext). Runners that must tie side state to a
 	// tool call (the ACP terminal id) key on it. May be empty in tests.
 	CallID string
+	// Env is the EXACT environment the local path would hand the child
+	// (childEnv: credential-scrubbed, bash_env_passthrough applied).
+	//
+	// This is a security contract, not a convenience. A Runner executes
+	// the command somewhere it does not own the process table — a client
+	// that spawns from ITS OWN environment, which holds credentials the
+	// scrub above never saw (DEEPSEEK_API_KEY, GH_TOKEN, …) and which a
+	// wire `env` parameter can only add to, never remove from. So the
+	// Runner must make the command see EXACTLY Env — typically by starting
+	// from an empty environment and setting each entry — or answer
+	// handled=false and let the command run locally. Delegating without
+	// honouring Env hands every credential in the client's environment to
+	// a model-chosen command.
+	Env []string
 }
 
 // Result is what a Runner reports back. The fields are deliberately the
@@ -201,6 +215,10 @@ type Result struct {
 // Runner executes a command somewhere else (a client-owned terminal). The
 // bool reports whether it handled the call; false means "fall back to
 // local execution" (unarmed lane, circuit breaker tripped, …).
+//
+// A Runner that cannot make the command see EXACTLY req.Env (and nothing
+// else) MUST answer false — see RunnerRequest.Env for why that is the
+// line the delegation is not allowed to cross.
 type Runner func(ctx context.Context, req RunnerRequest) (Result, bool)
 
 // WithRunner installs the optional out-of-process executor. Guards (deny /
@@ -381,13 +399,20 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 	// ran — and a runner that declines (unarmed / circuit-broken) falls
 	// straight through to the local path below. The result is assembled by
 	// the SAME formatter, so the model reads identical bytes either way.
-	if t.runner != nil {
+	//
+	// A sandboxed tool never delegates: the OS jail (WithSandbox) is
+	// applied by wrapping the LOCAL argv, and a client terminal is not a
+	// process seek can jail — delegating here would run an unjailed copy
+	// of a command the lane asked to confine. Nothing wires the two today;
+	// the guard is what keeps it that way.
+	if t.runner != nil && t.sandbox == nil {
 		start := time.Now()
 		if r, ok := t.runner(ctx, RunnerRequest{
 			Command: execCommand,
 			Cwd:     t.policy.CWD(),
 			Timeout: time.Duration(timeout) * time.Millisecond,
 			CallID:  tools.CallIDFromContext(ctx),
+			Env:     t.childEnv(),
 		}); ok {
 			return t.formatResult(a.Command, execCommand, a, execOutcome{
 				output:          []byte(r.Output),

@@ -31,6 +31,13 @@
 //     to local execution after that point would re-run it (duplicating
 //     side effects), so every later step is best-effort and the runner
 //     still reports "handled".
+//  4. A client spawns the terminal from ITS OWN process environment, and
+//     `terminal/create`'s `env` parameter can only ADD to that. Left
+//     alone, every credential in the client's environment would reach a
+//     model-chosen command — bypassing the scrub the local path applies
+//     (internal/childenv). So the delegated argv REBUILDS the scrubbed
+//     environment from empty (`env -i`), and a platform where that is not
+//     expressible never delegates at all (see terminalEnvPath).
 package main
 
 import (
@@ -38,9 +45,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"runtime"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/whyiyhw/seek/internal/acp"
 	"github.com/whyiyhw/seek/internal/tools/bash"
@@ -62,17 +71,27 @@ type acpTerminals struct {
 	tc     *acp.TerminalClient
 	armed  bool
 	broken bool // circuit breaker: create failed once → local forever
-	turn   *acpTurnScope
-	byCall map[string]string // tool-call id → client terminal id
-	limit  int
+	// envPath is the absolute path of the `env` binary every delegated
+	// argv starts with. "" = this platform cannot rebuild the scrubbed
+	// environment inside a client terminal, so the lane does not arm
+	// (terminalEnvPath) — no terminal stream rather than a lower security
+	// posture. Resolved once, at arm.
+	envPath string
+	turn    *acpTurnScope
+	byCall  map[string]string // tool-call id → client terminal id
+	limit   int
+	// resolveEnvPath yields envPath's candidate. A field so a test can
+	// model a platform with no usable `env` without hiding the real one.
+	resolveEnvPath func() string
 }
 
 // newACPTerminals returns the lane state before the server exists. The
 // runner is already installable; it declines (ok=false) until attach+arm.
 func newACPTerminals() *acpTerminals {
 	return &acpTerminals{
-		byCall: map[string]string{},
-		limit:  acpTerminalOutputLimit,
+		byCall:         map[string]string{},
+		limit:          acpTerminalOutputLimit,
+		resolveEnvPath: func() string { return terminalEnvPath(runtime.GOOS) },
 	}
 }
 
@@ -88,13 +107,25 @@ func (t *acpTerminals) attach(srv *acp.Server) {
 // Called from the Initialize handler, which is the only place the client's
 // capabilities are known (and the read loop is serial, so it precedes every
 // prompt).
+//
+// The client's advertisement is necessary, not sufficient: the lane also
+// needs a way to hand the command the scrubbed environment (constraint 4
+// in the package comment). Without one it stays disarmed for the whole
+// session and every bash runs locally.
 func (t *acpTerminals) arm(on bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.armed = on
-	if on {
-		fmt.Fprintln(os.Stderr, "acp: terminal channel enabled (client advertises terminal)")
+	t.armed, t.envPath = false, ""
+	if !on {
+		return
 	}
+	t.envPath = t.resolveEnvPath()
+	if t.envPath == "" {
+		fmt.Fprintln(os.Stderr, "acp: terminal channel not used on this platform: cannot rebuild the credential-scrubbed environment in a client terminal; bash runs locally")
+		return
+	}
+	t.armed = true
+	fmt.Fprintln(os.Stderr, "acp: terminal channel enabled (client advertises terminal)")
 }
 
 // beginTurn / endTurn scope the current prompt (the session id every
@@ -131,18 +162,28 @@ func (t *acpTerminals) trip(err error) {
 // way.
 func (t *acpTerminals) runner(ctx context.Context, req bash.RunnerRequest) (bash.Result, bool) {
 	t.mu.Lock()
-	tc, armed, broken, turn, limit := t.tc, t.armed, t.broken, t.turn, t.limit
+	tc, armed, broken, envPath, turn, limit := t.tc, t.armed, t.broken, t.envPath, t.turn, t.limit
 	t.mu.Unlock()
-	if tc == nil || !armed || broken || turn == nil || turn.ctx.Err() != nil {
+	if tc == nil || !armed || broken || envPath == "" || turn == nil || turn.ctx.Err() != nil {
+		return bash.Result{}, false
+	}
+	// No environment to reproduce, no delegation. A request whose Env is
+	// absent cannot be checked against the local path's, and one that
+	// would not survive the JSON wire unchanged would hand the command a
+	// subtly different environment than local execution (delegableEnv).
+	if !delegableEnv(req.Env) {
 		return bash.Result{}, false
 	}
 	sessionID := turn.sessionID
 
-	command, args := terminalCommand(req.Command)
 	created, err := tc.Create(ctx, acp.CreateTerminalParams{
-		SessionID:       sessionID,
-		Command:         command,
-		Args:            args,
+		SessionID: sessionID,
+		Command:   envPath,
+		// NOT `/bin/sh -c <command>`: the client would spawn that from
+		// its own environment. The argv rebuilds the scrubbed one first
+		// (terminalArgv); the shell the model's command runs in is the
+		// same /bin/sh either way.
+		Args:            terminalArgv(req.Command, req.Env),
 		Cwd:             req.Cwd,
 		OutputByteLimit: &limit,
 	})
@@ -200,16 +241,68 @@ func (t *acpTerminals) runner(ctx context.Context, req bash.RunnerRequest) (bash
 	return out, true
 }
 
-// terminalCommand mirrors the local shell's argv (/bin/sh -c, or cmd.exe
-// /C on Windows). Args are non-empty on purpose: paseo's
-// resolveTerminalCommand only spawns the argv verbatim when args are
-// present (with an empty arg list it falls back to its own shell wrapper,
-// which would double-wrap the command).
-func terminalCommand(command string) (string, []string) {
-	if runtime.GOOS == "windows" {
-		return "cmd.exe", []string{"/C", command}
+// terminalEnvPath reports the absolute path of the `env` binary when a
+// process on goos can rebuild a scrubbed environment inside a client
+// terminal — and "" when it cannot, which disarms the lane.
+//
+// The path is resolved here and handed to the client ABSOLUTE: the client
+// resolves a bare name against ITS OWN PATH, and a differently-shaped one
+// there would turn every delegated command into a spawn failure.
+//
+// Windows is refused outright rather than approximated. cmd.exe has no
+// `env -i`; deleting by name (`set VAR=`) would need the client's variable
+// list — which seek cannot see — spliced into cmd.exe's quoting rules, with
+// the model's command on the same line. That is not equivalence, so the
+// platform runs bash locally.
+func terminalEnvPath(goos string) string {
+	if goos == "windows" {
+		return ""
 	}
-	return "/bin/sh", []string{"-c", command}
+	p, err := exec.LookPath("env")
+	if err != nil {
+		return ""
+	}
+	return p
+}
+
+// terminalArgv is the argv handed to terminal/create for command:
+//
+//	<envPath> -i -- KEY=VAL … /bin/sh -c <command>
+//
+// `-i` starts from an EMPTY environment, so whatever the client launched
+// the terminal with — its own credentials included — never reaches the
+// command; the entries that follow are exactly the local path's childEnv.
+// `--` ends option parsing, so no environment entry can ever be read as a
+// flag of `env`.
+//
+// It is an argv, not a command line: the client spawns it verbatim (args
+// are non-empty — paseo only wraps a bare command string in a shell of its
+// own), so neither the environment values nor the model's command pass
+// through a quoting layer. The model's command rides the LAST element
+// untouched, as it did before the wrapper existed.
+func terminalArgv(command string, env []string) []string {
+	argv := make([]string, 0, len(env)+6)
+	argv = append(argv, "-i", "--")
+	argv = append(argv, env...)
+	return append(argv, "/bin/sh", "-c", command)
+}
+
+// delegableEnv reports whether env is an environment a client terminal can
+// be made to reproduce exactly. nil means the caller did not state one (an
+// unknown cannot be checked against the local path's); an entry that is not
+// valid UTF-8 would be rewritten in transit by the JSON encoder (each
+// invalid byte becomes U+FFFD), leaving the command with a different value
+// than local execution hands it.
+func delegableEnv(env []string) bool {
+	if env == nil {
+		return false
+	}
+	for _, e := range env {
+		if !utf8.ValidString(e) {
+			return false
+		}
+	}
+	return true
 }
 
 // terminalIDFor is the lookup acpUpdate consults to attach the terminal

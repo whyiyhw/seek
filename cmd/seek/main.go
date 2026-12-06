@@ -4494,9 +4494,10 @@ func (b *acpBackend) saveTurn() {
 // (nil = no terminal channel on this lane). A hit appends the protocol's
 // `{type:"terminal", terminalId}` content block to the closing
 // tool_call_update — that block is what makes the client render a real
-// terminal stream in the card; the id must be the one terminal/create
-// returned, and the release has to happen AFTER this frame is written
-// (callers own that ordering; see acp_terminal.go).
+// terminal stream in the card — plus the update's `_meta`
+// (acpTerminalMeta); the id must be the one terminal/create returned, and
+// the release has to happen AFTER this frame is written (callers own that
+// ordering; see acp_terminal.go).
 //
 // Tool calls ride the full protocol surface (2026-11-18, "放出去"):
 // name + kind (icon/UI treatment), locations (client follow-along),
@@ -4575,6 +4576,10 @@ func acpUpdate(sessionID, cwd string, ev agent.Event, termID func(callID string)
 				} else {
 					u["content"] = []map[string]any{block}
 				}
+				// The update's own `_meta` (card c_jvz5cu ④). The block
+				// names the terminal by id and nothing else; this says
+				// what it ran and where.
+				u["_meta"] = acpTerminalMeta(tid, e.Args, cwd)
 			}
 		}
 		out := e.Result
@@ -4609,6 +4614,33 @@ func acpUpdate(sessionID, cwd string, ev agent.Event, termID func(callID string)
 // through the normal tool-result message, so this cap never touches the
 // prompt path (prefix-cache unfazed).
 const acpRawCap = 16 << 10
+
+// acpTerminalMeta is the `_meta` object of a terminal-carrying
+// tool_call_update (card c_jvz5cu ④): the terminal's id and the two
+// display facts its content block cannot hold — the command the terminal
+// ran and the directory it ran in. The terminal's real argv is an
+// `env -i … /bin/sh -c` wrapper (acp_terminal.go), so a client that wants
+// to label the card has no other structured place to read the user-facing
+// command from.
+//
+// Nested under "seek" on purpose: an update's `_meta` is one shared
+// namespace and clients read their own extensions straight off it (Zed
+// reads `terminal_output` / `terminal_exit` there), so a bare key could
+// be mistaken for someone else's. Same convention as usage_update's
+// `_meta.seek.ctx` (acp_usage.go).
+func acpTerminalMeta(terminalID, args, cwd string) map[string]any {
+	var a struct {
+		Command string `json:"command"`
+	}
+	// Best-effort: args is the tool's raw JSON input; when it does not
+	// parse the command is simply absent, never a failed frame.
+	_ = json.Unmarshal([]byte(args), &a)
+	terminal := map[string]any{"terminalId": terminalID, "cwd": cwd}
+	if a.Command != "" {
+		terminal["command"] = a.Command
+	}
+	return map[string]any{"seek": map[string]any{"terminal": terminal}}
+}
 
 // acpTruncate cuts s to at most max bytes on a rune boundary, appending
 // an ellipsis marker when it cut anything. Rune-safe so the JSON wire

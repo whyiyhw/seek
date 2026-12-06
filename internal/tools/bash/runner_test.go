@@ -10,13 +10,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"regexp"
 	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/whyiyhw/seek/internal/childenv"
 	"github.com/whyiyhw/seek/internal/permission"
+	"github.com/whyiyhw/seek/internal/sandbox"
 	"github.com/whyiyhw/seek/internal/tools"
 )
 
@@ -167,5 +170,68 @@ func TestBash_RunnerTimeoutAnnotation(t *testing.T) {
 	}
 	if !strings.Contains(out, "exit=-1") {
 		t.Fatalf("timed-out runner result lacks the exit code: %q", out)
+	}
+}
+
+// TestBash_RunnerRequestCarriesTheScrubbedEnvironment (c_jvz5cu rework,
+// R1): the seam hands the runner the SAME environment the local path would
+// exec with — credential-scrubbed, passthrough applied. That is the whole
+// contract of the seam: a runner executes somewhere seek does not own the
+// process table (a client that spawns from its own environment), so the
+// one thing it must reproduce is this list. OS-agnostic on purpose — the
+// runner here is canned.
+func TestBash_RunnerRequestCarriesTheScrubbedEnvironment(t *testing.T) {
+	t.Setenv("DEEPSEEK_API_KEY", "sk-do-not-reach-the-runner")
+	t.Setenv("SEEK_HOME", "/tmp/seek-home-withheld-from-children")
+	t.Setenv("GH_TOKEN", "ghp_passthrough_visible")
+	var seen RunnerRequest
+	tool := yolo(t).WithEnvPassthrough([]string{"GH_TOKEN"}).WithRunner(func(ctx context.Context, req RunnerRequest) (Result, bool) {
+		seen = req
+		return Result{Output: "ok\n", ExitCode: 0}, true
+	})
+	if _, err := run(t, tool, Args{Command: "echo ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if want := childenv.Sanitized("GH_TOKEN"); !reflect.DeepEqual(seen.Env, want) {
+		t.Fatalf("RunnerRequest.Env is not the local path's childEnv\n want: %q\n  got: %q", want, seen.Env)
+	}
+	joined := strings.Join(seen.Env, "\n")
+	if !strings.Contains(joined, "GH_TOKEN=ghp_passthrough_visible") {
+		t.Fatal("RunnerRequest.Env dropped the passthrough variable the local path keeps")
+	}
+	for _, leak := range []string{"sk-do-not-reach-the-runner", "SEEK_HOME="} {
+		if strings.Contains(joined, leak) {
+			t.Fatalf("RunnerRequest.Env carries %q — a runner would hand it to a model-chosen command", leak)
+		}
+	}
+}
+
+// TestBash_SandboxedToolNeverDelegates: the OS jail wraps the LOCAL argv,
+// and a client terminal is not a process seek can jail. A tool with both
+// a sandbox and a runner runs locally — delegating would execute an
+// unjailed copy of a command the lane asked to confine.
+func TestBash_SandboxedToolNeverDelegates(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no seatbelt/landlock jail to assert")
+	}
+	if !sandbox.Available() {
+		t.Skip("OS sandbox unavailable on this host")
+	}
+	var calls atomic.Int32
+	tool := yolo(t).
+		WithSandbox(sandbox.Options{WritableDirs: []string{t.TempDir()}}).
+		WithRunner(func(ctx context.Context, req RunnerRequest) (Result, bool) {
+			calls.Add(1)
+			return Result{Output: "delegated\n", ExitCode: 0}, true
+		})
+	out, err := run(t, tool, Args{Command: "echo sandboxed-local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("a sandboxed tool delegated %d command(s) outside its jail", calls.Load())
+	}
+	if !strings.Contains(out, "(exit=0") || !strings.Contains(out, "sandboxed-local") {
+		t.Fatalf("the sandboxed local run must have produced the result, got %q", out)
 	}
 }
