@@ -24,7 +24,7 @@ import (
 // the mapping (柱 P) without a live Zed client.
 func TestACPUpdate_Mapping(t *testing.T) {
 	upd := func(ev agent.Event) map[string]any {
-		u, ok := acpUpdate("s1", "/proj", ev)
+		u, ok := acpUpdate("s1", "/proj", ev, nil)
 		if !ok {
 			t.Fatalf("expected a surfaced update for %T", ev)
 		}
@@ -115,7 +115,7 @@ func TestACPUpdate_Dropped(t *testing.T) {
 		agent.TurnEnd{},
 		agent.AgentStart{},
 	} {
-		if _, ok := acpUpdate("s", "/proj", ev); ok {
+		if _, ok := acpUpdate("s", "/proj", ev, nil); ok {
 			t.Errorf("%T should not surface as a session/update", ev)
 		}
 	}
@@ -756,7 +756,7 @@ func TestACPModelMenu(t *testing.T) {
 func TestACPUpdate_ModelMigrated(t *testing.T) {
 	u, ok := acpUpdate("s1", "/proj", agent.ModelMigrated{
 		From: "longcat-2.5-free", To: "longcat-2.5", Reason: "deprecated",
-	})
+	}, nil)
 	if !ok {
 		t.Fatal("ModelMigrated must surface (clients need to re-point the dropdown)")
 	}

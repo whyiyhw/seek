@@ -257,6 +257,28 @@ func truncateArgs(s string, n int) string {
 	return s[:n] + "…"
 }
 
+// callIDKey is the context key carrying the agent's tool-call id into an
+// Execute. Tools that need to tie side state to the call (bash's ACP
+// terminal runner) read it through CallIDFromContext.
+type callIDKey struct{}
+
+// WithCallID returns ctx carrying the tool-call id the agent is dispatching.
+// pkg/agent sets it in dispatchTool; tests set it directly.
+func WithCallID(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, callIDKey{}, id)
+}
+
+// CallIDFromContext returns the tool-call id pkg/agent is dispatching, or
+// "" when the call did not come from the agent loop (benchmarks, direct
+// Dispatch calls, tests).
+func CallIDFromContext(ctx context.Context) string {
+	id, _ := ctx.Value(callIDKey{}).(string)
+	return id
+}
+
 // Dispatch runs a single tool call and returns its result (or error).
 // Lookup-fail is wrapped with ErrUnknownTool so callers can distinguish.
 func (r *Registry) Dispatch(ctx context.Context, name string, raw json.RawMessage) (string, error) {

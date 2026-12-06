@@ -23,6 +23,7 @@
 - c_uolixi：seek·通用·改进：设置表单控件无可编程标签、全页无 h1、输入框边框对比度 <3:1
 - c_yu7tfy：docs/pitfalls 超预算 26063B —— 减法：下沉退役主题 + 修死引用 + 压高段条目（压到闸绿即止）
 - c_owui7w：减法/止血：盘点 internal/tools 非核心工具引用面与 eval 绑定，产出删减清单
+- c_jvz5cu：seek ACP: bash 走客户端终端（terminal/create → 卡片嵌 terminal 块），让 Paseo/Zed 渲染真终端流
 
 ## v0.14.0（2026-12-01）
 

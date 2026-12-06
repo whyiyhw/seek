@@ -1227,6 +1227,21 @@ func run() error {
 		}
 	}
 
+	// Terminal channel (c_jvz5cu): built ONLY on the `seek acp` lane, and
+	// wired to the bash tool's Runner seam before the registry freezes. On
+	// every other lane terminals stays nil and goalBash keeps no runner —
+	// TUI / print / rpc / benchmark / goal therefore behave exactly as
+	// before, byte for byte.
+	//
+	// The collector starts unarmed: the runner declines until initialize
+	// proves the client advertises `terminal` (a client without it must
+	// never receive a terminal/create).
+	var acpTerminalsLane *acpTerminals
+	if acpLane {
+		acpTerminalsLane = newACPTerminals()
+		goalBash = goalBash.WithRunner(acpTerminalsLane.runner)
+	}
+
 	// Deterministic turn-boundary guidance. One Guide per session (its
 	// counters are per-conversation). Off when $SEEK_GUIDANCE is
 	// explicitly falsy; unset = on (the rules are inert until a failure
@@ -2179,6 +2194,7 @@ func run() error {
 			// a form (acp_askuser.go) — every other headless lane keeps it
 			// Disabled and answers ErrDisabled.
 			askPolicy: askPolicy,
+			terminals: acpTerminalsLane,
 		})
 	}
 
@@ -3264,6 +3280,12 @@ type acpBackend struct {
 	// render a form; leaving it Disabled is what keeps every other
 	// headless lane honest.
 	askPolicy *askuser.Policy
+	// terminals is the ACP client terminal lane (acp_terminal.go, card
+	// c_jvz5cu): non-nil only on the ACP lane (constructed by main), armed
+	// at initialize iff the client advertises `terminal`. The bash tool's
+	// Runner seam is installed over it, which is why bash cards can render
+	// a real terminal stream in Paseo/Zed.
+	terminals *acpTerminals
 
 	// --- multi-session state (ACP·P1-2, backlog ③) -------------------
 	//
@@ -3401,6 +3423,12 @@ func (b *acpBackend) Initialize(p acp.InitializeParams) acp.InitializeResult {
 		} else {
 			fmt.Fprintln(os.Stderr, "acp: ask_user lane enabled via session/request_permission (client does not advertise elicitation.form)")
 		}
+	}
+	// Terminal channel (c_jvz5cu): same gate shape as the ask lanes — the
+	// client's own advertisement decides, and a client that does not
+	// declare `terminal` keeps every bash call local (no behaviour change).
+	if b.terminals != nil {
+		b.terminals.arm(p.SupportsTerminal())
 	}
 	return acp.InitializeResult{
 		ProtocolVersion: version,
@@ -4105,6 +4133,18 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 		b.askUser.beginTurn(ctx, p.SessionID)
 		defer b.askUser.endTurn()
 	}
+	// And for the terminal lane (acp_terminal.go): every terminal/* call
+	// carries this session's id, and the de-scope releases any terminal
+	// whose tool call never produced its closing update. Ordering matters:
+	// releaseAll runs AFTER every frame of the turn has been written (the
+	// defers unwind in reverse registration order), so a client that
+	// resolves the card's terminal block against its live table always
+	// finds it.
+	if b.terminals != nil {
+		b.terminals.beginTurn(ctx, p.SessionID)
+		defer b.terminals.endTurn()
+		defer b.terminals.releaseAll()
+	}
 	// cwd makes tool-call locations absolute (schema contract: "the
 	// absolute file path"), resolved once per turn — the session cwd was
 	// anchored at session/new (D-1) so this is the project root.
@@ -4134,6 +4174,15 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 		finish     string // AgentEnd.Finish — the final turn's upstream finish reason
 		sawEnd     bool
 	)
+	// termIDFor is the terminal lookup acpUpdate uses to attach the
+	// protocol's terminal content block to a bash card. nil when the lane
+	// has no terminal channel (every non-ACP lane, and ACP clients that
+	// never advertised it) — acpUpdate then produces exactly its
+	// pre-c_jvz5cu output.
+	var termIDFor func(string) string
+	if b.terminals != nil {
+		termIDFor = b.terminals.terminalIDFor
+	}
 	for ev := range b.ag.PromptFiles(ctx, text, images, files) {
 		switch e := ev.(type) {
 		case agent.ErrorEvent:
@@ -4154,13 +4203,21 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 			b.mu.Lock()
 			b.migrateSessionModelLocked(st, e.To)
 			b.mu.Unlock()
-			if u, ok := acpUpdate(p.SessionID, cwd, ev); ok {
+			if u, ok := acpUpdate(p.SessionID, cwd, ev, termIDFor); ok {
 				sendU(u)
 			}
 			continue
 		}
-		if u, ok := acpUpdate(p.SessionID, cwd, ev); ok {
+		if u, ok := acpUpdate(p.SessionID, cwd, ev, termIDFor); ok {
 			sendU(u)
+		}
+		// Terminal release ordering (c_jvz5cu): the closing
+		// tool_call_update above has ALREADY been written (sendU encodes
+		// under the server's write lock), so the client can still resolve
+		// its card's `{type:"terminal",terminalId}` block against its own
+		// live terminal table. Release now — never earlier.
+		if e, ok := ev.(agent.ToolExecEnd); ok && b.terminals != nil {
+			b.terminals.releaseAfterUpdate(e.CallID)
 		}
 		// Persist per turn, exactly like runPrint: a client that kills
 		// the process mid-conversation (paseo closes stdin on tab close)
@@ -4433,13 +4490,22 @@ func (b *acpBackend) saveTurn() {
 // cwd (the anchored session root) makes tool-call locations absolute
 // per the schema contract.
 //
+// termID resolves a bash tool-call id to the client terminal that ran it
+// (nil = no terminal channel on this lane). A hit appends the protocol's
+// `{type:"terminal", terminalId}` content block to the closing
+// tool_call_update — that block is what makes the client render a real
+// terminal stream in the card — plus the update's `_meta`
+// (acpTerminalMeta); the id must be the one terminal/create returned, and
+// the release has to happen AFTER this frame is written (callers own that
+// ordering; see acp_terminal.go).
+//
 // Tool calls ride the full protocol surface (2026-11-18, "放出去"):
 // name + kind (icon/UI treatment), locations (client follow-along),
 // rawInput/rawOutput (collapsible originals; the detail carrier — see
 // acpToolContent for why text content blocks are never sent), and
 // content as edit-only diff blocks. Wire shapes reverse-engineered
 // from the @agentclientprotocol/sdk schema + paseo's own bundle.
-func acpUpdate(sessionID, cwd string, ev agent.Event) (acp.SessionUpdate, bool) {
+func acpUpdate(sessionID, cwd string, ev agent.Event, termID func(callID string) string) (acp.SessionUpdate, bool) {
 	switch e := ev.(type) {
 	case agent.MessageDelta:
 		if e.Reasoning {
@@ -4496,6 +4562,26 @@ func acpUpdate(sessionID, cwd string, ev agent.Event) (acp.SessionUpdate, bool) 
 		if content := acpToolContent(e.Name, e.Args, e.Result, e.Err); content != nil {
 			u["content"] = content
 		}
+		// Terminal content block (c_jvz5cu): the client renders a real
+		// terminal stream for a bash card only when the closing update
+		// references a terminal IT created — and only while that terminal is
+		// still in its table (release after this frame, never before).
+		// The block is additive: rawOutput below stays the model-text
+		// fallback for clients without the terminal channel.
+		if termID != nil {
+			if tid := termID(e.CallID); tid != "" {
+				block := map[string]any{"type": "terminal", "terminalId": tid}
+				if cur, ok := u["content"].([]map[string]any); ok {
+					u["content"] = append(cur, block)
+				} else {
+					u["content"] = []map[string]any{block}
+				}
+				// The update's own `_meta` (card c_jvz5cu ④). The block
+				// names the terminal by id and nothing else; this says
+				// what it ran and where.
+				u["_meta"] = acpTerminalMeta(tid, e.Args, cwd)
+			}
+		}
 		out := e.Result
 		if e.Err != nil {
 			out = e.Err.Error()
@@ -4528,6 +4614,33 @@ func acpUpdate(sessionID, cwd string, ev agent.Event) (acp.SessionUpdate, bool) 
 // through the normal tool-result message, so this cap never touches the
 // prompt path (prefix-cache unfazed).
 const acpRawCap = 16 << 10
+
+// acpTerminalMeta is the `_meta` object of a terminal-carrying
+// tool_call_update (card c_jvz5cu ④): the terminal's id and the two
+// display facts its content block cannot hold — the command the terminal
+// ran and the directory it ran in. The terminal's real argv is an
+// `env -i … /bin/sh -c` wrapper (acp_terminal.go), and rawInput carries
+// the command only as opaque tool JSON; this is the terminal-scoped,
+// already-parsed copy.
+//
+// Nested under "seek" on purpose: an update's `_meta` is one shared
+// namespace and clients read their own extensions straight off it (Zed
+// reads `terminal_output` / `terminal_exit` there), so a bare key could
+// be mistaken for someone else's. Same convention as usage_update's
+// `_meta.seek.ctx` (acp_usage.go).
+func acpTerminalMeta(terminalID, args, cwd string) map[string]any {
+	var a struct {
+		Command string `json:"command"`
+	}
+	// Best-effort: args is the tool's raw JSON input; when it does not
+	// parse the command is simply absent, never a failed frame.
+	_ = json.Unmarshal([]byte(args), &a)
+	terminal := map[string]any{"terminalId": terminalID, "cwd": cwd}
+	if a.Command != "" {
+		terminal["command"] = a.Command
+	}
+	return map[string]any{"seek": map[string]any{"terminal": terminal}}
+}
 
 // acpTruncate cuts s to at most max bytes on a rune boundary, appending
 // an ellipsis marker when it cut anything. Rune-safe so the JSON wire
@@ -4753,6 +4866,11 @@ type acpOptions struct {
 	// switches it to ModeAsk only when the client advertises form
 	// elicitation (see runACP); nil in tests that don't exercise ask_user.
 	askPolicy *askuser.Policy
+	// terminals is the client terminal lane (acp_terminal.go, c_jvz5cu).
+	// nil in tests that don't exercise the terminal channel; runACP
+	// attaches the server to it and Initialize arms it from the client's
+	// capability advertisement.
+	terminals *acpTerminals
 }
 
 // runACP serves the Agent Client Protocol over stdio (v7 柱 P) so any ACP
@@ -4812,6 +4930,7 @@ func runACP(ctx context.Context, o acpOptions) error {
 		// capability arrives on the handshake.
 		askUser:   newACPAskUser(nil, acpAskTimeoutFromEnv(os.Getenv)),
 		askPolicy: o.askPolicy,
+		terminals: o.terminals,
 	}
 	srv := acp.NewServer(r, w, b)
 	// Hand the ask lane its transport now that the server exists. Doing it
@@ -4819,6 +4938,9 @@ func runACP(ctx context.Context, o acpOptions) error {
 	// construction order: backend → server → backend's outbound lane.
 	if b.askUser != nil {
 		b.askUser.srv = srv
+	}
+	if b.terminals != nil {
+		b.terminals.attach(srv)
 	}
 	// Session end = transport end (stdin EOF, or the process ctx being
 	// cancelled). Client-injected MCP children are reaped HERE, not at
