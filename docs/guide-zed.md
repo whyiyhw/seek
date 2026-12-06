@@ -73,7 +73,7 @@ seek 出现在 **Agent 面板**里，不在 Extensions：
 - ✅ **取消**：Zed 中断一轮 → seek 收到 `session/cancel`，干净停。
 - ✅ **终止可观测**（2026-11-21，c_vfgeam）：每轮 `session/prompt` 结束时，seek 在响应帧**之前**发一条结构化终止通知，`stopReason` 七值枚举（六值终态 + `injected` 轮内输入，见 §5.8）+ 可读 detail + 原始 `finishReason`——断流/静默死亡不再无声，见 §4.1。
 - ✅ **上下文余量上报（2026-11-21，卡 c_uzlczr）**：每个完成的模型回合通过 `session/update` 发一帧 ACP 的 `usage_update`，客户端据此显示余量条/百分比。字段是**协议自己的**（[RFC/RFD "Session Context Size and Cost"](https://agentclientprotocol.com/rfds/session-usage)）：`used`（当前上下文占用量）+ `size`（该模型窗口大小），余量与百分比由客户端自己算（`size - used` / `used/size`）。seek 额外把 `percent` / `severity` 放在协议预留的 `_meta.seek.ctx` 里，近阈值那一帧再多 `alert` + 一句 `notice`（详见 §5.6）。数字口径与 TUI 状态栏 `formatBudget`、Web 顶栏 ctxmeter **同源**：占用 = **末个回合**的 prompt+completion（累计值会随历史逐轮重发二次膨胀），窗口 = `internal/budget.Limit(model)`，阈值 = `budget.Classify` 的 0.60/0.75。零新数据源、零新表。
-- ✅ **bash 走客户端终端（2026-12-04，卡 c_jvz5cu）**：客户端申报 `clientCapabilities.terminal:true` 时，前台的 bash 命令**交给客户端自己的终端**执行（`terminal/create` → `terminal/wait_for_exit` → `terminal/output` → `terminal/release`），卡片里带协议的 `{type:"terminal",terminalId}` 内容块——Paseo/Zed 因此渲染真终端流而不是一段纯文本；退出码/输出仍进模型侧工具结果，且与本地执行**逐字节同形**。命令看到的环境也与本地相同（`env -i` 重建擦除后的清单；平台做不到就回本地——2026-12-06 返工）。不申报 / create 失败（如 -32601）→ 该会话熔断回本地，回合不失败（§5.8）。
+- ✅ **bash 走客户端终端（2026-12-04，卡 c_jvz5cu）**：客户端申报 `clientCapabilities.terminal:true` 时，前台的 bash 命令**交给客户端自己的终端**执行（`terminal/create` → `terminal/wait_for_exit` → `terminal/output` → `terminal/release`），卡片里带协议的 `{type:"terminal",terminalId}` 内容块——Paseo/Zed 因此渲染真终端流而不是一段纯文本；退出码/输出仍进模型侧工具结果，且与本地执行**逐字节同形**。命令看到的环境也与本地相同（`env -i` 重建擦除后的清单；平台做不到就回本地——2026-12-06 返工）。不申报 / create 失败（如 -32601）→ 该会话熔断回本地，回合不失败（§5.9）。
 
 ---
 
@@ -425,7 +425,38 @@ acp: mcp closed 1 server(s)
 - **zcode bridge 已实现同一条判断**（`zcode-acp-server/dist/server.js:1313` 的 `supportsElicitationForm()`，注释自述"When true, AskUserQuestion / ExitPlanMode can use the richer elicitation/create form UI; otherwise they fall back to session/request_permission"）——它和我们走的是同一条双路：有表单用表单，没有就退 request_permission。真 Zed 依旧走表单，行为不变。
 - **Paseo 里活着的那条通道就是 `session/request_permission`**（它的客户端实现了 `requestPermission`；`isACPChooserRequest(options)` 专门判「同种 allow 重复出现」并把 `toolCall.content` 当题干渲染，正是给 chooser 形态准备的）。这就是上面那条 fallback 的实证依据——不是推测，是它自己的代码在等这种形状。
 
-### 5.8 bash 走客户端终端 / Terminal channel（卡 c_jvz5cu）
+### 5.8 轮内输入 / Mid-turn input（`session/prompt` 在回合中到达）
+
+**一句话**：同一个 session 已经有一轮在跑时，客户端再发一条 `session/prompt`，seek 不吞、不打断，而是把那句话**并进正在跑的那一轮**，落在它的下一个推理边界上（工具批结果提交之后、下一次 LLM 调用之前）—— 与 TUI 的 `/steer` 是同一条边界、同一个引擎能力（`pkg/agent.QueueUserMessage`）。
+
+**两段分手**（改这条路径的人必须知道哪半在哪）：
+
+| 层 | 职责 | 文件 |
+|---|---|---|
+| 传输（`internal/acp`） | 探测「本 session 是否有一轮在飞」；有则优先问 `TurnInjector`（可选兄弟接口），它拒绝就回 `-32000` **回合间拒绝**。绝不排队静默。 | `internal/acp/server.go` dispatch `session/prompt` |
+| 后端（`cmd/seek`） | 判断这**具体一句**能否注入：是不是本 session、是否纯文本、cap 是否够；通过则入队并立刻回包。 | `cmd/seek/main.go` `PromptDuringTurn` |
+
+**wire 形状（卡片 c_c26s26 选定的 A 案）**：`session/prompt` 的**响应**是规范自己的 `end_turn` —— 这条 prompt 没有产生自己的轮次，这是实话；而 `_seek_turn_stop` 帧带 `stopReason: "injected"`，给 fleet 工具（paseo/butler）一个可机读的「这是被并入的，不是正常结束的」判别。**没有新增规范枚举**，v1 客户端照旧丢弃未知 tag（§4.1 已记这个行为）。
+
+```json
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"…","update":{"sessionUpdate":"_seek_turn_stop","stopReason":"injected","detail":"queued into the running turn at its next inference boundary"}}}
+{"jsonrpc":"2.0","id":7,"result":{"stopReason":"end_turn"}}
+```
+
+**会被拒绝的四类输入**（客户端收到 `-32000` + 一句可读原因，应回合作间重试）：
+
+- **另一个 session 的轮在跑**：agent 是进程级单例、共享机器一次只跑一轮，注入会把这条话投进**错的会话**。静默错投比拒绝糟得多。
+- **带图片**：图片要过视觉车道（`visionRouter`），注入通道只有字符串，没有 `ImageParts` 的位置。
+- **引用文档**（`filerefs.Detect` 命中）：文档要上传往返（`FileParts`），同一个理由。
+- **空文本 / cap 超限**（8 KiB 单条、每轮 4 条，`pkg/agent` 的既有 cap）。
+
+**为什么不做 mid-generation**：`pkg/agent` 的注入边界是「工具批之后」。往流中间插一条 user 消息会破坏 `assistant(tool_calls)` ↔ `tool` 的配对，DeepSeek 会对之后每个请求回 400（`docs/pitfalls/agent-loop/esc-mid-stream-poisoned-…`）。Claude Code 的 steer 也是这条边界。
+
+**与打断的区别**：客户端若先发 `session/cancel` 再发新 prompt（Zed 的常见做法），那是**它自己的选择**——seek 老实停在 `cancelled`。轮内输入只在客户端**不** cancel、直接发第二条 prompt 时生效。
+
+---
+
+### 5.9 bash 走客户端终端 / Terminal channel（卡 c_jvz5cu）
 
 **一句话**：客户端申报 `clientCapabilities.terminal:true` → 前台 bash 的执行交给客户端的终端（`terminal/*` 五方法），卡片嵌真终端流；不申报、平台做不到环境等价、或任何一步失败 → 回本地执行，模型侧结果逐字节不变。
 
@@ -458,37 +489,6 @@ acp: mcp closed 1 server(s)
 **车道闸**：runner 只在 `runACP`（`main.go` 的 `acpLane == true`）里装。TUI / print / rpc / benchmark / goal 车道 `terminals` 为 nil、`goalBash` 无 runner——零行为变化。`--no-save` 下照常（terminal 通道不依赖 store）。
 
 **环境等价（2026-12-06 返工，用户拍板「修复」）**：客户端终端是 agent 进程的**兄弟进程**，由客户端**自己的进程环境**起（Paseo 0.19.1 `createTerminal` 把 `launchEnv` + 请求的 `env` 叠在 daemon 环境上），而 `terminal/create` 的 `env` 只能追加、不能删除——首轮直接交 `/bin/sh -c`，等于把客户端环境里的 `DEEPSEEK_API_KEY` / `GH_TOKEN` 原样交给模型选的命令。现在外委的 argv 是 `<env 绝对路径> -i -- KEY=VAL … /bin/sh -c <原命令>`：`-i` 从空环境起步，后面那串正是本地路径会用的 `childenv.Sanitized(bash_env_passthrough…)`（bash 工具经 `RunnerRequest.Env` 把清单交给 runner，契约是「让命令看到的环境恰好是它，否则不接」）。所以**被擦除的不可见、passthrough 白名单照常可见、连只存在于客户端那边的变量也不可见**——测试断言的是两个路径 `env | sort` 的输出逐字节相同。做不到等价就不外委、回本地：Windows（cmd.exe 无 `env -i`，按名 `set VAR=` 删除需要 seek 看不到的客户端变量表）、找不到 `env`、`Env` 未声明或含非法 UTF-8（JSON 传输会改写）。残余面：擦除后的环境值要过一趟 wire（`terminal/create` 的 args），客户端若 trace 级记录请求帧就会落盘——里面只可能有 passthrough 白名单里的凭证，而那些本来就是特意放给命令看的。客户端可随时用 `_meta.{"terminal_output":false}` 关掉整条通道。
-
----
-
-### 5.8 轮内输入 / Mid-turn input（`session/prompt` 在回合中到达）
-
-**一句话**：同一个 session 已经有一轮在跑时，客户端再发一条 `session/prompt`，seek 不吞、不打断，而是把那句话**并进正在跑的那一轮**，落在它的下一个推理边界上（工具批结果提交之后、下一次 LLM 调用之前）—— 与 TUI 的 `/steer` 是同一条边界、同一个引擎能力（`pkg/agent.QueueUserMessage`）。
-
-**两段分手**（改这条路径的人必须知道哪半在哪）：
-
-| 层 | 职责 | 文件 |
-|---|---|---|
-| 传输（`internal/acp`） | 探测「本 session 是否有一轮在飞」；有则优先问 `TurnInjector`（可选兄弟接口），它拒绝就回 `-32000` **回合间拒绝**。绝不排队静默。 | `internal/acp/server.go` dispatch `session/prompt` |
-| 后端（`cmd/seek`） | 判断这**具体一句**能否注入：是不是本 session、是否纯文本、cap 是否够；通过则入队并立刻回包。 | `cmd/seek/main.go` `PromptDuringTurn` |
-
-**wire 形状（卡片 c_c26s26 选定的 A 案）**：`session/prompt` 的**响应**是规范自己的 `end_turn` —— 这条 prompt 没有产生自己的轮次，这是实话；而 `_seek_turn_stop` 帧带 `stopReason: "injected"`，给 fleet 工具（paseo/butler）一个可机读的「这是被并入的，不是正常结束的」判别。**没有新增规范枚举**，v1 客户端照旧丢弃未知 tag（§4.1 已记这个行为）。
-
-```json
-{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"…","update":{"sessionUpdate":"_seek_turn_stop","stopReason":"injected","detail":"queued into the running turn at its next inference boundary"}}}
-{"jsonrpc":"2.0","id":7,"result":{"stopReason":"end_turn"}}
-```
-
-**会被拒绝的四类输入**（客户端收到 `-32000` + 一句可读原因，应回合作间重试）：
-
-- **另一个 session 的轮在跑**：agent 是进程级单例、共享机器一次只跑一轮，注入会把这条话投进**错的会话**。静默错投比拒绝糟得多。
-- **带图片**：图片要过视觉车道（`visionRouter`），注入通道只有字符串，没有 `ImageParts` 的位置。
-- **引用文档**（`filerefs.Detect` 命中）：文档要上传往返（`FileParts`），同一个理由。
-- **空文本 / cap 超限**（8 KiB 单条、每轮 4 条，`pkg/agent` 的既有 cap）。
-
-**为什么不做 mid-generation**：`pkg/agent` 的注入边界是「工具批之后」。往流中间插一条 user 消息会破坏 `assistant(tool_calls)` ↔ `tool` 的配对，DeepSeek 会对之后每个请求回 400（`docs/pitfalls/agent-loop/esc-mid-stream-poisoned-…`）。Claude Code 的 steer 也是这条边界。
-
-**与打断的区别**：客户端若先发 `session/cancel` 再发新 prompt（Zed 的常见做法），那是**它自己的选择**——seek 老实停在 `cancelled`。轮内输入只在客户端**不** cancel、直接发第二条 prompt 时生效。
 
 ---
 

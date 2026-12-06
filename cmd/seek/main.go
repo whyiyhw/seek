@@ -4619,9 +4619,9 @@ const acpRawCap = 16 << 10
 // tool_call_update (card c_jvz5cu ④): the terminal's id and the two
 // display facts its content block cannot hold — the command the terminal
 // ran and the directory it ran in. The terminal's real argv is an
-// `env -i … /bin/sh -c` wrapper (acp_terminal.go), so a client that wants
-// to label the card has no other structured place to read the user-facing
-// command from.
+// `env -i … /bin/sh -c` wrapper (acp_terminal.go), and rawInput carries
+// the command only as opaque tool JSON; this is the terminal-scoped,
+// already-parsed copy.
 //
 // Nested under "seek" on purpose: an update's `_meta` is one shared
 // namespace and clients read their own extensions straight off it (Zed

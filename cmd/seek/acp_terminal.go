@@ -14,8 +14,9 @@
 //     is delegated, and the result string is assembled by the ONE
 //     formatter both paths share.
 //
-// Three constraints from the client contract (verified against Paseo
-// 0.17.4's bundled acp-agent.js, not assumed):
+// Four constraints from the client contract (read off Paseo's own client
+// code — 0.17.4's bundled acp-agent.js, re-checked against 0.19.1's
+// app.asar — not assumed):
 //
 //  1. The card's terminal content resolves against the CLIENT's own
 //     terminal table (`extractTerminalContent(content, terminals)`): it
@@ -203,6 +204,16 @@ func (t *acpTerminals) runner(ctx context.Context, req bash.RunnerRequest) (bash
 
 	ids := acp.WaitForTerminalExitParams{SessionID: sessionID, TerminalID: created.TerminalID}
 	out := bash.Result{ExitCode: -1}
+	// kill terminates the client's process. On a background ctx on purpose:
+	// a cancelled turn is exactly the case that must not leave it running.
+	// A failed kill is reported rather than swallowed — the process then
+	// goes on running in the client until its release reaps it (or does
+	// not), which is otherwise invisible from this side of the wire.
+	kill := func(why string) {
+		if err := tc.Kill(context.Background(), acp.KillTerminalParams{SessionID: sessionID, TerminalID: created.TerminalID}); err != nil {
+			fmt.Fprintf(os.Stderr, "acp: terminal/kill failed after %s (terminal %s): %v — the command may keep running in the client until release\n", why, created.TerminalID, err)
+		}
+	}
 	wres, werr := tc.WaitForExit(ctx, ids, timeoutForWait(req))
 	timedOut := false
 	switch {
@@ -214,11 +225,11 @@ func (t *acpTerminals) runner(ctx context.Context, req bash.RunnerRequest) (bash
 		// The command outlived its deadline: kill it, and report the local
 		// path's own shape (TIMED OUT + a non-zero code).
 		timedOut = true
-		_ = tc.Kill(context.Background(), acp.KillTerminalParams{SessionID: sessionID, TerminalID: created.TerminalID})
+		kill("timeout")
 	default:
 		// Turn cancelled (Esc / client stop) or the channel died mid-flight.
 		// Kill so the client's process does not outlive the turn.
-		_ = tc.Kill(context.Background(), acp.KillTerminalParams{SessionID: sessionID, TerminalID: created.TerminalID})
+		kill("cancel")
 	}
 	out.TimedOut = timedOut
 
