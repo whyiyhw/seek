@@ -3,4 +3,4 @@
 - **Why**: git commits conflict markers without complaint; manual per-file review was the only gate and failed twice on this long-single-line shape.
 - **Fix**: after resolving any merge, BEFORE `git commit`: `git grep -n '^<<<<<<< \|^>>>>>>> '` and `git diff --cached --check`. Post-hoc audit is `git diff --check <merge>^1 <merge>`, NOT `git show --check <merge>` (its `--cc` condensed diff suppresses these hunks; verified on `920f9e1`: show silent, diff-vs-parent flags all three marker lines). Cleanup card `c_zxeqih`.
 - **Lesson**: merges touching docs with long single-line status fields get a mechanical marker-grep before commit — two bites is a pattern, not bad luck.
-- **Refs**: `docs/prd/feature-orchestration.md` 状态行; `920f9e1`, `e8eface`.
+- **Refs**: `docs/prd/feature-orchestration.md` 状态行; `e8eface`.

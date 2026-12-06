@@ -3,4 +3,4 @@
 - **Why**: `Config` 是文件的**投影**，不是文件本身；`Load` 宽松 + `Save` 严格单看都对，合起来就是「读进来再写出去 = 丢掉一切自己不认识的东西」，而配置文件正是手写内容的落点。
 - **Fix**: 写口改走 `config.UpdateRaw`（`internal/config/rawwrite.go`）——按 `map[string]json.RawMessage` 读顶层对象，只改白名单键（`serve` / `auto_compact` 也只在段内改子键），再整体写回；原子写与 0600 复用 `config.Save` 的 tmp+rename（`writeAtomic` 只此一份）；测试钉死「写一次后未知顶层键与未知 `serve` 子键原样还在」「被拒调用文件字节不变」。
 - **Lesson**: 子系统只要「读文件 → 改 → 写回」，先问「这份读进来的表示是否无损」——`Load` 到结构体再 `Save` 只对「结构体即 schema 唯一真相」成立，允许手写或版本间增键的都不成立；写口按**原始字节**改，只动自己认识的键。
-- **Refs**: `internal/config/rawwrite.go`（`UpdateRaw` / `writeAtomic`）, `internal/config/rawwrite_test.go`、`internal/servecli/settings_write.go`、`internal/servecli/settings_write_test.go`、卡 c_rek5gq。
+- **Refs**: `internal/config/rawwrite_test.go`、`internal/servecli/settings_write.go`、`internal/servecli/settings_write_test.go`、卡 c_rek5gq。

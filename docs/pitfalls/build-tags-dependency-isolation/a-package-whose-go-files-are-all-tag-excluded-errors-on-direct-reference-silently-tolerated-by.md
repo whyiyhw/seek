@@ -3,4 +3,4 @@
 - **Why**: pattern-matched packages with zero matching files drop out of the expansion; an explicitly named package must produce a build result and has none.
 - **Fix**: keep an untagged `doc.go` as package anchor (tag contract in godoc) and assert the default-build `GoFiles == [doc.go]` via `go/build.Default.ImportDir` in a CI test (`internal/controlplane/buildtags_test.go`) — go/build evaluates //go:build per tag without spawning builds.
 - **Lesson**: `./...` staying green does NOT prove a tag-gated package is wired right — prove the gate both ways: default tags exclude the file (go/build assertion in CI) and `-tags feishu` compiles AND runs it.
-- **Refs**: `internal/controlplane/feishu/doc.go`, `internal/controlplane/buildtags_test.go`, `docs/serve/README.md` "build-tag 依赖隔离"、docs/book/chapter-24.md
+- **Refs**: `internal/controlplane/feishu/doc.go`, `docs/serve/README.md` "build-tag 依赖隔离"、docs/book/chapter-24.md

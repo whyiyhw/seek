@@ -3,4 +3,4 @@
 - **Why**: `stdinIsTTY` 用的是 `stat.Mode()&os.ModeCharDevice != 0`，而 **/dev/null 与 Windows 的 NUL 都是字符设备**。字符设备只回答「是不是按字节流访问」，不回答「有没有人在敲键盘」。PTY 和 /dev/null 在这一位上完全一样，所以 `isTTY` 为真，交互闸放行。
 - **Fix**: 卡 `c_rg4nl2`：`stdinIsTTY` 改用 `isatty.IsTerminal || isatty.IsCygwinTerminal`（`cmd/seek/hooks_trust.go` 早已在用同一判据）；`TestStdinIsTTY_DevNullIsNotATerminal` 直接开 `os.DevNull` 断言为假。
 - **Lesson**: 问「现在是人还是脚本」用 `isatty`，不要用 `ModeCharDevice`；反例：`/dev/null`、`/dev/zero`、`NUL`。`stdinIsPiped`（= `!ModeCharDevice`）同理会把 /dev/null 判成「有管道输入」。
-- **Refs**: `cmd/seek/setup.go`、`cmd/seek/main.go`（`startupKeyPromptAllowed`）、`cmd/seek/hooks_trust.go`。
+- **Refs**: `cmd/seek/setup.go`、`cmd/seek/main.go`（`startupKeyPromptAllowed`）。

@@ -3,4 +3,4 @@
 - **Why**: the results filename is `date + version_tag + version_rev` (run.sh:50-52) — an A/B pair built from the same commit is indistinguishable by that key.
 - **Fix**: run the two sides with distinguishable binaries (tag one build, or copy and patch its version), or record a start timestamp before each side and split rows by `ran_at` (`jq 'select(.ran_at >= $start)'`).
 - **Lesson**: before an A/B eval, check the two binaries produce different `-version` output; same-commit dirty builds collide, so the split must happen at analysis time, not write time.
-- **Refs**: `eval/run.sh`, `docs/test-plan-read-tool.md` §7.3
+- **Refs**: `docs/test-plan-read-tool.md` §7.3

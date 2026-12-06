@@ -3,4 +3,4 @@
 - **Why**: "all tests skipped" and "all tests passed" share an exit code — a self-skipping suite asserts nothing unless proven it ran.
 - **Fix**: `.github/workflows/e2e.yml`, separate from `ci.yml` (different credential/trigger lifecycles; `ci.yml` stays keyless/forkable). An unconditional preflight fails with `::error::` on an empty key; a `grep` for a literal `--- PASS:` line separates ran-and-passed from skipped-everything. The untrusted-PR skip keys on `pull_request.user.login`, not `github.actor` — a maintainer re-running a Dependabot PR makes the actor human while the PR stays keyless.
 - **Lesson**: any gate whose subject can skip itself needs a positive liveness assertion; a check that can silently do nothing is decorative.
-- **Refs**: `.github/workflows/e2e.yml`, `pkg/agent/cache_e2e_test.go`, dsh `.agents/notes/implemented/testing/2026-06-19-real-api-e2e-ci.md`
+- **Refs**: dsh `.agents/notes/implemented/testing/2026-06-19-real-api-e2e-ci.md`

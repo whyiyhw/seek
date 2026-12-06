@@ -3,4 +3,4 @@
 - **Why**: `LoadOrCreate` writes `.seek/project-id` best-effort each run for single-user "project moved" recovery (the pointer travels with the tree so `mv` keeps M history); that use case is per-user — cross-user propagation never intended.
 - **Fix**: `.seek/project-id` added to repo `.gitignore`. Pattern targets the file, not `.seek/`, because `<project>/.seek/skills/` is meant to be team-shared.
 - **Lesson**: auto-generated per-machine pointer files MUST be gitignored at creation — "we'll gitignore it later" is when it slips into a `git add .`; a best-effort first-run file needs the entry in the same commit.
-- **Refs**: `internal/memory/project.go:writeProjectPointer`, `.gitignore`
+- **Refs**: `internal/memory/project.go:writeProjectPointer`

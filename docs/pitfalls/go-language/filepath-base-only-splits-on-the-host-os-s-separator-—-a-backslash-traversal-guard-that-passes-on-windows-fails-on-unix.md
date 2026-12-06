@@ -3,4 +3,4 @@
 - **Why**: the guard was `asset != filepath.Base(asset)`, but `filepath.Base` treats `\` as a separator ONLY on Windows: on unix `a\b.png` IS its own Base, so the check passes. Asset names round-trip through session JSONL (portable wire data), so a name written on macOS and opened on Windows would traverse.
 - **Fix**: added `strings.ContainsAny(asset, "/\\")` to the guard so both separators are rejected on every OS. `internal/assets/assets.go:Path`
 - **Lesson**: for portable identifiers, never derive a path-safety check from the HOST's path semantics (`filepath.Base`, `filepath.IsAbs`, …) — reject both separator characters explicitly. Only a test that runs the foreign-OS case on every OS catches this, which the literal `a\b.png` case does.
-- **Refs**: `internal/assets/assets.go`, `internal/assets/assets_test.go:TestPath_TraversalGuard`
+- **Refs**: `internal/assets/assets_test.go:TestPath_TraversalGuard`

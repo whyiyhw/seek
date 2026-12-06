@@ -3,4 +3,4 @@
 - **Why**: denial hint 承重，成功命令的不承重——提示落在结果尾部，选型由任务语义定。
 - **Fix**: 删 grep / git / list_dir / find（2,593 次触发 = 67%）；read 与 cd 改每会话每类一次限流（`internal/tools/bash/advisory.go`，nil limiter = 不限流），被删类别由 `TestBashAdvisory_DeletedClassesStayDeleted` 钉死。
 - **Lesson**: 教学型提示先问受众在不在：失败→在，成功→纯成本；只看照办率会被基线骗，须测无提示基线。
-- **Refs**: `internal/tools/bash/hint.go`、`internal/tools/bash/advisory.go`、`eval/cases/bash-overreach/`、`docs/pitfalls/eval/explicit-bash-bans-in-prompts-…`
+- **Refs**: `internal/tools/bash/hint.go`、`eval/cases/bash-overreach/`、`docs/pitfalls/eval/explicit-bash-bans-in-prompts-…`

@@ -3,4 +3,4 @@
 - **Why**: `isWithin` canonicalised the two sides on different bases — root via `EvalSymlinks` (physical), relative target via `resolveClosest` + `filepath.Abs` on the logical `PWD` (`Abs` never resolves symlinks; `os.Getwd` prefers `PWD`), so `Rel(physicalRoot, logicalTarget)` starts `..` → outside.
 - **Fix**: both sides through one pipeline: `Abs`, then symlink resolution (`EvalSymlinks` root, `resolveClosest` target: not-yet-existing files OK); `..` and symlink-escape denials hold; `permission.TestIsWithin_RelativePathUnderSymlinkedCWD` builds an explicit symlink (reproduces on Linux); `a191f45`.
 - **Lesson**: containment checks mean anything only when BOTH operands went through the same pipeline in the same order — `filepath.Abs` is lexical, `EvalSymlinks` physical (macOS `/tmp`/`/var`/`$TMPDIR` are symlinks).
-- **Refs**: `internal/permission/permission.go:isWithin`, `resolveClosest`; prior entry "Symlinks inside CWD let `write`/`edit` escape the CWD gate"
+- **Refs**: `internal/permission/permission.go:isWithin`, prior entry "Symlinks inside CWD let `write`/`edit` escape the CWD gate"

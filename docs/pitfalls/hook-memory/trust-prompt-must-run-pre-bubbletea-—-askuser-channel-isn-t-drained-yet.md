@@ -3,4 +3,4 @@
 - **Why**: askuser is a TUI-coupled async primitive — SetAskFn expects a goroutine on the other end; nothing works before `tea.NewProgram(...).Run()` spins up.
 - **Fix**: a separate `stdinTrustPrompt` in `cmd/seek/hooks_trust.go` reads stdin when isatty=true, refuses when not — piped / non-TTY launches auto-refuse rather than hang.
 - **Lesson**: not every "ask the user" needs askuser.Policy — pre-bubbletea questions belong on stdin, post-bubbletea ones in the policy; two paths cost one ~80-line file, unifying them costs reworking the TUI start order.
-- **Refs**: `cmd/seek/hooks_trust.go`, `internal/askuser/askuser.go` (the policy deliberately NOT used here)
+- **Refs**: `internal/askuser/askuser.go` (the policy deliberately NOT used here)

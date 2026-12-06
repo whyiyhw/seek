@@ -3,4 +3,4 @@
 - **Why**: `.butler-evidence-<card>/` 是卡在 worktree 里落的实测产物，只有 commit 进分支才算可复核证据；未跟踪文件不在改动集里，worktree 收尾时随目录消失——验收要的证据在 git 里，不在磁盘上。
 - **Fix**: 整目录 `git add` + commit 进当前分支（5abb095b），commit 后 `git status --porcelain` 为空。
 - **Lesson**: 证据与代码改动同一次收尾落盘——跑完实测就 commit 证据目录，别留成 `??`；验证侧读的是分支状态，不是工作目录。落点统一为 `docs/evidence/<card>/`（2026-11-26 归位，引用一律写新路径）。
-- **Refs**: `.butler-evidence-c_xhbqae/`、`docs/evidence/c_xhbqae/`、卡 c_xhbqae
+- **Refs**: `docs/evidence/c_xhbqae/`、卡 c_xhbqae

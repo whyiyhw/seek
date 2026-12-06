@@ -3,4 +3,4 @@
 - **Why**: Go `encoding/json` 对未知字段不报错；`mcp_prompt` 的落点（顶层）与直觉的 per-server 位置不同，写错不失败。
 - **Fix**: `eval/tools/mcp-arm-runner.sh` 改写顶层键 + `jq -r '.mcp_prompt'` 断言为 `false`，不符即 `exit 65`；三臂首 turn prompt_tokens（A1 16066 / A2 17027 / A3 17165）成为隔离生效的实证（工具 schema +~960 tok、MCPSection +~138 tok，卡 `c_eyuxqm`）。
 - **Lesson**: 评估臂的环境开关必须在 runner 里断言「生效位置」——被静默忽略的配置键会让对照组与实验组悄悄合并，数据依旧整齐，结论全错。
-- **Refs**: `internal/mcpconfig/config.go` `Config.MCPPrompt`；`eval/tools/mcp-arm-runner.sh`；`eval/results/mcp-semble-routing-three-arm-2026-11-18.md`。
+- **Refs**: `internal/mcpconfig/config.go` `Config.MCPPrompt`；`eval/results/mcp-semble-routing-three-arm-2026-11-18.md`。

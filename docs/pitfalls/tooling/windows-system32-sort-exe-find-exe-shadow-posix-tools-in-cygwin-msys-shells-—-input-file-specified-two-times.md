@@ -3,4 +3,3 @@
 - **Why**: non-login cygwin/msys shells spawned from cmd inherit Windows PATH, where `C:\Windows\System32` precedes the POSIX bin dir: System32 `sort.exe` has no `-t`/`-k` flags, treating them as input files; System32 `find.exe` is a text filter, not a file lister. (WSL with interop off can't execute `.exe`.)
 - **Fix**: `scripts/pkg-inventory.sh` resolves `SORT` to `/usr/bin/sort` (fallback `/bin/sort`, then bare `sort`) and replaced `find … | wc -l` with a bash `nullglob` glob (`set -- "$rel"/*_test.go; tests=$#`) — both PATH-order-immune.
 - **Lesson**: in scripts that may run under a cmd-spawned cygwin/msys shell, never call `sort`/`find`/`ls`/`rm` by bare name — use the absolute coreutils path or bash globs; bare `grep`/`sed`/`awk`/`wc`/`tr` are safe (Windows ships no such binaries).
-- **Refs**: `scripts/pkg-inventory.sh`

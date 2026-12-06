@@ -3,4 +3,4 @@
 - **Why**: exact byte matching only; NFC vs NFD (`é` = `U+00E9` vs `e`+`U+0301`) looks identical, and the error gave no near-match location, so retries are blind guesses.
 - **Fix**: two-tier matching in `internal/tools/edit/edit.go`: tier 1 exact; tier 2 after NFC-normalising both sides; on double miss embed the closest line window (canonicalised equality: NFC + strip Cf chars + collapse whitespace) plus a raw-byte unified diff. Schema bytes unchanged → prefix cache preserved.
 - **Lesson**: byte-exact is the right default but hostile to non-top-tier models; fix it in the tool layer, not the prompt — a closest-window diff is recoverable where "0 matches, broaden context" isn't. Aider's multi-tier matcher is canonical; we took that path (prefix-cache neutral).
-- **Refs**: `internal/tools/edit/edit.go`、`internal/tools/edit/edit.go:closestCandidate`、`internal/tools/edit/edit.go:canonForCompare`、`internal/tools/edit/edit_test.go`
+- **Refs**: `internal/tools/edit/edit.go:closestCandidate`、`internal/tools/edit/edit.go:canonForCompare`、`internal/tools/edit/edit_test.go`

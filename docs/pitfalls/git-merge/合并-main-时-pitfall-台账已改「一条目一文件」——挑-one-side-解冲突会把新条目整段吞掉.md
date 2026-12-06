@@ -3,4 +3,4 @@
 - **Why**: 2026-11-20 c_uxznyn 已拆成 `docs/pitfalls/<section>/<slug>.md`（union 安全）；旧分支改动与桩无语义交集，any-side 都错。
 - **Fix**: 取 main 桩，新增 `###` 条目各落成 `docs/pitfalls/<section>/<slug>.md`（逐字）；`scripts/pitfalls-split.sh` 只认工作树里还在的条目。判据：`bash scripts/pitfalls-count.sh --check` 与 `grep -r '<条目标题>' docs/pitfalls/`。
 - **Lesson**: 合并前先看台账当前形态（`git show main:docs/pitfalls.md | head`）；容器类改动在途时，冲突含义是「内容要搬家」而非「选一侧」。
-- **Refs**: `docs/pitfalls.md`（桩）、`scripts/pitfalls-split.sh`、`docs/pitfalls/tooling/macos-sed-is-bsd-…md`、c_rqcuaa、c_uxznyn
+- **Refs**: `docs/pitfalls.md`（桩）、`docs/pitfalls/tooling/macos-sed-is-bsd-…md`、c_rqcuaa、c_uxznyn

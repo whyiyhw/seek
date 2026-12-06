@@ -4,4 +4,4 @@
 - **Why**: 两列表语义相邻但权威来源不同——CI job 由 ci.yml 定义，合并闸由 butler 的 `.butler/merge-gates.json` 声明（machine-local，工作树里读不到，易就近拿 ci.yml 反推）。
 - **Fix**: prose 三处（`scripts/selftest.sh` 头注释与 web-gate 排除臂、`docs/pitfalls/tooling/…not-in-lane.md` 的 Fix 行）改为 `pitfalls-count`。c_5qrafk。
 - **Lesson**: 合并闸名单的唯一权威是声明本体：`git show 73e17464:.butler/merge-gates.json`（可作证据锚）。CI job 增删与合并闸无关，别从 job 列表反推。
-- **Refs**: `.github/workflows/ci.yml`、`.butler/merge-gates.json` @ 73e17464、cards c_5qrafk / c_vxh4ro
+- **Refs**: `.butler/merge-gates.json` @ 73e17464、cards c_5qrafk / c_vxh4ro

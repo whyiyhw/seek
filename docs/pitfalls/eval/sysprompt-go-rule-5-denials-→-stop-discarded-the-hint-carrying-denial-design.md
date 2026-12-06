@@ -3,4 +3,4 @@
 - **Why**: rule 5 predates the bash `Hint:` mechanism (`internal/tools/bash/hint.go`) and was never revisited; the system prompt is re-sent every turn, closest to generation, so its "stop" won.
 - **Fix**: rule 5 now splits by source — user-declined y/N → stop, never re-ask; policy denial with a `Hint:` → adjust once (different tool or corrected shape); still denied → surface and stop. No test change: `internal/sysprompt`'s oracle reuses `rootTpl`.
 - **Lesson**: when an error gains machine-actionable metadata (hints, alternatives), grep instruction surfaces for blanket "on error: stop" rules — they silently discard it.
-- **Refs**: `internal/sysprompt/sysprompt.go`, `internal/tools/bash/hint.go`, `internal/skill/builtin/plan-mode.md` "Common bash pitfalls in plan-analyze"
+- **Refs**: `internal/sysprompt/sysprompt.go`, `internal/skill/builtin/plan-mode.md` "Common bash pitfalls in plan-analyze"

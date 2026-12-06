@@ -3,4 +3,4 @@
 - **Why**: `Summarise` took the untrimmed history by design — a rescue needing the resource it recovers cannot terminate.
 - **Fix** (c_idisqf): `pkg/agent/compact_rescue.go`, both lanes — `estimateTokens` (ASCII ≈4 B/token, CJK ≈1 token/rune) against `budget.Limit(model)` − output reserve; stage 1 caps oversized bodies (keep-head + marker, so content cuts can't break pairing); stage 2 drops OLDEST messages (never system or the summariser turn), skipping cuts that orphan a tool result; one half-budget retry on `isContextOverflowError`; fitting histories pass byte-unchanged (`TestSummarise_NormalPath_BytesUnchanged`).
 - **Lesson**: size recovery paths to run in the state they recover; cuts must respect wire invariants (tool_call/tool_result pairing): truncate content, keep structural messages.
-- **Refs**: `pkg/agent/compact_rescue.go`, `pkg/agent/agent.go:Summarise`/`summariseLLM`, `pkg/agent/compact_rescue_test.go`; sibling §Tooling "Grep tool with broad pattern can deadlock"
+- **Refs**: `pkg/agent/agent.go:Summarise`/`summariseLLM`, `pkg/agent/compact_rescue_test.go`; sibling §Tooling "Grep tool with broad pattern can deadlock"

@@ -3,4 +3,4 @@
 - **Why**: `edit` tier-1 matching is exact bytes. Windows Go files default to `\r\n`; model-produced needles use `\n`. Single-line edits without embedded newlines still match; blocks spanning line breaks do not
 - **Fix**: add tier-2 line-ending normalisation in `internal/tools/edit/edit.go`: fold CRLF/lone CR to LF for matching, write back as CRLF when the source contained `\r\n`. The NFC fallback runs on that normalised text
 - **Lesson**: any exact-substring edit tool on a cross-platform codebase needs a CRLF↔LF fallback tier alongside Unicode normalisation; byte and visual identity diverge on Windows once a needle crosses a line boundary
-- **Refs**: `internal/tools/edit/edit.go`, `internal/tools/edit/edit_test.go:TestEdit_CRLFFallback_*`
+- **Refs**: `internal/tools/edit/edit_test.go:TestEdit_CRLFFallback_*`

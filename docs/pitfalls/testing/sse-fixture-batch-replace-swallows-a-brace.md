@@ -3,4 +3,4 @@
 - **Why**: the pattern captured two trailing `}}`, the replacement had one → invalid JSON in the `data:` payload; the deepseek stream reader hit a decode error before any `EventToolCallDelta`, so `MessageStart` never fired and the 2s wait expired. Escaping hid the corruption in the diff.
 - **Fix**: exact single-site pattern, bytes verified with `od -c` against the original line; 0/10 failures. (c_cs4dw6, 2026-11-22)
 - **Lesson**: embedded JSON/SSE literals are byte contracts: after any scripted edit `od -c` the line against git HEAD; a "timeout" in a streaming test after touching fixtures elsewhere in the file → suspect the fixture, not goroutine timing.
-- **Refs**: `pkg/agent/agent_test.go`, `pkg/deepseek/stream.go`, AGENTS.md §Code conventions.
+- **Refs**: `pkg/deepseek/stream.go`, AGENTS.md §Code conventions.

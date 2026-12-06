@@ -3,4 +3,4 @@
 - **Why**: a derived number is a second source of truth kept in step only by the last editor; partial updates are worse than none — contradictory numbers, neither detectably wrong.
 - **Fix**: `scripts/pitfalls-count.sh` regenerates the header block between two HTML-comment markers from the body (`--write`) and diffs back (`--check`), so drift is a non-zero exit naming the section; wired into `ci.yml` doc-budgets + `scripts/selftest.sh`; marker matching is whole-line/single-occurrence (a prose mention once duplicated the block).
 - **Lesson**: any number summarising a file must be computed from it where the edit happens; the same number written twice in one file is a scheduled contradiction, not redundancy.
-- **Refs**: `scripts/pitfalls-count.sh`, `.github/workflows/ci.yml`, `docs/pitfalls.md` §Status
+- **Refs**: `.github/workflows/ci.yml`, `docs/pitfalls.md` §Status
