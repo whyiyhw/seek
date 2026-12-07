@@ -32,7 +32,8 @@
 # explicit <case-name> positional. Shipped lanes (eval/README.md §
 # "发版前跑什么"): release = load-bearing axes + calibration-stable
 # cases (the pre-release human gate), core = the low-cost nightly
-# subset. No --lane = all cases, byte for byte the historical behaviour
+# subset, anchor = the external-anchor task set, ablation = the
+# measurement set eval/ablate.sh runs (not a gate). No --lane = all cases, byte for byte the historical behaviour
 # (guard: scripts/eval-lane-test.sh pins the no-flag output against the
 # pre-E6 run.sh blob from git history).
 #
@@ -55,8 +56,8 @@
 # four UNSET = DEFAULT opencode lane — the OpenCode Go subscription,
 # NOT the metered key; falling back to the metered DeepSeek lane
 # requires the explicit opt-in SEEK_EVAL_PROVIDER=deepseek):
-#   SEEK_EVAL_PROVIDER      deepseek | opencode | compatible — which
-#                           lane eval traffic bills. Unset = opencode
+#   SEEK_EVAL_PROVIDER      deepseek | opencode | opendesign | compatible
+#                           — which lane eval traffic bills. Unset = opencode
 #                           (subscription, default lane model
 #                           deepseek-v4.1-flash); deepseek = explicit
 #                           fallback to the metered key lane (the only
@@ -148,8 +149,8 @@ seek_extra_args=${SEEK_EVAL_EXTRA_ARGS-}
 # knobs unset = opencode lane（缺省订阅车道；scripts/eval-provider-test.sh
 # ① pins the default and the explicit-fallback legs）。
 #
-#   SEEK_EVAL_PROVIDER   deepseek | opencode | compatible (unset =
-#                        opencode). opencode = OpenCode Go plan ($10/mo
+#   SEEK_EVAL_PROVIDER   deepseek | opencode | opendesign | compatible
+#                        (unset = opencode). opencode = OpenCode Go plan ($10/mo
 #                        subscription) riding seek's own -provider
 #                        opencode lane, whose default model IS
 #                        deepseek-v4.1-flash — pass SEEK_EVAL_MODEL only
@@ -166,22 +167,36 @@ seek_extra_args=${SEEK_EVAL_EXTRA_ARGS-}
 #                        historical invocation shape (no -provider flag,
 #                        env DEEPSEEK_API_KEY left alone); it bills the
 #                        metered key, so setting it is a human decision.
-#                        compatible = any OpenAI-compatible endpoint;
-#                        requires SEEK_EVAL_BASE_URL + SEEK_EVAL_MODEL.
+#                        opendesign = OpenDesign Cloud subscription
+#                        (seek's -provider opendesign lane, default model
+#                        deepseek-v4.1-flash — the same wire id as the
+#                        opencode default, so rows stay comparable across
+#                        the two subscription lanes). Credentials resolve
+#                        inside seek: OPENDESIGN_API_KEY env >
+#                        providers.opendesign.api_key in the SANDBOXED
+#                        $SEEK_HOME/config.json (not the real ~/.seek).
+#                        The judge default switches to kimi-k2.7-code
+#                        there (kimi-k3.1-pro is not on that lane's menu;
+#                        still cross-family vs the deepseek SUT, but NOT
+#                        the calibrated judge — see eval/README.md §
+#                        "Provider lane"). compatible = any
+#                        OpenAI-compatible endpoint; requires
+#                        SEEK_EVAL_BASE_URL + SEEK_EVAL_MODEL.
 #   SEEK_EVAL_MODEL      model id, passed through as -model.
 #   SEEK_EVAL_BASE_URL   endpoint override (the FULL POST target), passed
 #                        as -base-url AND exported as the lane's own env
-#                        override (OPENCODE_BASE_URL) so a config.json
+#                        override (OPENCODE_BASE_URL / OPENDESIGN_BASE_URL)
+#                        so a config.json
 #                        preset can't out-rank the flag (config.BaseURLFor
 #                        beats --base-url inside seek; env beats config).
 #   SEEK_EVAL_API_KEY    lane credential, exported as the lane's canonical
 #                        env var (DEEPSEEK_API_KEY for deepseek,
-#                        OPENCODE_API_KEY for opencode, OPENAI_API_KEY for
-#                        compatible). Never write a real key into card
+#                        OPENCODE_API_KEY for opencode, OPENDESIGN_API_KEY
+#                        for opendesign, OPENAI_API_KEY for compatible). Never write a real key into card
 #                        text, logs or expect files — source it from the
 #                        machine environment.
 #
-# While the opencode/compatible lane is active, DEEPSEEK_API_KEY is
+# While a non-deepseek lane is active, DEEPSEEK_API_KEY is
 # scrubbed from this shell so no child (seek invocation, runner.sh,
 # setup/teardown) can see it: the metered key must have ZERO reach into
 # a switched lane — seek's `compatible` case would otherwise read
@@ -197,10 +212,11 @@ seek_eval_base_url=${SEEK_EVAL_BASE_URL-}
 seek_eval_api_key=${SEEK_EVAL_API_KEY-}
 provider_args=""
 case "$seek_eval_provider" in
-  opencode)
+  opencode|opendesign)
     # No further requirements: model defaults to the lane's
     # deepseek-v4.1-flash inside seek; credentials may legitimately be
-    # absent from this harness when seek's stored login serves them.
+    # absent from this harness when seek's stored login (opencode) or
+    # the sandboxed config (opendesign) serves them.
     ;;
   deepseek)
     # Explicit fallback to the metered key lane: the historical
@@ -214,7 +230,7 @@ case "$seek_eval_provider" in
     fi
     ;;
   *)
-    echo "eval: unknown SEEK_EVAL_PROVIDER '$seek_eval_provider' (deepseek | opencode | compatible)" >&2
+    echo "eval: unknown SEEK_EVAL_PROVIDER '$seek_eval_provider' (deepseek | opencode | opendesign | compatible)" >&2
     exit 2
     ;;
 esac
@@ -227,11 +243,15 @@ if [ -n "$seek_eval_api_key" ]; then
   case "$seek_eval_provider" in
     deepseek) export DEEPSEEK_API_KEY="$seek_eval_api_key" ;;
     opencode) export OPENCODE_API_KEY="$seek_eval_api_key" ;;
+    opendesign) export OPENDESIGN_API_KEY="$seek_eval_api_key" ;;
     *)        export OPENAI_API_KEY="$seek_eval_api_key" ;;
   esac
 fi
-if [ "$seek_eval_provider" = opencode ] && [ -n "$seek_eval_base_url" ]; then
-  export OPENCODE_BASE_URL="$seek_eval_base_url"
+if [ -n "$seek_eval_base_url" ]; then
+  case "$seek_eval_provider" in
+    opencode)   export OPENCODE_BASE_URL="$seek_eval_base_url" ;;
+    opendesign) export OPENDESIGN_BASE_URL="$seek_eval_base_url" ;;
+  esac
 fi
 if [ "$seek_eval_provider" != deepseek ]; then
   unset DEEPSEEK_API_KEY || true
@@ -248,7 +268,15 @@ export SEEK_EVAL_PROVIDER_ARGS="$provider_args"
 # exists to avoid. Cases opt in via the judge block (validated in
 # read_gate_config); SEEK_EVAL_JUDGE=0 is the global kill-switch (a
 # judged round costs one extra subscription call).
-seek_eval_judge_model=${SEEK_EVAL_JUDGE_MODEL:-kimi-k3.1-pro}
+# The opendesign lane's menu (pricing.OpenDesignModels) has no
+# kimi-k3.1-pro, so its default is the menu's Kimi (kimi-k2.7-code) —
+# still outside the SUT's family, but uncalibrated: read judged rows
+# from that lane as provisional.
+seek_eval_judge_default=kimi-k3.1-pro
+if [ "$seek_eval_provider" = opendesign ]; then
+  seek_eval_judge_default=kimi-k2.7-code
+fi
+seek_eval_judge_model=${SEEK_EVAL_JUDGE_MODEL:-$seek_eval_judge_default}
 export SEEK_EVAL_JUDGE_MODEL="$seek_eval_judge_model"
 seek_eval_judge_lane_args=""
 if [ "$seek_eval_provider" != deepseek ]; then
@@ -836,14 +864,18 @@ run_one() {
   # so we can plot cost-vs-quality trends AND bound them as metrics
   # (completion_tokens is a robust verbosity proxy — load-bearing for
   # the code-review-effort cases).
+  # All three are SUMMED across agent_end events. One invocation emits
+  # one agent_end, so a plain case is unchanged; a runner-chained case
+  # (fresh → -resume) is two billed invocations, and the row must count
+  # both. The three fields must share one aggregation: prompt/completion
+  # used to read .[0] (the fresh run) while cache_hit read MAX (the warm
+  # resume run), so the row reported hit > prompt — a negative miss that
+  # skewed ablation cost totals (c_bf4q4x). Sum keeps glm-lane-contract's
+  # min_cache_hit_tokens ≥ 1 meaningful: the sum is ≥ 1 iff some run hit.
   local prompt_tokens completion_tokens cache_hit_tokens
-  prompt_tokens=$($JQ -s 'map(select(.type=="agent_end")) | .[0].prompt_tokens // 0' "$out_file")
-  completion_tokens=$($JQ -s 'map(select(.type=="agent_end")) | .[0].completion_tokens // 0' "$out_file")
-  # cache_hit_tokens: MAX across agent_end events, not .[0] — in a
-  # runner-chained fresh+resume case the hit lands on the RESUME run's
-  # agent_end (the whole prefix is re-sent, so the provider's server
-  # cache is warm); .[0] would read the cold fresh run and report 0.
-  cache_hit_tokens=$($JQ -s '[.[] | select(.type=="agent_end") | .cache_hit_tokens // 0] | max // 0' "$out_file")
+  prompt_tokens=$($JQ -s '[.[] | select(.type=="agent_end") | .prompt_tokens // 0] | add // 0' "$out_file")
+  completion_tokens=$($JQ -s '[.[] | select(.type=="agent_end") | .completion_tokens // 0] | add // 0' "$out_file")
+  cache_hit_tokens=$($JQ -s '[.[] | select(.type=="agent_end") | .cache_hit_tokens // 0] | add // 0' "$out_file")
 
   # Final assistant text (all turns' text_delta joined, reasoning
   # excluded, capped) so offline gold-answer scoring works without

@@ -1,0 +1,1 @@
+(runner.sh drives this case from steps.txt — ten prompts in one resumed session.)

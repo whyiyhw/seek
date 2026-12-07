@@ -1,0 +1,10 @@
+We'll go through a small Go package together, one question at a time. Start by reading eval/cases/long-session-resume-chain/testdata/inventory/README.md and tell me in one sentence what the service does.
+Which file in that inventory directory defines the Item type? List its fields with their types.
+Find the function that decides whether an item needs restocking. What is its name, and how is the threshold computed?
+What exactly happens in AdjustStock when a shipment would drive stock below zero? Mention the return value and whether stock changes.
+Where is the warehouse region configured, and what region does a store use when none is set?
+List every exported function and method in store.go.
+Is anything logged anywhere in the package? Quote the log line.
+How much does PlanRestock order for an item that needs restocking? Give the formula.
+If I wanted discontinued items to still restock, which function would I change, and which lines?
+Last question: what is the exact value of the RestockPolicy constant? Reply with just the value.

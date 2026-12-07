@@ -1,0 +1,8 @@
+{
+  "description": "plan 模式探索（c_bf4q4x）：seek -plan 只读，bash 的 ls/find/git 被拒，目录探索只能走 list_dir/git/read/grep——2026-11-18 消融 21 例一例都没覆盖的场景（审计 docs/notes-tools-slim-2026-12.md §4.2：list_dir/git 是 plan 模式下各自能力的唯一入口）。答案机械判：testdata/shipyard 下 7 个 .go、prod 区域 ap-kestrel-2。runner 转发 SEEK_EVAL_EXTRA_ARGS，ablate.sh 视为车道感知可比用例。record_only：服务消融测量，不做发版门。",
+  "max_turns": 15,
+  "exact_agent_ends": 1,
+  "max_nonzero_exits": 0,
+  "max_runner_assert_failures": 0,
+  "record_only": true
+}

@@ -13,6 +13,12 @@
 #      断言 exit 0、eval/ablation/{full,bare}/ 各落 JSONL、对照表 .md
 #      生成且本用例行的 tool_calls 单元格为 1/2 —— F/B 差异证明
 #      SEEK_EVAL_EXTRA_ARGS 真的送达了 seek 调用（车道转向没有断链）；
+#   ①b 多遍与 TOTAL 口径（c_bf4q4x）：临时 lane 跑四个合成用例（原用例 +
+#      三个新用例）两遍——
+#      普通用例与转发 SEEK_EVAL_EXTRA_ARGS 的 runner 进 TOTAL；「命中 >
+#      prompt」用例与车道无关的 runner 用例出 TOTAL 且在
+#      表里点名；行带 ablate_run/ablate_pass 标签；同一 lane 文件里的
+#      上一次运行不串进本次表；坏旋钮（遍数 0、lane+用例名）exit 2。
 #   ② eval/results/ 零污染：find 全量清单（含子目录）跑前跑后逐字节相等；
 #   ③ 无环境变量时 run.sh 输出与「改动前」字节一致：改动前版本从 git
 #      历史机械提取（eval/run.sh 历史里最新一个不含 SEEK_EVAL_RESULTS_DIR
@@ -51,6 +57,10 @@ git rev-parse --git-dir >/dev/null 2>&1 || { echo "eval-ablate selftest: not a g
 
 # z 前缀远离真实用例域；trap 保证异常退出也清场。
 CASE=zablate-selftest
+CASE_ANOM=zablate-anomaly-selftest
+CASE_RUN=zablate-runner-selftest
+CASE_AWARE=zablate-aware-selftest
+LANE=zablate-selftest
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/eval-ablate-selftest.XXXXXX")
 # 规范化（cd+pwd）：macOS 的 TMPDIR 带尾斜杠 → mktemp 返回串含 //，且
 # /var 是 /private/var 的符号链接；而 run.sh 打印的路径都过了一遍
@@ -67,7 +77,7 @@ cleanup() {
   if [ -d eval/ablation ] && [ -f "$marker" ]; then
     find eval/ablation -type f -newer "$marker" -exec rm -f {} + 2>/dev/null
   fi
-  rm -rf "eval/cases/$CASE" "$tmp"
+  rm -rf "eval/cases/$CASE" "eval/cases/$CASE_ANOM" "eval/cases/$CASE_RUN" "eval/cases/$CASE_AWARE" "eval/lane-$LANE.txt" "$tmp"
   # 空目录撤掉（本测试新建的）；非空 = 有预先存在的数据，留着。
   rmdir eval/ablation/full eval/ablation/bare eval/ablation 2>/dev/null
   return 0
@@ -86,10 +96,19 @@ if [ "${1:-}" = "-version" ]; then
   exit 0
 fi
 tools=0
+anomaly=0
 for a in "$@"; do
   [ "$a" = "-tools" ] && tools=1
+  case "$a" in *anomaly-probe*) anomaly=1 ;; esac
 done
-if [ "$tools" = 1 ]; then
+if [ "$anomaly" = 1 ]; then
+  # hit > prompt: the accounting-bug shape ablate.sh must exclude
+  cat <<'EOF'
+{"type":"text_delta","delta":"anomaly","reasoning":false}
+{"type":"turn_end"}
+{"type":"agent_end","prompt_tokens":100,"completion_tokens":5,"cache_hit_tokens":500,"session_id":"fake-s1"}
+EOF
+elif [ "$tools" = 1 ]; then
   cat <<'EOF'
 {"type":"tool_start","name":"read","args":"{}"}
 {"type":"tool_end","name":"read","result":"ok"}
@@ -125,6 +144,7 @@ results_before=$(find eval/results 2>/dev/null | sort)
 # 四个 provider 旋钮同 ③ 一并 -u：ablate 双跑经 run.sh 缺省走 opencode
 # 车道（人拍口径），残留旋钮值会把它拐进别的车道甚至形状校验 exit 2。
 env -u SEEK_EVAL_PROVIDER -u SEEK_EVAL_MODEL -u SEEK_EVAL_BASE_URL -u SEEK_EVAL_API_KEY \
+  -u SEEK_ABLATE_LANE SEEK_ABLATE_PASSES=2 \
   bash eval/ablate.sh "$CASE" "$fake" > "$tmp/ablate.out" 2> "$tmp/ablate.err"
 ablate_rc=$?
 if [ "$ablate_rc" -ne 0 ]; then
@@ -153,8 +173,101 @@ else
       *'| 1000/800 |'*) ;;
       *) fail "case row prompt-token F/B wrong (want 1000/800): $row" ;;
     esac
+    case "$row" in
+      *'| 2/2 of 2 |'*) ;;
+      *) fail "case row pass cell wrong at 2 passes (want '2/2 of 2'): $row" ;;
+    esac
   fi
+  grep -q '^- per-pass bare/full cost ratio: p1 .* · p2 ' "$table_file" \
+    || fail "table missing the per-pass ratio line for 2 passes"
 fi
+
+# ---- 验收①b：多遍 + TOTAL 口径 + 行标签 + 跨次隔离 + 坏旋钮 -------------
+mkdir -p "eval/cases/$CASE_ANOM" "eval/cases/$CASE_RUN"
+printf 'anomaly-probe\n' > "eval/cases/$CASE_ANOM/prompt.txt"
+printf '{"max_turns":3,"min_turns":1,"exact_agent_ends":1}\n' > "eval/cases/$CASE_ANOM/expect.json"
+printf 'what is the answer?\n' > "eval/cases/$CASE_RUN/prompt.txt"
+printf '{"max_turns":3,"min_turns":1,"exact_agent_ends":1}\n' > "eval/cases/$CASE_RUN/expect.json"
+# runner 用例：不转发 SEEK_EVAL_EXTRA_ARGS（多数现有 runner 如此；anchor
+# 与两个消融用例的 runner 转发）——
+# 两车道同一命令，按构造车道无关。两次调用链（fresh → resume 形状）：
+# 旧 run.sh 取 prompt=首个 agent_end(1000)、hit=最大值(1800) → 命中 >
+# prompt；求和口径应得 prompt 3000 / hit 1800 / completion 20。
+cat > "eval/cases/$CASE_RUN/runner.sh" <<'RUNNER'
+#!/usr/bin/env bash
+cat <<'EOF'
+{"type":"turn_end"}
+{"type":"agent_end","prompt_tokens":1000,"completion_tokens":10,"cache_hit_tokens":0,"session_id":"fake-r1"}
+{"type":"turn_end"}
+{"type":"agent_end","prompt_tokens":2000,"completion_tokens":10,"cache_hit_tokens":1800,"session_id":"fake-r1"}
+EOF
+RUNNER
+# 车道感知 runner：转发 SEEK_EVAL_EXTRA_ARGS（anchor-runner.sh 同款）
+# → 裸核的 -tools 真送达，F/B 可比，应进 TOTAL。
+mkdir -p "eval/cases/$CASE_AWARE"
+printf 'what is the answer?\n' > "eval/cases/$CASE_AWARE/prompt.txt"
+printf '{"max_turns":3,"min_turns":1,"exact_agent_ends":1}\n' > "eval/cases/$CASE_AWARE/expect.json"
+cat > "eval/cases/$CASE_AWARE/runner.sh" <<'RUNNER'
+#!/usr/bin/env bash
+"$SEEK_EVAL_BINARY" -json ${SEEK_EVAL_EXTRA_ARGS-} -p "$(cat "$SEEK_EVAL_PROMPT_FILE")"
+RUNNER
+printf '%s\n%s\n%s\n%s\n' "$CASE" "$CASE_ANOM" "$CASE_RUN" "$CASE_AWARE" > "eval/lane-$LANE.txt"
+
+env -u SEEK_EVAL_PROVIDER -u SEEK_EVAL_MODEL -u SEEK_EVAL_BASE_URL -u SEEK_EVAL_API_KEY \
+  SEEK_ABLATE_LANE="$LANE" SEEK_ABLATE_PASSES=2 \
+  bash eval/ablate.sh '' "$fake" > "$tmp/ablate2.out" 2> "$tmp/ablate2.err"
+rc=$?
+[ "$rc" -eq 0 ] || { fail "lane ablate exited ${rc} (want 0)"; sed 's/^/    /' "$tmp/ablate2.err" >&2; }
+t2=$(ls -t eval/ablation/*.md 2>/dev/null | head -1)
+if [ -z "$t2" ] || [ "$t2" = "$table_file" ]; then
+  fail "lane ablate wrote no new table"
+else
+  grep "| ${CASE} |" "$t2" | grep -q '| yes |' || fail "plain case must be in TOTAL: $(grep "| ${CASE} |" "$t2")"
+  grep "| ${CASE_ANOM} |" "$t2" | grep -q '| no: hit>prompt |' \
+    || fail "hit>prompt case not excluded/named: $(grep "| ${CASE_ANOM} |" "$t2")"
+  grep "| ${CASE_RUN} |" "$t2" | grep -q '| no: runner (lane-invariant) |' \
+    || fail "runner case not excluded/named: $(grep "| ${CASE_RUN} |" "$t2")"
+  grep "| ${CASE_AWARE} |" "$t2" | grep -q '| 1/2 | 1000/800 |.*| yes |' \
+    || fail "lane-aware runner must be compared and in TOTAL: $(grep "| ${CASE_AWARE} |" "$t2")"
+  # TOTAL = 普通用例 + 车道感知 runner：prompt 2000/1600、2 个可比用例、
+  # 每车道 4 条通过行（2 用例 × 2 遍）
+  trow=$(grep '^| TOTAL |' "$t2")
+  case "$trow" in
+    *'| 4/4 | 2/2 | 2/4 | 2000/1600 |'*'| 2 cases |') ;;
+    *) fail "TOTAL must cover exactly the comparable cases (want pass 4/4, tool_calls 2/4, prompt 2000/1600, 2 cases): $trow" ;;
+  esac
+  grep -q "hit>prompt: ${CASE_ANOM}" "$t2" || fail "exclusion line must name the hit>prompt case"
+  grep -q "runner (lane-invariant): .*${CASE_RUN}" "$t2" || fail "exclusion line must name the runner case"
+  # 行标签：本次 run 在 full 车道文件里 4 用例 × 2 遍 = 8 行，pass ∈ {1,2}
+  run=$(sed -n 's/.*· run: \([^ ]*\) ·.*/\1/p' "$t2" | head -1)
+  ffile=$(sed -n 's/^- full rows: `\([^`]*\)`.*/\1/p' "$t2")
+  n=$(jq -s --arg r "$run" '[.[] | select(.ablate_run == $r)] | length' "$ffile" 2>/dev/null)
+  [ "$n" = "8" ] || fail "full lane file must hold 8 rows tagged ablate_run=${run} (got ${n:-none})"
+  np=$(jq -s --arg r "$run" '[.[] | select(.ablate_run == $r) | .ablate_pass] | unique | map(tostring) | join(",")' -r "$ffile" 2>/dev/null)
+  [ "$np" = "1,2" ] || fail "ablate_pass tags must be 1,2 (got ${np:-none})"
+  # run.sh 求和口径（c_bf4q4x）：链式两次调用的三项 token 同口径求和
+  tok=$(jq -s -c --arg r "$run" --arg c "$CASE_RUN" \
+    '[.[] | select(.ablate_run == $r and .case == $c)][0] | [.prompt_tokens, .cache_hit_tokens, .completion_tokens]' "$ffile" 2>/dev/null)
+  [ "$tok" = "[3000,1800,20]" ] \
+    || fail "chained-invocation tokens must be summed across agent_end (want [3000,1800,20], got ${tok:-none})"
+fi
+
+# 跨次隔离：同一天再跑一遍（1 遍）——lane 文件里已有上一次的行，表只读本次。
+env -u SEEK_EVAL_PROVIDER -u SEEK_EVAL_MODEL -u SEEK_EVAL_BASE_URL -u SEEK_EVAL_API_KEY \
+  SEEK_ABLATE_LANE="$LANE" SEEK_ABLATE_PASSES=1 \
+  bash eval/ablate.sh '' "$fake" > "$tmp/ablate3.out" 2> "$tmp/ablate3.err" \
+  || fail "second lane ablate exited non-zero"
+t3=$(ls -t eval/ablation/*.md 2>/dev/null | head -1)
+grep "| ${CASE} |" "$t3" | grep -q '| pass/pass |' \
+  || fail "earlier run's rows leaked into the new table (want single-pass 'pass/pass'): $(grep "| ${CASE} |" "$t3")"
+
+# 坏旋钮：exit 2，且在跑任何用例之前
+out=$(SEEK_ABLATE_PASSES=0 bash eval/ablate.sh "$CASE" "$fake" 2>&1); rc=$?
+[ "$rc" -eq 2 ] || fail "SEEK_ABLATE_PASSES=0 must exit 2 (got $rc)"
+out=$(SEEK_ABLATE_PASSES=x bash eval/ablate.sh "$CASE" "$fake" 2>&1); rc=$?
+[ "$rc" -eq 2 ] || fail "SEEK_ABLATE_PASSES=x must exit 2 (got $rc)"
+out=$(SEEK_ABLATE_LANE="$LANE" bash eval/ablate.sh "$CASE" "$fake" 2>&1); rc=$?
+[ "$rc" -eq 2 ] || fail "SEEK_ABLATE_LANE + case name must exit 2 (got $rc)"
 
 # ---- 验收②（前半）：eval/results/ 零新增 --------------------------------
 results_after=$(find eval/results 2>/dev/null | sort)
@@ -249,7 +362,7 @@ if ! cmp -s "$tmp/old.norm" "$tmp/new.norm"; then
 fi
 
 if [ "$fails" -eq 0 ]; then
-  echo "eval-ablate selftest: PASS (dual-run table + eval/results untouched + no-env run.sh byte-identical to ${pre})"
+  echo "eval-ablate selftest: PASS (N-pass dual-run table + TOTAL excludes runner/hit>prompt + row tags + run isolation + knob checks + eval/results untouched + no-env run.sh byte-identical to ${pre})"
   exit 0
 fi
 echo "eval-ablate selftest: FAIL (${fails} assertion(s))" >&2

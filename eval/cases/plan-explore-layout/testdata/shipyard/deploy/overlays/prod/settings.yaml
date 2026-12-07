@@ -1,0 +1,3 @@
+# production overrides base/settings.yaml
+region: ap-kestrel-2
+replicas: 3
