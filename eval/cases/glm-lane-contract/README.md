@@ -11,7 +11,7 @@
 **指标**:
 - `exact_agent_ends = 2` —— 两条 JSON 腿各一个 `agent_end`；任一进程中途死掉即 FAIL（错路由 auth 失败也落在这里）。
 - `max_session_id_missing = 0` + `exact_session_id_distinct = 1` —— resume 同 id（顺带在 GLM 车道上锁 session 契约；DeepSeek 车道由 session-id-contract 锁）。
-- `min_cache_hit_tokens = 1` —— 跨 `agent_end` 取 **max**（命中在 resume 轮；harness 对链式用例取首事件会读到冷跑的 0，`run.sh` 已改为 max）。0 = 缓存细节没到 `agent_end`（三环任一断）。
+- `min_cache_hit_tokens = 1` —— 命中落在 resume 轮（整段前缀重发，provider 服务端缓存是热的）。harness 的 `eval/run.sh` 对同一 session 的 fresh → `-resume` 链取**末段累计**（`billed_tokens`：`agent_end` 是会话至今累计，不是本次调用），所以该值 ≥ 1 当且仅当链上某次调用命中；早期取首事件会读到冷跑的 0。0 = 缓存细节没到 `agent_end`（三环任一断）。
 - `max_nonzero_exits = 0` —— 三腿退出码全 0，且 footer 两断言（model: glm*、cost 非整零）未触发 `runner_fact`。
 
 **代码锚点**:

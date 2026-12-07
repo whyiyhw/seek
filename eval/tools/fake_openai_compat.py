@@ -50,6 +50,17 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 PORT = int(os.environ.get("PORT", "18081"))
 LOG = os.environ.get("LOG", "")
 
+# The usage block, env-steered; the defaults are the historical constants,
+# so an unset environment puts the same bytes on the wire as before. A test
+# that pins how a resumed session's agent_end accumulates needs a known
+# prompt count and a NON-ZERO cached figure (scripts/eval-ablate-test.sh ④,
+# card c_bf4q4x):    FAKE_USAGE_PROMPT=100 FAKE_USAGE_CACHED=40
+USAGE = {
+    "prompt_tokens": int(os.environ.get("FAKE_USAGE_PROMPT", "100")),
+    "completion_tokens": int(os.environ.get("FAKE_USAGE_COMPLETION", "5")),
+    "prompt_tokens_details": {"cached_tokens": int(os.environ.get("FAKE_USAGE_CACHED", "0"))},
+}
+
 
 def _chunk(content):
     return ('{"id":"chatcmpl-fake","choices":[{"index":0,"delta":{"role":"assistant",'
@@ -60,7 +71,8 @@ CHUNKS = (
     [_chunk(part) for part in os.environ.get("DELTAS", "LANE OK").split("|")]
     + [
         '{"id":"chatcmpl-fake","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],'
-        + '"usage":{"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":0}}}',
+        # separators= keeps the historical compact bytes (json.dumps default adds spaces)
+        + '"usage":' + json.dumps(USAGE, separators=(",", ":")) + '}',
         "[DONE]",
     ]
 )

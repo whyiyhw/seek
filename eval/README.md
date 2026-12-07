@@ -522,8 +522,8 @@ the lane block and is lane-independent.
 | `nonzero_exits` | `runner_fact` lines with `exit_code != 0` — a runner.sh's channel for process-level results (exit codes aren't in the JSONL stream); 0 for default-invocation cases |
 | `runner_assert_failures` | `runner_fact` lines with `failed == true` — a runner.sh's channel for mechanical judgement assertions (task-level scoring; first user: plan-e2e's A1–A10, see "Load-bearing axis cases" below). Generic: any runner may emit failed-facts |
 | `turns` | `turn_end` events |
-| `completion_tokens` | generated tokens, SUMMED over every `agent_end` (one per invocation, so a plain case reads its single cumulative count) — verbosity/thoroughness proxy |
-| `cache_hit_tokens` | `agent_end.cache_hit_tokens` SUMMED over every `agent_end`, same aggregation as the row's `prompt_tokens` / `completion_tokens` — a runner-chained fresh+resume case is two billed invocations, and mixing aggregations (prompt from the first event, hit from the max) once reported hit > prompt, i.e. a negative miss that skewed ablation cost totals (c_bf4q4x). In such a chain the hit lands on the resume run, whose re-sent prefix finds the provider's server cache warm; 0 means the provider's cache detail never reached `agent_end` at all (see `eval/cases/glm-lane-contract/`) |
+| `completion_tokens` | the case's billed generated tokens, read by `run.sh`'s `billed_tokens`. `agent_end` is a **session-to-date cumulative**, not "this invocation" — seek replays the prior session's saved usage on `-resume` (`internal/cache` `Tracker.SetBase`), so the n-th link of a fresh → `-resume` chain reads n × its own usage. `billed_tokens` therefore takes the FINAL `agent_end` of each `session_id` and adds up distinct sessions and no-id (`-no-save`) `agent_end`s: everything is billed exactly once, and a plain case still reads its single count. Verbosity/thoroughness proxy |
+| `cache_hit_tokens` | same `billed_tokens` read as the row's `prompt_tokens` / `completion_tokens` — the three must share one aggregation. Reading prompt off the FIRST `agent_end` and the hit off the last once reported hit > prompt, a negative miss that skewed ablation totals (c_bf4q4x); summing every `agent_end` instead makes the symptom vanish while billing a resumed chain's history 1+2+…+n times (a 10-link chain read 5.5×). In such a chain the hit lands on the resume run, whose re-sent prefix finds the provider's server cache warm; 0 means the provider's cache detail never reached `agent_end` at all (see `eval/cases/glm-lane-contract/`). Pitfalls: `docs/pitfalls/eval/one-row-three-token-fields-…` and `…/agent_end-tokens-are-session-cumulative-…` |
 | `review_line_refs` | count of `line N` / `LN` references in the assistant's text — rough "how many findings" proxy (deliberately ignores severity words so it doesn't echo the effort vocabulary) |
 | `agent_calls` | `tool_start` events with `name=agent` — subagent spawns + continuations (`internal/tools/agent`) |
 | `agent_bg_calls` | `agent` tool_starts whose parsed args carry `run_in_background=true` — the D1 detached-spawn shape; the E4 model-side assertion that the spawn was actually background |
@@ -748,11 +748,12 @@ the dual run exits 0, the table lands in `eval/ablation/` with
 lane-distinct F/B cells (`tool_calls 1/2` proves `SEEK_EVAL_EXTRA_ARGS`
 actually reached the invocation), a temporary lane of synthetic cases
 lands in TOTAL exactly as the rules above say (plain case and a
-forwarding runner in; a hit > prompt case and a non-forwarding runner
+forwarding runner in; a hit > prompt case and non-forwarding runners
 out and named), rows carry `ablate_run`/`ablate_pass` and a second run
-never reads the first one's rows, a chained runner's tokens are summed
-across its `agent_end`s, bad knobs exit 2, `eval/results/` gains
-nothing, and —
+never reads the first one's rows, the three token fields follow the
+`billed_tokens` rule (same-session chain → final cumulative; distinct
+sessions and no-id `agent_end`s add up), bad knobs exit 2,
+`eval/results/` gains nothing, and —
 with both env knobs unset — `run.sh`'s stdout, stderr and result rows
 are byte-identical to the last pre-knob `run.sh` blob (extracted
 mechanically from git history; only fields that differ between any two
@@ -761,6 +762,28 @@ sandbox paths — are normalised). The test cleans up its own artifacts
 under `eval/ablation/` (mtime-guarded: pre-existing ablation data is
 untouched) and fails loudly if normalisation ever degrades to empty
 output — an early revision shipped exactly that false-green.
+
+Two legs were added on the card's re-dispatch (c_bf4q4x), after a
+mutation run showed the statistics had no numeric assertions at all
+(median → first/last/mean/max, an inverted ratio and a swapped hit-rate
+lane all survived):
+
+- **Numeric pins.** A second fake stream varies with the call ordinal,
+  so each pass reports different numbers. Over 3 passes (and 2, for the
+  even branch) the test pins the per-case MEDIAN, TOTAL as the sum of
+  per-case medians, each pass's own bare/full ratio, the dispersion
+  range, the median-based ratio and the per-lane cache hit rate against
+  hand-computed values.
+- **Real-binary billing proof.** The hand-written streams encode whatever
+  semantics their author assumed — the superseded "sum every `agent_end`"
+  fix was self-consistent and green on them. So the REAL seek binary is
+  built and driven against a loopback fake endpoint with a constant usage
+  block through a fresh → `-resume` → `-resume` runner: the seek side
+  must report `agent_end.prompt_tokens` 100/200/300 (session-to-date
+  cumulative) and the row must bill 300/120/15 — the final cumulative,
+  i.e. the chain's real cost (summing would read 600). Needs `go`,
+  `python3` and `curl`; no key, nothing leaves loopback, and the session
+  lands in a throwaway `SEEK_HOME`.
 
 ## Provider lane: test traffic on the OpenCode Go plan (c_ffzic2)
 

@@ -33,11 +33,13 @@
 #
 # Why N passes (c_bf4q4x): the first ablation (2026-11-18, v8 §9.2) was
 # one pass per lane; its "bare saves 43%" headline moved to ~27% once
-# two rows with a token-accounting bug were dropped and per-case
-# trajectory noise (one case alone differed by 22k cache-miss tokens)
-# dominated the rest. One pass cannot tell signal from noise; the
-# table now reports per-case MEDIANS plus each pass's own bare/full
-# cost ratio so the spread is visible.
+# two rows with a token-accounting bug were dropped (77% / ~23% under
+# the TOTAL rule below, which also drops the third lane-invariant
+# runner) and per-case trajectory noise (one case alone differed by 22k
+# cache-miss tokens — drop it too and the saving is ~14%) dominated the
+# rest. One pass cannot tell signal from noise; the table now reports
+# per-case MEDIANS plus each pass's own bare/full cost ratio so the
+# spread is visible.
 #
 # What counts in TOTAL — only cases that are comparable:
 #   - lane-INVARIANT runner.sh cases are EXCLUDED: run.sh does not
@@ -48,9 +50,11 @@
 #     anchor shims exec eval/tools/anchor-runner.sh), references
 #     SEEK_EVAL_EXTRA_ARGS. Runners that do are lane-aware and count.
 #   - rows with cache_hit_tokens > prompt_tokens are EXCLUDED and named:
-#     a negative cache miss is an accounting bug, not data (run.sh used
-#     to mix aggregations in runner-chained cases; fixed in c_bf4q4x,
-#     the guard stays).
+#     a negative cache miss is an accounting bug, not data. run.sh used
+#     to read prompt/completion off the FIRST agent_end of a fresh →
+#     -resume chain and the hit off the last (agent_end is a
+#     session-to-date cumulative, see run.sh billed_tokens); that is
+#     fixed, so this rule is now a guard — it should name nothing.
 #   - a case missing from either lane is EXCLUDED and named.
 # Every case still gets its table row; the last column says whether it
 # is in TOTAL and why not.

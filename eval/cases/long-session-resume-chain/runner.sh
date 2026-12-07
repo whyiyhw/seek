@@ -18,8 +18,11 @@
 #
 # Facts for run.sh: one runner_fact exit_code per invocation, and one
 # assertion fact — the last step's answer must contain the
-# RestockPolicy value from testdata/inventory/config.go. run.sh sums
-# tokens over every agent_end, so the row bills all ten calls.
+# RestockPolicy value from testdata/inventory/config.go. Tokens: each
+# agent_end is the SESSION-TO-DATE cumulative (seek replays the saved
+# usage on -resume), so run.sh's billed_tokens takes the last one — it
+# already covers all ten calls. Summing the ten would bill the history
+# 5.5x (c_bf4q4x re-dispatch finding, see eval/run.sh billed_tokens).
 #
 # Env contract (eval/run.sh): SEEK_EVAL_BINARY, SEEK_EVAL_REPO_ROOT,
 # SEEK_EVAL_PROMPT_FILE, SEEK_EVAL_MAX_TURNS. bash 3.2 safe.

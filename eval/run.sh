@@ -775,6 +775,51 @@ extract_metric() {
   esac
 }
 
+# billed_tokens FIELD OUT_FILE → the row's billed value of one agent_end
+# token field (prompt_tokens / completion_tokens / cache_hit_tokens).
+#
+# agent_end is NOT "this invocation": it is whatever the cost tracker
+# reports cumulatively, and on -resume seek replays the prior session's
+# saved usage into the tracker first (cmd/seek/main.go →
+# internal/cache Tracker.SetBase, so the status bar shows session-to-date
+# figures). So along a runner's fresh → -resume chain the n-th agent_end
+# reads n × that call's own usage — summing those bills the same history
+# 1+2+…+n times (a 10-link chain reads 5.5× its real cost; measured
+# against a constant-usage endpoint, c_bf4q4x).
+#
+# The rule that bills every input shape the case set can produce exactly
+# once:
+#   - agent_ends sharing a session_id = one session line, each a running
+#     cumulative → contribute the FINAL one (max: cumulative, so equal);
+#   - no session_id (-no-save runs) or distinct ids = separate bills →
+#     they add up.
+# One invocation emits one agent_end, so every plain case is unchanged,
+# and all three fields go through this one function — they used to be
+# read with two different aggregations (prompt/completion off the FIRST
+# agent_end, cache_hit off the MAX), which on a resumed chain spells
+# hit > prompt, a negative cache miss (c_bf4q4x). Taking the final
+# cumulative keeps glm-lane-contract's min_cache_hit_tokens ≥ 1
+# meaningful: the value is ≥ 1 iff some call in the line hit.
+#
+# KNOWN BOUNDARY — the rule assumes each session line continues linearly.
+# A mid-chain auto-compact forks a child session (agent_end then carries
+# the CHILD id while its cumulative still includes the parent's), so a
+# fresh → -resume-that-forked → -resume-child stream is read as two
+# groups and the pre-fork part is billed twice. Unreachable under the
+# eval defaults (auto-compact is off), but an inherited SEEK_AUTO_COMPACT
+# would turn it on — run.sh does not scrub that variable (open call for
+# the owner). A session resumed twice from the same baseline (a retrying
+# runner) is the mirror case: max reads the last leg only. Neither shape
+# exists among the cases; found by the cross-model diff review, c_bf4q4x.
+billed_tokens() {
+  $JQ -s --arg f "$1" '
+    [ .[] | select(.type=="agent_end") ] as $ends
+    | ( [ $ends[] | select((.session_id // "") == "") | (.[$f] // 0) ] | add // 0 )
+      + ( [ $ends[] | select((.session_id // "") != "") ]
+          | group_by(.session_id) | map(map(.[$f] // 0) | max) | add // 0 )
+  ' "$2"
+}
+
 # run_one CASE_DIR [ROUND_NO] → executes ONE round of one case: appends
 # its JSON row to the results file, prints the per-round PASS/FAIL lines,
 # and sets round_pass (1/0). Never touches the gate totals — judgement
@@ -863,19 +908,12 @@ run_one() {
   # agent_end carries cumulative token counts; pull them straight out
   # so we can plot cost-vs-quality trends AND bound them as metrics
   # (completion_tokens is a robust verbosity proxy — load-bearing for
-  # the code-review-effort cases).
-  # All three are SUMMED across agent_end events. One invocation emits
-  # one agent_end, so a plain case is unchanged; a runner-chained case
-  # (fresh → -resume) is two billed invocations, and the row must count
-  # both. The three fields must share one aggregation: prompt/completion
-  # used to read .[0] (the fresh run) while cache_hit read MAX (the warm
-  # resume run), so the row reported hit > prompt — a negative miss that
-  # skewed ablation cost totals (c_bf4q4x). Sum keeps glm-lane-contract's
-  # min_cache_hit_tokens ≥ 1 meaningful: the sum is ≥ 1 iff some run hit.
+  # the code-review-effort cases). All three go through billed_tokens
+  # (see its header for the session-cumulative rule).
   local prompt_tokens completion_tokens cache_hit_tokens
-  prompt_tokens=$($JQ -s '[.[] | select(.type=="agent_end") | .prompt_tokens // 0] | add // 0' "$out_file")
-  completion_tokens=$($JQ -s '[.[] | select(.type=="agent_end") | .completion_tokens // 0] | add // 0' "$out_file")
-  cache_hit_tokens=$($JQ -s '[.[] | select(.type=="agent_end") | .cache_hit_tokens // 0] | add // 0' "$out_file")
+  prompt_tokens=$(billed_tokens prompt_tokens "$out_file")
+  completion_tokens=$(billed_tokens completion_tokens "$out_file")
+  cache_hit_tokens=$(billed_tokens cache_hit_tokens "$out_file")
 
   # Final assistant text (all turns' text_delta joined, reasoning
   # excluded, capped) so offline gold-answer scoring works without

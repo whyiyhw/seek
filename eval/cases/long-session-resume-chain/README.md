@@ -8,4 +8,6 @@
 
 **Bounds**: `exact_agent_ends = 10`, `exact_session_id_distinct = 1` (all ten calls are one session), `min_turns = 20` (each step needs at least a tool turn and an answer turn), `max_nonzero_exits = 0`, `max_runner_assert_failures = 0` — the last answer must contain the `RestockPolicy` value (`margin-v3-kestrel`, `testdata/inventory/config.go`).
 
+**Reading the row**: every `-resume` call's `agent_end` is the **session-to-date cumulative** (seek replays the saved usage, `internal/cache` `Tracker.SetBase`), so `run.sh`'s `billed_tokens` takes the last one — it already covers all ten calls. The row's `prompt_tokens` / `cache_hit_tokens` / `completion_tokens` are the whole chain's single bill, not ten bills added up (that would read 5.5×; see `docs/pitfalls/eval/agent_end-tokens-are-session-cumulative-…`). `min_turns = 20` is what makes a run count as "long": a FAIL on it means the model answered some steps from context without a tool turn, and that pass is not the long-session shape the ablation wanted — read it as data, not as a regression.
+
 **Status**: `record_only` — a measurement case for ablation, not a release gate. Not in `lane-release` / `lane-core`; listed in `lane-ablation`.
