@@ -25,6 +25,7 @@
 - c_owui7w：减法/止血：盘点 internal/tools 非核心工具引用面与 eval 绑定，产出删减清单
 - c_jvz5cu：seek ACP: bash 走客户端终端（terminal/create → 卡片嵌 terminal 块），让 Paseo/Zed 渲染真终端流
 - c_e2p7nc：seek：捞回 drive/c_ru7rbn 未落地的两条 pitfall（.gitignore 行已落），落完删分支
+- c_ckgm6k：叙事稿提炼：seek
 
 ## v0.14.0（2026-12-01）
 
