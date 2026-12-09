@@ -65,14 +65,12 @@
 两臂用例同为 `record_only`（plumbing pin，不参与 20 例的 pass 门），所以该项
 读的是「断言零失败」，不是 pass 计数。
 
-**反向对照（断言不是空转）**：把同一份 case 拷到 `/tmp` 后把 `runner.sh` 里的
-`-memory rw` 改成 `-memory ro`（挂载集只剩 `memory_recall`），跑本分支二进制：
+**反向对照（断言不是空转）**：把同一份 case 拷到临时目录后把 `runner.sh` 里的
+`-memory rw` 改成 `-memory ro`（挂载集只剩 `memory_recall`），跑本分支二进制——
+一键复跑脚本 `memory-tool-calls/negative-control.sh`（真 case 目录不动）：
 
 ```bash
-cp -r eval/cases/memory-tool-calls /tmp/negcase/ && sed -i '' 's/-memory rw/-memory ro/' /tmp/negcase/memory-tool-calls/runner.sh
-SEEK_EVAL_BINARY=<本分支二进制> SEEK_EVAL_REPO_ROOT="$PWD" \
-SEEK_EVAL_PROMPT_FILE="$PWD/eval/cases/memory-tool-calls/prompt.txt" SEEK_EVAL_MAX_TURNS=6 \
-  bash /tmp/negcase/memory-tool-calls/runner.sh 2>/dev/null | jq -c 'select(.type=="runner_fact")'
+bash eval/ablation/2026-12-09-c_pqagvp/memory-tool-calls/negative-control.sh <本分支二进制>
 ```
 
 读数见 [`memory-tool-calls/negative-control-memory-ro.runner-facts.jsonl`](memory-tool-calls/negative-control-memory-ro.runner-facts.jsonl)：
