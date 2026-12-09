@@ -14,7 +14,6 @@ coverage.txt
 /seek-improved
 /seek-improved-linux
 /seek-linux
-/seek-c_fwukll-after
 /dist/
 
 # Eval scratch (per-case setup/teardown hooks land here)
