@@ -28,6 +28,7 @@
 - c_ckgm6k：叙事稿提炼：seek
 - c_bf4q4x：seek：修裸核消融测量——命中>prompt 的账、3 遍取中位、补长会话与 plan 探索 case（工具减法 1/3）
 - c_fwukll：seek：删 wakeup 与 references 工具（连带 internal/lspclient）——工具减法 2/3，等 1/3 的测量修好
+- c_pqagvp：seek：压缩 memorytool 与 skillinstall 的工具描述（行为不变）——工具减法 3/3，等 1/3 的测量修好
 
 ## v0.14.0（2026-12-01）
 

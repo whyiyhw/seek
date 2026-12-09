@@ -28,14 +28,14 @@ import (
 var recallSchema = []byte(`{
   "type": "object",
   "properties": {
-    "name":  {"type": "string", "description": "Entry name (kebab-case, matches what memory_remember used). Required unless 'query' is set."},
-    "query": {"type": "string", "description": "Search for entries whose tagline or tags contain this substring (case-insensitive). Required unless 'name' is set. Returns all matching entries without bumping recall counts."}
+    "name":  {"type": "string", "description": "Entry name (kebab-case, as passed to memory_remember)."},
+    "query": {"type": "string", "description": "Substring of tagline or tags (case-insensitive); no recall-count bump."}
   },
   "oneOf": [{"required": ["name"]}, {"required": ["query"]}],
   "additionalProperties": false
 }`)
 
-const recallDescription = "Fetch the full content of a project-memory (M) entry by name, or search entries by query. The M-index injected at prompt-start gives you the name + tagline of every active entry; use this when you need the full rationale.\n\n- With 'name': returns exactly one entry and bumps its recall_count (keeps the decay-score forgetter from staling it).\n- With 'query': returns all entries whose tagline or tags contain the substring (case-insensitive). Recall count is NOT bumped — this is a search, not a recall.\n\nDo NOT use both 'name' and 'query' in the same call."
+const recallDescription = "Fetch one project-memory (M) entry's full content, or search entries. The M-index in the prompt lists every active name + tagline; call this for the full rationale, or when that index line is stale or misleading.\n\nname: returns that one entry and bumps its recall_count (keeps the decay-score forgetter off it). query: case-insensitive substring of tagline or tags; no bump. Never pass both."
 
 // Recall is the memory_recall tool. ReadOnly so the agent can dispatch
 // it in parallel with other read-only calls (e.g. read, grep) — recall
@@ -141,16 +141,16 @@ func (t Recall) searchByQuery(query string) (string, error) {
 var rememberSchema = []byte(`{
   "type": "object",
   "properties": {
-    "name":    {"type": "string", "description": "kebab-case unique key for this entry (e.g. session-storage-format)."},
-    "tagline": {"type": "string", "description": "One-line summary shown in the M-index. Frame it as a lesson or decision, not a bug report. Example: 'write-tmp-rename pattern must Sync before Close' (good, reusable lesson); 'Save is missing Sync' (bad, that's a bug to fix, not an M entry)."},
-    "content": {"type": "string", "description": "Full rationale: what was decided, why, what alternatives were rejected. ≤500 words."},
-    "tags":    {"type": "array",  "items": {"type": "string"}, "description": "Optional categorisation tags. The FIRST tag determines the entry's group in the M-index; put the most representative one first."}
+    "name":    {"type": "string", "description": "kebab-case unique key."},
+    "tagline": {"type": "string", "description": "One line shown in the M-index: a reusable lesson or decision, not a bug report."},
+    "content": {"type": "string", "description": "Full rationale: what was decided, why, alternatives rejected. ≤500 words."},
+    "tags":    {"type": "array", "items": {"type": "string"}, "description": "Optional tags; the FIRST tag sets the entry's M-index group."}
   },
   "required": ["name", "tagline", "content"],
   "additionalProperties": false
 }`)
 
-const rememberDescription = "Save a durable project lesson, design decision, or discovered constraint to project memory (M layer). Requires user approval per call (inline y/N prompt).\n\nUse this for knowledge that will help future sessions in this project:\n- Design decisions and their rationale (\"chose JSONL over protobuf for session storage because...\")\n- Reusable lessons from bugs you already fixed (\"when using write-tmp-rename, always f.Sync() before f.Close()\")\n- Non-obvious constraints discovered during development (\"this API has a rate limit of 10 req/s\")\n- Recurring patterns the project follows (\"tests use behaviour comparison, not golden files\")\n\nDo NOT use M as a bug tracker or todo list:\n- If you discover a bug, fix it first, then record the reusable lesson (not the bug itself)\n- Do not create entries like \"X is broken\" or \"need to implement Y\" — those are transient\n- Use memory_archive when a lesson becomes outdated (superseded by a newer decision)\n\nRe-calling with the same name updates the existing entry."
+const rememberDescription = "Save a durable project lesson, decision, or constraint to project memory (M). Requires user approval per call (inline y/N prompt).\n\nSave: a design decision plus its why; a reusable lesson from a bug you already fixed; a non-obvious constraint; a recurring project pattern. M is not a bug tracker or todo list — fix the bug first and record the lesson; skip transient states; use memory_archive when superseded. Re-calling the same name updates the entry."
 
 type Remember struct {
 	project *memory.Project

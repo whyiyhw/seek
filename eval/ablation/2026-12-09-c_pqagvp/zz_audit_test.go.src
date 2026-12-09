@@ -1,0 +1,36 @@
+package tools_test
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/whyiyhw/seek/internal/tools"
+	"github.com/whyiyhw/seek/internal/tools/memorytool"
+	"github.com/whyiyhw/seek/internal/tools/skillinstall"
+)
+
+func TestZZSchemaAudit(t *testing.T) {
+	mem := []tools.Tool{
+		memorytool.NewRecall(nil),
+		memorytool.NewRemember(nil, nil),
+		memorytool.NewArchive(nil),
+		memorytool.NewAmend(nil),
+		memorytool.NewObserve(nil, nil),
+	}
+	ski := []tools.Tool{
+		skillinstall.NewFetch(),
+		skillinstall.NewCommit(nil),
+	}
+	group := func(label string, ts []tools.Tool) {
+		var sb, db int
+		for _, x := range ts {
+			s, d := len(x.Schema()), len(x.Description())
+			sb += s
+			db += d
+			fmt.Printf("AUDIT %-18s schema=%5d desc=%5d total=%5d\n", x.Name(), s, d, s+d)
+		}
+		fmt.Printf("AUDIT %-18s SCHEMA=%5d DESC=%5d TOTAL=%5d\n", label, sb, db, sb+db)
+	}
+	group("memorytool", mem)
+	group("skillinstall", ski)
+}

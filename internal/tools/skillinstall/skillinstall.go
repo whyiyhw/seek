@@ -42,28 +42,16 @@ const fetchName = "skill_fetch"
 var fetchSchema = []byte(`{
   "type": "object",
   "properties": {
-    "source": {
-      "type": "string",
-      "description": "Where to fetch the skill from. Three forms: (1) an absolute or repo-relative path to a local directory containing SKILL.md; (2) a git URL like https://github.com/foo/bar (optionally with #ref); (3) an https tarball URL."
-    },
-    "name": {
-      "type": "string",
-      "description": "Optional override for the resolved skill name. Default: SKILL.md frontmatter name, falling back to the source basename. Kebab-case."
-    },
-    "subpath": {
-      "type": "string",
-      "description": "For git sources only: a subdirectory inside the cloned repo that holds the SKILL.md (e.g. \"skills/foo\")."
-    },
-    "sha256": {
-      "type": "string",
-      "description": "For https tarball sources only: expected hex SHA-256 of the downloaded archive. When provided, the fetch fails if the digest does not match."
-    }
+    "source":  {"type": "string", "description": "Local dir holding SKILL.md (absolute or repo-relative), git URL (https://github.com/foo/bar, optional #ref), or https tarball URL."},
+    "name":    {"type": "string", "description": "Optional skill name override (kebab-case). Default: SKILL.md frontmatter name, else source basename."},
+    "subpath": {"type": "string", "description": "Git sources only: repo subdir holding SKILL.md (e.g. \"skills/foo\")."},
+    "sha256":  {"type": "string", "description": "Https tarball only: expected hex SHA-256; the fetch fails on a mismatch."}
   },
   "required": ["source"],
   "additionalProperties": false
 }`)
 
-const fetchDesc = "Fetch and validate a skill package WITHOUT installing it. Downloads to a /tmp staging directory and parses SKILL.md. Returns the resolved name, description, source type, list of files in the package, and the first ~500 chars of the body. Use read/grep on the returned staging_path BEFORE calling skill_commit so you can judge whether the source is legitimate."
+const fetchDesc = "Fetch and validate a skill package WITHOUT installing it. Downloads to a /tmp staging dir and parses SKILL.md; returns the resolved name, description, source type, file list and the first ~500 chars of the body. Inspect the staged files with read/grep BEFORE calling skill_commit, so you can judge whether the source matches what the user asked for."
 
 // FetchTool implements the staging half of the install flow. No
 // state, no permission gating: writes only to os.TempDir().
@@ -141,33 +129,17 @@ const commitName = "skill_commit"
 var commitSchema = []byte(`{
   "type": "object",
   "properties": {
-    "staging_path": {
-      "type": "string",
-      "description": "The staging_path returned by skill_fetch. Must be a path under os.TempDir() with the seek-skill-staging- prefix; arbitrary paths are refused."
-    },
-    "name": {
-      "type": "string",
-      "description": "Skill name to install. Must match the name returned by skill_fetch — passed back explicitly so a mismatched call surfaces a clear error instead of silently picking up the staged name."
-    },
-    "source": {
-      "type": "string",
-      "description": "The original source string the user provided. Shown in the approval prompt so the user can confirm the URL/path that's about to be installed."
-    },
-    "scope": {
-      "type": "string",
-      "enum": ["user", "project"],
-      "description": "Where to install. 'user' = ~/.seek/skills/<name>/ — available in every seek session on this machine, private to this user. 'project' = <cwd>/.seek/skills/<name>/ — shared via git with anyone who clones the repo, no .install.json sidecar (PRD v2 §4.2). REQUIRED: ASK THE USER FIRST. You cannot infer this; do not pick a default. The two scopes have very different consequences (private vs shared with the team)."
-    },
-    "force": {
-      "type": "boolean",
-      "description": "When true, overwrite an existing skill of the same name. Default false: a conflict returns an error so the user can decide whether to replace."
-    }
+    "staging_path": {"type": "string", "description": "staging_path from skill_fetch (a dir under os.TempDir() with the seek-skill-staging- prefix; anything else is refused)."},
+    "name":         {"type": "string", "description": "Skill name to install; must equal the name skill_fetch returned, else it errors."},
+    "source":       {"type": "string", "description": "The original source string the user gave; shown in the approval prompt."},
+    "scope":        {"type": "string", "enum": ["user", "project"], "description": "'user' = ~/.seek/skills/<name>/ (this machine, private). 'project' = <cwd>/.seek/skills/<name>/ (shared via git, no .install.json sidecar). ASK THE USER FIRST — never default."},
+    "force":        {"type": "boolean", "description": "Overwrite a same-name skill (default false: conflict errors so the user decides)."}
   },
   "required": ["staging_path", "name", "source", "scope"],
   "additionalProperties": false
 }`)
 
-const commitDesc = "Install a previously-staged skill. REQUIRES (1) you have asked the user whether to install at user scope (~/.seek/skills/) or project scope (<cwd>/.seek/skills/, shared via git) and they answered, and (2) the user's interactive approval at the y/N prompt. On success the result text tells you to instruct the user to run /new (or restart) before the new skill is available — the running session's skill manifest is fixed at startup by design."
+const commitDesc = "Install a previously-staged skill. REQUIRES (1) you have asked the user whether to install at user scope (~/.seek/skills/) or project scope (<cwd>/.seek/skills/, shared via git) and they answered, and (2) the user's y/N approval at the prompt. On success the running session's skill manifest stays fixed — tell the user to run /new (or restart) before the skill is usable."
 
 // CommitTool wraps skillmgr.Commit with a permission check. The
 // policy is injected — same pattern as bash/edit/write — so the

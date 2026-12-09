@@ -17,21 +17,14 @@ import (
 var amendSchema = []byte(`{
   "type": "object",
   "properties": {
-    "name":           {"type": "string", "description": "Entry name (kebab-case, matches what memory_remember or memory_observe used)."},
-    "append_content": {"type": "string", "description": "New content to append to the existing entry's rationale. Timestamped and separated automatically."}
+    "name":           {"type": "string", "description": "Entry name (kebab-case, as passed to memory_remember or memory_observe)."},
+    "append_content": {"type": "string", "description": "Text to append to the entry's rationale; timestamped and separated automatically."}
   },
   "required": ["name", "append_content"],
   "additionalProperties": false
 }`)
 
-const amendDescription = `Append new information to an existing project-memory entry. The appended content is timestamped and separated from the original content automatically.
-
-Use this when:
-- You need to supplement an existing entry with additional context
-- A decision has evolved and you want to record the update
-- You want to add new evidence supporting an existing observation
-
-This is the "update" counterpart to memory_observe. Unlike memory_observe, which overwrites the entire entry, memory_amend preserves the original rationale and adds to it.`
+const amendDescription = "Append new information to an existing project-memory entry; the text is timestamped and separated from the original automatically. Use this to supplement an entry, record that a decision evolved, or add evidence: amend preserves the original rationale and adds to it, while memory_observe overwrites the whole entry."
 
 // Amend is the memory_amend tool.
 type Amend struct {
