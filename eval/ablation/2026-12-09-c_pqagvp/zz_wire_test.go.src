@@ -1,0 +1,60 @@
+package tools_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+
+	"github.com/whyiyhw/seek/internal/tools"
+	"github.com/whyiyhw/seek/internal/tools/memorytool"
+	"github.com/whyiyhw/seek/internal/tools/skillinstall"
+)
+
+// wireEntry mirrors the shape ToolRegistry.Wire() emits per tool.
+type wireEntry struct {
+	Type     string `json:"type"`
+	Function struct {
+		Name        string          `json:"name"`
+		Description string          `json:"description"`
+		Parameters  json.RawMessage `json:"parameters"`
+	} `json:"function"`
+}
+
+func wireLen(x tools.Tool) (int, int) {
+	var e wireEntry
+	e.Type = "function"
+	e.Function.Name = x.Name()
+	e.Function.Description = x.Description()
+	e.Function.Parameters = x.Schema()
+	b, err := json.Marshal(e)
+	if err != nil {
+		panic(err)
+	}
+	return len(b), len(x.Schema()) + len(x.Description())
+}
+
+func TestZZSchemaAudit2(t *testing.T) {
+	mem := []tools.Tool{
+		memorytool.NewRecall(nil),
+		memorytool.NewRemember(nil, nil),
+		memorytool.NewArchive(nil),
+		memorytool.NewAmend(nil),
+		memorytool.NewObserve(nil, nil),
+	}
+	ski := []tools.Tool{
+		skillinstall.NewFetch(),
+		skillinstall.NewCommit(nil),
+	}
+	group := func(label string, ts []tools.Tool) {
+		w, raw := 0, 0
+		for _, x := range ts {
+			wi, ri := wireLen(x)
+			w += wi
+			raw += ri
+			fmt.Printf("WIRE %-14s wire=%5d raw=%5d\n", x.Name(), wi, ri)
+		}
+		fmt.Printf("WIRE %-14s WIRE=%5d RAW=%5d\n", label, w, raw)
+	}
+	group("memorytool", mem)
+	group("skillinstall", ski)
+}

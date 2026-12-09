@@ -1,0 +1,3 @@
+Save this project lesson to memory, then read it back: use memory_remember
+once (name "eval-memory-entry"), then memory_recall once by name, then reply
+MEMORY-E2E-DONE.

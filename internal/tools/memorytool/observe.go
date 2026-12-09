@@ -13,32 +13,16 @@ import (
 var observeSchema = []byte(`{
   "type": "object",
   "properties": {
-    "name":    {"type": "string", "description": "kebab-case unique key for this entry (e.g. session-storage-format)."},
-    "tagline": {"type": "string", "description": "One-line summary shown in the M-index. Frame it as a lesson or decision, not a bug report."},
-    "content": {"type": "string", "description": "Full rationale: what was decided, why, what alternatives were rejected. ≤500 words."},
-    "tags":    {"type": "array",  "items": {"type": "string"}, "description": "Optional categorisation tags. The FIRST tag determines the entry's group in the M-index; put the most representative one first."}
+    "name":    {"type": "string", "description": "kebab-case unique key."},
+    "tagline": {"type": "string", "description": "One line shown in the M-index: a reusable lesson or decision, not a bug report."},
+    "content": {"type": "string", "description": "Full rationale: what was decided, why, alternatives rejected. ≤500 words."},
+    "tags":    {"type": "array", "items": {"type": "string"}, "description": "Optional tags; the FIRST tag sets the entry's M-index group."}
   },
   "required": ["name", "tagline", "content"],
   "additionalProperties": false
 }`)
 
-const observeDescription = `Save a durable project lesson or decision to M by observing strong signals during conversation.
-
-Use this when you detect strong signals in the conversation:
-- User confirmed a specific design decision ("use JSONL", "let's go with option A")
-- User corrected you and settled on an alternative ("no, use this API instead")
-- User provided a critical constraint ("note this API has a rate limit")
-- You discovered a reusable lesson from fixing something (record the lesson, not the bug)
-
-Do NOT use for:
-- Casual conversation ("thanks", "good morning")
-- Undecided states ("maybe", "let's see")
-- Bug discoveries that haven't been fixed yet — M is for lessons, not a bug tracker
-- Topics already captured under the same name (memory_observe overwrites by name; use memory_amend to append instead)
-
-This tool returns immediately without blocking. The entry goes through an async
-V4-Flash dedup + value check before being written. Only passes are persisted;
-rejects are silently discarded.`
+const observeDescription = "Save a durable project lesson or decision to M on strong signals: the user confirms a design decision, corrects you onto an alternative, states a constraint, or you fix something worth a reusable lesson. Not for casual talk, undecided states, or unfixed bugs (M is not a bug tracker); if the name is taken, use memory_amend instead. Returns immediately — async V4-Flash dedup + value check decides whether it is persisted."
 
 // Observe is the memory_observe tool. It returns empty string immediately and
 // enqueues the entry for async filtering via the Hook.
