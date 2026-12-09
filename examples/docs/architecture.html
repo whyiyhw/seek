@@ -243,7 +243,6 @@
       <li><code>memory_observe</code> / <code>memory_recall</code> / <code>memory_amend</code> / <code>memory_archive</code> — M-layer read/write</li>
       <li><code>propose</code> / <code>plan</code> — plan-mode v2 confirmation-gated workflow (analyze → propose → execute → adjust → report)</li>
       <li><code>agent</code> / <code>enter_worktree</code> / <code>exit_worktree</code> — spawn subagents (v5 柱 G); marked ReadOnly so multiple <code>agent</code> calls dispatch in parallel</li>
-      <li><code>schedule_wakeup</code> — model self-schedules a future check-in (v5 柱 H one-shot cron)</li>
     </ul>
     <p data-lang="en"><strong>Key constraint</strong>: Tool schemas are <code>[]byte</code> constants at package level (built once at init, not at call time). This ensures identical bytes across turns → DeepSeek's prefix cache hits.</p>
     <p data-lang="zh" hidden"><strong>关键约束</strong>：工具 schema 是包级别的 <code>[]byte</code> 常量（在 init 时构建一次，而非每次调用）。这确保跨轮次的字节一致性，从而命中 DeepSeek 的前缀缓存。</p>
@@ -347,18 +346,18 @@
     <div class="dir">📁 <code>internal/subagent/</code> · <code>internal/worktree/</code> · <code>internal/tools/agent/</code> · <a href="subagent.html" style="color:var(--teal);">📖 Subagent docs</a></div>
   </div>
 
-  <!-- 9. Cron / Wakeup / Triggers (zero-daemon scheduling) -->
+  <!-- 9. Cron / Triggers (zero-daemon scheduling) -->
   <div class="arch-card reveal">
     <div class="arch-title">
       <span class="num">9</span>
-      <h3 data-lang="en">Cron / Wakeup / Triggers (v5 柱 H)</h3>
-      <h3 data-lang="zh" hidden>定时 / 唤醒 / 触发（v5 柱 H）</h3>
+      <h3 data-lang="en">Cron / Triggers (v5 柱 H)</h3>
+      <h3 data-lang="zh" hidden>定时 / 触发（v5 柱 H）</h3>
     </div>
     <p data-lang="en">seek runs <strong>no resident daemon</strong>. Scheduling delegates to the OS (launchd / systemd / cron / Task Scheduler), which invokes <code>seek cron tick</code> once a minute. tick reads <code>jobs.jsonl</code> + <code>triggers/</code>, fires what's due, exits.</p>
     <p data-lang="zh" hidden>seek <strong>零常驻 daemon</strong>。调度委派给 OS（launchd / systemd / cron / Task Scheduler），每分钟调用 <code>seek cron tick</code>。tick 读 <code>jobs.jsonl</code> + <code>triggers/</code>，触发所有到期，退出。</p>
     <ul>
-      <li data-lang="en"><strong>Three input sources</strong> — scheduled jobs (<code>seek cron create</code>), model self-scheduled wakeups (<code>schedule_wakeup</code> tool, max_runs=1), and external triggers (CI / IDE writes JSON to <code>~/.seek/cron/triggers/</code>).</li>
-      <li data-lang="zh" hidden><strong>三类输入</strong>——定时任务（<code>seek cron create</code>）、模型自调用唤醒（<code>schedule_wakeup</code> 工具，max_runs=1）、外部触发（CI / IDE 写 JSON 到 <code>~/.seek/cron/triggers/</code>）。</li>
+      <li data-lang="en"><strong>Two input sources</strong> — scheduled jobs (<code>seek cron create</code>, one-shot <code>--max-runs 1</code> included; the model-facing <code>schedule_wakeup</code> tool retired 2026-12-09) and external triggers (CI / IDE writes JSON to <code>~/.seek/cron/triggers/</code>).</li>
+      <li data-lang="zh" hidden><strong>两类输入</strong>——定时任务（<code>seek cron create</code>，含一次性 <code>--max-runs 1</code>；模型侧的 <code>schedule_wakeup</code> 工具 2026-12-09 退役）、外部触发（CI / IDE 写 JSON 到 <code>~/.seek/cron/triggers/</code>）。</li>
       <li data-lang="en"><strong>Explicit env injection</strong> — OS schedulers hand seek a near-empty env. Opt-in <code>~/.seek/cron/env</code> overlay (dotenv format) supplies <code>DEEPSEEK_API_KEY</code> and friends. Parse errors fail spawn loudly.</li>
       <li data-lang="zh" hidden><strong>显式 env 注入</strong>——OS 调度器 env 极简。可选 <code>~/.seek/cron/env</code> 覆盖文件（dotenv 格式）注入 <code>DEEPSEEK_API_KEY</code> 等。解析错误明确报错。</li>
       <li data-lang="en"><strong>OS notifications</strong> — macOS <code>osascript</code> ✅ / Linux <code>notify-send</code> ✅ (auto no-op when headless) / Windows ⚠️ no-op pending BurntToast adapter (v0.6.x dot).</li>

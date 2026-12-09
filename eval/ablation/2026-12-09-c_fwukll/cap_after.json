@@ -1,0 +1,30 @@
+[
+ {
+  "tools_n": 20,
+  "tools_bytes": 31304,
+  "tools_names": [
+   "Skill",
+   "ask_user",
+   "bash",
+   "edit",
+   "enter_worktree",
+   "exit_worktree",
+   "git",
+   "grep",
+   "list_dir",
+   "memory_amend",
+   "memory_archive",
+   "memory_recall",
+   "memory_remember",
+   "monitor",
+   "plan",
+   "propose",
+   "read",
+   "skill_commit",
+   "skill_fetch",
+   "write"
+  ],
+  "system_bytes": 12122,
+  "body_bytes": 43889
+ }
+]

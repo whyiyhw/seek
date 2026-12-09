@@ -38,7 +38,7 @@
 |---|---|---|---|---|
 | 基础工具循环（读/写/bash/edit 等） | ✅ | ✅ | **对等** | Seek：`read`、`write`、`edit`、`bash`、`grep`、`list_dir`、`git`，另有 `ask_user` 选择器 |
 | Think / 反思 | ✅ | ❌ **缺失** | — | Seek 的 `think` 工具与 `dual-model` skill 已于 2026-11-22 退役：109 个真实项目会话仅 2 次调用，强引导无效——模型不绕弯，reasoner 语义直接由主会话 thinking 模式承载 |
-| LSP 工具（结构化符号/引用） | ✅ | 🔶 **等效替代** | — | v6 柱 L（瘦身版）：`references` 工具走 gopls/pyright/tsserver 拿**语义引用**（grep 替代不了的硬赢）。definition/hover/symbols **故意不做**——Go 里被 grep+`go build` 覆盖，ROI 低（见 `feature-lsp.md` §动机）。会话级 server、零 daemon |
+| LSP 工具（结构化符号/引用） | ✅ | ❌ **已退役** | — | v6 柱 L 曾交付瘦身版 `references` 工具（gopls/pyright/tsserver 语义引用），2026-12-09 整链退役（卡 c_fwukll：真实调用 0，`internal/lspclient` 只被它消费）。今天找引用回落到 grep + read |
 | Notebook 编辑 | ✅ | ❌ **缺失** | — | Claude Code 有 `NotebookEdit` 原生编辑 Jupyter `.ipynb`；Seek 无 |
 | 后台 bash + 流式监听 | ✅ | ✅ | — | 双方均支持 `run_in_background` + `monitor`（poll/wait/kill）跟踪后台 job。seek 为会话级（随会话生死、零 daemon），v6 柱 K |
 | Web 搜索 | ✅ | ✅ | — | Seek `web_search`（DeepSeek 原生）：调独立 Search API（2026-10-17 开放，自研引擎，按次计费 ¥5/千次进 status bar），结果含标题/摘要/URL；配合 `webfetch` 取全文。Claude Code `WebSearch` |
@@ -51,7 +51,7 @@
 | 多行输入 | ✅ | ✅ | **对等** | Textarea 输入，路径自动补全 |
 | 自治达标循环（`/goal`） | ✅ **v2.1.139** | ✅ | **对等，且 seek 更广** | CC `/goal` 单 agent 死磕到达标（Haiku 每轮判），仅 session 级。Seek `/goal`（feature-goal.md）：便宜模型每轮判 + **TUI + headless `seek goal run` + `cron create --goal`**——可定时无人值守跑、push 手机，CC 的 session 级 `/goal` 做不到 |
 
-**小结**：核心 chat/edit 循环对等。原"四件套"差距已收敛：**`Monitor` + 后台 Bash**（柱 K）、**`LSP`**（柱 L `references`，语义引用部分）、**`WebSearch`**（`web_search`，DeepSeek 原生 Search API）已补；CC 新增的 **`/goal`** 也已对齐（且 seek 可 headless/cron 组合，更广）；剩 **`NotebookEdit`**（notebook 编辑）。Fast 模式属于 UX 便利功能而非架构级特性。
+**小结**：核心 chat/edit 循环对等。原"四件套"差距已收敛：**`Monitor` + 后台 Bash**（柱 K）、**`WebSearch`**（`web_search`，DeepSeek 原生 Search API）已补；柱 L 的 `references` 于 2026-12-09 退役（c_fwukll，语义引用回落到 grep）；CC 新增的 **`/goal`** 也已对齐（且 seek 可 headless/cron 组合，更广）；剩 **`NotebookEdit`**（notebook 编辑）。Fast 模式属于 UX 便利功能而非架构级特性。
 
 ---
 
@@ -193,7 +193,7 @@
 | 子代理（`Agent` 工具，可指定 `subagent_type`） | ✅ | ✅ **v0.6.0** | **对等** | Seek：`agent` 工具，标 `ReadOnly` 让一轮多次 `agent` 调用**并行分派**；`permission.Policy.Spawn` 强制权限单调收紧；`cache.Tracker.AdoptChild` 把子 token 累加到父状态栏 |
 | 子代理类型库（Explore / Plan / general-purpose 等） | ✅ | ✅ **v0.6.0** | **对等** | Seek：三个内置模板 `explore`（只读调研）/ `plan`（起方案 · 已窄化为只读）/ `general-purpose`（继承父 Policy），通过 `agent({type: ...})` 选择 |
 | 定时任务 / Routines（`CronCreate` + `/schedule`）| ✅ | ✅ **v0.6.1** | 🔶 **架构差异** | Seek：`seek cron create/list/run/delete/tick`，**零常驻 daemon**——委派 OS 调度器（launchd / systemd / cron / Task Scheduler）每分钟调用 `seek cron tick`。Claude Code routines 是**云托管**远程 agent；seek 是**本地** agent，机器关机就不跑（trade-off：无 vendor lock-in + 无数据上传 ↔ 无"睡觉时跑"可靠性） |
-| 模型自调用唤醒 | ✅ | ✅ **v0.6.1** | **对等** | Seek：`schedule_wakeup` LLM 工具——模型说"30 分钟后再来检查"自动注册 `max_runs=1` 一次性 cron 任务 |
+| 模型自调用唤醒 | ✅ | ❌ **已退役** | — | Seek 的 `schedule_wakeup` 工具 2026-12-09 退役（卡 c_fwukll；真实调用 0，等价的 `seek cron create --max-runs 1` 保留）。模型不再能自排回访，用户/CI 仍可替它排 |
 | 远程触发 / PushNotification | ✅ | ✅ **v6 柱 M + v7 柱 N** | **对等** | Seek：文件桥触发 `~/.seek/cron/triggers/<id>.json`（CI / IDE 插件写文件、下次 tick 消费）+ OS 通知（macOS osascript / Linux notify-send / Windows toast）+ **webhook push 到手机**（ntfy/Slack/Discord/飞书/自定义，v6 柱 M）+ **Autopilot 完成推送**（v7 柱 N）。Claude Code 走云 push；seek 走 webhook 桥——用户自选渠道，等价覆盖"离开电脑也能收"的需求 |
 
 **小结**：v5 柱 G（v0.6.0）+ 柱 H（v0.6.1）关闭了过去版本里全部 3 个 🔴 P0 架构级缺口。剩下的是**架构选择**而非缺口——Claude Code 的 routines 走云托管（vendor lock-in + 移动 push + 24/7 可靠 vs seek 的零 daemon + 本地隐私 + 机器关机就不跑）。两套模型针对的是不同用户画像，不再适合用"对等/缺失"二元判断。
@@ -259,9 +259,9 @@
 | **🟢 已交付** | UI | **快捷键绑定** | v0.4.x（M9.4）：`~/.seek/keybindings.toml` + `keys check` 校验 |
 | **🟢 已交付** | Agent | **子代理 / `agent` 工具 + 3 个内置 type** | v0.6.0（v5 柱 G）：`agent` 工具 + `explore/plan/general-purpose` 模板 + 父子权限单调收紧 + cost 累加 + `/agents` TUI 面板 |
 | **🟢 已交付** | 工作流 | **Worktrees（`enter_worktree`/`exit_worktree`）** | v0.6.0：与子代理强耦合 + `seek worktree list/gc` CLI + `refs/seek/discarded/<ts>` 防误删 |
-| **🟢 已交付** | 调度 | **Cron / Wakeup / Triggers / OS 通知** | v0.6.1（v5 柱 H）：`seek cron` CLI + `schedule_wakeup` LLM 工具 + 文件桥 trigger + macOS/Linux 通知。**零常驻 daemon**，架构上与 Claude Code 云托管 routines 不同（trade-off 见 §10 小结） |
+| **🟢 已交付** | 调度 | **Cron / Triggers / OS 通知** | v0.6.1（v5 柱 H）：`seek cron` CLI（含一次性 `--max-runs 1` 任务）+ 文件桥 trigger + macOS/Linux 通知。**零常驻 daemon**，架构上与 Claude Code 云托管 routines 不同（trade-off 见 §10 小结）。模型侧的 `schedule_wakeup` 工具 2026-12-09 退役（c_fwukll） |
 | **🟢 已交付** | UI | **`AskUserQuestion` 结构化选择器 v2** | v0.7.0（v6 柱 I）：多题 stack（1–4 题/调用）+ `preview` 双栏渲染（mockup / diagram）+ `header` chip。polymorphic schema——v1 零破坏。完美对等 |
-| **🟢 已交付** | 工具 | **LSP 语义引用（`references`）** | v0.7.0（v6 柱 L 瘦身版）：gopls/pyright/tsserver 语义引用（grep 替代不了的硬赢）。懒启动 + 会话级缓存 + crash 重启 + 缺 binary 降级 grep。definition/hover/symbols 故意不做（ROI 评估） |
+| **⏹ 已退役** | 工具 | **LSP 语义引用（`references`）** | v0.7.0（v6 柱 L 瘦身版）交付，2026-12-09 整链退役（卡 c_fwukll：真实调用 0；`internal/lspclient` 只被它消费）。找引用回落到 grep + read |
 | **🟢 已交付** | Bash | **后台执行 + `monitor` 跟踪（poll/wait/kill）** | v0.7.x（v6 柱 K）：`bash run_in_background` 返回 `bg-N` 句柄 + `monitor` 工具轮询/等待/杀；会话级生命周期、`until_regex` 条件等待、`Manager.Shutdown` 退出全杀。Windows 为降级路径 |
 | **🟢 已交付** | 工作流 | **复合 review skill（`/code-review` 的 `quick`/`thorough` + `--fix` + `--comment`）** | v0.7.0（v6 柱 J）：内置 `code-review` skill（方法论 + effort framing）+ `/code-review` slash 命令（参数解析，复用 `/review` diff 采集 + picker）+ `/review` = `/code-review quick` 别名。**eval 实测 DeepSeek 分不开 4 档 → 收敛为 2 档**（旧 low/medium/high/max 软别名映射）。`--fix` 走 plan-mode propose；不含云端 `ultra`（架构选择） |
 | **🟢 已交付** | 推送 | **移动端可达（webhook 桥）** | v0.7.0（v6 柱 M）：`push_webhooks` 把 cron/trigger 终态额外 POST 到用户自选渠道（ntfy/slack/discord/raw），离开电脑也能收。**故意不做** native 云 push（反零 daemon/隐私立场，见 §6 边界）——webhook 桥让用户自接渠道，等价覆盖「手机收得到」的需求。`seek cron config check --probe` 验证可达 |
@@ -299,7 +299,7 @@
 
 2. **过去的"最大架构缺口"已关闭（v0.6.x）**：子代理（v0.6.0）、worktree 隔离（v0.6.0）、cron / 唤醒 / 触发 / OS 通知（v0.6.1）三个 🔴 P0 项全部 ship。Seek 不再是"单进程单 agent"——模型可以 spawn 并行子代理（standalone session + token 账户 + 可选 worktree 隔离），可以让自己定时唤醒，可以由外部 CI/IDE 触发跑活。**剩下的"差距"全部是架构选择**而非缺口（云托管 routines vs 本地零 daemon），针对的是不同用户画像。
 
-3. **第二档单点工具缺口（基本收敛）**：结构化 `AskUserQuestion`（柱 I）、复合 review（柱 J）、移动 push（柱 M）、`Monitor` + 后台 bash（柱 K）、`LSP` 语义引用（柱 L `references`）、`web_search`（DeepSeek 原生 Search API）均已 ship；**剩 `NotebookEdit`**（+ LSP 的 definition/hover/symbols，经评估 ROI 低、故意不做）。v6 五柱全交付。
+3. **第二档单点工具缺口（基本收敛）**：结构化 `AskUserQuestion`（柱 I）、复合 review（柱 J）、移动 push（柱 M）、`Monitor` + 后台 bash（柱 K）、`web_search`（DeepSeek 原生 Search API）均已 ship（柱 L 的 `references` 后于 2026-12-09 退役，c_fwukll）；**剩 `NotebookEdit`**。v6 五柱全交付。
 
 4. **v0.4–v0.6 已补齐的差距**：v0.4.x 补齐 Workflow 层（git checkpoint、undo/redo、hooks、Tab 补全、自定义键位）；v0.6.x 补齐 Agent 编排层（子代理、worktree、cron / wakeup / triggers）。三档全部对齐 Claude Code 后剩 P1/P2 的"单点"。
 
@@ -359,7 +359,7 @@ DeepSeek 原生 + **prefix-cache 字节稳定**（seek 95-97% / Reasonix 99.82% 
 | ⚠️ **IDE 集成** | JSON-RPC `-rpc` + **ACP**（`seek acp`，柱 P 已交付）：initialize/session.new/prompt/cancel/update，真 server stdio e2e | **ACP**（Agent Client Protocol）：session/load/prompt + 事件流 + 审批路由，e2e 测过——**Zed 等用的标准协议** | **≈ 对等**（seek v0.8 已补齐 ACP；原以为 seek 只有自定义 RPC，已更新） |
 | **OS 沙箱** | ✅ **macOS seatbelt + Linux landlock**（柱 O 已交付）：零 runtime 依赖、单二进制。seatbelt SBPL confine 写+网络；landlock trampoline re-exec 实现，fail-closed。子代理 per-worktree 集成 autopilot | **有** macOS Seatbelt 沙箱（`sandbox/seatbelt_darwin`） | **≈ 对等**（seek 双平台、零依赖；Reasonix 仅 macOS；原以为 seek 无沙箱，错） |
 | **Web 前端** | ❌ 仅 TUI + 状态栏 | **生产级** web 前端（SSE 事件流 + REST submit/cancel/approve/plan/compact + context/token 指标；源码非 stub） | **Reasonix** |
-| **语义索引** | ❌ 故意不做（grep+read+`references`） | **有** `codegraph`（含 install + e2e） | Reasonix（路线分歧） |
+| **语义索引** | ❌ 故意不做（grep+read） | **有** `codegraph`（含 install + e2e） | Reasonix（路线分歧） |
 | **桌面 / 远程** | webhook push（单向通知） | Tauri 桌面（预发布）+ QQ 双向远程 | Reasonix |
 | **Web search** | ✅ `web_search`（DeepSeek 原生 Search API，按次计费）+ webfetch 单页 | 多 provider（Bing/Baidu/SearXNG/Tavily/Perplexity） | **≈ 对等**（seek 单 provider 但零配置——同 DeepSeek key） |
 | **Memory 模型** | L/M/S 三层 + `seek -dream` 跨项目蒸馏 + decay GC | 四分类（user/feedback/project/reference） | 路线不同 |
@@ -378,7 +378,7 @@ DeepSeek 原生 + **prefix-cache 字节稳定**（seek 95-97% / Reasonix 99.82% 
 1. **结论已修复**：上一版低估了 seek——seek 的 Autopilot（柱 N）是 Reasonix 没有的编排层；柱 P ACP 补齐了 IDE 集成缺口；柱 O 沙箱追平了 macOS 且多了一个 Linux landlock。seek 真正的领先轴已是三轴：**并行+worktree 子代理、时序自治+Autopilot 无人值守、零依赖双平台沙箱**。详见 [`docs/guide-autopilot.md`](guide-autopilot.md)、[`docs/guide-sandbox.md`](guide-sandbox.md)。
 2. **pitch 应压这三轴**，且认可 Reasonix 在规模/语义索引/web 前端上的优势。ACP 和沙箱不再是差异点。
 3. **别在重叠区硬碰**——DeepSeek/cache/Go-binary 又大又先发，主打它 = 给对手做嫁衣。
-4. **"无语义索引"是主动下的注**（柱 L 选 grep+references 轻路线 vs Reasonix 押 `codegraph` embeddings）——pitch 要能**主动解释为什么不做**（零索引常驻 / 本地轻量），否则被当短板。
+4. **"无语义索引"是主动下的注**（柱 L 曾是 grep+references 轻路线——`references` 2026-12-09 退役后只剩 grep+read——vs Reasonix 押 `codegraph` embeddings）——pitch 要能**主动解释为什么不做**（零索引常驻 / 本地轻量），否则被当短板。
 5. **一句话区隔（v0.8 更新）**：*"两者都是 DeepSeek-native Go agent。Reasonix 更全面（语义索引 / web 前端 / 多搜索 / 远程桌面）且大得多。seek 独有的差异是**把单 agent 变成并行隔离的团队、无人值守自动编排（Autopilot），并在你睡觉时定时/触发交付、push 到手机**——ACP 和沙箱已追平，其余基本对等。"*
 
 > **已坐实（读 `main-v2` 源码）**：coordinator / task / bgjobs / checkpoint / acp/service / serve 均已读。Reasonix **确有**：子代理（`TaskTool`，串行无隔离）、后台任务、checkpoint+rewind、ACP 编辑器集成、生产级 web 前端、`codegraph` 语义索引、macOS 沙箱。**源码确无**：调度/cron/wakeup/trigger、worktree 隔离、并行子代理 fleet。未深读：`codegraph` 内部算法、billing——但存在性已确认。

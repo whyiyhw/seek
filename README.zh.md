@@ -28,7 +28,7 @@
 
 - **🧭 先规划，再动手** — `/plan` 把工作卡在 `分析 → 提方案 → 你批准 → 执行` 之后。批准前全程只读；执行中你可以中途插话，它会**在不重做已完成步骤的前提下**重新规划。状态从 transcript 重建，所以 `seek -resume` 能精确续上原计划。
 - **👥 派出一队子代理** — 把任务扇出给子代理，**并行执行、各自隔离在独立 git worktree** 里，互不踩踏。权限单调收紧（子永远不松于父），成本自动累加到父 agent 状态栏。用 `/agents` · `/worktrees` 实时观察。→ [文档](docs/guide-subagent.md)
-- **🌙 你睡觉时把活干完** — 借力操作系统的 **零 daemon** 调度（launchd / systemd / 任务计划程序）。`seek cron`、模型自排的 `schedule_wakeup`、或一个 CI 触发文件，都能无人值守地跑完、提交，并把结果**推送到你手机**（ntfy / Slack / Discord / 任意 URL）。→ [文档](docs/guide-cron.md)
+- **🌙 你睡觉时把活干完** — 借力操作系统的 **零 daemon** 调度（launchd / systemd / 任务计划程序）。`seek cron`（含一次性 `--max-runs 1` 任务）、或一个 CI 触发文件，都能无人值守地跑完、提交，并把结果**推送到你手机**（ntfy / Slack / Discord / 任意 URL）。→ [文档](docs/guide-cron.md)
 
 ---
 
@@ -100,7 +100,6 @@ DeepSeek 价格（源 [`internal/pricing/pricing.go`](internal/pricing/pricing.g
 | **三层记忆** | 会话 · 项目（衰减分 GC）· 跨项目「soul」（`seek -dream`）。[📘](docs/guide-memory.md) |
 | **Checkpoint** | 每 turn git 快照 + 文件级 `/undo` `/redo` `/restore`。[📘](docs/guide-checkpoint.md) |
 | **后台任务** | 长 build/server 丢后台 → `bg-N`；`monitor` poll / wait / kill。[📘](docs/guide-background.md) |
-| **语义 references** | LSP「谁调用了它」（gopls / pyright / tsserver），grep 兜底。[📘](docs/guide-references.md) |
 | **原生视觉输入** | 粘贴或 `@img.png` → 图片字节原生直发任意支持视觉的模型，各条车道通用（DeepSeek / GLM / OpenAI 兼容 / Anthropic / Gemini / OpenCode Go）。[📘](docs/guide-vision.md) |
 | **文档输入** | `@report.pdf` → DeepSeek 车道走 Files API 服务端解析（`@rich:` 看图文混排），二线车道按 PDF 原生透传；本地资产库存唯一副本。[📘](docs/guide-files.md) |
 | **代码审查** | 分档深度的 diff 审查，支持 `--fix` 和 `--comment`。[📘](docs/guide-code-review.md) |

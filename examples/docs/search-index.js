@@ -22,8 +22,8 @@ window.SEEK_DOCS_INDEX = [
       "Plan Mode v2——确认门工作流",
       "Subagent \u0026 Worktree (v5 柱 G)",
       "子代理 \u0026 Worktree（v5 柱 G）",
-      "Cron / Wakeup / Triggers (v5 柱 H)",
-      "定时 / 唤醒 / 触发（v5 柱 H）"
+      "Cron / Triggers (v5 柱 H)",
+      "定时 / 触发（v5 柱 H）"
     ]
   },
   {
@@ -179,8 +179,8 @@ window.SEEK_DOCS_INDEX = [
   },
   {
     "page": "cron.html",
-    "title": "定时任务 \u0026 唤醒",
-    "titleEn": "Cron \u0026 Wakeup",
+    "title": "定时任务",
+    "titleEn": "Cron",
     "headings": [
       "1. Register a job",
       "1. 注册任务",
@@ -192,8 +192,8 @@ window.SEEK_DOCS_INDEX = [
       "4. OS 通知",
       "5. External triggers (file bridge)",
       "5. 外部触发（文件桥）",
-      "6. schedule_wakeup LLM tool",
-      "6. schedule_wakeup LLM 工具",
+      "6. One-shot jobs (future check-ins)",
+      "6. 一次性任务（未来回访）",
       "7. Troubleshooting",
       "7. 故障排查"
     ]
@@ -289,21 +289,6 @@ window.SEEK_DOCS_INDEX = [
       "平台支持",
       "Configuration",
       "配置"
-    ]
-  },
-  {
-    "page": "references.html",
-    "title": "References — 语义找引用",
-    "titleEn": "References — Semantic Find-References",
-    "headings": [
-      "Install the Server",
-      "装语言服务器",
-      "Usage: grep → references",
-      "用法：先 grep 找声明，再 references 找引用",
-      "When to Use grep Instead",
-      "什么时候用 grep",
-      "Lifecycle",
-      "生命周期"
     ]
   },
   {

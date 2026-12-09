@@ -41,7 +41,7 @@ seek 不引入自己的后台进程。OS 级调度器（launchd / systemd / cron
 - 每次 tick 是**独立子进程**，与主 TUI 完全隔离
 - 无 socket、无 goroutine loop、无常驻内存
 
-代价是 tick 频率受 OS scheduler 精度限制（通常 1 分钟），但这对 cron 类任务已经足够。对于需要秒级精度的 `schedule_wakeup`，用 `@every <duration>` 配合较短 interval。
+代价是 tick 频率受 OS scheduler 精度限制（通常 1 分钟），但这对 cron 类任务已经足够。需要更细的精度时，用 `@every <duration>` 配合较短的 interval。
 
 ### 22.3.2 文件桥而非 socket
 
@@ -89,7 +89,7 @@ seek 支持两种调度语法，在同一个 `--at` / `ParseSchedule` 入口并�
 {"name":"nightly-deps","schedule":"@daily","prompt":"go get -u ./... && go test ./...","max_runs":0,"created_at":"..."}
 ```
 
-字段设计上，`schedule` 将来可以从 `@every 1h` 扩展到 `0 9 * * *`，数据模型不动。`max_runs=0` 表示不限次；`schedule_wakeup` 会设置 `max_runs=1` 跑完自动删除。
+字段设计上，`schedule` 将来可以从 `@every 1h` 扩展到 `0 9 * * *`，数据模型不动。`max_runs=0` 表示不限次；一次性任务（原 `schedule_wakeup`，今天由 `seek cron create --max-runs 1` 创建）用 `max_runs=1` 跑完自动删除。
 
 ### runs/ 目录每条运行一条 JSONL 记录
 
@@ -117,23 +117,25 @@ seek 支持两种调度语法，在同一个 `--at` / `ParseSchedule` 入口并�
 
 这层设计源于一个真实的 bug：第一个 M11.2 实现没有 per-job 锁，结果一个 `@every 5s` 的 job 在某次网络延迟时产生了 6 个并发子进程——dependabot 检查没问题，但 CI 账单上多了 6 倍的 API 调用费。
 
-## 22.6 schedule_wakeup：模型自己排自己
+## 22.6 一次性 cron 任务（原 `schedule_wakeup` 工具已退役）
 
-`schedule_wakeup` 工具是柱 H 的 LLM 接口。它的工作方式：
+> **退役注记（2026-12-09，卡 c_fwukll）**：`schedule_wakeup` LLM 工具整包退役——真实会话 0 次调用，而同形态的一次性 cron 任务（`seek cron create --max-runs 1`）保留可用。下面是柱 H 当时的设计，工具层已删，任务形态未变。
+
+它当时是柱 H 的 LLM 接口。工作方式：
 
 1. 模型调用 `schedule_wakeup(delay_seconds=120, prompt="check CI status")`
 2. 工具写一条 job 到 `jobs.jsonl`：`@every <delay>`，`max_runs=1`
 3. 下次 tick 时该 job 触发，运行 `seek -p 'check CI status'`
 4. 跑完自动清理（`max_runs` 达到上限 → `Store.Delete`）
 
-这个工具的关键意义在于：**agent 可以在自己当前回合结束时给自己排一个未来回合**。不再是"用户敲回车才醒"，而是"30 分钟后自动醒来看结果"。
+这个工具的关键意义在于：**agent 可以在自己当前回合结束时给自己排一个未来回合**。不再是"用户敲回车才醒"，而是"30 分钟后自动醒来看结果"。退役后用户 / CI 仍能用 `seek cron create --at @every 30m --max-runs 1 '<prompt>'` 创建同形状的任务，只是模型不再能自己排。
 
 ### 与 cron 共享同一套基础设施
 
-`schedule_wakeup` 没有自己的存储或调度器——它只是 cron Store 的一个薄包装。`jobs.jsonl` 同时存放用户通过 `seek cron create` 创建的长效 job 和模型通过 `schedule_wakeup` 创建的临时 job。区别只是 `max_runs`：
+`schedule_wakeup` 没有自己的存储或调度器——它只是 cron Store 的一个薄包装。`jobs.jsonl` 同时存放长效 job（`seek cron create`）和一次性 job（当时的模型调用或 `seek cron create --max-runs 1`）。区别只是 `max_runs`：
 
 - 长效 cron：`max_runs=0`
-- 一次性 wakeup：`max_runs=1`
+- 一次性任务：`max_runs=1`
 
 ## 22.7 启动 auto-tick：best-effort 保障
 

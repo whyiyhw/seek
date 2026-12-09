@@ -103,8 +103,9 @@ seek autopilot run "g" --yolo     # ✗ 报错「"--yolo" is a flag… put it BE
 # 每天检查 CI 状态（结合 cron）
 seek cron create --name nightly-refactor --at @daily --autopilot "清理过期 TODO 注释"
 
-# 或通过 schedule_wakeup 让模型自己安排
-# （在对话中说"一小时后检查这个"→ 模型调用 schedule_wakeup 工具）
+# 或直接注册一次性任务（模型自排的 schedule_wakeup 工具已退役，
+# 需要"一小时后检查这个"时用 --max-runs 1 创建一次性 job）
+seek cron create --name check-ci-later --at @every 1h --max-runs 1 "检查 CI 结果并汇报"
 ```
 
 ---

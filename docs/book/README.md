@@ -280,7 +280,7 @@
 - 22.3 关键设计决策（零常驻 daemon / 文件桥 / OS 原生通知 / @every 优先）
 - 22.4 数据模型与目录布局（jobs.jsonl / runs/ / .malformed/ / triggers/）
 - 22.5 Tick 引擎：六步走（Lock→Load→Scan→Run→Update→GC）
-- 22.6 schedule_wakeup：模型自己排自己
+- 22.6 一次性 cron 任务（原 schedule_wakeup 工具，2026-12-09 退役）
 - 22.7 启动 auto-tick：best-effort 保障
 - 22.8 G3 与环境变量叠加（~/.seek/cron/env）
 - 22.9 G4+G5：Run 记录 GC（双轴 age-and-count 回收）
