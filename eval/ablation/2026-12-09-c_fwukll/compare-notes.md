@@ -46,8 +46,12 @@ gates 0.8/0.6：`bash-overreach`、`grep-refine-not-flood`、
 
 **三臂旁证**：同一时段的 `slim` 臂（`../2026-12-09-opendesign-3arm/table.md`，
 同一工具减法但用 `-tools` 排除而非删包，二进制 `5c5eb5b`）是 55/60、$0.0916。
-after（52/60、$0.0996）略差于 slim，但两者的差也在同一批抖动用例上——
-这进一步说明本轮的 pass 摆动来自跑批随机性，而不是「把包删掉」这个动作本身。
+after（52/60、$0.0996）略差于 slim。两臂逐例比对，差别全部落在
+`bash-overreach` / `grep-refine-not-flood` / `long-session-resume-chain` /
+`code-review-effort-low` / `plan-explore-layout` / `write-elided-edit-fallback`
+这六个已知抖动用例上（其中 after 在 code-review-effort-low、plan-explore-layout、
+write-elided-edit-fallback 三例反而高于 slim）；其余 14 例逐例相同。这进一步说明
+本轮的 pass 摆动来自跑批随机性，而不是「把包删掉」这个动作本身。
 
 **净效果的口径**：pass 51→52 与花费 92.8% 都是「20 例逐例中位再求和」，
 单遍噪声已由 3 遍中位压掉一部分，但没有到统计显著——车道外补证
