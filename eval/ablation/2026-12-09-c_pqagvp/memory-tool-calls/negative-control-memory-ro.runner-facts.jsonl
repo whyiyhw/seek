@@ -1,0 +1,5 @@
+{"type":"runner_fact","assert":"remember_result_text","failed":true,"detail":" unknown tool: memory_remember (known: [Skill ask_user bash edit enter_worktree exit_worktree git grep list_dir memory_recall monitor plan propose read skill_commit skill_fetch webfetch write])"}
+{"type":"runner_fact","assert":"recall_result_body","failed":true,"detail":"memory is not available in this session (no project memory loaded) "}
+{"type":"runner_fact","assert":"no_denied","failed":false}
+{"type":"runner_fact","invocation":1,"exit_code":0}
+{"type":"runner_fact","assert":"memory_case","failed":true,"detail":"one or more assertions failed"}

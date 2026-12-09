@@ -44,6 +44,16 @@ Every early-out emits a **failed** fact: an empty stream would otherwise
 read as every bound vacuously satisfied (`plan-e2e`'s doctrine, see its
 `runner.sh`).
 
+**Negative control (run once, 2026-12-09, `-memory rw` → `-memory ro`)**:
+the assertions are not vacuous. Flipping the mount to `ro` makes the scripted
+model's `memory_remember` disappear (`unknown tool: memory_remember …`,
+`remember_result_text: failed`) and forces the recall leg to the wrong branch
+(`memory is not available in this session …`, `recall_result_body: failed`),
+so the case goes red exactly where the slimming could have broken it. The
+`record_only` RECORD line stays green regardless — read the per-round
+`PASS/FAIL` line and the two `runner_fact` lines, not the summary
+(`docs/pitfalls/eval/record-only-cases-hide-their-verdict-in-the-per-round-line-reading-the-record-line-passes-anything.md`).
+
 **Why `record_only`**: the case is a mechanical plumbing pin with a
 scripted model — its pass/fail is deterministic, so there is nothing
 about model behaviour to calibrate before gating. It is recorded so it
