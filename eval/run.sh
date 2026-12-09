@@ -876,6 +876,7 @@ run_one() {
   # own invocations (exported above; empty when the lane is off) and
   # inherit the lane's exported credential env vars.
   local runner_file="$case_dir/runner.sh"
+  local direct_run=0
   if [[ -f "$runner_file" ]]; then
     ( cd "$repo_root" && \
       SEEK_EVAL_BINARY="$binary" \
@@ -896,6 +897,7 @@ run_one() {
   # is empty for every non-ablation invocation. $provider_args likewise
   # (provider-lane flags; "-provider opencode" on the default lane,
   # empty only on the explicit SEEK_EVAL_PROVIDER=deepseek fallback).
+  direct_run=1
   ( cd "$repo_root" && "$binary" -yolo -no-save -max-turns "$max_turns" -json $seek_extra_args $provider_args -p "$prompt" ) \
     > "$out_file" 2>/dev/null
   fi
@@ -1104,6 +1106,17 @@ run_one() {
   if [[ "$judge_verdict" == "fail" && "$judge_mode" == "gate" ]]; then
     failures=$($JQ -n --argjson f "$failures" --arg m "$judge_reason" \
       '$f + [$m | .[0:200] | "judge: \(.)"]')
+  fi
+
+  # No-run floor: a direct invocation that emitted no agent_end never ran
+  # the agent (startup exit — e.g. -tools naming an unmounted tool — or a
+  # provider/quota failure before the first turn). Bounds are all
+  # ceilings for most cases, so without this floor such a row reads as a
+  # zero-token PASS and drags ablation cost ratios down. Runner cases are
+  # exempt: several legitimately emit no agent_end and bind
+  # exact_/min_agent_ends themselves.
+  if (( direct_run )) && [[ "$($JQ -r '.agent_ends' <<<"$metrics")" == "0" ]]; then
+    failures=$($JQ -c '. + ["agent_ends: no run (seek emitted no agent_end)"]' <<<"$failures")
   fi
 
   local pass="true"
