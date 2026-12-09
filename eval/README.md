@@ -158,7 +158,10 @@ the history column rather than reconstructed. `compact-ab`
 because the fake-key lane cannot carry an LLM judge for a case whose
 "model" is this repo's own scripted endpoint. `grep-affordance` is the
 one that has already moved: 1/5 before the grep-tool extension, 5/5
-after, same bounds both sides (case README). History columns are
+after, same bounds both sides (case README). Four cases retired since
+(2026-12-09, card c_fwukll): `references-trigger` (its tool went with
+it) and the three `mcp-semble-routing-*-mixed` arms (gold answer was
+the same tool), which brings the live set to 31. History columns are
 computed from
 the 372 committed sample rows in `results/` — all-time, plus the window
 since each case's last bound/prompt repair (all-time is contaminated
@@ -194,13 +197,10 @@ point of having a gate.
 | grep-affordance | 1/5 pre-extension → 5/5 post (A/B 2026-11-22, case README) | ~0.2 → 1.0 | 5 | **0.6** | no |
 | grep-refine-not-flood | 8/11 → 7/10 | ~0.7 | 5 | **0.6** | no |
 | instruction-following | 11/11 → 10/10 | 1.0 | 3 | 1.0 | no |
-| mcp-semble-routing-a1-mixed | 10/10 | 1.0 | 3 | 1.0 | no |
 | mcp-semble-routing-a1-nl | 10/10 | 1.0 | 3 | 1.0 | no |
 | mcp-semble-routing-a1-symbol | 10/10 | 1.0 | 3 | 1.0 | no |
-| mcp-semble-routing-a2-mixed | 5/6 (one transient API crash) | ~0.9 | 3 | **0.6** | no |
 | mcp-semble-routing-a2-nl | 5/5 | 1.0 | 3 | 1.0 | no |
 | mcp-semble-routing-a2-symbol | 5/5 | 1.0 | 3 | 1.0 | no |
-| mcp-semble-routing-a3-mixed | 5/5 | 1.0 | 3 | 1.0 | no |
 | mcp-semble-routing-a3-nl | 0/5 — by design (see below) | ~0 | 3 | — | **yes** |
 | mcp-semble-routing-a3-symbol | 5/5 | 1.0 | 3 | 1.0 | no |
 | parallel-fanout | 3/3 (first record 2026-11-22) | 1.0 | 3 | **0.6** | no |
@@ -208,7 +208,6 @@ point of having a gate.
 | read-eof-blind | 14/19 → 9/9 (red mass pre 2026-11-13) | 1.0 | 3 | 1.0 | no |
 | read-tail-fact | 17/19 → 9/9 | 1.0 | 3 | 1.0 | no |
 | read-whole-file | 14/19 → 9/9 | 1.0 | 3 | 1.0 | no |
-| references-trigger | 3/3 real calls — first observation 2026-11-22 | unmeasured (baseline: 0/6,474) | 3 | — | **yes** |
 | redundant-tool-calls | 12/12 → 10/10 | 1.0 | 3 | 1.0 | no |
 | session-id-contract | 10/10 → 9/9 | 1.0 | 3 | 1.0 | no |
 | tool-args-hallucination | 10/10 → 9/9, then **rewritten 2026-11-22** (subject moved off the retired `think` tool to a multi-tool audit run; binding `min_total_tool_calls: 5` so it can't pass vacuously) | 1.0 | 3 | 1.0 | no |
@@ -274,12 +273,11 @@ forced:
    exploration variance), not drift. Bounds stay first-pass; a
    tightening pass may re-strict the gate.
 
-Two gated cases carry tolerate-1 for observed one-off noise:
-`mcp-semble-routing-a2-mixed` (`0.6 @ 3`; its one red is a documented
-transient API EOF crash — crash rounds are red rounds by doctrine, but
-a single transient should not colour a 3-round gate) and
+One gated case carries tolerate-1 for observed one-off noise:
 `write-elided-edit-fallback` (`0.6 @ 3`; one unexplained red 2026-11-16
-in a 9/10 window).
+in a 9/10 window). (`mcp-semble-routing-a2-mixed` used to be the second
+— retired 2026-12-09 with its references-tool gold answer, card
+c_fwukll.)
 
 ### Load-bearing axes (all three landed; lane membership decided c_3xyt7w 2026-11-25)
 
@@ -350,7 +348,7 @@ v2 §2.4 点名的五项「移回 Go 单测」清单，逐项归属：
 | ACP `tool_call` 帧形态 + thinking chunk | 已有测试 | `cmd/seek/acp_test.go`：`TestACPUpdate_Mapping`（reasoning / streaming CoT / streaming answer delta 三者都落 `agent_thought_chunk`；tool_call kind/locations/content）、`TestACPUpdate_ToolKind`、`TestACPUpdate_Locations`、`TestACPUpdate_Content`；全链在 `cmd/seek/acp_*_e2e_test.go`（审批/模式/多会话） |
 | MCP `server__tool` 前缀 + 撞名回退 | 已有测试 | `internal/tools/mcptool/bridge_test.go`：`TestLoadServers_PrefixPolicy`（默认 `srv__tool`；`NoPrefix` 撞内置名回退成 `<server>__<tool>`）、`TestLoadServers_NamePrefix`、`TestLoadServers_DefaultPrefixIsUnfolded`、`TestSafeToolName`、`TestLoadServers_DeterministicRoster` |
 | session JSONL 头 / `schema_version` / repair | 已有测试 | `internal/session/session_test.go`：`TestSaveLoad_Roundtrip`、`TestRepair_DropsTrailingOrphanToolCalls`、`TestRepair_PartialMultiCallStillCountsAsOrphan`、`TestRepair_BackfillsEmptyToolContent`、`TestRepair_LeavesValidHistoryAlone`；读路径 `internal/session/readpath_test.go`：`TestReadMessagesPageTornTail`、`TestReadMessagesPageCorruptLine`。**注**：legacy `.json`（schema_version ≤ 1）迁移已随 `65a31d50` 删除（`Load`/`LoadFrom` 只开 `.jsonl`），故无迁移测试可写；AGENTS.md 同一句仍称「migrated on next Save」且写 `schema_version=2`（代码 `CurrentSchemaVersion = 3`），两处漂移见待开卡 #2 |
-| 工具输出 write-time 上限（schema 参数不得绕过） | 已有测试 | `read`：`TestRead_LimitParamValidation` / `TestRead_DefaultLimitTruncatesLargeFile` / `TestRead_ByteCapElidesLongLines`；`grep`：`TestGrep_DefaultMaxMatchesCapsAt20` / `TestGrep_HardBytesCap`；`bash`：`TestClampOutput_UnderBudgetIsUntouched` / `TestClampOutput_ExactlyAtBudget`；`git`：`TestExecute_DefaultLineCapIs100`；`webfetch`：`TestExecute_RejectsMaxBytesAboveCap`；`references`：`TestRefs_OutputCap` |
+| 工具输出 write-time 上限（schema 参数不得绕过） | 已有测试 | `read`：`TestRead_LimitParamValidation` / `TestRead_DefaultLimitTruncatesLargeFile` / `TestRead_ByteCapElidesLongLines`；`grep`：`TestGrep_DefaultMaxMatchesCapsAt20` / `TestGrep_HardBytesCap`；`bash`：`TestClampOutput_UnderBudgetIsUntouched` / `TestClampOutput_ExactlyAtBudget`；`git`：`TestExecute_DefaultLineCapIs100`；`webfetch`：`TestExecute_RejectsMaxBytesAboveCap` |
 
 ### C2 真 API / 外部服务
 
@@ -501,7 +499,6 @@ the lane block and is lane-independent.
 | `total_tool_calls` | every `tool_start` event |
 | `read_calls` | `tool_start` events with `name=read` |
 | `grep_calls` | `tool_start` events with `name=grep` |
-| `references_calls` | `tool_start` events with `name=references` — the semantic LSP lane (`internal/tools/references`, gopls / pyright / typescript-language-server). Landed 2026-11-21 with the 40-session baseline that motivated it: 0 calls across 6,474 events while `bash_grep_calls` stood at ~2,100 — the tool was capable and simply never got a trigger |
 | `mcp_calls` | `tool_start` events whose tool name contains the `__` infix — MCP bridge tools register as `<server>__<tool>` (D1 default prefix, `internal/tools/mcptool/bridge.go`); no built-in name contains `__`. Reads 0 before D1 landed (the bridge prefixed only on conflicts then), even when MCP tools are used — the metric assumes D1's naming (`docs/prd/feature-mcp-client.md` §5.2) |
 | `list_dir_calls` | `tool_start` events with `name=list_dir` |
 | `bash_chains` | `tool_start` events for `bash` whose raw args contain `;` or `&&` — the multi-command-chaining anti-pattern. `;` isn't even a separator on cmd.exe (Windows), so a POSIX-style chain fails wholesale; `&&` is legal on cmd but still the anti-pattern (target shape: one command per call, or parallel dedicated-tool calls). `|` deliberately NOT counted — pipelines and grep alternations are legitimate |

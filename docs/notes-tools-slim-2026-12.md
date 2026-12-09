@@ -275,7 +275,7 @@ schema 字节配方：任选一种**不落工作树**的方式挂一个外部测
 
 | 刀 | 卡 | 删了什么 | 备注 |
 |---|---|---|---|
-| | | | |
+| S1a+S1b+S2 | c_fwukll（2026-12-09，合入前） | `internal/tools/references` + `internal/lspclient`（S1b）与 `internal/tools/wakeup`（S2）三个包；eval 侧 `cases/references-trigger/`、`references_calls` 提取器与结果键、三个 `mcp-semble-routing-*-mixed` 用例（gold 答案就是 `references`）；`main.go` 挂载点/ACP 映射、`sysprompt` 清单行、`guide-references.md` 与站点页、cron/architecture/README 措辞 | 实测每请求前缀差 **−3,165 B**：工具 schema 22 件 33,744 B → 20 件 31,304 B（**−2,440 B**，与审计预估的 1,237+1,168 基本吻合）；sysprompt 少一行 `references`（−707 B 实测，清单行本身 713 B）。抓包配方与两份请求体读数在 `eval/ablation/2026-12-09-c_fwukll/capture.md`。`routines`（`seek cron`）本身未动，一次性任务改由 `seek cron create --max-runs 1` 表达 |
 
 **可开卡（按性价比排序）**
 

@@ -49,7 +49,6 @@ import (
 	"github.com/whyiyhw/seek/internal/i18n"
 	"github.com/whyiyhw/seek/internal/keymap"
 	"github.com/whyiyhw/seek/internal/keyscli"
-	"github.com/whyiyhw/seek/internal/lspclient"
 	"github.com/whyiyhw/seek/internal/mcpconfig"
 	"github.com/whyiyhw/seek/internal/memory"
 	"github.com/whyiyhw/seek/internal/memorycli"
@@ -94,10 +93,8 @@ import (
 	plantool "github.com/whyiyhw/seek/internal/tools/plan"
 	"github.com/whyiyhw/seek/internal/tools/propose"
 	"github.com/whyiyhw/seek/internal/tools/read"
-	"github.com/whyiyhw/seek/internal/tools/references"
 	"github.com/whyiyhw/seek/internal/tools/skillinstall"
 	"github.com/whyiyhw/seek/internal/tools/skilltool"
-	"github.com/whyiyhw/seek/internal/tools/wakeup"
 	"github.com/whyiyhw/seek/internal/tools/webfetch"
 	"github.com/whyiyhw/seek/internal/tools/websearch"
 	"github.com/whyiyhw/seek/internal/tools/write"
@@ -1171,17 +1168,6 @@ func run() error {
 	bgMgr := bgjob.New()
 	defer bgMgr.Shutdown()
 
-	// Language-server manager for the references tool (v6 柱 L). Like
-	// bgMgr it's session-scoped: servers are bound to ctx (the session,
-	// NOT a turn) and Shutdown kills them when run() returns, so no gopls
-	// is orphaned (PRD feature-lsp.md §4 D4).
-	lspRoot := policy.CWD()
-	if lspRoot == "" {
-		lspRoot, _ = os.Getwd()
-	}
-	lspMgr := lspclient.New(lspRoot, ctx)
-	defer lspMgr.Shutdown()
-
 	// `seek goal run` drives the MAIN agent unattended (loops until a
 	// condition is met), so — like autopilot's subagents — its bash must
 	// deny remote-mutating ops (no `git push` / `gh pr` while you're away).
@@ -1273,7 +1259,6 @@ func run() error {
 		Add(guarded(read.New(policy).
 			WithLimits(readCfg.ReadMaxLimit(), readCfg.ReadWholeReadBytes()).
 			WithObserver(observed))).
-		Add(references.New(lspMgr)).
 		Add(guarded(grep.New())).
 		Add(guarded(listdir.New())).
 		Add(write.New(policy).WithSnapshotter(checkpointSnapshotter{m: ckMgr}).WithObserver(observed)).
@@ -1303,20 +1288,6 @@ func run() error {
 	if wtMgr != nil {
 		reg.Add(enterworktree.New(wtMgr)).
 			Add(exitworktree.New(wtMgr))
-	}
-
-	// v5 柱 H schedule_wakeup tool — the model's surface over
-	// internal/routines for one-shot future-time wake-ups
-	// (feature-routines.md §3.7). Registration gated on Store
-	// availability: a read-only ~/.seek/ (rare but possible
-	// e.g. on locked-down CI runners) means we can't persist
-	// jobs, and the tool would just fail every call — cleaner
-	// to omit it from the registry entirely so the model
-	// doesn't even see it as an option.
-	if cronStore, err := routines.OpenStore(); err == nil {
-		reg.Add(wakeup.New(cronStore))
-	} else {
-		fmt.Fprintln(os.Stderr, "wakeup: cron store unavailable, schedule_wakeup tool not registered:", err)
 	}
 
 	// webfetch: opt-out via SEEK_NO_WEBFETCH for air-gapped /
@@ -4718,7 +4689,7 @@ func acpToolTitle(name, args string) string {
 // client would treat specially.
 func acpToolKind(name string) string {
 	switch name {
-	case "read", "list_dir", "references":
+	case "read", "list_dir":
 		return "read"
 	case "grep":
 		return "search"

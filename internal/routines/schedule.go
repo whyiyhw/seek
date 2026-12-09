@@ -1,8 +1,8 @@
 // Package routines implements v5 柱 H — time-axis orchestration.
-// Cron jobs (registered via `seek cron create`), one-shot wakeups
-// (model-driven via `schedule_wakeup`), and external triggers
-// (CI webhooks via file bridge) all share the same Store + tick
-// engine + per-platform OS notification adapter.
+// Cron jobs (registered via `seek cron create`, including one-shot
+// `--max-runs 1` jobs) and external triggers (CI webhooks via file
+// bridge) share the same Store + tick engine + per-platform OS
+// notification adapter.
 //
 // See docs/prd/archive/feature-routines.md for the full design — in
 // particular §3 (data model + signatures) and §5 (integration
@@ -19,9 +19,8 @@
 //     per due job. Zero daemon (PRD v5.md §2.5).
 //
 // The package depends ONLY on stdlib + internal/paths. Cron-tool
-// surface lives in sibling packages: internal/routinescli (CLI),
-// internal/tools/wakeup (LLM tool), internal/tui (status bar
-// badge).
+// surface lives in sibling packages: internal/routinescli (CLI)
+// and internal/tui (status bar badge).
 package routines
 
 import (

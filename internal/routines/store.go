@@ -230,10 +230,10 @@ func (s *Store) Delete(name string) error {
 //
 // When MaxRuns > 0 and RunCount reaches it, the job is
 // DELETED rather than left around with an unreachable
-// NextRun. This is load-bearing for schedule_wakeup
-// (max_runs=1) — without auto-delete, the user's
-// `seek cron list` fills up with completed one-shot wakeups
-// (feature-routines.md §8 risk row).
+// NextRun. This is load-bearing for one-shot jobs
+// (`seek cron create --max-runs 1`) — without auto-delete,
+// the user's `seek cron list` fills up with completed one-shot
+// jobs (feature-routines.md §8 risk row).
 //
 // Returns ErrJobNotFound if name no longer exists (raced with
 // Delete). Callers errors.Is.

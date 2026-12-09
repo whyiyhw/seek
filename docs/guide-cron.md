@@ -1,8 +1,8 @@
 # seek cron — 跨平台启用指南 / Cross-platform setup guide
 
-`seek cron` 让定时任务、模型自调用唤醒、外部系统触发都跑在你机器上的 OS 调度器里——**seek 自身没有任何常驻进程**。这意味着启用 = 教 OS 调度器每分钟跑一次 `seek cron tick`，剩下的 seek 自己搞定。
+`seek cron` 让定时任务（含一次性 `--max-runs 1` 任务）、外部系统触发都跑在你机器上的 OS 调度器里——**seek 自身没有任何常驻进程**。这意味着启用 = 教 OS 调度器每分钟跑一次 `seek cron tick`，剩下的 seek 自己搞定。
 
-> `seek cron` runs your scheduled prompts, model-self-scheduled wakeups, and external triggers from your machine's native scheduler — **seek itself has no resident process**. Setup means teaching the OS scheduler to run `seek cron tick` every minute; seek handles the rest.
+> `seek cron` runs your scheduled prompts (one-shot `--max-runs 1` jobs included) and external triggers from your machine's native scheduler — **seek itself has no resident process**. Setup means teaching the OS scheduler to run `seek cron tick` every minute; seek handles the rest.
 
 本指南覆盖三平台的 schedule 注册、env 注入、OS 通知现状，以及外部触发文件桥。CLI 参考见 `seek cron help`；架构与设计见 [`docs/prd/archive/feature-routines.md`](./prd/archive/feature-routines.md)。
 

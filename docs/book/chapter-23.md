@@ -1,7 +1,7 @@
 # 第 23 章：v6 五柱 — 单点工具补齐（I · J · K · L · M）
 
 > **对应版本**：v0.7.x
-> **对应代码**：`internal/askuser/`、`internal/tools/askuser/`、`internal/skill/builtin/code-review.md`、`internal/tui/commands.go`（`/code-review`）、`internal/bgjob/`、`internal/tools/bash/bg_*.go`、`internal/tools/monitor/`、`internal/lspclient/`、`internal/tools/references/`、`internal/routines/webhook.go`、`internal/config/config.go`（`push_webhooks`）
+> **对应代码**：`internal/askuser/`、`internal/tools/askuser/`、`internal/skill/builtin/code-review.md`、`internal/tui/commands.go`（`/code-review`）、`internal/bgjob/`、`internal/tools/bash/bg_*.go`、`internal/tools/monitor/`、`internal/routines/webhook.go`、`internal/config/config.go`（`push_webhooks`）——柱 L 的 `internal/lspclient/` 与 `internal/tools/references/` 已于 2026-12-09 退役（卡 c_fwukll），§23.5 保留设计史
 > **PRD**：[`docs/prd/archive/v6.md`](../prd/archive/v6.md) · `docs/prd/feature-{askuser-v2,code-review,bash-monitor,lsp,mobile-push}.md`
 > **验收**：5/5 柱全部落地；每柱有独立测试套 `-race` 绿
 > **起点**：第 22 章（v5 柱 H 时序触发 Routines）。v5 关闭了 seek 与 Claude Code 之间最后三个架构级 P0 缺口，剩余的差距收敛为 5 项互不耦合的**单点工具**——每个都是"一天到一周"的量级，没有共享基础设施，可以独立 ship。
@@ -149,7 +149,9 @@ commit `b640199`。测试套覆盖了 bg 启动 + poll + wait + kill 全流程�
 
 ---
 
-## 23.5 柱 L — LSP References 语义找引用
+## 23.5 柱 L — LSP References 语义找引用（2026-12-09 退役）
+
+> **退役注记（2026-12-09，卡 c_fwukll）**：`references` 工具与 `internal/lspclient` 整链删除——真实会话 0 次调用（850 会话 6,474 次工具调用的普查），唯一 eval 绑定是一个 record_only 用例。本节按当时的设计演化讲述，历史原样保留；今天找引用回落到 `grep` + `read`。
 
 ### 23.5.1 最贵的 P1
 

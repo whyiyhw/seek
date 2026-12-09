@@ -164,7 +164,7 @@ func TestACPRawValue(t *testing.T) {
 // by it; unknown tools must fall to "other", never "").
 func TestACPUpdate_ToolKind(t *testing.T) {
 	for name, want := range map[string]string{
-		"read": "read", "list_dir": "read", "references": "read",
+		"read": "read", "list_dir": "read",
 		"grep": "search",
 		"edit": "edit", "write": "edit",
 		"bash": "execute", "git": "execute", "monitor": "execute",
