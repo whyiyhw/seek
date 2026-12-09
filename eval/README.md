@@ -16,10 +16,11 @@ signal, not proof; trends across versions are what matter.
 ```
 eval/
 ├── run.sh          # eval/run.sh [case] [binary]   (defaults: all cases, ./seek)
-├── ablate.sh       # eval/ablate.sh [case] [binary] — bare-core vs full dual run (below)
+├── ablate.sh       # eval/ablate.sh [case] [binary] — bare-core vs full, N passes per lane (below)
 ├── lane-release.txt  # release lane case list (eval/run.sh --lane release; "发版前跑什么")
 ├── lane-core.txt     # nightly core lane case list (eval/run.sh --lane core; same section)
 ├── lane-anchor.txt   # 外部锚任务集车道（eval/run.sh --lane anchor; eval v3 A, below）
+├── lane-ablation.txt # ablation case set, not a gate (SEEK_ABLATE_LANE=ablation eval/ablate.sh; § Ablation)
 ├── cases/
 │   └── <name>/
 │       ├── README.md   # what the case probes + the bug it came from
@@ -521,8 +522,8 @@ the lane block and is lane-independent.
 | `nonzero_exits` | `runner_fact` lines with `exit_code != 0` — a runner.sh's channel for process-level results (exit codes aren't in the JSONL stream); 0 for default-invocation cases |
 | `runner_assert_failures` | `runner_fact` lines with `failed == true` — a runner.sh's channel for mechanical judgement assertions (task-level scoring; first user: plan-e2e's A1–A10, see "Load-bearing axis cases" below). Generic: any runner may emit failed-facts |
 | `turns` | `turn_end` events |
-| `completion_tokens` | cumulative generated tokens (`agent_end.completion_tokens`) — verbosity/thoroughness proxy |
-| `cache_hit_tokens` | MAX `agent_end.cache_hit_tokens` across the stream (not the first event) — in a runner-chained fresh+resume case the hit lands on the resume run, whose re-sent prefix finds the provider's server cache warm; 0 means the provider's cache detail never reached `agent_end` at all (see `eval/cases/glm-lane-contract/`) |
+| `completion_tokens` | the case's billed generated tokens, read by `run.sh`'s `billed_tokens`. `agent_end` is a **session-to-date cumulative**, not "this invocation" — seek replays the prior session's saved usage on `-resume` (`internal/cache` `Tracker.SetBase`), so the n-th link of a fresh → `-resume` chain reads n × its own usage. `billed_tokens` therefore takes the FINAL `agent_end` of each `session_id` and adds up distinct sessions and no-id (`-no-save`) `agent_end`s: everything is billed exactly once, and a plain case still reads its single count. Verbosity/thoroughness proxy |
+| `cache_hit_tokens` | same `billed_tokens` read as the row's `prompt_tokens` / `completion_tokens` — the three must share one aggregation. Reading prompt off the FIRST `agent_end` and the hit off the last once reported hit > prompt, a negative miss that skewed ablation totals (c_bf4q4x); summing every `agent_end` instead makes the symptom vanish while billing a resumed chain's history 1+2+…+n times (a 10-link chain read 5.5×). In such a chain the hit lands on the resume run, whose re-sent prefix finds the provider's server cache warm; 0 means the provider's cache detail never reached `agent_end` at all (see `eval/cases/glm-lane-contract/`). Pitfall: `docs/pitfalls/eval/agent_end-tokens-are-session-cumulative-…` |
 | `review_line_refs` | count of `line N` / `LN` references in the assistant's text — rough "how many findings" proxy (deliberately ignores severity words so it doesn't echo the effort vocabulary) |
 | `agent_calls` | `tool_start` events with `name=agent` — subagent spawns + continuations (`internal/tools/agent`) |
 | `agent_bg_calls` | `agent` tool_starts whose parsed args carry `run_in_background=true` — the D1 detached-spawn shape; the E4 model-side assertion that the spawn was actually background |
@@ -684,15 +685,33 @@ parse with jq, never line-by-line (see `docs/pitfalls.md`).
 
 ## Ablation: bare-core vs full dual run (v8 pillar T)
 
-`eval/ablate.sh [case] [binary]` runs every case **twice** — once with
-the default (full) tool registry, once with the bare v8 kernel five
-(`-tools read,edit,write,bash,grep`) — and prints a per-case F/B
-comparison table (pass, turns, tool_calls, prompt/completion tokens,
-cost) plus a TOTAL row. The table also lands in
-`eval/ablation/<date>-<version>.md`; per-lane JSONL rows stay in
-`eval/ablation/{full,bare}/`. Output files are **not** checked in
-automatically — commit a `.md` by hand when a run is meant to backfill
-[`docs/prd/v8.md`](../docs/prd/v8.md) §9.
+`eval/ablate.sh [case] [binary]` runs every case in two lanes — the
+default (full) tool registry and the bare v8 kernel five
+(`-tools read,edit,write,bash,grep`) — for **N passes each** (default
+3), and prints a per-case F/B comparison table (pass, turns,
+tool_calls, prompt/completion tokens, cost — numeric cells are the
+**median** over passes) plus a TOTAL row and a dispersion block (each
+pass's own bare/full cost ratio, cache hit rate per lane). The table
+also lands in `eval/ablation/<date>-<version>-<run>.md`; per-lane JSONL
+rows stay in `eval/ablation/{full,bare}/`, tagged
+`{ablate_run, ablate_pass}` so the table reads only its own run. Output
+files are **not** checked in automatically — commit a `.md` by hand
+when a run is meant to backfill [`docs/prd/v8.md`](../docs/prd/v8.md) §9.
+
+| Env var | Effect |
+|---|---|
+| `SEEK_ABLATE_PASSES` | passes per lane, integer ≥ 1 (default 3). Passes are interleaved (full p1, bare p1, full p2, …), each a separate `run.sh` call at `--rounds 1` — not `run.sh --rounds N`, which repeats one case back to back so later rounds hit the provider cache on that exact prompt and understate both cost and spread |
+| `SEEK_ABLATE_LANE` | run `eval/lane-<name>.txt` instead of all cases (forwarded as `run.sh --lane`; exclusive with a case name). `lane-ablation` is the curated set: the 2026-11-18 cases that are actually comparable plus `long-session-resume-chain` and `plan-explore-layout` |
+
+**What TOTAL counts** (c_bf4q4x — on the first run's data, dropping
+its two hit > prompt rows alone moved "bare saves 43%" to ~27%; all
+three rules below give ~23%): only cases that are comparable. Excluded and named in the table's last column —
+(1) lane-**invariant** `runner.sh` cases: unless a runner forwards
+`SEEK_EVAL_EXTRA_ARGS`, both lanes run the identical command and the
+delta is noise ("forwards" = `runner.sh`, or an `eval/tools/*.sh` it
+names, references the variable — the anchor shims qualify);
+(2) rows with `cache_hit_tokens > prompt_tokens` (a negative miss is an
+accounting bug, not data); (3) cases missing from either lane.
 
 **Both lanes write to `eval/ablation/`, never to `eval/results/`** —
 that dir is the trend reports' data source, and ablation rows there
@@ -708,7 +727,7 @@ human decision, see § "Provider lane"):
 | Env var | Effect |
 |---|---|
 | `SEEK_EVAL_RESULTS_DIR` | redirect the JSONL sink (default `eval/results`) |
-| `SEEK_EVAL_EXTRA_ARGS` | extra seek args appended to the default invocation (space-separated flag list, word-split by design); also passed through to `runner.sh` cases in the env — runners that build their own invocations opt in by forwarding it (none do yet, so their F/B rows are lane-invariant; `ablate.sh` footnotes them) |
+| `SEEK_EVAL_EXTRA_ARGS` | extra seek args appended to the default invocation (space-separated flag list, word-split by design); also passed through to `runner.sh` cases in the env — runners that build their own invocations opt in by forwarding it (the anchor runner, `long-session-resume-chain` and `plan-explore-layout` do; the rest are lane-invariant and `ablate.sh` leaves them out of TOTAL) |
 
 Cost in the table uses the deepseek-v4.1-flash card
 (`internal/pricing`); rows carry no model id, so on other lanes read
@@ -727,7 +746,14 @@ lives inside a checked-in test. A fake `seek` prints a fixed JSONL
 stream and switches streams when it sees `-tools`; the test asserts
 the dual run exits 0, the table lands in `eval/ablation/` with
 lane-distinct F/B cells (`tool_calls 1/2` proves `SEEK_EVAL_EXTRA_ARGS`
-actually reached the invocation), `eval/results/` gains nothing, and —
+actually reached the invocation), a temporary lane of synthetic cases
+lands in TOTAL exactly as the rules above say (plain case and a
+forwarding runner in; a hit > prompt case and non-forwarding runners
+out and named), rows carry `ablate_run`/`ablate_pass` and a second run
+never reads the first one's rows, the three token fields follow the
+`billed_tokens` rule (same-session chain → final cumulative; distinct
+sessions and no-id `agent_end`s add up), bad knobs exit 2,
+`eval/results/` gains nothing, and —
 with both env knobs unset — `run.sh`'s stdout, stderr and result rows
 are byte-identical to the last pre-knob `run.sh` blob (extracted
 mechanically from git history; only fields that differ between any two
@@ -737,6 +763,28 @@ under `eval/ablation/` (mtime-guarded: pre-existing ablation data is
 untouched) and fails loudly if normalisation ever degrades to empty
 output — an early revision shipped exactly that false-green.
 
+Two legs were added on the card's re-dispatch (c_bf4q4x), after a
+mutation run showed the statistics had no numeric assertions at all
+(median → first/last/mean/max, an inverted ratio and a swapped hit-rate
+lane all survived):
+
+- **Numeric pins.** A second fake stream varies with the call ordinal,
+  so each pass reports different numbers. Over 3 passes (and 2, for the
+  even branch) the test pins the per-case MEDIAN, TOTAL as the sum of
+  per-case medians, each pass's own bare/full ratio, the dispersion
+  range, the median-based ratio and the per-lane cache hit rate against
+  hand-computed values.
+- **Real-binary billing proof.** The hand-written streams encode whatever
+  semantics their author assumed — the superseded "sum every `agent_end`"
+  fix was self-consistent and green on them. So the REAL seek binary is
+  built and driven against a loopback fake endpoint with a constant usage
+  block through a fresh → `-resume` → `-resume` runner: the seek side
+  must report `agent_end.prompt_tokens` 100/200/300 (session-to-date
+  cumulative) and the row must bill 300/120/15 — the final cumulative,
+  i.e. the chain's real cost (summing would read 600). Needs `go`,
+  `python3` and `curl`; no key, nothing leaves loopback, and the session
+  lands in a throwaway `SEEK_HOME`.
+
 ## Provider lane: test traffic on the OpenCode Go plan (c_ffzic2)
 
 **口径（v8.md §9.1）：测试默认 OpenCode Go 套餐 DeepSeek（订阅内）；计量真 key 仍仅 `--only` 人工指名或卡面明示授权。** Batch/unattended eval runs (three-arm comparisons, regressions, ablation lanes) must never burn the metered DeepSeek key — since the 2026-11-20 user call (疑点 A option (a)) the harness's **default lane IS the OpenCode Go subscription's `deepseek-v4.1-flash`**: all four knobs unset steers every seek invocation there, and the only way back to the metered key lane is the explicit `SEEK_EVAL_PROVIDER=deepseek` (a human decision — the env form of 人工指名).
@@ -745,12 +793,14 @@ Four `run.sh` env knobs (all four unset = **default opencode lane**, not the his
 
 | Env var | Effect |
 |---|---|
-| `SEEK_EVAL_PROVIDER` | `deepseek` \| `opencode` \| `compatible`. Unset = `opencode` (OpenCode Go plan; seek's own lane, default model `deepseek-v4.1-flash`). `deepseek` = explicit fallback to the metered key lane — the historical invocation shape (no `-provider` flag, env `DEEPSEEK_API_KEY` untouched by the scrub). `compatible` = any OpenAI-compatible endpoint |
+| `SEEK_EVAL_PROVIDER` | `deepseek` \| `opencode` \| `opendesign` \| `compatible`. Unset = `opencode` (OpenCode Go plan; seek's own lane, default model `deepseek-v4.1-flash`). `opendesign` = the OpenDesign Cloud subscription — the second subscription lane, for when the Go plan's window is spent (c_bf4q4x); its default wire model is the same `deepseek-v4.1-flash`, so ablation rows stay comparable across the two. `deepseek` = explicit fallback to the metered key lane — the historical invocation shape (no `-provider` flag, env `DEEPSEEK_API_KEY` untouched by the scrub). `compatible` = any OpenAI-compatible endpoint |
 | `SEEK_EVAL_MODEL` | model id, passed as `-model`; with `opencode` unset it IS `deepseek-v4.1-flash` (seek's lane default) |
-| `SEEK_EVAL_BASE_URL` | endpoint override (full POST target), passed as `-base-url` **and** exported as `OPENCODE_BASE_URL` so a `providers.opencode.base_url` config preset can't out-rank the flag inside seek |
-| `SEEK_EVAL_API_KEY` | lane credential, exported as the lane's canonical env var (`DEEPSEEK_API_KEY` / `OPENCODE_API_KEY` / `OPENAI_API_KEY`); never write real keys into card text, logs or expect files |
+| `SEEK_EVAL_BASE_URL` | endpoint override (full POST target), passed as `-base-url` **and** exported as the lane's env override (`OPENCODE_BASE_URL` / `OPENDESIGN_BASE_URL`) so a `providers.<lane>.base_url` config preset can't out-rank the flag inside seek |
+| `SEEK_EVAL_API_KEY` | lane credential, exported as the lane's canonical env var (`DEEPSEEK_API_KEY` / `OPENCODE_API_KEY` / `OPENDESIGN_API_KEY` / `OPENAI_API_KEY`); never write real keys into card text, logs or expect files |
 
-While the opencode/compatible lane is active, `run.sh` **scrubs `DEEPSEEK_API_KEY` from the child environment** — the metered key has zero reach into a switched lane (seek's `compatible` case would otherwise read it as a fallback credential). The deepseek lane is the metered lane itself, so only there the env key survives. Credential resolution itself happens inside seek: `OPENCODE_API_KEY` env > `providers.opencode.api_key` > the stored browser login.
+While any non-deepseek lane is active, `run.sh` **scrubs `DEEPSEEK_API_KEY` from the child environment** — the metered key has zero reach into a switched lane (seek's `compatible` case would otherwise read it as a fallback credential). The deepseek lane is the metered lane itself, so only there the env key survives. Credential resolution itself happens inside seek: `OPENCODE_API_KEY` env > `providers.opencode.api_key` > the stored browser login; on the opendesign lane `OPENDESIGN_API_KEY` env > `providers.opendesign.api_key`. Mind the SEEK_HOME isolation (§ Isolation): "config" here means the **sandboxed** `$SEEK_HOME/config.json` (default `eval/tmp/seek-home/`), never the real `~/.seek` — supply the key via `SEEK_EVAL_API_KEY` from the machine environment or put it in the sandbox config.
+
+**Judge on the opendesign lane.** The judge rides the SUT's lane, and `kimi-k3.1-pro` (the calibrated default) is not on OpenDesign's menu, so with `SEEK_EVAL_PROVIDER=opendesign` and `SEEK_EVAL_JUDGE_MODEL` unset the default becomes `kimi-k2.7-code` — still outside the deepseek family, but **uncalibrated**: treat judged verdicts from that lane as provisional (set `SEEK_EVAL_JUDGE=0` yourself for cost-only runs such as ablation — `ablate.sh` does not, and `lane-ablation` holds two judged cases).
 
 **Token rule (hard): the harness never reads — and never refreshes — `~/.seek/opencode-auth.json`.** The refresh token is single-use; a side refresh invalidates the copy seek holds. An expired login surfaces as loud API errors and a human re-logs in; it is never self-healed by eval tooling.
 

@@ -111,6 +111,9 @@ fi
   echo "env:OPENCODE_API_KEY=${OPENCODE_API_KEY-"<UNSET>"}"
   echo "env:OPENAI_API_KEY=${OPENAI_API_KEY-"<UNSET>"}"
   echo "env:OPENCODE_BASE_URL=${OPENCODE_BASE_URL-"<UNSET>"}"
+  echo "env:OPENDESIGN_API_KEY=${OPENDESIGN_API_KEY-"<UNSET>"}"
+  echo "env:OPENDESIGN_BASE_URL=${OPENDESIGN_BASE_URL-"<UNSET>"}"
+  echo "env:SEEK_EVAL_JUDGE_MODEL=${SEEK_EVAL_JUDGE_MODEL-"<UNSET>"}"
   echo "env:SEEK_EVAL_PROVIDER_ARGS=${SEEK_EVAL_PROVIDER_ARGS-"<UNSET>"}"
 } >> "$log"
 cat <<'EOF'
@@ -210,6 +213,37 @@ grep -q 'argv:.*-provider compatible -model fake-model-x' <<<"$blk" || fail "leg
 grep -q 'env:OPENAI_API_KEY=fake-compat-key' <<<"$blk" || fail "leg D: OPENAI_API_KEY not exported: $blk"
 grep -q 'env:OPENCODE_API_KEY=<UNSET>' <<<"$blk" || fail "leg D: wrong lane env var exported: $blk"
 
+# 腿 D2：opendesign 车道（c_bf4q4x，订阅额度兜底车道）—— argv 带
+#        -provider opendesign；凭证导出为 OPENDESIGN_API_KEY、端点覆写
+#        导出为 OPENDESIGN_BASE_URL（不是 OPENCODE_*）；计量 key 被擦；
+#        裁判缺省换成该车道菜单内的 kimi-k2.7-code（kimi-k3.1-pro 不在
+#        OpenDesign 菜单）。
+s=$(snap)
+env -u SEEK_EVAL_JUDGE_MODEL \
+  SEEK_EVAL_PROVIDER=opendesign SEEK_EVAL_API_KEY=fake-od-key \
+  SEEK_EVAL_BASE_URL=http://127.0.0.1:1/od/chat/completions \
+  DEEPSEEK_API_KEY="$CANARY" SEEK_EVAL_RESULTS_DIR="$tmp/rd2" \
+  bash eval/run.sh "$CASE1" "$fake" > "$tmp/legD2.out" 2> "$tmp/legD2.err" \
+  || fail "leg D2 (opendesign) run.sh exited non-zero"
+blk=$(slice "$s")
+grep -q 'argv:.*-provider opendesign -base-url http://127.0.0.1:1/od/chat/completions' <<<"$blk" \
+  || fail "leg D2: argv wrong: $blk"
+grep -q 'env:OPENDESIGN_API_KEY=fake-od-key' <<<"$blk" || fail "leg D2: OPENDESIGN_API_KEY not exported: $blk"
+grep -q 'env:OPENDESIGN_BASE_URL=http://127.0.0.1:1/od/chat/completions' <<<"$blk" \
+  || fail "leg D2: OPENDESIGN_BASE_URL not exported: $blk"
+grep -q 'env:OPENCODE_API_KEY=<UNSET>' <<<"$blk" || fail "leg D2: opencode credential leaked into opendesign lane: $blk"
+grep -q 'env:OPENCODE_BASE_URL=<UNSET>' <<<"$blk" || fail "leg D2: opencode endpoint override leaked: $blk"
+grep -q 'env:DEEPSEEK_API_KEY=<UNSET>' <<<"$blk" || fail "leg D2: metered key not scrubbed: $blk"
+grep -q 'env:SEEK_EVAL_JUDGE_MODEL=kimi-k2.7-code' <<<"$blk" \
+  || fail "leg D2: opendesign judge default must be kimi-k2.7-code: $blk"
+# 反证：opencode 缺省裁判不受影响。
+s=$(snap)
+env -u SEEK_EVAL_JUDGE_MODEL SEEK_EVAL_PROVIDER=opencode SEEK_EVAL_RESULTS_DIR="$tmp/rd3" \
+  bash eval/run.sh "$CASE1" "$fake" > "$tmp/legD3.out" 2> "$tmp/legD3.err" \
+  || fail "leg D3 (opencode judge default) run.sh exited non-zero"
+grep -q 'env:SEEK_EVAL_JUDGE_MODEL=kimi-k3.1-pro' <<<"$(slice "$s")" \
+  || fail "leg D3: opencode judge default must stay kimi-k3.1-pro"
+
 # ---- ④ 形状校验（exit 2 + 说明；在用例执行前就拒）----------------------
 out=$(SEEK_EVAL_PROVIDER=compatible SEEK_EVAL_MODEL=m SEEK_EVAL_RESULTS_DIR="$tmp/re" \
   bash eval/run.sh "$CASE1" "$fake" 2>&1); rc=$?
@@ -276,7 +310,8 @@ cat > "$home_dir/config.json" <<'CFG'
 {
   "providers": {
     "deepseek": {"api_key": "config-side-metered-canary"},
-    "opencode": {"base_url": "http://127.0.0.1:9/preset-hijack/chat/completions"}
+    "opencode": {"base_url": "http://127.0.0.1:9/preset-hijack/chat/completions"},
+    "opendesign": {"base_url": "http://127.0.0.1:9/preset-hijack/chat/completions"}
   }
 }
 CFG
@@ -352,13 +387,40 @@ tail -n +"$((s2 + 1))" "$server_log" | grep -q canary \
 tail -n +"$((s2 + 1))" "$server_log" | grep -q "preset-hijack" \
   && fail "leg G2: preset hijack endpoint leaked into a request"
 
+# 腿 G3：opendesign 车道不传 -model（c_bf4q4x）—— 线上缺省即
+#        deepseek-v4.1-flash（与 opencode 缺省同一 wire id，两条订阅车道
+#        的消融行可比）；config preset 劫持被 OPENDESIGN_BASE_URL 导出压过；
+#        Bearer 是车道假 key；计量金丝雀零泄漏。
+s3=$(grep -c '' "$server_log")
+SEEK_HOME="$home_dir" \
+SEEK_OPENCODE_CATALOG=0 \
+SEEK_EVAL_PROVIDER=opendesign \
+SEEK_EVAL_BASE_URL="$fake_url" \
+SEEK_EVAL_API_KEY=fake-od-key-2 \
+DEEPSEEK_API_KEY="$CANARY" \
+SEEK_EVAL_RESULTS_DIR="$tmp/rg3" \
+  bash eval/run.sh "$CASE1" "$tmp/seek-real" > "$tmp/legG3.out" 2> "$tmp/legG3.err" \
+  || fail "leg G3 (real opendesign) run.sh exited non-zero"
+row=$(jq -c 'select(.case=="'"$CASE1"'")' "$tmp/rg3/"*.jsonl 2>/dev/null | tail -1)
+[ "$(jq -r '.pass' <<<"$row")" = "true" ] || fail "leg G3: case row not PASS: $row"
+g3_rec=$(tail -1 "$server_log")
+jq -e '.path == "/v1/chat/completions"' <<<"$g3_rec" > /dev/null \
+  || fail "leg G3: opendesign request did not reach the fake endpoint (preset hijack won?): $g3_rec"
+jq -e '.auth == "Bearer fake-od-key-2"' <<<"$g3_rec" > /dev/null || fail "leg G3: auth not the lane key: $g3_rec"
+jq -e '.model == "deepseek-v4.1-flash"' <<<"$g3_rec" > /dev/null \
+  || fail "leg G3: opendesign lane default model on the wire must be deepseek-v4.1-flash: $g3_rec"
+tail -n +"$((s3 + 1))" "$server_log" | grep -q canary \
+  && fail "leg G3: metered-key canary reached the endpoint"
+tail -n +"$((s3 + 1))" "$server_log" | grep -q "preset-hijack" \
+  && fail "leg G3: preset hijack endpoint leaked into a request"
+
 # ---- 全程零污染：eval/results/ 清单跑前跑后逐字节相等 --------------------
 results_after=$(find eval/results 2>/dev/null | sort)
 [ "$results_before" = "$results_after" ] \
   || fail "eval/results inventory changed (provider-lane test must never write trend data)"
 
 if [ "$fails" -eq 0 ]; then
-  echo "eval-provider selftest: PASS (default opencode + explicit deepseek-fallback paths + knob→argv/env mapping + fake-endpoint request-target/credential proofs + runner contract + shape checks)"
+  echo "eval-provider selftest: PASS (default opencode + explicit deepseek-fallback paths + opendesign lane + knob→argv/env mapping + fake-endpoint request-target/credential proofs + runner contract + shape checks)"
   exit 0
 fi
 echo "eval-provider selftest: FAIL (${fails} assertion(s))" >&2
