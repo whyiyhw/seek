@@ -1174,6 +1174,13 @@ func run() error {
 	// Detected here (before the registry) because the main bash tool is
 	// built inline below; autopilot guards SUBagent bash instead.
 	goalMode := len(os.Args) >= 2 && os.Args[1] == "goal"
+	// askTools is resolved ONCE here, before BOTH the bash tool (its
+	// plan-analyze denial hint names propose/ask_user only when they exist)
+	// and the registry (its mount set, asktools_lane.go) and the system
+	// prompt below (the ask_user description) — one decision, three
+	// consumers, so they can never disagree mid-session. It is also the
+	// flag the agent's plan-mode reminder wording reads.
+	askTools := mountsAskTools(*jsonOut, *prompt, *benchmarkTask, *rpcMode, *dreamFlag, acpLane, autopilotLane, goalMode)
 	// bashEnvKeep opts specific variables back through the credential
 	// scrub every model-issued command runs under (internal/childenv).
 	// Read here rather than at the later config.Load() because the bash
@@ -1189,7 +1196,7 @@ func run() error {
 	// whole_read_bytes).
 	readCfg := bashCfg
 	bashEnvKeep := bashCfg.BashEnvPassthrough
-	goalBash := bash.New(policy).WithBackground(bgMgr).WithEnvPassthrough(bashEnvKeep)
+	goalBash := bash.New(policy).WithBackground(bgMgr).WithEnvPassthrough(bashEnvKeep).WithAskTools(askTools)
 	// No-remote guard, configuration-driven since c_wi7hzl. The posture
 	// belongs to the LANE (autopilot.LaneGuardDefault: goal/autopilot ON,
 	// acp OFF) and ~/.seek/config.json's `remote_guard` section (plus
@@ -1267,8 +1274,17 @@ func run() error {
 		Add(monitor.New(bgMgr)).
 		Add(guarded(gittool.New())).
 		Add(skillinstall.NewFetch()).
-		Add(skillinstall.NewCommit(policy)).
-		Add(askusertool.New(askPolicy))
+		Add(skillinstall.NewCommit(policy))
+
+	// ask_user rides only lanes that can actually POP a picker (mountsAskTools,
+	// asktools_lane.go). A headless lane mounts neither it nor propose: the
+	// policy answers ErrDisabled there, so the schema bytes would be dead
+	// weight on every request and any call a wasted turn. The registry freezes
+	// on the first Wire(), so this decision must land here — before the
+	// plan/propose registration below — and never flip mid-session.
+	if askTools {
+		reg.Add(askusertool.New(askPolicy))
+	}
 
 	// The Skill tool is registered only when a set was actually loaded.
 	// Default runs always have one (skill.Load returns a Set even from
@@ -1447,6 +1463,7 @@ func run() error {
 		SkillManifest:  skills.Manifest(),
 		MCPSection:     mcpSection,
 		Date:           sessionDate,
+		AskTools:       askTools,
 	}, sysprompt.ModeLabel(initialPref, initialWorkflow))
 
 	// Build (or restore) the persistence session. -no-save makes
@@ -1848,6 +1865,7 @@ func run() error {
 		Effort:          sessionEffort,
 		Temperature:     temperatureValue,
 		SafetyCheck:     safetyCheck,
+		AskTools:        askTools,
 		SystemPrompt:    systemPrompt,
 		Tools:           reg,
 		MaxTokens:       *maxTokens,
@@ -1916,7 +1934,14 @@ func run() error {
 	planTool := plantool.New(bridge)
 	bridge.planTool = planTool
 	reg.Add(planTool)
-	reg.Add(propose.New(askPolicy, bridge))
+	// propose is the plan-mode CONFIRMATION tool — its only job is the
+	// approval picker. Same lane gate as ask_user above: a lane with no
+	// picker keeps the plan tool (progress tracking is read-only bookkeeping
+	// and stays honest) but drops propose, so plan-mode guidance below
+	// speaks of a prose answer instead of a tool it cannot call.
+	if askTools {
+		reg.Add(propose.New(askPolicy, bridge))
+	}
 
 	// On resume, rebuild the plan task list from the transcript so the
 	// TUI shows the user where they left off. Reconstruction here only
@@ -2509,6 +2534,7 @@ func run() error {
 				SkillManifest:  skills.Manifest(),
 				MCPSection:     mcpSection,
 				Date:           sessionDate,
+				AskTools:       askTools,
 			}, sysprompt.ModeLabel(policy.Pref(), policy.Workflow()))
 			newAg, err := agent.New(agent.Config{
 				Client:       dsClient,
