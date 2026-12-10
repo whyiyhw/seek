@@ -10,10 +10,12 @@
 #   - a doc ABOVE target keeps a FROZEN ceiling at its current size: it
 #     cannot grow at all until it comes back to target
 #
-# The agent-instruction file is currently frozen. It is ~2x the
-# size of the comparable file in dsh (root AGENTS.md ≤ 1600 words) and
-# grew again in the change that added this gate. Freezing is the
-# point: from here, adding a paragraph requires displacing one.
+# The agent-instruction file was frozen at 3200 words (~2x dsh's root
+# AGENTS.md, <= 1600) until 2026-12-10, when it was condensed to 1637
+# words: rules stayed, rationale/examples/history moved verbatim to
+# docs/agents-detail.md (read on demand, not auto-loaded). It now sits
+# below target, so its ceiling is target-side headroom (~5%) and
+# ratchets down as it shrinks: adding a paragraph still means displacing one.
 # (CLAUDE.md was deleted 2026-11-14 by user decision — AGENTS.md is the
 # single canonical agent-instruction file; its budget row went with it.)
 #
@@ -25,4 +27,4 @@
 #
 # Raising a ceiling requires explicit justification in the PR. Lowering
 # one needs nothing.
-AGENTS.md	3200	1800
+AGENTS.md	1718	1800

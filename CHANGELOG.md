@@ -34,6 +34,7 @@
 - c_4x5oms：seek：docs/pitfalls 编辑式瘦身——压长条目、合并同段重复，回到预算下并留 ≥15KB 余量
 - c_lfqdk3：seek：docs/pitfalls 体积预算纳入合并闸（weight.sh 只报告不拦，c_fwukll/c_pqagvp 因此超预算漏过）
 - c_u3h3zm：seek：CHANGELOG.md 回到 6,000B 预算内——v0.14.0 节改指向 GitHub Release、截超长机器行
+- c_ofdzkt：AGENTS.md 瘦身：3196→1637 词，五节原文移 docs/agents-detail.md，doc-budgets 棘轮下调
 
 ## v0.14.0（2026-12-01）
 
