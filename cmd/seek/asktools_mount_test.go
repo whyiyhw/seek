@@ -44,11 +44,15 @@ import (
 // toolsCapture is an httptest backend that records the FIRST request's
 // decoded shape: the tools array (by name) and the system prompt.
 type toolsCapture struct {
-	srv    *httptest.Server
-	mu     sync.Mutex
-	tools  []string
-	body   string
-	loadOK bool
+	srv   *httptest.Server
+	mu    sync.Mutex
+	tools []string
+	body  string
+	// userText is the first USER message of the first request — where the
+	// per-turn mode reminder rides (plan-analyze/plan-execute wording is
+	// appended there, not to the system prompt).
+	userText string
+	loadOK   bool
 }
 
 const toolsCaptureSSE = "data: {\"choices\":[{\"delta\":{\"content\":\"ok.\"},\"finish_reason\":null}]}\n\n" +
@@ -80,8 +84,11 @@ func newToolsCapture(t *testing.T) *toolsCapture {
 			if !c.loadOK {
 				c.tools = names
 				for _, m := range req.Messages {
-					if m.Role == "system" {
+					switch m.Role {
+					case "system":
 						c.body = m.Content
+					case "user":
+						c.userText = m.Content
 					}
 				}
 				c.loadOK = true
@@ -95,6 +102,8 @@ func newToolsCapture(t *testing.T) *toolsCapture {
 	return c
 }
 
+// snapshot returns the first request's tool names, system prompt and
+// first user message once the backend has seen one.
 func (c *toolsCapture) snapshot(t *testing.T) (tools []string, systemPrompt string) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -110,6 +119,25 @@ func (c *toolsCapture) snapshot(t *testing.T) (tools []string, systemPrompt stri
 	}
 	t.Fatal("backend captured no request within 30s")
 	return nil, ""
+}
+
+// userMessage returns the first request's first user message text — the
+// carrier of the per-turn mode reminder.
+func (c *toolsCapture) userMessage(t *testing.T) string {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		c.mu.Lock()
+		if c.loadOK {
+			u := c.userText
+			c.mu.Unlock()
+			return u
+		}
+		c.mu.Unlock()
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("backend captured no request within 30s")
+	return ""
 }
 
 func hasTool(names []string, want string) bool {
@@ -220,6 +248,35 @@ func TestAskToolsMount_PlanLaneSpeaksProse(t *testing.T) {
 	}
 	if strings.Contains(sp, "- ask_user(question") {
 		t.Errorf("plan lane's system prompt still describes ask_user:\n%s", sp)
+	}
+	// Second half of the same assertion: NOTHING the model sees may point it
+	// at the unmounted picker. The system prompt and the per-turn user
+	// message are the only two carriers; both are checked here, because the
+	// pre-fix wording lived in both ("Call propose(problem, steps) …" in the
+	// plan-analyze reminder, the ask_user block in the prompt).
+	//
+	// The reminder WORDING itself (prose vs propose()) is pinned as a unit
+	// test in pkg/agent (modeReminderFor): the headless print lane sets no
+	// per-message mode label, so the wire carries the system prompt's mode
+	// line only.
+	// Scope: the "Available tools:" block — the only prompt segment this
+	// card owns. The SKILLS manifest appended after it carries the skills'
+	// own description text (the plan-mode skill's one-liner mentions
+	// ask_user); that is user content, mounted only when the model asks for
+	// it, and rewriting vendored text is not this lane's business.
+	toolsBlock := sp
+	if i := strings.Index(toolsBlock, "Available tools:"); i >= 0 {
+		if j := strings.Index(toolsBlock[i:], "\n\nWorkflow:"); j >= 0 {
+			toolsBlock = toolsBlock[i : i+j]
+		}
+	}
+	for _, banned := range []string{"propose(", "ask_user", "ask the user with"} {
+		if strings.Contains(toolsBlock, banned) {
+			t.Errorf("plan lane's tool block still points at %q:\n%s", banned, toolsBlock)
+		}
+		if strings.Contains(b.userMessage(t), banned) {
+			t.Errorf("plan lane's user message still points at %q", banned)
+		}
 	}
 }
 

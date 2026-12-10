@@ -411,7 +411,7 @@ func modeReminderFor(label string, askTools bool) string {
 	case "plan-analyze":
 		// The legacy "plan" label needs no variant: its wording names no
 		// tool ("produce a plan instead"), so it reads correctly either way.
-		return "\n\n[Mode: plan-analyze — read context to define the problem and design a solution. Deliver the plan as a prose answer in your reply: this lane has no approval picker, so propose() and ask_user are not available. No writes until the user accepts a plan.]"
+		return "\n\n[Mode: plan-analyze — read context to define the problem and design a solution. Deliver the plan as a prose answer in your reply: this lane has no approval picker, so a plan is a message, not a tool call. No writes until the user accepts a plan.]"
 	case "plan-execute":
 		return "\n\n[Mode: plan-execute — the user approved your plan. Execute it step by step, narrating progress in chat. If the user signals disagreement, first summarize what's already done in chat, then re-state the revised plan as prose and wait for the user to accept it. Stay within the approved scope; if you need to do something the plan didn't cover, re-plan first.]"
 	default:

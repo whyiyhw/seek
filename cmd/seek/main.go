@@ -1243,7 +1243,7 @@ func run() error {
 		if v := strings.ToLower(strings.TrimSpace(os.Getenv("SEEK_GUIDANCE"))); v == "0" || v == "false" || v == "off" || v == "no" {
 			return nil
 		}
-		return guidance.New()
+		return guidance.New().WithAskTools(askTools)
 	}
 
 	// Repeat-call guard (one counter per session). Wrapped around the
@@ -1253,7 +1253,7 @@ func run() error {
 	// same question twice is legitimate), write/edit (a second identical
 	// write is idempotent, not a loop), or the plan/skill tools (their
 	// own state machines already reject nonsense repeats).
-	repeats := tools.NewRepeatGuard()
+	repeats := tools.NewRepeatGuard().WithAskTools(askTools)
 	guarded := func(t tools.Tool) tools.Tool { return tools.WithRepeatGuard(t, repeats) }
 
 	// Blind-overwrite guard (one observation set per session). `read`

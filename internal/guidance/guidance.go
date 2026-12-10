@@ -105,6 +105,13 @@ type Guide struct {
 	seenTurn bool
 	// fired[rule] = turns on which it fired, for the cooldown and cap.
 	fired map[string][]int
+	// askTools says whether the session's registry carries the picker
+	// tools (ask_user / propose). The failure-run advice names ask_user
+	// only when they exist — on a lane without them the same sentence
+	// would send the model at an "unknown tool" wall (card c_agq2v4).
+	// Defaults true (New) so every fixture and the TUI keep the historical
+	// wording; cmd/seek narrows it from the lane decision.
+	askTools bool
 	// LastRule/LastText describe the most recent advice, for the trace
 	// row and for tests that want to know what fired without parsing.
 	LastRule string
@@ -116,7 +123,18 @@ func New() *Guide {
 	return &Guide{
 		callFails: map[string]int{},
 		fired:     map[string][]int{},
+		askTools:  true,
 	}
+}
+
+// WithAskTools records whether this session's registry carries
+// ask_user / propose (cmd/seek's mountsAskTools). Only the failure-run
+// advice reads it. Pointer receiver + return so it can be chained at
+// construction; never flipped mid-session (the wording is part of the
+// per-turn reminder bytes).
+func (g *Guide) WithAskTools(v bool) *Guide {
+	g.askTools = v
+	return g
 }
 
 // LastAdviceRule implements agent.GuidanceNamer: the rule name of the
@@ -201,6 +219,16 @@ func (g *Guide) pick(b agent.TurnBrief) (string, string) {
 		// the next count starts fresh. Without this the same run would
 		// re-qualify at every subsequent boundary until a success.
 		g.failRun = 0
+		if !g.askTools {
+			// Same semantics (the approach is wrong), but the escape
+			// hatch is prose: this lane's registry has neither ask_user
+			// nor propose (card c_agq2v4), so naming either would send
+			// the model at an "unknown tool" wall.
+			return fmt.Sprintf(
+				"The last %d tool calls all failed. That is usually a sign the current approach is wrong, "+
+					"not that the next attempt will differ. Summarise what you have learned, change strategy, "+
+					"and state in your reply what you need if the blocker is outside the repository.", n), RuleFailureRun
+		}
 		return fmt.Sprintf(
 			"The last %d tool calls all failed. That is usually a sign the current approach is wrong, "+
 				"not that the next attempt will differ. Summarise what you have learned and change strategy — "+

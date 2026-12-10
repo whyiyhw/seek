@@ -43,6 +43,13 @@ import (
 type RepeatGuard struct {
 	mu     sync.Mutex
 	counts map[string]int
+	// askTools says whether the session's registry carries the picker
+	// tools (ask_user / propose). The bluntest nudge names ask_user as
+	// the escape hatch only when it exists; a lane without it gets the
+	// prose form instead of a pointer at an "unknown tool" wall
+	// (card c_agq2v4). New() defaults TRUE so fixtures and the TUI keep
+	// the historical wording; cmd/seek narrows it from the lane decision.
+	askTools bool
 }
 
 // repeatThresholds are the call counts that trigger a reminder. Chosen to
@@ -59,7 +66,16 @@ const maxArgPreview = 500
 // NewRepeatGuard returns a guard with no calls recorded. One per session;
 // sharing across sessions would leak counts between conversations.
 func NewRepeatGuard() *RepeatGuard {
-	return &RepeatGuard{counts: map[string]int{}}
+	return &RepeatGuard{counts: map[string]int{}, askTools: true}
+}
+
+// WithAskTools records whether this session's registry carries
+// ask_user / propose (cmd/seek's mountsAskTools). Only the bluntest
+// reminder reads it. Pointer receiver + return so it chains at
+// construction; never flipped mid-session (one wording per session).
+func (g *RepeatGuard) WithAskTools(v bool) *RepeatGuard {
+	g.askTools = v
+	return g
 }
 
 // record bumps the counter for (name, args) and returns the new count.
@@ -105,8 +121,9 @@ func CanonicalArgs(raw json.RawMessage) string {
 }
 
 // reminderFor returns the model-visible nudge for the count-th identical
-// call, or "" when this count is not a threshold.
-func reminderFor(name string, raw json.RawMessage, count int) string {
+// call, or "" when this count is not a threshold. askTools selects the
+// escape-hatch wording of the bluntest nudge (see RepeatGuard.askTools).
+func reminderFor(name string, raw json.RawMessage, count int, askTools bool) string {
 	hit := slices.Contains(repeatThresholds, count)
 	if !hit {
 		return ""
@@ -119,10 +136,16 @@ func reminderFor(name string, raw json.RawMessage, count int) string {
 
 	var advice string
 	switch {
-	case count >= 8:
+	case count >= 8 && askTools:
 		advice = "You are almost certainly stuck in a loop. Stop repeating this call. " +
 			"State plainly what you have tried and what is blocking you, or ask the user " +
 			"with ask_user — another identical call will not produce a different result."
+	case count >= 8:
+		// This lane has no picker (card c_agq2v4): the escape hatch is
+		// prose in the reply, not a tool the registry cannot resolve.
+		advice = "You are almost certainly stuck in a loop. Stop repeating this call. " +
+			"State plainly in your reply what you have tried and what is blocking you — " +
+			"another identical call will not produce a different result."
 	case count >= 5:
 		advice = "Repeating an identical call rarely produces a different result. " +
 			"Change the arguments, try a different tool, or explain what you are stuck on."
@@ -175,7 +198,7 @@ type guardedTool struct {
 func (w guardedTool) Execute(ctx context.Context, raw json.RawMessage) (string, error) {
 	count := w.guard.record(w.Tool.Name(), raw)
 	result, err := w.Tool.Execute(ctx, raw)
-	return appendReminder(w.Tool.Name(), raw, count, result, err)
+	return appendReminder(w.Tool.Name(), raw, count, w.guard.askTools, result, err)
 }
 
 type guardedStreaming struct {
@@ -190,7 +213,7 @@ func (w guardedStreaming) ExecuteStream(ctx context.Context, raw json.RawMessage
 	// as a delta: deltas are live UI, and the returned string is what
 	// lands in history. Pushing it would show the user a warning that
 	// then also appears in the transcript.
-	return appendReminder(w.Tool.Name(), raw, count, result, err)
+	return appendReminder(w.Tool.Name(), raw, count, w.guard.askTools, result, err)
 }
 
 type guardedReadOnly struct {
@@ -219,8 +242,8 @@ func (w guardedStreamingReadOnly) ReadOnly() bool { return w.ro.ReadOnly() }
 // (permission.ErrDenied is checked by callers), and the text is appended
 // AFTER the original message so any prefix-matching on error strings
 // still works.
-func appendReminder(name string, raw json.RawMessage, count int, result string, err error) (string, error) {
-	note := reminderFor(name, raw, count)
+func appendReminder(name string, raw json.RawMessage, count int, askTools bool, result string, err error) (string, error) {
+	note := reminderFor(name, raw, count, askTools)
 	if note == "" {
 		return result, err
 	}

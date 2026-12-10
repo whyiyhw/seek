@@ -128,6 +128,33 @@ func TestPlanAnalyzeBashHint_FallbackOffersEscapePaths(t *testing.T) {
 	}
 }
 
+// TestPlanAnalyzeBashHint_HeadlessFallbackSkipsPropose pins the c_agq2v4
+// half of the fallback: on a lane whose registry has neither propose nor
+// ask_user, the escape-path list must not start with "call propose()".
+// The other two escapes (in-session mode switch, read-the-source) and the
+// --yolo anti-pattern still apply, and the prose escape is named.
+func TestPlanAnalyzeBashHint_HeadlessFallbackSkipsPropose(t *testing.T) {
+	t.Parallel()
+	got := planAnalyzeBashHint("curl https://example.com", false)
+	if strings.Contains(got, "propose") {
+		t.Errorf("headless fallback still points at propose() (unmounted tool): %s", got)
+	}
+	for _, want := range []string{
+		"Shift+Tab",
+		"/yolo",
+		"NEVER",
+		"in your reply", // the prose escape this lane actually has
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("headless fallback should mention %q, got: %s", want, got)
+		}
+	}
+	// The picker lane keeps the propose() path (control).
+	if picker := planAnalyzeBashHint("curl https://example.com", true); !strings.Contains(picker, "propose") {
+		t.Errorf("picker-lane fallback lost the propose() path: %s", picker)
+	}
+}
+
 func TestPlanAnalyzeBashHint_EmptyCommand(t *testing.T) {
 	t.Parallel()
 	if got := planAnalyzeBashHint("", true); got != "" {
