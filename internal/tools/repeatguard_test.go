@@ -115,6 +115,55 @@ func TestRepeatGuard_EscalatesWording(t *testing.T) {
 	}
 }
 
+// TestRepeatGuard_NoPickerLaneDropsTheAskUserPointer is the c_agq2v4 half
+// of the repeat-guard: the bluntest nudge names ask_user as the escape
+// hatch only on a lane whose registry carries it. A headless lane (no
+// picker) would otherwise point the model at an "unknown tool" wall.
+func TestRepeatGuard_NoPickerLaneDropsTheAskUserPointer(t *testing.T) {
+	g := NewRepeatGuard().WithAskTools(false)
+	tool := WithRepeatGuard(&rgTool{name: "bash", result: "output"}, g)
+
+	// The 3rd-call nudge never names ask_user (gentle wording, unchanged).
+	out, _ := rgExec(t, tool, `{"command":"go build"}`)
+	if strings.Contains(out, "ask_user") {
+		t.Errorf("3rd-call reminder names ask_user: %q", out)
+	}
+	// The 8th-call nudge is the one that does on a picker lane. The call
+	// above was #1, so this loop must start at 2 to actually reach 8.
+	var eighth string
+	for i := 2; i <= 8; i++ {
+		if out, _ := rgExec(t, tool, `{"command":"go build"}`); i == 8 {
+			eighth = out
+		}
+	}
+	if !strings.Contains(eighth, "stuck in a loop") {
+		t.Errorf("8th-call reminder lost the loop verdict: %q", eighth)
+	}
+	if strings.Contains(eighth, "ask_user") {
+		t.Errorf("8th-call reminder on a picker-less lane names ask_user (unmounted tool): %q", eighth)
+	}
+	if !strings.Contains(eighth, "in your reply") {
+		t.Errorf("8th-call reminder on a picker-less lane should point at prose: %q", eighth)
+	}
+}
+
+// TestRepeatGuard_PickerLaneKeepsTheAskUserPointer is the control: the
+// same 8th-call nudge on a registry that DOES carry ask_user keeps the
+// historical wording (the TUI / ACP-form lanes are unchanged).
+func TestRepeatGuard_PickerLaneKeepsTheAskUserPointer(t *testing.T) {
+	g := NewRepeatGuard() // askTools defaults true
+	tool := WithRepeatGuard(&rgTool{name: "bash", result: "output"}, g)
+	var eighth string
+	for i := 1; i <= 8; i++ {
+		if out, _ := rgExec(t, tool, `{"command":"go build"}`); i == 8 {
+			eighth = out
+		}
+	}
+	if !strings.Contains(eighth, "ask_user") {
+		t.Errorf("picker lane's 8th-call reminder dropped ask_user: %q", eighth)
+	}
+}
+
 func TestRepeatGuard_DifferentArgsCountSeparately(t *testing.T) {
 	g := NewRepeatGuard()
 	tool := WithRepeatGuard(&rgTool{name: "read", result: "contents"}, g)

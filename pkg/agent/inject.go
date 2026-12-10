@@ -110,7 +110,7 @@ func (a *Agent) commitInjected(turn int, out chan<- Event) bool {
 		return false
 	}
 	for _, text := range pending {
-		msg := deepseek.Message{Role: deepseek.RoleUser, Content: text + modeReminder(a.cfg.ModeLabel)}
+		msg := deepseek.Message{Role: deepseek.RoleUser, Content: text + a.ModeReminder()}
 		a.appendMessage(msg)
 		out <- InjectedMessage{Index: turn, Message: msg, Source: InjectedSourceUser}
 	}

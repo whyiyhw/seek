@@ -7,7 +7,7 @@ import (
 
 func TestPlanAnalyzeBashHint_CDPrefix(t *testing.T) {
 	t.Parallel()
-	got := planAnalyzeBashHint("cd /tmp && ls")
+	got := planAnalyzeBashHint("cd /tmp && ls", true)
 	if !strings.Contains(got, "drop the `cd` prefix") {
 		t.Errorf("expected cd-hint, got: %s", got)
 	}
@@ -22,7 +22,7 @@ func TestPlanAnalyzeBashHint_GitViaBash(t *testing.T) {
 	}
 	for _, cmd := range cases {
 		t.Run(cmd, func(t *testing.T) {
-			got := planAnalyzeBashHint(cmd)
+			got := planAnalyzeBashHint(cmd, true)
 			if !strings.Contains(got, "use the `git` tool") {
 				t.Errorf("expected git-tool hint for %q, got: %s", cmd, got)
 			}
@@ -39,7 +39,7 @@ func TestPlanAnalyzeBashHint_GoTest(t *testing.T) {
 	}
 	for _, cmd := range cases {
 		t.Run(cmd, func(t *testing.T) {
-			got := planAnalyzeBashHint(cmd)
+			got := planAnalyzeBashHint(cmd, true)
 			if !strings.Contains(got, "go vet") {
 				t.Errorf("expected go-vet suggestion for %q, got: %s", cmd, got)
 			}
@@ -61,7 +61,7 @@ func TestPlanAnalyzeBashHint_Metachar(t *testing.T) {
 	}
 	for _, cmd := range cases {
 		t.Run(cmd, func(t *testing.T) {
-			got := planAnalyzeBashHint(cmd)
+			got := planAnalyzeBashHint(cmd, true)
 			if !strings.Contains(got, "metacharacter") {
 				t.Errorf("expected metachar hint for %q, got: %s", cmd, got)
 			}
@@ -72,7 +72,7 @@ func TestPlanAnalyzeBashHint_Metachar(t *testing.T) {
 func TestPlanAnalyzeBashHint_CombinesMultipleHints(t *testing.T) {
 	t.Parallel()
 	// "cd /x && git log" hits THREE patterns: cd, git, metachar.
-	got := planAnalyzeBashHint("cd /x && git log")
+	got := planAnalyzeBashHint("cd /x && git log", true)
 	if !strings.Contains(got, "drop the `cd` prefix") {
 		t.Errorf("missing cd hint: %s", got)
 	}
@@ -86,7 +86,7 @@ func TestPlanAnalyzeBashHint_CombinesMultipleHints(t *testing.T) {
 
 func TestPlanAnalyzeBashHint_FallbackForUnknownCommand(t *testing.T) {
 	t.Parallel()
-	got := planAnalyzeBashHint("docker run alpine")
+	got := planAnalyzeBashHint("docker run alpine", true)
 	if !strings.Contains(got, "whitelisted inspector") {
 		t.Errorf("expected fallback to mention inspector option, got: %s", got)
 	}
@@ -114,7 +114,7 @@ func TestPlanAnalyzeBashHint_FallbackForUnknownCommand(t *testing.T) {
 // restarting.
 func TestPlanAnalyzeBashHint_FallbackOffersEscapePaths(t *testing.T) {
 	t.Parallel()
-	got := planAnalyzeBashHint("curl https://example.com")
+	got := planAnalyzeBashHint("curl https://example.com", true)
 	for _, want := range []string{
 		"propose",     // path 1: plan-execute via propose
 		"Shift+Tab",   // path 2: in-session mode cycle
@@ -128,12 +128,39 @@ func TestPlanAnalyzeBashHint_FallbackOffersEscapePaths(t *testing.T) {
 	}
 }
 
+// TestPlanAnalyzeBashHint_HeadlessFallbackSkipsPropose pins the c_agq2v4
+// half of the fallback: on a lane whose registry has neither propose nor
+// ask_user, the escape-path list must not start with "call propose()".
+// The other two escapes (in-session mode switch, read-the-source) and the
+// --yolo anti-pattern still apply, and the prose escape is named.
+func TestPlanAnalyzeBashHint_HeadlessFallbackSkipsPropose(t *testing.T) {
+	t.Parallel()
+	got := planAnalyzeBashHint("curl https://example.com", false)
+	if strings.Contains(got, "propose") {
+		t.Errorf("headless fallback still points at propose() (unmounted tool): %s", got)
+	}
+	for _, want := range []string{
+		"Shift+Tab",
+		"/yolo",
+		"NEVER",
+		"in your reply", // the prose escape this lane actually has
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("headless fallback should mention %q, got: %s", want, got)
+		}
+	}
+	// The picker lane keeps the propose() path (control).
+	if picker := planAnalyzeBashHint("curl https://example.com", true); !strings.Contains(picker, "propose") {
+		t.Errorf("picker-lane fallback lost the propose() path: %s", picker)
+	}
+}
+
 func TestPlanAnalyzeBashHint_EmptyCommand(t *testing.T) {
 	t.Parallel()
-	if got := planAnalyzeBashHint(""); got != "" {
+	if got := planAnalyzeBashHint("", true); got != "" {
 		t.Errorf("empty command → empty hint, got: %q", got)
 	}
-	if got := planAnalyzeBashHint("   "); got != "" {
+	if got := planAnalyzeBashHint("   ", true); got != "" {
 		t.Errorf("whitespace-only → empty hint, got: %q", got)
 	}
 }

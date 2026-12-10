@@ -164,6 +164,21 @@ type Tool struct {
 	// executor — the ACP lane's client terminal (acp_terminal.go). Nil on
 	// every other lane, so their behaviour is byte-for-byte unchanged.
 	runner Runner
+	// askTools mirrors the lane's picker mount set: true when the registry
+	// carries ask_user/propose. The plan-analyze denial hint names those
+	// tools only in that case (card c_agq2v4). Defaults to true so a Tool
+	// built without the option (unit fixtures, other hosts) keeps the
+	// historical wording.
+	askTools bool
+}
+
+// WithAskTools records whether this lane's registry carries the picker
+// tools (ask_user / propose). Only the plan-analyze DENIAL hint reads it:
+// pointing a picker-less lane at propose() would send the model at an
+// "unknown tool" wall. Production wiring: cmd/seek's mountsAskTools.
+func (t Tool) WithAskTools(v bool) Tool {
+	t.askTools = v
+	return t
 }
 
 // RunnerRequest is everything an out-of-process executor needs to reproduce
@@ -290,7 +305,12 @@ func (t Tool) shellArgv(command string) (string, []string) {
 }
 
 // New returns a bash tool gated by the given permission policy.
-func New(p *permission.Policy) Tool { return Tool{policy: p, advisory: &advisoryLimiter{}} }
+func New(p *permission.Policy) Tool {
+	// askTools defaults TRUE: a Tool built without the option keeps the
+	// historical hint wording (tests, other hosts). cmd/seek — the only
+	// production wiring — replaces it with the lane's mount set.
+	return Tool{policy: p, advisory: &advisoryLimiter{}, askTools: true}
+}
 
 // WithDeny installs a command guard checked before permission/exec. When
 // the guard returns true, the command is refused with a model-visible
@@ -359,7 +379,7 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 		// ("--yolo", "user declined") already point the model the
 		// right way.
 		if errors.Is(err, permission.ErrDenied) && t.policy.Workflow() == permission.WorkflowPlanAnalyze {
-			if hint := planAnalyzeBashHint(a.Command); hint != "" {
+			if hint := planAnalyzeBashHint(a.Command, t.askTools); hint != "" {
 				return "", fmt.Errorf("%w. Hint: %s", err, hint)
 			}
 		}

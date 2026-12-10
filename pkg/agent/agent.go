@@ -95,6 +95,17 @@ type Config struct {
 	// those few bytes differ across turns).
 	ModeLabel string
 
+	// AskTools says whether this agent's registry carries the picker
+	// tools (ask_user + propose). It does NOT gate anything — it picks
+	// the WORDING of the plan-mode reminders: with the tools mounted
+	// they name propose()/ask_user, and on a lane without them (print /
+	// json / rpc / goal / autopilot / benchmark) they ask for the plan
+	// as a prose answer instead. An instruction naming a tool the model
+	// cannot call is an invitation to an "unknown tool" turn (card
+	// c_agq2v4). A fixed per-session posture, like every other field
+	// here: the reminder bytes must stay identical across turns.
+	AskTools bool
+
 	// SessionID, when non-nil, is read before every second-tier LLM
 	// request and sent as ChatRequest.SessionID — which the openai
 	// client emits as x-opencode-session, the OpenCode Go lane's
@@ -385,6 +396,33 @@ func modeReminder(label string) string {
 		return ""
 	}
 }
+
+// modeReminderFor picks the reminder wording for this agent. On a
+// registry WITHOUT the picker tools (askTools=false) the plan reminders
+// must not name propose()/ask_user — the model would call tools that
+// answer ErrUnknownTool, burning a turn on a mechanical error. Same
+// semantics (stay read-only, define the problem, design the solution),
+// only the deliverable changes: a prose plan in the reply (card c_agq2v4).
+func modeReminderFor(label string, askTools bool) string {
+	if askTools {
+		return modeReminder(label)
+	}
+	switch label {
+	case "plan-analyze":
+		// The legacy "plan" label needs no variant: its wording names no
+		// tool ("produce a plan instead"), so it reads correctly either way.
+		return "\n\n[Mode: plan-analyze — read context to define the problem and design a solution. Deliver the plan as a prose answer in your reply: this lane has no approval picker, so a plan is a message, not a tool call. No writes until the user accepts a plan.]"
+	case "plan-execute":
+		return "\n\n[Mode: plan-execute — the user approved your plan. Execute it step by step, narrating progress in chat. If the user signals disagreement, first summarize what's already done in chat, then re-state the revised plan as prose and wait for the user to accept it. Stay within the approved scope; if you need to do something the plan didn't cover, re-plan first.]"
+	default:
+		return modeReminder(label)
+	}
+}
+
+// ModeReminder is the per-turn reminder suffix this session's config
+// produces — the single read point for every injection site, so a
+// picker-less lane can never leak the picker wording.
+func (a *Agent) ModeReminder() string { return modeReminderFor(a.cfg.ModeLabel, a.cfg.AskTools) }
 
 // New constructs an Agent and seeds the system prompt (if any).
 func New(cfg Config) (*Agent, error) {
@@ -732,7 +770,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 		for _, m := range prePrompt.Prepend {
 			a.appendMessage(m)
 		}
-		userContent := prePrompt.UserText + modeReminder(a.cfg.ModeLabel) + workflowReminder
+		userContent := prePrompt.UserText + a.ModeReminder() + workflowReminder
 		userMsg := deepseek.Message{
 			Role:    deepseek.RoleUser,
 			Content: userContent,
@@ -1084,7 +1122,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 							Role: deepseek.RoleUser,
 							Content: fmt.Sprintf(
 								"上回合 tool_calls 被输出上限截断（max_tokens=%d），共 %d 个调用未被执行。重发时一次一个调用、参数拆小（大文件分块写、大 JSON 分段提交），不要在同一条回复里堆多个大参数调用。",
-								a.turnMaxTokens(), truncatedCalls) + modeReminder(a.cfg.ModeLabel),
+								a.turnMaxTokens(), truncatedCalls) + a.ModeReminder(),
 						})
 					}
 					continue
@@ -1123,7 +1161,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 					if turn < a.cfg.MaxTurns-1 {
 						a.appendMessage(deepseek.Message{
 							Role:    deepseek.RoleUser,
-							Content: "continue" + modeReminder(a.cfg.ModeLabel),
+							Content: "continue" + a.ModeReminder(),
 						})
 					}
 					continue
@@ -1131,7 +1169,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				if a.cfg.AutoContinue && finish == "stop" && turn < a.cfg.MaxTurns-1 {
 					a.appendMessage(deepseek.Message{
 						Role:    deepseek.RoleUser,
-						Content: "continue" + modeReminder(a.cfg.ModeLabel),
+						Content: "continue" + a.ModeReminder(),
 					})
 					continue
 				}

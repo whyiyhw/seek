@@ -70,9 +70,12 @@ const (
 	// proposeArgs is a schema-valid propose call (done_when is required).
 	proposeArgs = `{"problem":"Add a widget.","done_when":["go test ./... is green"],"steps":["Add the widget"]}`
 
-	// disabledText must reach the model; noCallbackText must not.
-	disabledText   = "rephrase as a plain-text question"
+	// noCallbackText must never reach the model (it reads as our bug).
 	noCallbackText = "no callback registered"
+	// unknownText is the registry's answer once the picker tools are
+	// unmounted (c_agq2v4) — it carries the known tool list so the model
+	// can see they are simply not on this lane.
+	unknownText = "unknown tool"
 )
 
 // askLaneChild is one running print-mode child plus its stdout pump.
@@ -172,10 +175,16 @@ func TestAskUserLane_PrintModeSaysRephrase(t *testing.T) {
 					}
 					sawTool = true
 					if strings.Contains(l.Error, noCallbackText) {
-						t.Fatalf("%s error = %q — a headless lane must report ErrDisabled, not a programming error", tc.tool, l.Error)
+						t.Fatalf("%s error = %q — a headless lane must never report a programming error", tc.tool, l.Error)
 					}
-					if !strings.Contains(l.Error, disabledText) {
-						t.Fatalf("%s error = %q, want the ErrDisabled text (%q) so the model rephrases", tc.tool, l.Error, disabledText)
+					// c_agq2v4: the picker tools are not mounted on this
+					// lane, so the contract is "unknown tool, here is the
+					// known set" — the model reads that as "this lane has
+					// no picker" and answers in prose. (Before c_agq2v4 the
+					// same call answered ErrDisabled; the tool schema rode
+					// every request just to say so.)
+					if !strings.Contains(l.Error, unknownText) {
+						t.Fatalf("%s error = %q, want %q — the picker tools are not mounted on the print lane", tc.tool, l.Error, unknownText)
 					}
 				case <-time.After(60 * time.Second):
 					t.Fatalf("no %s tool_end within 60s\nstderr:\n%s", tc.tool, c.stderr.String())

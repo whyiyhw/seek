@@ -2357,6 +2357,43 @@ func TestModeReminder(t *testing.T) {
 	}
 }
 
+// TestModeReminderFor_HeadlessLaneSpeaksProse pins the c_agq2v4 split of
+// the plan reminders: on a registry WITHOUT the picker tools (askTools
+// false) neither plan substate may name propose()/ask_user — the model
+// would call a tool the registry cannot resolve. The semantics (read-only,
+// define the problem, design the solution, narrate progress) survive; only
+// the deliverable turns from a tool call into prose.
+func TestModeReminderFor_HeadlessLaneSpeaksProse(t *testing.T) {
+	t.Parallel()
+	analyze := modeReminderFor("plan-analyze", false)
+	if strings.Contains(analyze, "propose(") || strings.Contains(analyze, "ask_user") {
+		t.Errorf("headless plan-analyze reminder names an unmounted tool: %s", analyze)
+	}
+	for _, kw := range []string{"prose answer", "No writes"} {
+		if !strings.Contains(analyze, kw) {
+			t.Errorf("headless plan-analyze reminder must keep %q: %s", kw, analyze)
+		}
+	}
+
+	execute := modeReminderFor("plan-execute", false)
+	if strings.Contains(execute, "propose(") || strings.Contains(execute, "re-propose") {
+		t.Errorf("headless plan-execute reminder names propose(): %s", execute)
+	}
+	for _, kw := range []string{"Execute it step by step", "as prose", "scope"} {
+		if !strings.Contains(execute, kw) {
+			t.Errorf("headless plan-execute reminder must keep %q: %s", kw, execute)
+		}
+	}
+
+	// The picker lanes (TUI / ACP-with-form) are unchanged: the same call
+	// with askTools=true IS the historical wording, byte for byte.
+	for _, label := range []string{"plan-analyze", "plan-execute", "plan", "yolo", "ask", ""} {
+		if got, want := modeReminderFor(label, true), modeReminder(label); got != want {
+			t.Errorf("modeReminderFor(%q, true) diverged from modeReminder: %q vs %q", label, got, want)
+		}
+	}
+}
+
 // TestModeReminder_PlanSubstateMentionsLoadBearingKeywords pins the
 // load-bearing semantic content of the plan substate reminders without
 // over-coupling to exact wording. If the wording changes, these checks

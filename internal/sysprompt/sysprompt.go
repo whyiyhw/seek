@@ -30,11 +30,12 @@ import (
 )
 
 // rootTpl is the constant header shared by every system prompt. The
-// three %s slots are the working directory (segment 1), the mode
-// label (segment 4 in the PRD §3.6.1 numbering), and the session date
-// (appended after the mode line); ProjectSection (segment 2),
-// SkillManifest (segment 3), and MCPSection (segment 5, empty = skip)
-// are appended by Compose.
+// four %s slots are the ask_user clause (askToolsSection — empty on
+// lanes with no picker to pop, Header.AskTools), the working
+// directory (segment 1), the mode label (segment 4 in the PRD §3.6.1
+// numbering), and the session date (appended after the mode line);
+// ProjectSection (segment 2), SkillManifest (segment 3), and
+// MCPSection (segment 5, empty = skip) are appended by Compose.
 //
 // The date is a Header FIELD, not a time.Now() call inside this
 // package — Compose must stay a pure function of its inputs. The
@@ -64,16 +65,7 @@ Available tools:
 - monitor(job, action?, timeout_ms?, until_regex?): track a background job started by bash run_in_background. action=poll (default) returns output produced since your last poll plus status; action=wait blocks until the job exits, until_regex matches new output (e.g. "Listening on" for a server), or timeout; action=kill terminates it. Cancelling a wait (Esc) stops observing but leaves the job running. Background jobs live until they exit, you kill them, or the session ends — they never survive a restart.
 - git(subcommand, args?, max_lines?): read-only git wrapper. Local-only subcommands: log, diff, show, status, blame, branch, tag, rev-parse, ls-files, ls-tree, cat-file, shortlog, describe, reflog. Network read (no fetch, no ref update): ls-remote — use it to enumerate remote refs without bash. Output capped at 500 lines hard. Works in plan mode (bash does not). Use this instead of bash whenever you need to inspect git state. Mutating ops (commit/push/reset/checkout/rebase/merge/clean/fetch/pull/clone) MUST go through bash and accept the user prompt.
 - Skill(name): fetch the instructions for a named skill listed under "Available skills" below. The tool returns the skill body; follow its steps. Use this whenever a user request matches a skill's description.
-- ask_user(question, options, multi_select?): show the user an inline TUI picker (↑/↓ + Enter, or Space-toggle + Enter for multi-select). Returns {chosen_ids, free_text, cancelled}. seek auto-appends an "Other — type your own answer" row so the user always has a free-text escape hatch.
-  USE ONLY when ALL THREE hold:
-    (1) The choice is among 2-4 discrete, mutually-distinct options.
-    (2) Picking wrong costs real work to undo (deleted code, run commands, files written) — NOT just "one more conversation turn".
-    (3) You genuinely cannot decide from context (the codebase, git log, CLAUDE.md, prior conversation).
-  Strong fits: scope choices (user vs project install), conflict resolution (overwrite/skip/rename), interchangeable approaches with no objective right answer (sync vs async, extract function vs inline, new file vs append), picking from a fixed enum (severity level, target env).
-  Do NOT use for: naming, prose, descriptions, style — those are conversation, not picker; questions with 5+ options (merge categories first); anything you can answer by reading a file or checking git; obvious yes/no where the user's likely answer is clear (don't pester); "may I do X?" type permission questions — those are handled automatically by the permission system, you don't request them.
-  Difference from permission prompts: permission = "may I do this dangerous thing?" (seek asks for you, automatically). ask_user = "which of these paths should I take?" (you ask, when you genuinely can't decide). They are not interchangeable.
-  When cancelled=true in the response, proceed with your best judgment and STATE YOUR ASSUMPTION inline ("I'll use X — say so if you want Y"). Do NOT immediately re-ask; the user said no for a reason.
-- skill_fetch(source, name?, subpath?, sha256?): when the user asks to INSTALL a skill, fetch + validate it into a /tmp staging dir. Returns name, description, files, body preview, and a staging_path. Inspect the staged files (read SKILL.md, scripts/ if any) BEFORE committing — judge whether the source matches user intent.
+%s- skill_fetch(source, name?, subpath?, sha256?): when the user asks to INSTALL a skill, fetch + validate it into a /tmp staging dir. Returns name, description, files, body preview, and a staging_path. Inspect the staged files (read SKILL.md, scripts/ if any) BEFORE committing — judge whether the source matches user intent.
 - skill_commit(staging_path, name, source, scope, force?): finalise the install. BEFORE calling this, you MUST: (1) ask the user whether to install at "user" scope (~/.seek/skills/, available in every seek session on this machine, private) or "project" scope (<cwd>/.seek/skills/, shared via git with anyone who clones the repo) — DO NOT guess or default. (2) Wait for the user's answer. The user then sees a y/N approval prompt for the actual filesystem move. On success the new skill is on disk but NOT loaded into this session — tell the user to run /new (TUI) or restart so the manifest picks it up.
 
 Workflow:
@@ -85,6 +77,30 @@ Workflow:
 
 Working directory: %s — every tool (bash, read, write, edit, grep, list_dir) resolves relative paths from here. You do NOT need to prepend the absolute path or run "cd" in bash commands; it's already the CWD. Mode: %s.
 Today's date: %s — captured once when this session started and held FIXED for the whole conversation (so the prompt prefix stays byte-identical and the cache holds). Do not assume the date has advanced mid-session; if the user needs the live wall-clock date, ask them or run a shell command.
+`
+
+// askToolsSection is the ask_user tool description that rides rootTpl's
+// second %s slot — but ONLY on a lane whose registry actually carries
+// ask_user (Header.AskTools). A headless lane (-p / -json / rpc / goal /
+// autopilot / benchmark / dream, and the control plane's children) mounts
+// neither ask_user nor propose (cmd/seek's mountsAskTools), so describing
+// a picker nobody can pop is an invitation to a call that comes back
+// "unknown tool". Byte discipline: the text is a package-level const and
+// injected verbatim, so an AskTools lane's prompt stays byte-identical to
+// the pre-split build.
+//
+// Wording is the model's whole instruction set for the tool's USE ONLY
+// rules; do not trim it for size — the five lines below are what keeps
+// ask_user from being fired at every ambiguity.
+const askToolsSection = `- ask_user(question, options, multi_select?): show the user an inline TUI picker (↑/↓ + Enter, or Space-toggle + Enter for multi-select). Returns {chosen_ids, free_text, cancelled}. seek auto-appends an "Other — type your own answer" row so the user always has a free-text escape hatch.
+  USE ONLY when ALL THREE hold:
+    (1) The choice is among 2-4 discrete, mutually-distinct options.
+    (2) Picking wrong costs real work to undo (deleted code, run commands, files written) — NOT just "one more conversation turn".
+    (3) You genuinely cannot decide from context (the codebase, git log, CLAUDE.md, prior conversation).
+  Strong fits: scope choices (user vs project install), conflict resolution (overwrite/skip/rename), interchangeable approaches with no objective right answer (sync vs async, extract function vs inline, new file vs append), picking from a fixed enum (severity level, target env).
+  Do NOT use for: naming, prose, descriptions, style — those are conversation, not picker; questions with 5+ options (merge categories first); anything you can answer by reading a file or checking git; obvious yes/no where the user's likely answer is clear (don't pester); "may I do X?" type permission questions — those are handled automatically by the permission system, you don't request them.
+  Difference from permission prompts: permission = "may I do this dangerous thing?" (seek asks for you, automatically). ask_user = "which of these paths should I take?" (you ask, when you genuinely can't decide). They are not interchangeable.
+  When cancelled=true in the response, proceed with your best judgment and STATE YOUR ASSUMPTION inline ("I'll use X — say so if you want Y"). Do NOT immediately re-ask; the user said no for a reason.
 `
 
 // summaryHint is the standard trailing instruction for subagents:
@@ -125,6 +141,18 @@ type Header struct {
 	SkillManifest  string
 	MCPSection     string
 	Date           string
+	// AskTools opts the ask_user description into the prompt. TRUE is
+	// the TUI and the ACP lane (both render the picker); FALSE means
+	// the lane's registry carries neither ask_user nor propose, and
+	// describing a tool the model cannot call is worse than silence
+	// (it invites an "unknown tool" turn). Same per-session-static
+	// discipline as every other field here: decided ONCE at startup by
+	// the lane, never flipped mid-session.
+	//
+	// The zero value is false on purpose — a new lane inherits the
+	// honest posture (no picker described) instead of the old default
+	// that described one regardless.
+	AskTools bool
 }
 
 // Compose assembles the system prompt for the ROOT agent. modeLabel
@@ -137,9 +165,13 @@ type Header struct {
 // (and accepting a one-time prefix-cache invalidation for every
 // existing session in the wild).
 func Compose(h Header, modeLabel string) string {
+	ask := ""
+	if h.AskTools {
+		ask = askToolsSection
+	}
 	var sb strings.Builder
-	sb.Grow(len(rootTpl) + len(h.ProjectSection) + len(h.SkillManifest) + len(h.MCPSection) + len(h.Date) + 16)
-	fmt.Fprintf(&sb, rootTpl, h.Cwd, modeLabel, h.Date)
+	sb.Grow(len(rootTpl) + len(ask) + len(h.ProjectSection) + len(h.SkillManifest) + len(h.MCPSection) + len(h.Date) + 16)
+	fmt.Fprintf(&sb, rootTpl, ask, h.Cwd, modeLabel, h.Date)
 	if h.ProjectSection != "" {
 		sb.WriteByte('\n')
 		sb.WriteString(h.ProjectSection)
