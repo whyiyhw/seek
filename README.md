@@ -107,7 +107,7 @@ Measured **95–97% prefix-cache hit** — discipline, not luck: tool schemas ar
 | **Code review** | effort-graded diff review with `--fix` and `--comment`. [📘](docs/guide-code-review.md) |
 | **Batch judging** | `seek judge --rubric f.md` — JSONL in/out, bounded concurrency, `--max-cost` hard stop, exit codes 0/1/2/3 for program consumers. [📘](docs/guide-commands.md) |
 | **MCP client** | pass through any MCP server's tools. [📘](docs/guide-mcp.md) |
-| **Web search** | built-in `web_search` tool over the DeepSeek Search API — fresh docs without leaving the loop. |
+| **Web search** | opt-in `web_search` tool over the DeepSeek Search API (`"web_search": true` in `~/.seek/config.json`) — fresh docs without leaving the loop. |
 | **Per-agent model routing** | the `agent` tool takes `provider` / `model` — explore on the cheap lane, write on the strong one. |
 | **Push to phone** | cron / autopilot / long-turn completions → webhook. [📘](docs/guide-webhooks.md) |
 | **Dual-axis permissions** | Preference (Deny / Ask / Yolo) × Workflow (None / Plan-analyze / Plan-execute). |

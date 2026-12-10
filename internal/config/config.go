@@ -93,6 +93,14 @@ type Config struct {
 	// a plain bool would silently default old configs off.
 	AutoTitle *bool `json:"auto_title,omitempty"`
 
+	// WebSearch opts the session into the DeepSeek-only web_search tool.
+	// Default OFF (absent = false, so a plain bool is the right shape —
+	// unlike the default-on pointers above): 850 real sessions made zero
+	// web_search calls, the tool only ever mounts on the deepseek lane,
+	// and its schema is paid on every request (2026-12 tool slimming,
+	// user decision 2026-12-10). SEEK_NO_WEBSEARCH still forces it off.
+	WebSearch bool `json:"web_search,omitempty"`
+
 	// PushWebhooks are the v6 柱 M mobile-push targets: cron / trigger
 	// terminal events are POSTed to each (in ADDITION to the OS desktop
 	// notification) so the user is reachable away from the machine.
@@ -510,6 +518,12 @@ func (c *Config) AutoTitleEnabled() bool {
 		return true
 	}
 	return *c.AutoTitle
+}
+
+// WebSearchEnabled reports whether the user opted into the web_search
+// tool via config (`"web_search": true`). Default off.
+func (c *Config) WebSearchEnabled() bool {
+	return c != nil && c.WebSearch
 }
 
 // ProviderConfig holds the per-provider state. APIKey and BaseURL are
