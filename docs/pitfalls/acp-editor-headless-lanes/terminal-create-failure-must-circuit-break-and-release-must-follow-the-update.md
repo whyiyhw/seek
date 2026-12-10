@@ -1,6 +1,6 @@
 ### terminal/create 失败必须熔断，release 早于 update 卡片必空
-- **Saw**: 把 bash 的执行外委到 ACP 客户端终端（card c_jvz5cu）时两个坑同时出现：①客户端申报 `terminal:true` 却没实现 handler，每轮 `terminal/create` 都吃 `-32601`；②`terminal/release` 在收尾 `tool_call_update` 之前发出，Paseo 的卡片一片空白（状态 completed、rawOutput 都在，就是没有终端块的内容）。
-- **Why**: ①能力申报是客户端的一句承诺，不是证据——Paseo 的 `BASE_ACP_CLIENT_CAPABILITIES` 是写死常量，`terminal:true` 恒发，而 handler 是否接线是另一回事；每个 bash 都重试一次 create 就是每条命令多一次必然失败的 round-trip，且 turn 容易被超时拖死。②客户端渲染时按 `terminalId` 查**它自己的活表**（`extractTerminalContent(content, terminals)`），`release` 把表项删掉后，块还在 content 里但查不到 entry，于是 output/exitCode 都是空。
-- **Fix**: create 失败（-32601 / 超时 / 断线 / 任何 client error）→ `broken` 标志置位，该会话此后一律本地执行 + stderr 一行；create 成功之后**不再回退本地**（命令已在客户端跑，再本地跑就是重复副作用），后续步骤 best-effort。release 排在 `sendU(最后一条 tool_call_update)` **之后**（`cmd/seek/acp_terminal.go` 的 `releaseAfterUpdate`，`main.go` 的 Prompt 循环里按 ToolExecEnd 事件触发）。用例：`cmd/seek/acp_terminal_test.go`（in-proc 对）+ `acp_terminal_e2e_test.go`（真二进制，断言 release 在 update 后、-32601 只 create 一次）。
-- **Lesson**: 客户端申报的能力只当"可能"，不当事実：一次失败就该熔断，不要每调用重试；凡是"内容块引用客户端自有资源"的协议形状，release/清理必须晚于最后一个引用它的帧，否则客户端的查表渲染必然落空。
-- **Refs**: `internal/acp/terminal.go`、`cmd/seek/acp_terminal.go`、`internal/tools/bash/bash.go`(`WithRunner`/`formatResult`)、Paseo `acp-agent.js` 的 `extractTerminalContent` / `getTerminalEntry`、`docs/guide-zed.md` §5.9
+- **Saw**: bash 外委到 ACP 客户端终端（c_jvz5cu）：①客户端申报 `terminal:true` 却没实现 handler，每轮 `terminal/create` 吃 `-32601`；②`terminal/release` 早于收尾 `tool_call_update`，Paseo 卡片空白（completed、rawOutput 都在，终端块无内容）。
+- **Why**: ①能力申报是承诺不是证据——Paseo `BASE_ACP_CLIENT_CAPABILITIES` 写死 `terminal:true`；每条命令重试 create 就多一次必败 round-trip。②客户端按 `terminalId` 查自己的活表（`extractTerminalContent`），release 删掉表项后块查不到 entry。
+- **Fix**: create 任何失败 → 会话级 `broken`，此后本地执行 + stderr 一行；create 成功后不再回退本地（会重复副作用）。release 排在最后一条 `tool_call_update` 之后（`releaseAfterUpdate`）。测试：`cmd/seek/acp_terminal_test.go` + `acp_terminal_e2e_test.go`（release 在 update 后、-32601 只 create 一次）。
+- **Lesson**: 客户端申报的能力只当「可能」，一次失败就熔断；内容块引用客户端自有资源时，清理必须晚于最后一个引用它的帧。
+- **Refs**: `internal/acp/terminal.go`、`cmd/seek/acp_terminal.go`、`internal/tools/bash/bash.go`（`WithRunner`）、Paseo `acp-agent.js` 的 `getTerminalEntry`、`docs/guide-zed.md` §5.9

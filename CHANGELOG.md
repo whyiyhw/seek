@@ -31,6 +31,7 @@
 - c_pqagvp：seek：压缩 memorytool 与 skillinstall 的工具描述（行为不变）——工具减法 3/3，等 1/3 的测量修好
 - c_pwlju4：seek：web_search 改为默认禁用、config "web_search": true 开启（用户拍板 2026-12-10）
 - c_agq2v4：seek：headless 车道（-p/-json/rpc/goal/autopilot/benchmark/dream）不再挂 ask_user/propose，提示/模式提醒/拒绝提示同步改散文口径——工具减法 4/4
+- c_4x5oms：seek：docs/pitfalls 编辑式瘦身——压长条目、合并同段重复，回到预算下并留 ≥15KB 余量
 
 ## v0.14.0（2026-12-01）
 

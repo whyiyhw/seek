@@ -1,6 +1,6 @@
 ### Load→Save 打包 config.json 会静默抹掉本版本不认识的键，而没有任何测试会红
-- **Saw**: 给 web 设置面板加写口（c_rek5gq）时，最自然的实现是 `cfg, _ := config.Load(); mutate(&cfg); config.Save(cfg)`。对一份手写过 `"a_future_key"`、或含未知 `serve.*` 子键的 config.json，这条路径会**静默删除**那些键：`Config` 无对应字段、`json.Marshal` 只发结构体字段、`Load` 不报错（忽略未知键本是向后兼容的**承诺**）——全绿套件无一会红。
-- **Why**: `Config` 是文件的**投影**，不是文件本身；`Load` 宽松 + `Save` 严格单看都对，合起来就是「读进来再写出去 = 丢掉一切自己不认识的东西」，而配置文件正是手写内容的落点。
-- **Fix**: 写口改走 `config.UpdateRaw`（`internal/config/rawwrite.go`）——按 `map[string]json.RawMessage` 读顶层对象，只改白名单键（`serve` / `auto_compact` 也只在段内改子键），再整体写回；原子写与 0600 复用 `config.Save` 的 tmp+rename（`writeAtomic` 只此一份）；测试钉死「写一次后未知顶层键与未知 `serve` 子键原样还在」「被拒调用文件字节不变」。
-- **Lesson**: 子系统只要「读文件 → 改 → 写回」，先问「这份读进来的表示是否无损」——`Load` 到结构体再 `Save` 只对「结构体即 schema 唯一真相」成立，允许手写或版本间增键的都不成立；写口按**原始字节**改，只动自己认识的键。
-- **Refs**: `internal/config/rawwrite_test.go`、`internal/servecli/settings_write.go`、`internal/servecli/settings_write_test.go`、卡 c_rek5gq。
+- **Saw**: 给 web 设置面板加写口（c_rek5gq）时，自然写法 `cfg, _ := config.Load(); mutate(&cfg); config.Save(cfg)` 会静默删除手写的 `"a_future_key"` 或未知 `serve.*` 子键；全绿套件无一会红。
+- **Why**: `Config` 是文件的投影；`Load` 宽松（忽略未知键是兼容承诺）+ `Save` 只发结构体字段，合起来＝读进来再写出去就丢掉不认识的东西。
+- **Fix**: 写口走 `config.UpdateRaw`（`internal/config/rawwrite.go`）：按 `map[string]json.RawMessage` 只改白名单键（`serve`/`auto_compact` 段内改子键），原子写复用 `writeAtomic`；测试钉「未知键原样还在」「被拒调用字节不变」。
+- **Lesson**: 「读→改→写回」先问读进来的表示是否无损；允许手写或跨版本增键的文件，按原始字节改、只动认识的键。
+- **Refs**: `internal/config/rawwrite_test.go`、`internal/servecli/settings_write.go`、卡 c_rek5gq
