@@ -1,0 +1,82 @@
+{
+  "before": {
+    "binary": "/tmp/seek-before",
+    "tools_count": 20,
+    "tools_json_bytes": 28587,
+    "request_body_bytes": 39851,
+    "has_ask_user": true,
+    "has_propose": true,
+    "tools": [
+      "Skill",
+      "ask_user",
+      "bash",
+      "edit",
+      "enter_worktree",
+      "exit_worktree",
+      "git",
+      "grep",
+      "list_dir",
+      "memory_amend",
+      "memory_archive",
+      "memory_recall",
+      "memory_remember",
+      "monitor",
+      "plan",
+      "propose",
+      "read",
+      "skill_commit",
+      "skill_fetch",
+      "write"
+    ],
+    "system_prompt_bytes": 10796,
+    "tools_block_bytes": 6445,
+    "tools_block_mentions": {
+      "ask_user": true,
+      "propose(": false
+    },
+    "messages_mentioning": {
+      "ask_user": 1,
+      "propose(": 0
+    },
+    "home": "/var/folders/gp/2bpk02qs393c6wjr84197wl00000gn/T/capture-before-u3q_o9jg"
+  },
+  "after": {
+    "binary": "/tmp/seek-after",
+    "tools_count": 18,
+    "tools_json_bytes": 21525,
+    "request_body_bytes": 31039,
+    "has_ask_user": false,
+    "has_propose": false,
+    "tools": [
+      "Skill",
+      "bash",
+      "edit",
+      "enter_worktree",
+      "exit_worktree",
+      "git",
+      "grep",
+      "list_dir",
+      "memory_amend",
+      "memory_archive",
+      "memory_recall",
+      "memory_remember",
+      "monitor",
+      "plan",
+      "read",
+      "skill_commit",
+      "skill_fetch",
+      "write"
+    ],
+    "system_prompt_bytes": 9050,
+    "tools_block_bytes": 4700,
+    "tools_block_mentions": {
+      "ask_user": false,
+      "propose(": false
+    },
+    "messages_mentioning": {
+      "ask_user": 1,
+      "propose(": 0
+    },
+    "home": "/var/folders/gp/2bpk02qs393c6wjr84197wl00000gn/T/capture-after-k8fv94eq"
+  }
+}
