@@ -35,6 +35,7 @@
 - c_lfqdk3：seek：docs/pitfalls 体积预算纳入合并闸（weight.sh 只报告不拦，c_fwukll/c_pqagvp 因此超预算漏过）
 - c_u3h3zm：seek：CHANGELOG.md 回到 6,000B 预算内——v0.14.0 节改指向 GitHub Release、截超长机器行
 - c_ofdzkt：AGENTS.md 瘦身：3196→1637 词，五节原文移 docs/agents-detail.md，doc-budgets 棘轮下调
+- c_j3dhc6：v8 §10 解冻门槛二改口径：验证环卡平均人工等待 ≤120 分钟，回写 12-10 复查读数
 
 ## v0.14.0（2026-12-01）
 
