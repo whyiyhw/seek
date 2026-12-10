@@ -243,7 +243,7 @@ main 的 `f05d23cc`（卡 c_554rlg）把台账 Status 节的三个派生量（li
 | 967 | Tooling | grep's hidden-entry filter ate the walk ROOT when path was "." — every cwd-wide search returned "no matches" | 2 | W1 | — |
 | 974 | Tooling | grep crashed the whole process on a pattern ending in `**` (empty-suffix index panic) | 2 | W1 | — |
 | 981 | Tooling | `go get -tool pkg@latest` quietly bumps the go directive and runtime deps; analysis CLIs are pinned by the toolchain's export-data version, not just semver | 0 | W1 | — |
-| 988 | Tooling | macOS bash 3.2: fullwidth punctuation after `$var` joins the variable NAME, and a successful EXIT-trap command masks the real exit code | 0 | W1 | — |
+| 988 | Tooling | macOS bash 3.2: fullwidth punctuation after `$var` joins the variable NAME, and a successful EXIT-trap command masks the real exit code（c_4x5oms 并入「bash 3.2 + set -u 把「$var 紧跟多字节字符」…」） | 0 | W1 | — |
 | 995 | Tooling | modernize -fix turns `s[i].Field = x` into `v.Field = x` under slices.Backward — a silent write-to-copy no-op | 0 | W1 | — |
 | 1002 | Tooling | 无头浏览器验收脚本三连坑：await 死亡 Promise 当查活、bash 拼 URL 双斜杠 307、跨块 textContent 无分隔 | 0 | W1 | — |
 | 1009 | Tooling | 新验收脚本忘了登记 selftest.sh → 验证车道拒跑、整卡 unverified 停人审（已机制化：登记制→发现制） | 0 | W1 | — |
@@ -377,7 +377,7 @@ main 的 `f05d23cc`（卡 c_554rlg）把台账 Status 节的三个派生量（li
 | 1974 | Web frontend / asset plane | A gzip middleware must both PRESERVE http.Flusher and EXCLUDE text/event-stream — either miss kills SSE silently | 0 | W1 | — |
 | 1981 | Web frontend / asset plane | http.DefaultClient silently asks for gzip and strips Content-Encoding — the "identity path" test passed vacuously | 0 | W1 | — |
 | 1988 | Web frontend / asset plane | `mktemp -t name` is BSD-only — GNU coreutils reads the argument as a template and dies "too few X's" | 0 | W1 | — |
-| 1995 | Web frontend / asset plane | Asserting on SSE reply payloads with angle brackets fails — Go's json.Marshal HTML-escapes by default | 0 | W1 | — |
+| 1995 | Web frontend / asset plane | Asserting on SSE reply payloads with angle brackets fails — Go's json.Marshal HTML-escapes by default（c_4x5oms 并入「strings.Contains on a RAW JSON frame…」） | 0 | W1 | — |
 | 2001 | Web frontend / asset plane | Store.Load returns raw un-repaired transcripts — orphan tool_calls reach transcript readers | 2 | W1 | — |
 | 2008 | Web frontend / asset plane | WebFrontend.Send is not a pure broadcast — it pops the conv's live run (the W1.4 close-out) | 0 | W1 | — |
 | 2015 | Web frontend / asset plane | getUserMedia needs a secure context — the documented tailnet `--tcp` forward cannot record push-to-talk | 0 | W1 | — |
