@@ -105,7 +105,7 @@ DeepSeek 价格（源 [`internal/pricing/pricing.go`](internal/pricing/pricing.g
 | **代码审查** | 分档深度的 diff 审查，支持 `--fix` 和 `--comment`。[📘](docs/guide-code-review.md) |
 | **批量判读** | `seek judge --rubric f.md` ——JSONL 进出、有界并发、`--max-cost` 硬顶、退出码 0/1/2/3，给程序消费者用。[📘](docs/guide-commands.md) |
 | **MCP client** | 透传任意 MCP server 的工具。[📘](docs/guide-mcp.md) |
-| **Web 搜索** | 内置 `web_search` 工具，走 DeepSeek Search API——查新文档不用跳出循环。 |
+| **Web 搜索** | `web_search` 工具（按需开启：`~/.seek/config.json` 写 `"web_search": true`），走 DeepSeek Search API——查新文档不用跳出循环。 |
 | **子代理模型路由** | `agent` 工具带 `provider` / `model` 参数——探索走便宜车道、写作走强车道。 |
 | **推送到手机** | cron / autopilot / 长回合完成 → webhook。[📘](docs/guide-webhooks.md) |
 | **双轴权限** | Preference（Deny / Ask / Yolo）× Workflow（None / Plan-analyze / Plan-execute）。 |
