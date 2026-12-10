@@ -1321,12 +1321,12 @@ func run() error {
 	// DeepSeek-exclusive tool: web_search rides the standalone Search
 	// API — same DeepSeek key / base URL as chat (config.KeyFor
 	// deepseek), billed per successful call into the tracker so the
-	// status bar's $ total grows without a token turn. Opt-out mirrors
-	// SEEK_NO_WEBFETCH for air-gapped / privacy-sensitive sessions.
-	if dsClient != nil {
-		if !envBoolTrue("SEEK_NO_WEBSEARCH") {
-			reg.Add(guarded(websearch.New(dsClient, tracker)))
-		}
+	// status bar's $ total grows without a token turn. OPT-IN since the
+	// 2026-12 tool slimming (zero real calls, schema paid every
+	// request): mounts only with config `"web_search": true`;
+	// SEEK_NO_WEBSEARCH still forces it off (air-gapped / privacy).
+	if dsClient != nil && agentCfg.WebSearchEnabled() && !envBoolTrue("SEEK_NO_WEBSEARCH") {
+		reg.Add(guarded(websearch.New(dsClient, tracker)))
 	}
 
 	// Load MCP servers and register their tools. Errors are non-fatal:

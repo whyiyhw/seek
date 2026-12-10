@@ -47,6 +47,7 @@ API 密钥的查找优先级从高到低：
 | `path_prompt_done` | bool | Windows 上"添加到 PATH"提示是否已显示过 | 只读 |
 | `suggest_reply` | bool | 启用/禁用建议回复（suggested reply）功能。指针类型，缺省 = 启用 | 只读 |
 | `auto_title` | bool | 启用/禁用自动会话命名（首轮自然结束后用一次 Flash 调用命名，结果落 transcript header）。指针类型，**缺省 = 启用**；`false` 与 `seek --no-title` 等价。解析序：人工改名 > 生成的 header > 派生首行 | 只读 |
+| `web_search` | bool | 挂载 DeepSeek 原生 `web_search` 工具（独立 Search API，按次计费进 status bar；只在 deepseek 车道可挂）。**缺省 = 关**（2026-12 工具减法：真实调用为 0，schema 却每次请求都付）；`true` 才挂载，环境变量 `SEEK_NO_WEBSEARCH=1` 仍强制关闭。**会话启动读一次** | 只读 |
 | `push_webhooks` | array | 推送通知 webhook 配置（见 [guide-webhooks.md](guide-webhooks.md)）| 只读 |
 | `session_notify_seconds` | int | 交互回合持续超过此秒数时触发推送通知。缺省 = 60s，设为 0 禁用 | 只读 |
 | `safety_check` | string | DeepSeek 模型安全校验（只认 `"high"` 一档；缺省/空 = 关）。命中拒答时回合内记 `[safety: 拒答（safety_check 命中）]`。**会话启动读一次**，不支持对话中切换（见下文「模型安全校验」）| 只读 |
