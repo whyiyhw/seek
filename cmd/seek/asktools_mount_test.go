@@ -30,6 +30,9 @@ package main
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -340,5 +343,55 @@ func TestMountsAskTools_LaneMatrix(t *testing.T) {
 				t.Errorf("mountsAskTools(%s) = %v, want %v", c.name, got, c.want)
 			}
 		})
+	}
+}
+
+// TestAgentConfigsCarryAskTools is a source guard: every agent.New in
+// main.go builds a TOP-LEVEL agent over the process registry, so each
+// must pass AskTools explicitly. A missing field is a silent zero-value
+// false — the TUI RebuildAgent path (/reset, /new) once did exactly that,
+// and a later /plan then told the model "no approval picker" while
+// propose was mounted. (Subagents live in subagent_glue.go and never
+// carry ask_user, so they are out of scope here.)
+func TestAgentConfigsCarryAskTools(t *testing.T) {
+	src, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "main.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "New" {
+			return true
+		}
+		if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "agent" || len(call.Args) != 1 {
+			return true
+		}
+		lit, ok := call.Args[0].(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		found++
+		for _, el := range lit.Elts {
+			if kv, ok := el.(*ast.KeyValueExpr); ok {
+				if id, ok := kv.Key.(*ast.Ident); ok && id.Name == "AskTools" {
+					return true
+				}
+			}
+		}
+		t.Errorf("%s: agent.New(agent.Config{...}) without AskTools — zero value would word plan reminders as picker-less", fset.Position(call.Pos()))
+		return true
+	})
+	if found < 2 {
+		t.Fatalf("expected ≥2 agent.New(agent.Config{...}) sites in main.go, found %d — guard went blind", found)
 	}
 }

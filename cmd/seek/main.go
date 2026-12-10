@@ -2549,6 +2549,11 @@ func run() error {
 				MaxTurns:     *maxTurns,
 				AutoContinue: *autoContinue,
 				SessionID:    sessionIDFn,
+				// Same registry, same picker posture: without this the
+				// rebuilt agent's zero-value false would word a later
+				// /plan reminder as "no approval picker" while propose
+				// is mounted (TUI /reset, /new).
+				AskTools: askTools,
 			})
 			if err != nil {
 				return nil, err
