@@ -168,6 +168,25 @@ func TestBaseURLFor_GLMPrecedence(t *testing.T) {
 	}
 }
 
+// TestBaseURLFor_DeepSeekPrecedence: the first-tier lane takes the same
+// env > config endpoint override (a relay in front of the official API;
+// also what lets a real-binary ACP e2e reach an httptest backend).
+func TestBaseURLFor_DeepSeekPrecedence(t *testing.T) {
+	withSeekHome(t)
+	t.Setenv("DEEPSEEK_BASE_URL", "")
+	if got := BaseURLFor(Config{}, "deepseek"); got != "" {
+		t.Errorf("no override = %q, want empty (compiled default)", got)
+	}
+	cfg := Config{Providers: map[string]ProviderConfig{"deepseek": {APIKey: "k", BaseURL: "https://relay.example"}}}
+	if got := BaseURLFor(cfg, "deepseek"); got != "https://relay.example" {
+		t.Errorf("config fallback failed, got %q", got)
+	}
+	t.Setenv("DEEPSEEK_BASE_URL", "https://env.example")
+	if got := BaseURLFor(cfg, "deepseek"); got != "https://env.example" {
+		t.Errorf("env should win, got %q", got)
+	}
+}
+
 // TestKeyFor_OpenDesignEnvVar mirrors the GLM case for the OpenDesign
 // Cloud lane: OPENDESIGN_API_KEY beats providers.opendesign.api_key. The
 // env var name is a wire contract (docs/guide-config.md + the setup

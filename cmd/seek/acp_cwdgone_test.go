@@ -200,24 +200,30 @@ func TestACPWire_LoadMissingCwd_PromptGetsJSONRPCError(t *testing.T) {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
+	// One reader drains s2c for the whole test: the server writes
+	// post-response notifications (SessionStarter's available_commands_update)
+	// on its read loop, so a reader that stops after a response blocks that
+	// loop on the unbuffered pipe — and the next request's write with it.
+	responses := make(chan frame, 16)
+	go func() {
+		defer close(responses)
+		for {
+			var f frame
+			if err := dec.Decode(&f); err != nil {
+				return
+			}
+			if f.ID != nil && f.Method == "" {
+				responses <- f
+			}
+		}
+	}()
 	await := func(id int) frame {
 		t.Helper()
-		done := make(chan frame, 1)
-		go func() {
-			for {
-				var f frame
-				if err := dec.Decode(&f); err != nil {
-					close(done)
-					return
-				}
-				if f.ID != nil && *f.ID == id && f.Method == "" {
-					done <- f
-					return
-				}
-			}
-		}()
 		select {
-		case f, ok := <-done:
+		case f, ok := <-responses:
+			if ok && (f.ID == nil || *f.ID != id) {
+				t.Fatalf("response %d arrived while awaiting %d", *f.ID, id)
+			}
 			if !ok {
 				t.Fatalf("stream closed before response %d", id)
 			}
@@ -344,5 +350,34 @@ func TestACPBackend_CwdGone_ConcurrentPromptsRaceFree(t *testing.T) {
 	}
 	if got := mustGetwd(t); got != gone && b.installed != nil {
 		t.Fatalf("a turn ran outside the restored dir: cwd %q", got)
+	}
+}
+
+// A detached (cwd-gone) load follows the normal effort rule: an empty
+// saved effort keeps the process default and a saved one wins. Without
+// it the session carried "" — which activate hands to the agent as
+// effort OFF once the directory comes back (c_zbxkgu × c_7sqwnr merge).
+func TestACPBackend_LoadSession_MissingCwd_KeepsEffort(t *testing.T) {
+	for _, tc := range []struct{ saved, def, want string }{
+		{"", "max", "max"},
+		{"high", "max", "high"},
+	} {
+		b := multiBackend(t, multiSSE(t).URL)
+		b.effortDefault = tc.def
+		gone := filepath.Join(t.TempDir(), "deleted-worktree")
+		stored := session.New(deepseek.ModelV41Flash, gone, "sys", false, false)
+		stored.Effort = tc.saved
+		stored.Messages = []deepseek.Message{{Role: deepseek.RoleUser, Content: "q"}}
+		if err := b.store.Save(stored); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.LoadSession(acp.LoadSessionParams{SessionID: stored.ID, Cwd: gone}, func(acp.SessionUpdate) {}); err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		st := b.sessions[stored.ID]
+		if !st.cwdGone || st.effort != tc.want || st.sess.Effort != tc.want {
+			t.Fatalf("saved=%q default=%q: cwdGone=%v effort=%q sess.Effort=%q, want %q",
+				tc.saved, tc.def, st.cwdGone, st.effort, st.sess.Effort, tc.want)
+		}
 	}
 }

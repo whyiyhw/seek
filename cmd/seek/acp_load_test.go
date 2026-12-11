@@ -209,8 +209,8 @@ func TestACPBackend_LoadSession_RestoresAndReplays(t *testing.T) {
 	if b.sessionID != stored.ID {
 		t.Fatalf("backend sessionID = %q, want the loaded id", b.sessionID)
 	}
-	if len(res.ConfigOptions) != 1 {
-		t.Fatalf("load must return the config menu: %+v", res.ConfigOptions)
+	if len(res.ConfigOptions) != 2 || res.ConfigOptions[0].ID != "model" || res.ConfigOptions[1].ID != acpEffortConfigID {
+		t.Fatalf("load must return the config menu (model + effort): %+v", res.ConfigOptions)
 	}
 }
 

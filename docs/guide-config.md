@@ -79,6 +79,8 @@ API 密钥的查找优先级从高到低：
 
 GLM、OpenCode 与 OpenDesign 无需手编 config.json——首启向导（§4）可直接选中并粘贴 key。
 
+DeepSeek 端点可用 `DEEPSEEK_BASE_URL` 或 `providers.deepseek.base_url` 指向中继（env > config > 官方默认 `https://api.deepseek.com`；不读 `--base-url`）。
+
 ### GLM Coding Plan 订阅端点（`--provider=glm`）
 
 智谱按 **URL 分账**，不按 key 形状分账：同一个 GLM key 打在 `/api/paas/v4` 扣的是**充值余额**（按 token 计费），打在 `/api/coding/paas/v4` 才走 **Coding Plan 订阅额度**。seek 的默认端点是 `https://open.bigmodel.cn/api/paas/v4/chat/completions`（多数用户是充值制，默认不动）；Coding Plan 订阅用户**必须显式覆盖**，否则会继续扣余额——余额为空时接口直接报 `1113`（「余额不足或无可用资源包」）。

@@ -1651,17 +1651,16 @@ func cmdSkillUse(m *Model, tokens []string) cmdResult {
 	}
 
 	// Inline task present → immediate fire with user-supplied task.
+	// skill.UsePrompt is shared with the ACP lane's skill commands, so a
+	// skill fired from Paseo reaches the model as the same bytes.
 	if len(tokens) > 1 {
-		task := strings.Join(tokens[1:], " ")
-		wrapped := fmt.Sprintf("Please use the %q skill for the following task:\n\n%s", name, task)
-		return submitOrSteer(m, wrapped)
+		return submitOrSteer(m, skill.UsePrompt(name, strings.Join(tokens[1:], " ")))
 	}
 
 	// Bare name → immediate fire with no extra task.
 	// The model sees "Please use the X skill", calls the Skill tool to fetch
 	// the body, and follows its instructions — no user task needed.
-	wrapped := fmt.Sprintf("Please use the %q skill.", name)
-	return submitOrSteer(m, wrapped)
+	return submitOrSteer(m, skill.UsePrompt(name, ""))
 }
 
 // cmdMemoryCLI mirrors the `seek memory ...` CLI inside the TUI. Same
