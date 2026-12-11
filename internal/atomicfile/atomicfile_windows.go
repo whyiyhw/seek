@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
+	"sync"
 	"syscall"
 )
 
@@ -34,9 +36,32 @@ func transientErr(err error, notFound bool) bool {
 
 // rename retries FILE_NOT_FOUND too: the source is our own just-closed
 // temp, so a not-found is spurious by construction.
+//
+// Renames onto the same target from one process are serialised first:
+// in-process writers would otherwise only contend with each other, and
+// under load a writer can lose every retry for the whole bound (seen on
+// a busy CI runner with 16 goroutines on one file). Cross-process
+// contention is left to the bounded retry.
 func rename(oldpath, newpath string) error {
+	mu := renameLock(newpath)
+	mu.Lock()
+	defer mu.Unlock()
 	return retry(retryBound, func(err error) bool { return transientErr(err, true) },
 		func() error { return os.Rename(oldpath, newpath) })
+}
+
+// renameLocks maps a cleaned absolute target path to its *sync.Mutex.
+// Entries are never removed: one per distinct file this process
+// replaces, a small fixed set (manifests, transcripts, configs).
+var renameLocks sync.Map
+
+func renameLock(path string) *sync.Mutex {
+	key := filepath.Clean(path)
+	if abs, err := filepath.Abs(key); err == nil {
+		key = abs
+	}
+	mu, _ := renameLocks.LoadOrStore(key, new(sync.Mutex))
+	return mu.(*sync.Mutex)
 }
 
 // readFile does NOT retry FILE_NOT_FOUND: the file may genuinely be

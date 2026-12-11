@@ -216,12 +216,21 @@ func autopilotGitRepo(t *testing.T) string {
 		cmd.Env = append(os.Environ(),
 			"GIT_AUTHOR_NAME=e2e", "GIT_AUTHOR_EMAIL=e2e@seek.test",
 			"GIT_COMMITTER_NAME=e2e", "GIT_COMMITTER_EMAIL=e2e@seek.test",
+			// The developer's git config must not shape the fixture.
+			"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
 		)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
 	run("init", "-q")
+	// Pin the branch name: callers push `main`, and `git init` names the
+	// first branch from init.defaultBranch — "main" on a dev box whose
+	// (system) config sets it, "master" on a bare CI runner, where the
+	// push then dies on "src refspec main does not match any" before it
+	// ever looks for the remote. symbolic-ref works on every git version
+	// (`init -b` needs ≥ 2.28).
+	run("symbolic-ref", "HEAD", "refs/heads/main")
 	run("config", "user.name", "e2e")
 	run("config", "user.email", "e2e@seek.test")
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("seed\n"), 0o644); err != nil {

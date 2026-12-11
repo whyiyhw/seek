@@ -149,8 +149,6 @@ func newHookRegistry(t *testing.T, obs *preCompactRecorder) *hooks.Registry {
 	return r
 }
 
-func chmodDir(dir string, mode os.FileMode) error { return os.Chmod(dir, mode) }
-
 // The happy path: over the trigger a compaction fires, the snapshot keeps
 // the full history, the child holds exactly the bootstrap pair, and the
 // returned child is what the run continues on.
@@ -335,7 +333,7 @@ func TestProcessEndCompact_SummariserTimesOut(t *testing.T) {
 	}
 }
 
-// Progress reporter gate: an unwritable store dir surfaces as an error (the
+// Progress reporter gate: a store that cannot be written surfaces as an error (the
 // caller warns). The agent still holds the summary pair, because the
 // snapshot landed before the fork — that asymmetry is intentional.
 func TestProcessEndCompact_StoreFailureSurfaces(t *testing.T) {
@@ -344,10 +342,15 @@ func TestProcessEndCompact_StoreFailureSurfaces(t *testing.T) {
 	  "usage":{"prompt_tokens":1,"completion_tokens":1}
 	}`, 0)
 	f := newCompactFixture(t, 5000, 5000, srv.URL)
-	if err := chmodDir(f.store.Dir(), 0o500); err != nil {
-		t.Skipf("cannot chmod store dir: %v", err)
+	// A regular FILE where the store dir must be fails SaveTo's MkdirAll on
+	// all three OSes; chmod 0500 does not stop writes on Windows.
+	dir := f.store.Dir()
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
 	}
-	defer chmodDir(f.store.Dir(), 0o700) //nolint:errcheck // best-effort restore
+	if err := os.WriteFile(dir, []byte("not a dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	child, _, err := f.run()
 	if err == nil {

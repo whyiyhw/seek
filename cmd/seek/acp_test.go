@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -302,24 +304,35 @@ func TestACPUpdate_ToolKind(t *testing.T) {
 // wants absolute), read's offset rides as line, tools without a path
 // and unparseable args get nothing — fail-soft.
 func TestACPUpdate_Locations(t *testing.T) {
-	locs := acpToolLocations(`{"path":"internal/acp/server.go","offset":12}`, "/proj")
-	if len(locs) != 1 || locs[0]["path"] != "/proj/internal/acp/server.go" || locs[0]["line"] != 12 {
-		t.Fatalf("relative+offset → %v", locs)
+	// OS-absolute fixtures: "/proj" is not absolute on Windows (no
+	// drive), so it would be joined, not passed through.
+	abs := func(p string) string {
+		if runtime.GOOS == "windows" {
+			return `C:` + filepath.FromSlash(p)
+		}
+		return p
 	}
-	locs = acpToolLocations(`{"path":"/abs/x.go"}`, "/proj")
-	if len(locs) != 1 || locs[0]["path"] != "/abs/x.go" {
+	root := abs("/proj")
+	locs := acpToolLocations(`{"path":"internal/acp/server.go","offset":12}`, root)
+	if want := abs("/proj/internal/acp/server.go"); len(locs) != 1 || locs[0]["path"] != want || locs[0]["line"] != 12 {
+		t.Fatalf("relative+offset → %v, want path %s", locs, want)
+	}
+	absArg, _ := json.Marshal(map[string]any{"path": abs("/abs/x.go")})
+	locs = acpToolLocations(string(absArg), root)
+	if len(locs) != 1 || locs[0]["path"] != abs("/abs/x.go") {
 		t.Fatalf("absolute passthrough → %v", locs)
 	}
-	if locs := acpToolLocations(`{"path":"/abs/x.go","offset":0}`, "/proj"); locs[0]["line"] != nil {
+	absArg0, _ := json.Marshal(map[string]any{"path": abs("/abs/x.go"), "offset": 0})
+	if locs := acpToolLocations(string(absArg0), root); locs[0]["line"] != nil {
 		t.Fatalf("offset 0 = default → no line hint: %v", locs)
 	}
-	if locs := acpToolLocations(`{"command":"ls"}`, "/proj"); locs != nil {
+	if locs := acpToolLocations(`{"command":"ls"}`, root); locs != nil {
 		t.Fatalf("no path → nil, got %v", locs)
 	}
-	if locs := acpToolLocations(`{not json`, "/proj"); locs != nil {
+	if locs := acpToolLocations(`{not json`, root); locs != nil {
 		t.Fatalf("bad JSON → nil, got %v", locs)
 	}
-	if locs := acpToolLocations("", "/proj"); locs != nil {
+	if locs := acpToolLocations("", root); locs != nil {
 		t.Fatalf("empty args → nil, got %v", locs)
 	}
 }

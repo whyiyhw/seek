@@ -77,6 +77,12 @@ func (b *blockingSSE) open() { b.once.Do(func() { close(b.release) }) }
 // agent's injection queue.
 func injectBackend(t *testing.T, srvURL string) *acpBackend {
 	t.Helper()
+	// Claim the test's temp root BEFORE registering the chdir-back:
+	// t.TempDir registers its one RemoveAll on the FIRST call and
+	// cleanups run LIFO, so a later multiDir would be removed while
+	// NewSession's chdir still sits in it — Windows refuses to delete a
+	// process's working directory.
+	_ = t.TempDir()
 	old, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -195,8 +201,8 @@ func TestACPBackend_PromptDuringTurn_InjectsIntoRunningTurn(t *testing.T) {
 		SessionID: sid,
 		Prompt: []acp.ContentBlock{
 			{Type: "text", Text: "and look at"},
-			{Type: "resource_link", URI: "file://" + filepath.ToSlash(filepath.Join(cwd, "a.go")), Name: "a.go"},
-			{Type: "resource", Resource: &acp.ResourceContents{URI: "file://" + filepath.ToSlash(filepath.Join(cwd, "b.go")), Text: "package b"}},
+			{Type: "resource_link", URI: uriOf(filepath.Join(cwd, "a.go")), Name: "a.go"},
+			{Type: "resource", Resource: &acp.ResourceContents{URI: uriOf(filepath.Join(cwd, "b.go")), Text: "package b"}},
 		},
 	}, func(acp.SessionUpdate) {}); err != nil {
 		t.Fatalf("resource injection: %v", err)
@@ -348,7 +354,7 @@ func TestACPBackend_PromptDuringTurn_RejectsImageAndDocument(t *testing.T) {
 			{Type: "resource", Resource: &acp.ResourceContents{URI: "file:///x.png", Blob: "aGVsbG8=", MimeType: "image/png"}},
 		}},
 		{"resource_link to a document", []acp.ContentBlock{
-			{Type: "resource_link", URI: "file://" + filepath.ToSlash(pdf), Name: "report.pdf"},
+			{Type: "resource_link", URI: uriOf(pdf), Name: "report.pdf"},
 		}},
 	}
 	for _, c := range cases {

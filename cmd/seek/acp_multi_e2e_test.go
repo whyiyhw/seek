@@ -33,6 +33,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -51,6 +52,24 @@ import (
 //	  rides its rawOutput
 type multiSessionBackend struct {
 	srv *httptest.Server
+}
+
+// printCwd prints the working directory in the OS's native form. The
+// bash tool runs cmd.exe on Windows, where `pwd` is only whatever
+// pwd.exe is on PATH (Git's MSYS one prints /tmp/…), while the builtin
+// `cd` prints C:\….
+var printCwd = func() string {
+	if runtime.GOOS == "windows" {
+		return "cd"
+	}
+	return "pwd"
+}()
+
+// jsonFragment is s as it appears inside a JSON string: a frame's raw
+// params escape every backslash of a Windows path.
+func jsonFragment(s string) string {
+	b, _ := json.Marshal(s)
+	return strings.Trim(string(b), `"`)
 }
 
 func newMultiSessionBackend(t *testing.T) *multiSessionBackend {
@@ -92,7 +111,7 @@ func newMultiSessionBackend(t *testing.T) *multiSessionBackend {
 			_, _ = io.WriteString(w, "data: "+`{"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":20,"completion_tokens":5}}`+"\n\n")
 			_, _ = io.WriteString(w, "data: [DONE]\n\n")
 		default:
-			_, _ = io.WriteString(w, "data: "+`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"p1","type":"function","function":{"name":"bash","arguments":"{\"command\":\"pwd\"}"}}]},"finish_reason":null}]}`+"\n\n")
+			_, _ = io.WriteString(w, "data: "+`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"p1","type":"function","function":{"name":"bash","arguments":"{\"command\":\"`+printCwd+`\"}"}}]},"finish_reason":null}]}`+"\n\n")
 			_, _ = io.WriteString(w, "data: "+`{"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":20,"completion_tokens":5}}`+"\n\n")
 			_, _ = io.WriteString(w, "data: [DONE]\n\n")
 		}
@@ -238,12 +257,11 @@ func TestACPMultiSessionE2E_TwoSessionsCrossing(t *testing.T) {
 	// workflow denial is pref-independent.
 	c := startACPChild(t, backend.srv.URL, t.TempDir(), "SEEK_ACP_YOLO=1")
 
-	dirA, dirB := t.TempDir(), t.TempDir()
-	resA, errA := filepath.EvalSymlinks(dirA)
-	resB, errB := filepath.EvalSymlinks(dirB)
-	if errA != nil || errB != nil {
-		t.Fatal(errA, errB)
-	}
+	// Sessions anchor on the RESOLVED dirs: the printed cwd is the
+	// anchor's form, and EvalSymlinks also expands Windows 8.3 names
+	// (RUNNER~1) that t.TempDir returns.
+	dirA, dirB := multiDir(t), multiDir(t)
+	resA, resB := jsonFragment(dirA), jsonFragment(dirB)
 
 	c.rpc(t, 1, "initialize", map[string]any{"protocolVersion": 1})
 	c.waitWhere(t, "initialize response", 60*time.Second, func(m map[string]json.RawMessage) bool {

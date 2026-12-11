@@ -44,9 +44,23 @@ func pinUserSkillsDir(t *testing.T) {
 // this every fetch-without-commit case below stages into the
 // developer's real $TMPDIR and leaves it there (7 dirs per run of this
 // package). Tests that never reach Stage don't need it.
+//
+// os.TempDir() reads $TMPDIR on Unix but %TMP%, then %TEMP% on Windows,
+// so pinning TMPDIR alone left Windows staging into (and these tests
+// listing) the runner's shared temp dir. Pin all three, then prove it.
 func pinStagingTmp(t *testing.T) {
 	t.Helper()
-	t.Setenv("TMPDIR", t.TempDir())
+	dir := t.TempDir()
+	for _, k := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(k, dir)
+	}
+	want, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.Stat(os.TempDir()); err != nil || !os.SameFile(got, want) {
+		t.Fatalf("os.TempDir() = %q, not the pinned %q (err %v)", os.TempDir(), dir, err)
+	}
 }
 
 // fetchLocal runs skill_fetch on a local skill dir and returns the

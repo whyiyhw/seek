@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"sync/atomic"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -42,9 +43,26 @@ const rulePathBeneath = 1
 // false.
 func Available() bool { return landlockABI() >= 1 }
 
+// trampolineHost records that this binary's entry point called
+// RunTrampolineIfRequested, i.e. it can serve as the re-exec target.
+var trampolineHost atomic.Bool
+
+// noHostMsg is printed (prefixed "seek sandbox:", a runner-failure
+// marker) when Argv is used in a binary that never installed the hook.
+const noHostMsg = "seek sandbox: this binary never called RunTrampolineIfRequested; refusing to run unconfined"
+
 // Argv returns the trampoline argv that, when run, confines itself via
 // Landlock and execs name+args. self is the seek binary.
+//
+// Fails closed AND fast when the running binary is not a trampoline host
+// (a test binary without the TestMain hook, another embedder): re-exec'ing
+// such a binary does not jail anything — a `go test` binary ignores the
+// marker and re-runs its whole suite, which recurses until the bash
+// timeout. The returned argv just reports why and exits 127.
 func Argv(opt Options, name string, args ...string) (string, []string) {
+	if !trampolineHost.Load() {
+		return "/bin/sh", []string{"-c", "echo '" + noHostMsg + "' >&2; exit 127"}
+	}
 	out := append([]string{trampolineArg, encodeOptions(opt), "--", name}, args...)
 	return self(), out
 }
@@ -57,6 +75,7 @@ func Argv(opt Options, name string, args ...string) (string, []string) {
 // no-op'ing.
 func RunTrampolineIfRequested() {
 	if len(os.Args) < 2 || os.Args[1] != trampolineArg {
+		trampolineHost.Store(true)
 		return
 	}
 	// argv: [self, trampolineArg, <b64 opts>, "--", cmd, args…]
@@ -120,6 +139,15 @@ func writeMask(abi int) uint64 {
 	return m
 }
 
+// writableDevices are the harmless sinks granted write access on top of
+// WritableDirs (the darwin profile's `(literal "/dev/null")`).
+var writableDevices = []string{"/dev/null", "/dev/zero", "/dev/full"}
+
+// fileRights are the handled rights a rule on a non-directory may carry.
+const fileRights = uint64(unix.LANDLOCK_ACCESS_FS_WRITE_FILE |
+	unix.LANDLOCK_ACCESS_FS_TRUNCATE |
+	unix.LANDLOCK_ACCESS_FS_IOCTL_DEV)
+
 // applyLandlock confines the CURRENT process: handled write rights are
 // denied everywhere except beneath WritableDirs (+ system temp), where
 // they're granted. Reads/execs are unrestricted. Idempotent only in the
@@ -139,21 +167,31 @@ func applyLandlock(opt Options) error {
 	}
 	defer unix.Close(int(rfd))
 
-	// Grant the full handled write set beneath each writable dir + temp.
+	// Grant the full handled write set beneath each writable dir + temp,
+	// plus the write-only sinks every tool assumes (git opens /dev/null
+	// O_RDWR and dies with exit 128 without it; seatbelt grants it too).
 	// O_PATH-open each (best-effort: skip ones that don't exist).
-	dirs := append([]string{}, opt.WritableDirs...)
+	paths := append([]string{}, opt.WritableDirs...)
 	if tmp := os.TempDir(); tmp != "" {
-		dirs = append(dirs, tmp)
+		paths = append(paths, tmp)
 	}
-	for _, d := range dirs {
+	paths = append(paths, writableDevices...)
+	for _, d := range paths {
 		if d == "" {
 			continue
 		}
 		fd, err := unix.Open(d, unix.O_PATH|unix.O_CLOEXEC, 0)
 		if err != nil {
-			continue // a missing allowed dir just isn't granted; not fatal
+			continue // a missing allowed path just isn't granted; not fatal
 		}
-		pb := unix.LandlockPathBeneathAttr{Allowed_access: handled, Parent_fd: int32(fd)}
+		access := handled
+		var st unix.Stat_t
+		if unix.Fstat(fd, &st) == nil && st.Mode&unix.S_IFMT != unix.S_IFDIR {
+			// A non-directory rule may only carry file rights; any
+			// directory right makes add_rule fail with EINVAL.
+			access &= fileRights
+		}
+		pb := unix.LandlockPathBeneathAttr{Allowed_access: access, Parent_fd: int32(fd)}
 		_, _, e := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE,
 			rfd, rulePathBeneath, uintptr(unsafe.Pointer(&pb)), 0, 0, 0)
 		unix.Close(fd)

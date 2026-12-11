@@ -76,6 +76,13 @@ func newFsEnv(t *testing.T) *fsEnv {
 	return &fsEnv{reg: reg, root: root}
 }
 
+// jstr JSON-encodes a path for splicing into params: a raw Windows path
+// (C:\Users\...) is not a valid JSON string body.
+func jstr(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
 func (e *fsEnv) call(t *testing.T, params string) (fsListResult, error) {
 	t.Helper()
 	res, err := e.reg.Dispatch(context.Background(), "fs/list", json.RawMessage(params))
@@ -129,37 +136,37 @@ func TestFsList(t *testing.T) {
 		},
 		{
 			name:    "路径不存在（根内）→ -32602 不是目录或不存在",
-			params:  `{"path":"` + filepath.Join(env.root, "nope") + `"}`,
+			params:  `{"path":` + jstr(filepath.Join(env.root, "nope")) + `}`,
 			wantErr: "不是目录或目录不存在",
 		},
 		{
 			name:    "路径是文件 → -32602",
-			params:  `{"path":"` + filepath.Join(env.root, "afile.txt") + `"}`,
+			params:  `{"path":` + jstr(filepath.Join(env.root, "afile.txt")) + `}`,
 			wantErr: "不是目录或目录不存在",
 		},
 		{
 			name:    "根外（同级目录）→ -32602 带逃生口文案",
-			params:  `{"path":"` + outsideParent + `"}`,
+			params:  `{"path":` + jstr(outsideParent) + `}`,
 			wantErr: "不在可浏览根内：编辑 ~/.seek/config.json 的 serve.project_roots",
 		},
 		{
 			name:    "根外不存在路径 → 同样根外（根外无存在性预言）",
-			params:  `{"path":"` + filepath.Join(outsideParent, "no-such-dir") + `"}`,
+			params:  `{"path":` + jstr(filepath.Join(outsideParent, "no-such-dir")) + `}`,
 			wantErr: "不在可浏览根内",
 		},
 		{
 			name:    "../.. 逃逸 → 根外",
-			params:  `{"path":"` + env.root + `/../../"}`,
+			params:  `{"path":` + jstr(env.root+"/../../") + `}`,
 			wantErr: "不在可浏览根内",
 		},
 		{
 			name:    "符号链接指向根外 → 根外（不落到 ReadDir）",
-			params:  `{"path":"` + filepath.Join(env.root, "escape-link") + `"}`,
+			params:  `{"path":` + jstr(filepath.Join(env.root, "escape-link")) + `}`,
 			wantErr: "不在可浏览根内",
 		},
 		{
 			name:   "hidden 过滤 + 文件行带 is_dir=false + 排序稳定",
-			params: `{"path":"` + env.root + `"}`,
+			params: `{"path":` + jstr(env.root) + `}`,
 			check: func(t *testing.T, r fsListResult) {
 				if want := "afile.txt,escape-link,sub1,zdir"; env.names(r) != want { // byte order, no dot entries
 					t.Errorf("names = %q, want %q", env.names(r), want)
@@ -179,7 +186,7 @@ func TestFsList(t *testing.T) {
 		},
 		{
 			name:   "show_hidden 把点条目带回（同序）",
-			params: `{"path":"` + env.root + `","show_hidden":true}`,
+			params: `{"path":` + jstr(env.root) + `,"show_hidden":true}`,
 			check: func(t *testing.T, r fsListResult) {
 				if want := ".hidden-dir,.hidden-file,afile.txt,escape-link,sub1,zdir"; env.names(r) != want {
 					t.Errorf("names = %q, want %q", env.names(r), want)
@@ -188,7 +195,7 @@ func TestFsList(t *testing.T) {
 		},
 		{
 			name:   "limit 截断 + truncated",
-			params: `{"path":"` + env.root + `","limit":2}`,
+			params: `{"path":` + jstr(env.root) + `,"limit":2}`,
 			check: func(t *testing.T, r fsListResult) {
 				if len(r.Entries) != 2 || !r.Truncated {
 					t.Errorf("limit 2: got %d entries, truncated=%v", len(r.Entries), r.Truncated)
@@ -197,7 +204,7 @@ func TestFsList(t *testing.T) {
 		},
 		{
 			name:   "limit 超上限按 1000 收（不报错）",
-			params: `{"path":"` + env.root + `","limit":5000}`,
+			params: `{"path":` + jstr(env.root) + `,"limit":5000}`,
 			check: func(t *testing.T, r fsListResult) {
 				if len(r.Entries) != 4 || r.Truncated {
 					t.Errorf("limit 5000: got %d entries, truncated=%v", len(r.Entries), r.Truncated)
@@ -206,19 +213,19 @@ func TestFsList(t *testing.T) {
 		},
 		{
 			name:   "parent 逐级收敛到空",
-			params: `{"path":"` + filepath.Join(env.root, "sub1", "sub2") + `"}`,
+			params: `{"path":` + jstr(filepath.Join(env.root, "sub1", "sub2")) + `}`,
 			check: func(t *testing.T, r fsListResult) {
 				if r.Parent != filepath.Join(env.root, "sub1") {
 					t.Fatalf("sub2 parent = %q", r.Parent)
 				}
-				up1, err := env.call(t, `{"path":"`+r.Parent+`"}`)
+				up1, err := env.call(t, `{"path":`+jstr(r.Parent)+`}`)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if up1.Parent != env.root {
 					t.Fatalf("sub1 parent = %q, want root", up1.Parent)
 				}
-				up2, err := env.call(t, `{"path":"`+up1.Parent+`"}`)
+				up2, err := env.call(t, `{"path":`+jstr(up1.Parent)+`}`)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -302,7 +309,7 @@ func TestFsList_MemoryRootReachable(t *testing.T) {
 	fs := &Fs{home: func() (string, error) { return t.TempDir(), nil }} // HOME 别处：memory root 仍须可达
 	reg := rpc.NewRegistry()
 	fs.RegisterAll(reg)
-	res, err := reg.Dispatch(context.Background(), "fs/list", json.RawMessage(`{"path":"`+projRoot+`"}`))
+	res, err := reg.Dispatch(context.Background(), "fs/list", json.RawMessage(`{"path":`+jstr(projRoot)+`}`))
 	if err != nil {
 		t.Fatalf("memory root must stay reachable: %v", err)
 	}
