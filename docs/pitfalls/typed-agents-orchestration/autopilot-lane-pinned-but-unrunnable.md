@@ -1,6 +1,6 @@
 ### Pinning the autopilot lane is not enough — its control flow was hard-wired to the metered client
-- **Saw**: c_kdblc4 pins `seek autopilot run` to the flat-rate opencode lane, but the child failed "autopilot requires a model provider" (valid OpenCode key present).
-- **Why**: `runAutopilot` and the decomposer took only `*deepseek.Client` (`dsClient` nil on second-tier lanes); nothing adapted `llm.Provider` to `verifier.JudgeClient`.
-- **Fix**: decomposer narrowed to `autopilot.DecomposeClient` (= `verifier.JudgeClient`) + `llmChatClient` (one `ChatStream` → single-shot Chat); `runAutopilot` takes the union. The `llm.ChatRequest` adapter omitted `SessionID`; openai sends `x-opencode-session` only when non-empty → prod `400 MissingSessionID`, fake green; one `session.EphemeralID()` per run.
-- **Lesson**: a lane-pinning billing gate needs proof the workload runs on it; an adapter inherits every required wire field, and a fake without the remote's mandatory header proves only the invented path.
-- **Refs**: `cmd/seek/autopilotcron.go`, `cmd/seek/main.go`, `pkg/llm/provider/openai/client.go:329`, `scripts/autopilot-cron-e2e.sh`, `internal/autopilot/decompose.go`, `internal/verifier/judge.go`, `docs/prd/v8.md` §9.5 补记 ⑧
+- **Saw**: c_kdblc4 pinned `seek autopilot run` to flat-rate OpenCode: "autopilot requires a model provider" (key OK).
+- **Why**: `runAutopilot`/decomposer: `*deepseek.Client` only (`dsClient` nil off-DeepSeek); no `llm.Provider`→`verifier.JudgeClient` adapter.
+- **Fix**: decomposer: `autopilot.DecomposeClient` (= JudgeClient) + `llmChatClient` (one-shot `ChatStream`); `runAutopilot` takes both. `llm.ChatRequest` lost `SessionID`; openai omits `x-opencode-session` if empty → prod `400 MissingSessionID` (fake green) → one `session.EphemeralID()`/run.
+- **Lesson**: prove the pinned lane runs it; adapters inherit required wire fields; fakes must require the remote's mandatory headers.
+- **Refs**: `cmd/seek/autopilotcron.go`,`cmd/seek/main.go`,`pkg/llm/provider/openai/client.go:329`,`scripts/autopilot-cron-e2e.sh`,`internal/autopilot/decompose.go`,`internal/verifier/judge.go`,`docs/prd/v8.md` §9.5 ⑧

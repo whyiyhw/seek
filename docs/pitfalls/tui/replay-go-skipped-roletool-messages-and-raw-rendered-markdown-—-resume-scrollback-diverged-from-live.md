@@ -1,6 +1,6 @@
 ### replay.go skipped RoleTool messages and raw-rendered Markdown — --resume scrollback diverged from live
-- **Saw**: every `--resume`d session with tools showed no tool results, raw Markdown source instead of styled output, and spurious `▸ seek` blocks for reasoning-only turns.
-- **Why**: `renderReplayHistory` unconditionally skipped `deepseek.RoleTool` (line 32: `continue`); `formatReplayAssistant` used raw `msg.Content` instead of `renderMarkdown()`, emitted `▸ seek` for any tool_calls message even when `msg.Content == ""` (live `update_agent.go:178` gates on `m.curContent != ""`), and left args untruncated where live uses `truncateOneLine(args, 80)`.
-- **Fix**: render RoleTool as `↳ name(args) → N bytes` via a cross-message `toolCallMap`; glamour Markdown via `newMarkdownRenderer()`; return `""` from `formatReplayAssistant` when `msg.Content == ""`; apply `truncateOneLine(args, 80)` to tool-call args.
-- **Lesson**: "replay should mirror live" is a documented invariant — adding a display feature to the live path (view.go + update_agent.go) without touching replay.go in the same commit leaves `--resume` silently drifted.
-- **Refs**: `internal/tui/replay.go`, `internal/tui/update_agent.go:178`, `internal/tui/run.go:56`
+- **Saw**: `--resume` with tools: no tool results, raw Markdown, stray `▸ seek` blocks on reasoning-only turns.
+- **Why**: `renderReplayHistory` always skipped `deepseek.RoleTool` (line 32: `continue`); `formatReplayAssistant` used raw `msg.Content`, not `renderMarkdown()`, emitted `▸ seek` for tool_calls messages with `msg.Content == ""` (live `update_agent.go:178` gates on `m.curContent != ""`), and left args untruncated.
+- **Fix**: RoleTool→`↳ name(args) → N bytes` via cross-message `toolCallMap`; glamour via `newMarkdownRenderer()`; `formatReplayAssistant`→`""` on empty content; args through `truncateOneLine(args, 80)` as live.
+- **Lesson**: "replay mirrors live" is documented; a live-path display feature (view.go + update_agent.go) without replay.go in one commit silently drifts `--resume`.
+- **Refs**: `internal/tui/replay.go`,`internal/tui/update_agent.go:178`,`internal/tui/run.go:56`

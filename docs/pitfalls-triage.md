@@ -293,7 +293,7 @@ main 的 `f05d23cc`（卡 c_554rlg）把台账 Status 节的三个派生量（li
 | 1345 | Go | Go slice aliasing: a returned struct with a slice field shares the backing array | 1 | W1 | — |
 | 1352 | Go | LLM thinking-mode artifact tokens leaked into generated source code | 4 | FC | post-write 过滤/CI 闸未建（见 §2 FC-2） |
 | 1359 | Go | Time-dependent sort key breaks prefix-cache byte-stability | 4 | W1 | — |
-| 1366 | Go | System prompt advertised non-existent `limit` parameter → resolved by accepting `limit` with max-50 enforcement | 15 | EV | 既有：read-whole-file / read-tail-fact / read-eof-blind |
+| 1366 | Go | System prompt advertised non-existent `limit` parameter → resolved by accepting `limit` with max-50 enforcement | 15 | EV | c_ewisjj 移入 absorbed/（上限已改 200，`TestRead_LimitParamValidation` 钉住）；既有：read-whole-file / read-tail-fact / read-eof-blind |
 | 1373 | Go | Permission modes should be reserved for actual permission changes | 6 | W1 | — |
 | 1380 | Go | Paste-folding "any key to expand" UX shock → marker persists, resolved on Enter | 1 | W1 | — |
 | 1387 | Go | reviewBranchEntry Esc checked after streaming → Esc cancels stream, not branch entry | 0 | W1 | — |

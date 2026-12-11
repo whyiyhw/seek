@@ -1,6 +1,6 @@
 ### t.Cleanup(chdir) after t.TempDir() breaks Windows TempDir removal
-- **Saw**: Windows CI failed with `testing.go:1369: TempDir RemoveAll cleanup: unlinkat … The process cannot access the file because it is being used by another process.` in `TestCommit_ProjectScope`.
-- **Why**: `t.TempDir()` registers its cleanup via `t.Cleanup` (LIFO). When the test registered `t.Cleanup(func() { os.Chdir(cwd) })` *before* calling `t.TempDir()`, the chdir-back ran *last* — after TempDir removal tried (and failed on Windows) to delete a directory CWD was still inside. Unix allows unlinking a directory in use; Windows doesn't.
-- **Fix**: call `t.TempDir()` first, register the chdir-back `t.Cleanup` second — so chdir-back runs first (LIFO), restoring CWD before removal. Commit `d20e446`.
-- **Lesson**: combining `t.TempDir()` + `os.Chdir()`: the reverse ordering is a latent Windows-only failure. `defer os.Chdir(prev)` is safe (runs before `t.Cleanup` callbacks); `t.Cleanup` is not.
-- **Refs**: `internal/tools/skillinstall/skillinstall_test.go:TestCommit_ProjectScope`; `cmd/seek/acp_inject_test.go:injectBackend` (2026-12: a helper registered the chdir-back before the test's FIRST `t.TempDir()`, and the root's one RemoveAll is registered on that first call)
+- **Saw**: Windows CI: `testing.go:1369: TempDir RemoveAll cleanup: unlinkat … The process cannot access the file because it is being used by another process.`
+- **Why**: `t.TempDir()` registers its cleanup via `t.Cleanup` (LIFO); `t.Cleanup(func() { os.Chdir(cwd) })` registered *before* `t.TempDir()` runs *last*, after removal of the dir CWD is still in. Unix unlinks an in-use dir; Windows refuses.
+- **Fix**: `t.TempDir()` first, chdir-back `t.Cleanup` second — LIFO restores CWD before removal (`d20e446`).
+- **Lesson**: `t.TempDir()` + `os.Chdir()` in reverse order is a latent Windows-only failure; `defer os.Chdir(prev)` is safe (runs before `t.Cleanup` callbacks).
+- **Refs**: `internal/tools/skillinstall/skillinstall_test.go:TestCommit_ProjectScope`; `cmd/seek/acp_inject_test.go:injectBackend` (2026-12: helper registered chdir-back before the test's FIRST `t.TempDir()`, which registers the root's one RemoveAll)

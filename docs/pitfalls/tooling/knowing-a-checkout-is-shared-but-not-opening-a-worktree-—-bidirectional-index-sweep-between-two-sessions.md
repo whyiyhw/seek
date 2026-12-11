@@ -1,6 +1,0 @@
-### 共享主检出上动手前不问「有别人在写吗」——你的 commit 会扫走他们的 stage，他们的会扫走你的
-- **Saw**: c_3j2ovf 改 12 个文件，c_ckla3l 同期也在写：`git add` 后 `git commit` 得 `no changes added to commit`（其 reset 重写 index）；其 `87a9c5af` 把我的改动全 commit，soft reset 逐路径重做成 `248bb8cd`（剩 3 个），`git commit --only` 才落地（`80921d65`）。
-- **Why**: cwd 默认即共享主检出，规则层未提 worktree（`grep -c worktree AGENTS.md` = 0）；开工时 `git status` 已列约 20 个没碰过的路径。
-- **Fix**: ①动笔先 `git status` + `git worktree list`，见别人路径即 `enter_worktree`；②改到一半用 `git commit --only <路径...>`，事前 `git diff --cached --stat` 对账。
-- **Lesson**: `git status` 里没碰过的文件 =「有人在写」的警报；`enter_worktree`/`exit_worktree`、`~/.paseo/worktrees/*/drive-c-*` 都在。
-- **Refs**: 同族 `docs/pitfalls/tooling/git-stash-then-a-concurrent-reset-hard-in-the-same-checkout-wipes-the-restored-work.md`、`docs/pitfalls/tooling/git-add-只加不清-共享-checkout-里并行会话已-stage-的条目会被你的-commit-整体扫走.md`；c_3j2ovf / c_ckla3l
