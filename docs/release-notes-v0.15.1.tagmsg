@@ -1,0 +1,27 @@
+v0.15.1 — the agent can see the images it reads, and /new no longer drops hooks. A follow-up to v0.15.0 the same day: one new capability, two user-facing fixes, and release binaries that stop reporting +dirty.
+
+Prefix cache: the `read` tool's description gained one sentence about images, so upgrading costs one re-prefill per lane and then hits as usual. Text-only sessions otherwise send the same bytes as before (pinned by a test).
+
+Notable changes:
+
+- **read-vision: vision models see the images they `read`.**
+  - Reading an image file on a vision model attaches it to a user message appended right after the tool batch. The tool result keeps its one-line description plus a status line (`[image attached in the next message · WxH]`). Probed on DeepSeek direct and OpenDesign: an image inside the tool message itself is accepted with a 200 and silently ignored, so the uniform appended message is the shape on every lane.
+  - Limits apply at write time: long edge 1568 px (downscaled, stdlib-only `internal/imgfit`), 2 MiB per image, 4 per batch, 20 images / 32 MiB per session. The session budget is folded from the transcript; `schema_version` stays 3.
+  - Non-vision models, or a missing image store, get `[image not attached: <reason>]` instead. Turn it off with `"read": {"view_images": false}`.
+  - `--json` emits a `tool_image` line, print mode a stderr line, the TUI one muted line (live and on replay). ACP shows the text only. Session readers (ACP load, Markdown export, title / reply suggestions, memory and skill distill) no longer mistake the machine-appended message for the user's words.
+  - One image costs about 184 prompt tokens on both probed lanes.
+
+- **`read` describes binary files in one line** (format, dimensions for images, size) instead of dumping bytes into the context.
+
+- **Fixes.**
+  - TUI `/new` and `/reset` rebuilt the agent from a second hand-written config that had drifted: hooks stopped firing, and pasted images and documents failed after a reset. There is now one config, and a guard test fails when a new field is not carried.
+  - `hy4-preview` is off the OpenDesign menu: the gateway answered 404 to plain completions. It stays on the OpenCode menu.
+  - `go.mod` is tidy and CI checks it, so release binaries stop reporting `vX+dirty`.
+  - Two test-harness races (a child reaped behind an idle stdout reader; a stream over Windows' 4 KB pipe buffer) are fixed, which closes the macOS `TestAskUserLane_PrintModeSaysRephrase` flake listed in v0.15.0.
+
+- **Subtraction.** The docs/pitfalls ledger was condensed by 24 KB (84 entries tightened, 6 same-root entries merged, 1 moved to absorbed/) with no fact or title lost and the budget line unchanged.
+
+Known limitations:
+- read-vision is unverified against real Anthropic and Gemini endpoints (adapter tests only), and whether DeepSeek direct caches image tokens is still open.
+- On Windows the tool named `bash` runs `cmd.exe`, so POSIX commands need Git's tools on PATH.
+- The 0600 mode on credential files is not enforced on Windows; protection comes from the profile directory's ACL.
