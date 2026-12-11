@@ -54,6 +54,13 @@ type subagentRunnerOpts struct {
 	// /effort rewrites mid-session) the temperature is a startup flag and
 	// cannot change while the process lives. nil = key absent on the wire.
 	temperature *float64
+	// safetyCheck is the session's safety_check level ("high" or ""),
+	// inherited by children: an operator who opts in for compliance
+	// means every DeepSeek-lane request the process sends, and a child
+	// on the DeepSeek lane is one of them. Startup posture like
+	// temperature, so a plain field. Second-tier routes ignore it (their
+	// wire has no such key).
+	safetyCheck string
 	// routes maps routing lane names (subagent.ProviderDeepSeek /
 	// ProviderGLM / ProviderOpenCode — validated in
 	// internal/subagent.ResolveRoute) to
@@ -309,6 +316,7 @@ func buildSubagentRunner(opts subagentRunnerOpts) subagent.Runner {
 			Model:           model,
 			Effort:          opts.getEffort(),
 			Temperature:     opts.temperature,
+			SafetyCheck:     opts.safetyCheck,
 			SystemPrompt:    job.SystemPrompt,
 			InitialMessages: job.PriorMessages,
 			Tools:           childReg,

@@ -1725,6 +1725,7 @@ func run() error {
 				getModel:    func() string { return sessionModel },
 				getEffort:   func() string { return sessionEffort },
 				temperature: temperatureValue,
+				safetyCheck: safetyCheck,
 				routes:      buildSubagentRoutes(dsClient, *baseURL),
 				bashGuard:   guardFor(guardPolicy, autopilotGuardLane),
 				bashSandbox: autopilotMode,
