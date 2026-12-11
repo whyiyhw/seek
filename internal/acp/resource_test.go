@@ -3,7 +3,9 @@ package acp
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -89,6 +91,46 @@ func TestSegments_ResourceLink(t *testing.T) {
 	// No cwd ⇒ always absolute.
 	if s := one(t, "", ContentBlock{Type: "resource_link", URI: fileURI(in), Name: "main.go"}); s.Text != "@"+in {
 		t.Fatalf("no cwd: got %q", s.Text)
+	}
+}
+
+// Windows file URIs carry the drive or the UNC server in places a POSIX
+// reading drops: file://C:/x puts the drive in the host, file://srv/share
+// is a UNC path. Dropping the host re-rooted the file at the current
+// drive (CI, 2026-12-11: "file://C:/Users/…" rendered as @\Users\…).
+func TestFileURIPath(t *testing.T) {
+	cases := []struct {
+		uri, goos, want string
+	}{
+		{"file:///C:/p/a.go", "windows", "C:/p/a.go"},
+		{"file:///c%3A/p/a.go", "windows", "c:/p/a.go"}, // VS Code form
+		{"file://C:/p/a.go", "windows", "C:/p/a.go"},
+		{"file://localhost/C:/p/a.go", "windows", "C:/p/a.go"},
+		{"file://srv/share/a.go", "windows", "//srv/share/a.go"},
+		{"file:///p/a.go", "windows", "/p/a.go"},
+		{"file:///p/a.go", "darwin", "/p/a.go"},
+		{"file://localhost/p/a.go", "linux", "/p/a.go"},
+		{"file:///C:/p/a.go", "linux", "/C:/p/a.go"}, // a POSIX dir named "C:"
+	}
+	for _, c := range cases {
+		u, err := url.Parse(c.uri)
+		if err != nil {
+			t.Fatalf("%s: %v", c.uri, err)
+		}
+		if got := fileURIPath(u, c.goos); got != c.want {
+			t.Errorf("fileURIPath(%s, %s) = %q, want %q", c.uri, c.goos, got, c.want)
+		}
+	}
+	// End to end on the running OS: the host-drive form resolves against
+	// cwd exactly like the canonical form.
+	if runtime.GOOS == "windows" {
+		cwd := t.TempDir()
+		in := filepath.Join(cwd, "src", "main.go")
+		for _, uri := range []string{fileURI(in), "file://" + filepath.ToSlash(in)} {
+			if s := one(t, cwd, ContentBlock{Type: "resource_link", URI: uri, Name: "main.go"}); s.Text != "@"+filepath.Join("src", "main.go") {
+				t.Errorf("%s → %q, want the cwd-relative @-mention", uri, s.Text)
+			}
+		}
 	}
 }
 

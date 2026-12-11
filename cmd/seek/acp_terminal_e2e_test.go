@@ -381,6 +381,9 @@ func compactJSON(raw json.RawMessage) []byte {
 }
 
 func TestACPTerminalE2E_CardCarriesClientTerminal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the lane never delegates on windows (terminalEnvPath); PlatformWithoutEnvRunsLocally pins the local path there")
+	}
 	workDir := t.TempDir()
 	b := newApprovalBackend(t)
 	c := newTerminalE2EClient(t, b.srv.URL, workDir, false, "SEEK_ACP_YOLO=1")
@@ -428,6 +431,9 @@ func TestACPTerminalE2E_CardCarriesClientTerminal(t *testing.T) {
 }
 
 func TestACPTerminalE2E_CreateNotImplementedFallsBackLocal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the lane never delegates on windows (terminalEnvPath); PlatformWithoutEnvRunsLocally pins the local path there")
+	}
 	workDir := t.TempDir()
 	b := newApprovalBackend(t)
 	c := newTerminalE2EClient(t, b.srv.URL, workDir, true, "SEEK_ACP_YOLO=1")
@@ -577,14 +583,16 @@ func TestACPTerminalE2E_DelegatedCommandCannotSeeClientCredentials(t *testing.T)
 // TestACPTerminalE2E_PlatformWithoutEnvRunsLocally: no `env` on the
 // agent's PATH → the scrubbed environment cannot be rebuilt in a client
 // terminal → the lane refuses to arm even for an advertising client, and
-// the command runs locally.
+// the command runs locally. Windows is that platform unconditionally
+// (terminalEnvPath), so there it runs with the real PATH.
 func TestACPTerminalE2E_PlatformWithoutEnvRunsLocally(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX PATH asserted")
+	env := []string{"SEEK_ACP_YOLO=1"}
+	if runtime.GOOS != "windows" {
+		env = append(env, "PATH=/nonexistent-acp-terminal-e2e")
 	}
 	workDir := t.TempDir()
 	b := newApprovalBackend(t)
-	c := newTerminalE2EClient(t, b.srv.URL, workDir, false, "SEEK_ACP_YOLO=1", "PATH=/nonexistent-acp-terminal-e2e")
+	c := newTerminalE2EClient(t, b.srv.URL, workDir, false, env...)
 	sid := c.handshake(t, true)
 	c.runTurn(t, sid)
 	c.waitFor(t, "completed bash update with local output", 30*time.Second, completedBashUpdate("approval-e2e"))
