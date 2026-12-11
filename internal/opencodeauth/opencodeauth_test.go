@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -500,7 +501,10 @@ func TestStore_PermissionsAndCorruption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	// POSIX mode assertion is Unix-only: Go on Windows synthesizes Mode from
+	// the read-only attribute alone (0666 here); secrecy there rests on the
+	// ACL inherited from SEEK_HOME (same convention as bindings_test.go).
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("mode = %v, want 0600", info.Mode().Perm())
 	}
 	if m, _ := filepath.Glob(filepath.Join(home, "opencode-auth.json.*.tmp")); len(m) != 0 {

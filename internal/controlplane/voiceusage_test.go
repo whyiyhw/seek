@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -324,7 +325,13 @@ func TestAppendVoiceUsageLine_CreatesParentDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat parent dir: %v", err)
 	}
-	if perm := info.Mode().Perm(); perm != 0o700 {
+	// POSIX mode assertion is Unix-only: Go on Windows synthesizes Mode from
+	// the read-only attribute alone (0777 for a dir); the IsDir and row
+	// checks above still run there (same convention as bindings_test.go).
+	if !info.IsDir() {
+		t.Fatalf("%s is not a directory", filepath.Dir(path))
+	}
+	if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o700 {
 		t.Errorf("parent dir mode = %v, want 0700 (the serve dir's mode)", perm)
 	}
 }

@@ -23,15 +23,35 @@ func (f *fakeHistory) Reset(h []deepseek.Message) {
 	f.msgs = append([]deepseek.Message(nil), h...)
 }
 
-// makeUnwritable drops the write bit on dir so Store.Save's tmp create
-// fails with a real filesystem error (Store itself does not validate ids —
-// only Load does).
-func makeUnwritable(t *testing.T, dir string) {
+// blockStore makes every Store.Save fail for the same reason on all three
+// CI OSes: the store dir is moved aside and a regular FILE takes its path,
+// so SaveTo's MkdirAll errors. (chmod 0500 does not stop writes on Windows —
+// docs/pitfalls/testing/injecting-filesystem-failure-for-cross-os-tests-….)
+// restore puts the real dir back so the test can inspect what landed.
+func blockStore(t *testing.T, dir string) (restore func()) {
 	t.Helper()
-	if err := os.Chmod(dir, 0o500); err != nil {
+	aside := dir + ".aside"
+	if err := os.Rename(dir, aside); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if err := os.WriteFile(dir, []byte("not a dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := false
+	restore = func() {
+		if done {
+			return
+		}
+		done = true
+		if err := os.Remove(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(aside, dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(restore)
+	return restore
 }
 
 func testStore(t *testing.T) *session.Store {
@@ -121,7 +141,7 @@ func TestForkSnapshot_SnapshotFailureLeavesAgentAlone(t *testing.T) {
 	store := testStore(t)
 	ag := &fakeHistory{msgs: fullHistory()}
 	parent := session.New("m", t.TempDir(), "sys", false, false)
-	makeUnwritable(t, store.Dir()) // the snapshot write must fail
+	blockStore(t, store.Dir()) // the snapshot write must fail
 
 	if _, err := ForkSnapshot(parent, store, ag, "S", nil, nil); err == nil {
 		t.Fatal("expected the snapshot save to fail")
@@ -141,11 +161,16 @@ func TestForkSnapshot_ChildSaveFailureKeepsChild(t *testing.T) {
 	ag := &fakeHistory{msgs: fullHistory()}
 	parent := session.New("m", t.TempDir(), "sys", false, false)
 
+	var restore func()
 	child, err := ForkSnapshot(parent, store, ag, "S", nil, func(c *session.Session) {
-		// The snapshot write already succeeded; making the dir unwritable
-		// from afterFork is what fails ONLY the child write.
-		makeUnwritable(t, store.Dir())
+		// The snapshot write already succeeded; blocking the store from
+		// afterFork is what fails ONLY the child write.
+		restore = blockStore(t, store.Dir())
 	})
+	if restore == nil {
+		t.Fatal("afterFork never ran")
+	}
+	restore()
 	if child == nil {
 		t.Fatal("child must be returned even when its save failed")
 	}
@@ -157,6 +182,9 @@ func TestForkSnapshot_ChildSaveFailureKeepsChild(t *testing.T) {
 	}
 	if _, statErr := os.Stat(store.Dir() + "/" + parent.ID + ".jsonl"); statErr != nil {
 		t.Fatalf("snapshot missing after a child-save failure: %v", statErr)
+	}
+	if _, statErr := os.Stat(store.Dir() + "/" + child.ID + ".jsonl"); !os.IsNotExist(statErr) {
+		t.Errorf("child transcript landed despite the blocked store: %v", statErr)
 	}
 }
 
