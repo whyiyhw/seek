@@ -1373,15 +1373,7 @@ func run() error {
 		return err
 	}
 	if len(mcpCfg.MCPServers) > 0 {
-		servers := make(map[string]mcptool.ServerConfig, len(mcpCfg.MCPServers))
-		for name, e := range mcpCfg.MCPServers {
-			servers[name] = mcptool.ServerConfig{
-				Command:  e.Command,
-				Args:     e.Args,
-				Env:      mcptool.EnvMapToSlice(e.Env),
-				NoPrefix: !e.UsePrefix(),
-			}
-		}
+		servers := mcpServerConfigs(mcpCfg)
 		existing := make(map[string]bool, len(reg.Names()))
 		for _, n := range reg.Names() {
 			existing[n] = true

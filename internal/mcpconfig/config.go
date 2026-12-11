@@ -8,12 +8,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
-// ServerEntry is one entry in the mcpServers map.
+// ServerEntry is one entry in the mcpServers map. Either a stdio server
+// (Command/Args/Env) or — Claude Code's shape — a Streamable HTTP one
+// (`"type": "http"`, URL, Headers).
 type ServerEntry struct {
+	// Type is "stdio" / "" (spawn Command) or "http" (Streamable HTTP to
+	// URL). "sse" — the deprecated HTTP+SSE transport — is not spoken.
+	Type string `json:"type,omitempty"`
+	// URL is the http server's endpoint. A URL without a type means http
+	// (Cursor writes url-only entries).
+	URL string `json:"url,omitempty"`
+	// Headers ride every request to an http server (auth). Literal
+	// values: no ${VAR} expansion.
+	Headers map[string]string `json:"headers,omitempty"`
+
 	Command string            `json:"command"`
 	Args    []string          `json:"args"`
 	Env     map[string]string `json:"env"`
@@ -36,6 +49,43 @@ type ServerEntry struct {
 // config says "prefix": false explicitly.
 func (e ServerEntry) UsePrefix() bool {
 	return e.Prefix == nil || *e.Prefix
+}
+
+// Transport resolves the entry's transport: "stdio", "http", or an error
+// naming what is unsupported.
+func (e ServerEntry) Transport() (string, error) {
+	switch e.Type {
+	case "", "stdio":
+		if e.Type == "" && e.URL != "" {
+			return "http", nil
+		}
+		return "stdio", nil
+	case "http":
+		if e.URL == "" {
+			return "", fmt.Errorf("type %q needs a url", e.Type)
+		}
+		return "http", nil
+	default:
+		return "", fmt.Errorf("type %q is not supported (stdio and http only)", e.Type)
+	}
+}
+
+// HeaderList returns Headers as name-sorted pairs: a map has no order,
+// and a stable request shape keeps behaviour reproducible.
+func (e ServerEntry) HeaderList() [][2]string {
+	if len(e.Headers) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(e.Headers))
+	for k := range e.Headers {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	out := make([][2]string, 0, len(names))
+	for _, k := range names {
+		out = append(out, [2]string{k, e.Headers[k]})
+	}
+	return out
 }
 
 // Config is the top-level structure of mcp.json.

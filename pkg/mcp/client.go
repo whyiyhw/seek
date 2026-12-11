@@ -28,12 +28,16 @@ type ServerConfig struct {
 	Env []string
 }
 
-// Client is a JSON-RPC 2.0 client for the MCP stdio transport.
+// Client is a JSON-RPC 2.0 MCP client over one of two transports:
+// stdio (StartServer / NewClient) or Streamable HTTP (NewHTTPClient).
 //
-// Requests are serialised — one in-flight at a time — which matches
-// the agent's sequential tool dispatch pattern. The decoder does not
-// honour context cancellation during a Read; a per-call timeout should
-// be imposed at the call-site if needed.
+// stdio requests are serialised — one in-flight at a time — which
+// matches the agent's sequential tool dispatch pattern. The decoder does
+// not honour context cancellation during a Read; a per-call timeout
+// should be imposed at the call-site if needed.
+//
+// HTTP requests are independent POSTs: they run concurrently, honour ctx
+// cancellation, and carry their own timeouts (HTTPConfig).
 type Client struct {
 	mu  sync.Mutex
 	enc *json.Encoder
@@ -42,6 +46,8 @@ type Client struct {
 
 	cmd    *exec.Cmd
 	cancel context.CancelFunc // cancels srvCtx which kills the subprocess
+
+	http *httpTransport // non-nil ⇒ Streamable HTTP; enc/dec/cmd unused
 }
 
 // NewClient wraps existing read/write streams. Useful in tests.
@@ -87,6 +93,10 @@ func StartServer(ctx context.Context, cfg ServerConfig) (*Client, error) {
 
 // Close terminates the subprocess (if any) and waits for it to exit.
 func (c *Client) Close() error {
+	if c.http != nil {
+		c.http.close()
+		return nil
+	}
 	if c.cancel != nil {
 		c.cancel()
 	}
@@ -99,8 +109,12 @@ func (c *Client) Close() error {
 // Initialize runs the MCP handshake. Must be called once before any
 // tool operations. Returns the server's InitializeResult.
 func (c *Client) Initialize(ctx context.Context) (*InitializeResult, error) {
+	version := ProtocolVersion
+	if c.http != nil {
+		version = HTTPProtocolVersion
+	}
 	p, _ := json.Marshal(initializeParams{
-		ProtocolVersion: ProtocolVersion,
+		ProtocolVersion: version,
 		Capabilities:    clientCapabilities{},
 		ClientInfo:      clientInfo{Name: "seek", Version: "0.1"},
 	})
@@ -111,6 +125,14 @@ func (c *Client) Initialize(ctx context.Context) (*InitializeResult, error) {
 	var result InitializeResult
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return nil, fmt.Errorf("mcp: initialize: decode result: %w", err)
+	}
+	if c.http != nil {
+		// Every later request carries the version the server chose.
+		v := result.ProtocolVersion
+		if v == "" {
+			v = version
+		}
+		c.http.setProtocol(v)
 	}
 	// Required follow-up: notify the server that initialisation is done.
 	if err := c.notify(ctx, "notifications/initialized", nil); err != nil {
@@ -168,6 +190,16 @@ func (r *CallToolResult) TextContent() string {
 // Notifications from the server (ID == 0) are silently discarded.
 // The method is serialised by c.mu; concurrent callers queue up safely.
 func (c *Client) call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
+	if c.http != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		c.seq++
+		id := c.seq
+		c.mu.Unlock()
+		return c.http.roundTrip(ctx, id, method, params)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -213,6 +245,13 @@ func (c *Client) call(ctx context.Context, method string, params json.RawMessage
 
 // notify sends a JSON-RPC notification (no response is expected or read).
 func (c *Client) notify(ctx context.Context, method string, params json.RawMessage) error {
+	if c.http != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_, err := c.http.roundTrip(ctx, 0, method, params)
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 

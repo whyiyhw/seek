@@ -71,6 +71,12 @@ func (b *Bridge) Execute(ctx context.Context, raw json.RawMessage) (string, erro
 // It mirrors mcpconfig.ServerEntry to avoid an import cycle between
 // this package and mcpconfig.
 type ServerConfig struct {
+	// URL, when set, selects the Streamable HTTP transport (pkg/mcp
+	// NewHTTPClient) instead of spawning Command; Command/Args/Env are
+	// then ignored and Headers ride every request.
+	URL     string
+	Headers []mcp.Header
+
 	Command string
 	Args    []string
 	// Env holds additional "KEY=VALUE" pairs to merge on top of the
@@ -143,6 +149,9 @@ func (lr LoadResult) Close() error {
 // already in the seek registry.
 func LoadServers(ctx context.Context, servers map[string]ServerConfig, existingNames map[string]bool) LoadResult {
 	return loadServers(ctx, servers, existingNames, func(ctx context.Context, cfg ServerConfig) (*mcp.Client, error) {
+		if cfg.URL != "" {
+			return mcp.NewHTTPClient(mcp.HTTPConfig{URL: cfg.URL, Headers: cfg.Headers})
+		}
 		return mcp.StartServer(ctx, mcp.ServerConfig{
 			Command: cfg.Command,
 			Args:    cfg.Args,
@@ -151,7 +160,8 @@ func LoadServers(ctx context.Context, servers map[string]ServerConfig, existingN
 	})
 }
 
-// connectFn launches one MCP server subprocess and returns a client.
+// connectFn launches one MCP server subprocess (or dials one HTTP
+// server) and returns a client.
 // A seam so tests can substitute in-process fake servers.
 type connectFn func(ctx context.Context, cfg ServerConfig) (*mcp.Client, error)
 
