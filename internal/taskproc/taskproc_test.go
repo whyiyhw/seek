@@ -310,12 +310,12 @@ func TestStore_CopyLogIncremental(t *testing.T) {
 	if err != nil || buf.Len() != 0 || off != 6 {
 		t.Fatalf("idle copy: %q off=%d err=%v", buf.String(), off, err)
 	}
-	if _, err := os.OpenFile(s.LogPath("t-1"), os.O_APPEND|os.O_WRONLY, 0o644); err != nil {
+	f, err := os.OpenFile(s.LogPath("t-1"), os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
 		t.Fatal(err)
 	}
-	f, _ := os.OpenFile(s.LogPath("t-1"), os.O_APPEND|os.O_WRONLY, 0o644)
 	_, _ = f.WriteString("world\n")
-	_ = f.Close()
+	_ = f.Close() // every handle closed: Windows refuses TempDir cleanup of an open file
 	off, err = s.CopyLog(&buf, "t-1", off)
 	if err != nil || buf.String() != "world\n" {
 		t.Fatalf("append copy: %q off=%d err=%v", buf.String(), off, err)

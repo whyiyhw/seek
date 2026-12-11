@@ -150,8 +150,9 @@ func TestProjectSettings_ReadsCurrentFile(t *testing.T) {
 
 	// The serve section's own values are what the panel edits, so they
 	// come from the file too (a --listen fold must not shadow them).
+	projects, _ := json.Marshal([]string{t.TempDir()}) // encoded: a Windows path's backslashes are JSON escapes
 	if _, err := (settingsWriter{}).WriteSettings(json.RawMessage(
-		`{"serve.web_addr":"127.0.0.1:19999","serve.projects":["` + t.TempDir() + `"]}`)); err != nil {
+		`{"serve.web_addr":"127.0.0.1:19999","serve.projects":` + string(projects) + `}`)); err != nil {
 		t.Fatalf("write serve section: %v", err)
 	}
 	ss, err = projectSettings()

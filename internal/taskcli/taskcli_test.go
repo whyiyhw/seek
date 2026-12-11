@@ -3,7 +3,6 @@ package taskcli
 import (
 	"bytes"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -12,6 +11,18 @@ import (
 
 	"github.com/whyiyhw/seek/internal/taskproc"
 )
+
+// stubEnv makes the test binary exit 0 at once (TestMain intercepts):
+// it is TestRun's "seek binary", since Windows cannot exec a #!/bin/sh
+// stub script.
+const stubEnv = "TASKCLI_TEST_STUB"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(stubEnv) != "" {
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
 
 // testEnv builds an Env backed by a temp SEEK_HOME with a fake process
 // table and a fake clock. Every write goes to the sandbox (c_rzsvk5).
@@ -464,10 +475,22 @@ func TestExec_RequiresIDAndArgv(t *testing.T) {
 func TestRun_SpawnsAndPrintsHandle(t *testing.T) {
 	te := newTestEnv(t)
 	dir := t.TempDir()
-	stub := filepath.Join(dir, "seek-stub")
-	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	// The detached stub holds dir (its cwd) and the task log until it
+	// exits; Windows refuses to delete either before then, so retry the
+	// removal ahead of t.TempDir's own cleanup (cleanups run LIFO).
+	t.Cleanup(func() {
+		deadline := time.Now().Add(10 * time.Second)
+		for _, d := range []string{dir, te.Store.HomeDir()} {
+			for os.RemoveAll(d) != nil && time.Now().Before(deadline) {
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+	})
+	stub, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv(stubEnv, "1")
 	te.Exe = stub
 	out, _, err := te.run("run", "--cwd", dir, "echo hi")
 	if err != nil {
