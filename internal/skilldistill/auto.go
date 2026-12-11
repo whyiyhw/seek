@@ -110,7 +110,7 @@ func autoDue(s *AutoState, now time.Time) bool {
 }
 
 func loadAutoState(projectDir string) (*AutoState, error) {
-	data, err := os.ReadFile(filepath.Join(projectDir, autoStateFile))
+	data, err := atomicfile.ReadFile(filepath.Join(projectDir, autoStateFile))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return &AutoState{SchemaVersion: autoStateSchemaVersion}, nil

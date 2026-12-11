@@ -42,13 +42,20 @@ type TraceLog struct {
 // two processes racing the rotation at worst both start the new file
 // (or one rotates the other's just-created file; a lost trace, never a
 // crash). A rotation failure is ignored; only the open can fail.
+//
+// Windows: a rename fails while any handle lacks FILE_SHARE_DELETE, so
+// openTraceAppend opens with it (tracelog_windows.go) and rotation works
+// while other seek processes hold the log. Still best-effort there:
+// replacing an existing .1 that another process holds open can fail
+// (no POSIX unlink) — then this start appends to the oversize file and
+// a later start rotates it.
 func OpenTraceLog(path string, maxBytes int64) (*TraceLog, error) {
 	if maxBytes > 0 {
 		if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() && fi.Size() > maxBytes {
 			_ = os.Rename(path, path+".1")
 		}
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := openTraceAppend(path)
 	if err != nil {
 		return nil, err
 	}

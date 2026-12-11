@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/whyiyhw/seek/internal/atomicfile"
 	"github.com/whyiyhw/seek/internal/hooks"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
@@ -617,7 +618,7 @@ func (h *Hook) writeObserveStats() {
 // readObserveStats reads the previous session's observe-stats.json.
 // Missing / corrupt file returns nil.
 func readObserveStats(dir string) *observeStats {
-	data, err := os.ReadFile(filepath.Join(dir, observeStatsFile))
+	data, err := atomicfile.ReadFile(filepath.Join(dir, observeStatsFile))
 	if err != nil {
 		return nil
 	}

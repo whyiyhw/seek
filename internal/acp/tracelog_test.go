@@ -103,7 +103,9 @@ func TestTraceLog_RotatesAboveCapOnly(t *testing.T) {
 }
 
 // Rotation must never truncate a file another process still has open:
-// the holder keeps appending to the renamed inode.
+// the holder keeps appending to the renamed inode. On Windows this
+// holds only because openTraceAppend shares FILE_SHARE_DELETE — with
+// Go's plain open the rename fails and the log never rotates.
 func TestTraceLog_RotationKeepsOpenWriterIntact(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "acp.log")
 	old, err := OpenTraceLog(p, 0)

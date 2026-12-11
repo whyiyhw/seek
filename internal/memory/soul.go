@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whyiyhw/seek/internal/atomicfile"
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
@@ -52,7 +53,7 @@ func LoadSoul() (*Soul, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(path)
+	data, err := atomicfile.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return &Soul{Path: path}, nil

@@ -76,7 +76,7 @@ func UpdateRaw(fn func(obj map[string]json.RawMessage) error) error {
 // user must investigate rather than something we overwrite.
 func loadRawAt(path string) (map[string]json.RawMessage, error) {
 	obj := map[string]json.RawMessage{}
-	data, err := os.ReadFile(path)
+	data, err := atomicfile.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return obj, nil
 	}

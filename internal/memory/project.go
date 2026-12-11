@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/whyiyhw/seek/internal/atomicfile"
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
@@ -219,7 +220,7 @@ func writeProjectPointer(abs, id string) error {
 }
 
 func (p *Project) loadManifest() error {
-	data, err := os.ReadFile(filepath.Join(p.Dir, "manifest.json"))
+	data, err := atomicfile.ReadFile(filepath.Join(p.Dir, "manifest.json"))
 	if err != nil {
 		return err
 	}
@@ -241,7 +242,7 @@ var Warnf = func(format string, args ...any) {
 // salvaged when it decodes, and LoadOrCreate rewrites a clean manifest.
 func (p *Project) loadManifestRecover() error {
 	path := filepath.Join(p.Dir, "manifest.json")
-	data, err := os.ReadFile(path)
+	data, err := atomicfile.ReadFile(path)
 	if err != nil {
 		return err
 	}
@@ -302,7 +303,7 @@ func (p *Project) writeManifest() error {
 // across line boundaries makes single-line recovery ambiguous, and the
 // pitfall log already warns about it.
 func (p *Project) loadEntries() (raw []byte, dropped int, err error) {
-	raw, err = os.ReadFile(filepath.Join(p.Dir, "memory.jsonl"))
+	raw, err = atomicfile.ReadFile(filepath.Join(p.Dir, "memory.jsonl"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, 0, nil
@@ -721,7 +722,7 @@ func loadProjectReadOnly(dir string) (*Project, error) {
 		if !errors.As(err, &syn) && !errors.As(err, &typ) {
 			return nil, err
 		}
-		data, _ := os.ReadFile(filepath.Join(dir, "manifest.json"))
+		data, _ := atomicfile.ReadFile(filepath.Join(dir, "manifest.json"))
 		p.Manifest = Manifest{}
 		if json.NewDecoder(bytes.NewReader(data)).Decode(&p.Manifest) != nil || p.Manifest.SchemaVersion == 0 {
 			p.Manifest = Manifest{SchemaVersion: SchemaVersion, ProjectID: filepath.Base(dir)}
