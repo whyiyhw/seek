@@ -608,3 +608,31 @@ func TestBuildRequest_Temperature(t *testing.T) {
 		}
 	}
 }
+
+// Read-vision's history shape (docs/prd/feature-read-vision.md §3.2):
+// tool results, then a user message carrying the image. The tool result
+// stays a text tool_result; the image rides the following user message as
+// an image block (two consecutive user turns on this lane — unprobed
+// against the real API, PRD §9 P9).
+func TestBuildRequest_ToolResultThenUserImage(t *testing.T) {
+	req := buildRequest(llm.ChatRequest{
+		Model: "claude-sonnet-4-20250514",
+		Messages: []llm.Message{
+			{Role: "user", Content: "look"},
+			{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "t1", Name: "read", Arguments: `{"path":"a.png"}`}}},
+			{Role: "tool", ToolCallID: "t1", Content: "a.png: PNG image\n[image attached in the next message · 1x1]"},
+			{Role: "user", Content: "[image: a.png — from read t1, attached natively]", Images: []llm.Image{{URL: "data:image/png;base64,QUJD"}}},
+		},
+	})
+	if len(req.Messages) != 4 {
+		t.Fatalf("messages = %d", len(req.Messages))
+	}
+	tr, ok := req.Messages[2].Content.([]contentBlock)
+	if !ok || len(tr) != 1 || tr[0].Type != "tool_result" || tr[0].Content != "a.png: PNG image\n[image attached in the next message · 1x1]" {
+		t.Fatalf("tool_result = %#v", req.Messages[2].Content)
+	}
+	img, ok := req.Messages[3].Content.([]contentBlock)
+	if req.Messages[3].Role != "user" || !ok || len(img) != 2 || img[1].Type != "image" {
+		t.Fatalf("image message = %#v", req.Messages[3])
+	}
+}

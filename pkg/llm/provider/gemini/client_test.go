@@ -495,3 +495,40 @@ func TestChatStream_MidStreamBreak_SurfacesError(t *testing.T) {
 		t.Error("a broken stream must not also report a clean TurnDone")
 	}
 }
+
+// Read-vision's history shape: functionResponse stays text, the image
+// rides the following user content as inlineData.
+func TestBuildRequest_ToolResultThenUserImage(t *testing.T) {
+	body, err := buildRequest(llm.ChatRequest{
+		Model: "gemini-2.0-flash",
+		Messages: []llm.Message{
+			{Role: "user", Content: "look"},
+			{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "t1", Name: "read", Arguments: `{"path":"a.png"}`}}},
+			{Role: "tool", ToolCallID: "t1", Content: "a.png: PNG image"},
+			{Role: "user", Content: "[image: a.png — from read t1, attached natively]", Images: []llm.Image{{URL: "data:image/png;base64,QUJD"}}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req struct {
+		Contents []struct {
+			Role  string            `json:"role"`
+			Parts []json.RawMessage `json:"parts"`
+		} `json:"contents"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		t.Fatal(err)
+	}
+	n := len(req.Contents)
+	if n < 2 {
+		t.Fatalf("contents = %s", body)
+	}
+	fr, last := req.Contents[n-2], req.Contents[n-1]
+	if len(fr.Parts) != 1 || !strings.Contains(string(fr.Parts[0]), "functionResponse") || strings.Contains(string(fr.Parts[0]), "inlineData") {
+		t.Fatalf("tool content = %s", body)
+	}
+	if last.Role != "user" || len(last.Parts) != 2 || !strings.Contains(string(last.Parts[1]), `"inlineData"`) {
+		t.Fatalf("image content = %s", body)
+	}
+}

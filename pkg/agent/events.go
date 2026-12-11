@@ -103,6 +103,24 @@ type ToolExecEnd struct {
 	Args string
 }
 
+// ToolImageAttached reports the verdict on one image a tool offered
+// (read on an image file; docs/prd/feature-read-vision.md §4.2). It fires
+// after the batch is adjudicated in call order, before the batch's tool
+// MessageStart events. Attached=true: the image rides the user message
+// appended after the batch, stored as Asset. Attached=false: Reason says
+// why (non-vision model, limits, decode failure) — the same text the
+// model sees in the tool result's status line. ToolExecEnd is unchanged
+// and still carries only the tool's own text.
+type ToolImageAttached struct {
+	CallID, Name, Path string
+	Asset              string
+	Width, Height      int // as attached (0 when unknown, e.g. WebP)
+	OrigW, OrigH       int // source dimensions; differ when downscaled
+	Bytes              int // attached bytes
+	Attached           bool
+	Reason             string
+}
+
 // ErrorEvent surfaces a non-recoverable error mid-stream. The channel will
 // still be closed after the event is delivered.
 type ErrorEvent struct{ Err error }
@@ -220,6 +238,7 @@ func (MessageEnd) isEvent()                  {}
 func (ToolExecStart) isEvent()               {}
 func (ToolDelta) isEvent()                   {}
 func (ToolExecEnd) isEvent()                 {}
+func (ToolImageAttached) isEvent()           {}
 func (ErrorEvent) isEvent()                  {}
 func (ModelMigrated) isEvent()               {}
 func (InjectedMessage) isEvent()             {}
