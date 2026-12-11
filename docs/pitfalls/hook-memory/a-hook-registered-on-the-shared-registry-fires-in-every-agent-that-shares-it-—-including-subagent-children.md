@@ -3,4 +3,4 @@
 - **Why**: the registry is shared parent+children by design (pre_tool deny / post_tool audit must cover subagent calls), and children read it at spawn time after all registration, so ordering can't scope a hook to the parent.
 - **Fix**: `hooks.Registry.CloneWithout(exclude)` — children resolve their registry via a lazy `hooksFn` closure (`hooksReg.CloneWithout(bgNotifier)` per spawn). Notifier DRAINS the inbox, TUI wake PEEKS (`PendingNotices`) — one consumer per semantics. Card c_bickfj.
 - **Lesson**: registering a hook broadcasts to every agent sharing the registry — parent-scoped hooks need explicit exclusion at the child boundary, lazily, since the registry keeps growing after the factory is built.
-- **Refs**: `internal/hooks/registry.go:CloneWithout`, `internal/subagent/notifier.go`, `cmd/seek/main.go` (`subagentRunnerOpts.hooksFn`), `docs/prd/feature-orchestration.md` §4.1 D2
+- **Refs**: `internal/hooks/registry.go:CloneWithout`, `internal/subagent/notifier.go`, `cmd/seek/main.go` (`subagentRunnerOpts.hooksFn`)

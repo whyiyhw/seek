@@ -118,7 +118,7 @@ main 的 `f05d23cc`（卡 c_554rlg）把台账 Status 节的三个派生量（li
 <!-- triage-table:start -->
 | 行 | 节 | 标题 | 分 | 去向 | 注 |
 |---|---|---|---:|---|---|
-| 94 | Filesystem | Two parallel writers of the SAME content-addressed blob race on a shared `.tmp` filename | 1 | W1 | — |
+| 94 | Filesystem | Two parallel writers of the SAME content-addressed blob race on a shared `.tmp` filename | 1 | W1 | c_ftnfpp 并入「a fixed `<path>.tmp` is crash-atomic but not writer-atomic」 |
 | 101 | Filesystem | SSE unsubscribe defer deleted the WRONG subscriber — `f.next` read at defer-run time, not defer-schedule time | 1 | W1 | — |
 | 108 | Filesystem | Topic fanout keyed coarser than the producer unit — cross-project SSE leak | 0 | W1n | 修复已进 main：webfrontend_topic.go topicFollow 实证（c_3736yl rework 已并） |
 | 115 | Filesystem | `write` had no staleness protection because `edit`'s exact-match made everyone assume both were safe | 0 | EV | 既有：write-guard-fallback |
@@ -157,7 +157,7 @@ main 的 `f05d23cc`（卡 c_554rlg）把台账 Status 节的三个派生量（li
 | 354 | TUI | Adding a builtin skill is prefix-cache-safe ONLY because the manifest is deterministically ordered | 6 | W1 | — |
 | 361 | TUI | Batch ask_user picker: only the first option could be selected (transient faux pendingQuestion leaked past the router) | 0 | W1 | — |
 | 368 | TUI | Windows Terminal forwards the IME-commit Enter — the 50ms paste guard turned Chinese messages into newlines | 0 | W1 | — |
-| 375 | TUI | Shift+Enter is indistinguishable from Enter — bubbletea drops the modifiers on VK_RETURN | 3 | W1n | v2 迁移已解决（词条内嵌 RESOLVED 注记）；lesson「框架大版本后重验平台事实」仍通用 |
+| 375 | TUI | Shift+Enter is indistinguishable from Enter — bubbletea drops the modifiers on VK_RETURN | 3 | W1n | c_ftnfpp 移入 absorbed/（v2 迁移后该限制已消失，TestHandleKey_ShiftEnterInsertsNewline 钉住新行为） |
 | 383 | TUI | Bubble Tea v2 migration: KeyMsg became an interface, paste became PasteMsg, teatest still pins v1 | 0 | W1 | — |
 | 390 | TUI | Ctrl+V image paste on Windows was a silent no-op — a missing platform branch with zero feedback | 2 | W1 | — |
 | 397 | TUI | PowerShell `-Command`: everything after it is command TEXT — never pass a path (or any data) on that argv | 1 | W1 | — |
@@ -195,7 +195,7 @@ main 的 `f05d23cc`（卡 c_554rlg）把台账 Status 节的三个派生量（li
 | 629 | DeepSeek API | FIM usage ratio is inherently low — model prefers edit/write over fim_complete | 6 | FC | **已退役**（2026-11-22 c_qjaksw）：该工具链整体移除（实测比率 0%/11%，模型不用），FIM 指标随删 |
 | 636 | DeepSeek API | Streamed tool calls arrive as deltas keyed by `index` | 0 | W1 | — |
 | 642 | DeepSeek API | "Respond with JSON only" instructions to the reasoner are unreliable | 4 | W1 | — |
-| 649 | DeepSeek API | `deepseek-reasoner` without `Thinking` parameter silently behaves like fast-chat | 2 | W1n | 边缘 absorbed 候补（§4）：别名已死常量已扫，但建议仍不误导——下次 pass 人判 |
+| 649 | DeepSeek API | `deepseek-reasoner` without `Thinking` parameter silently behaves like fast-chat | 2 | W1n | c_ftnfpp 移入 absorbed/（别名与 `ModelReasoner` 常量已删，Fix 所述谓词已不成立） |
 | 656 | DeepSeek API | DeepSeek legacy aliases `deepseek-chat` / `deepseek-reasoner` sunset 2026-07-24 | 2 | W1n | 边缘 absorbed 候补（§4）：日落已执行完毕，词条属已执行历史——下次 pass 人判 |
 | 663 | DeepSeek API | `<project>/.seek/project-id` is per-machine state — must be gitignored | 0 | W1 | — |
 | 670 | DeepSeek API | PrePromptHook output must be byte-stable across runs or prefix-cache collapses | 5 | W1 | — |
@@ -246,7 +246,7 @@ main 的 `f05d23cc`（卡 c_554rlg）把台账 Status 节的三个派生量（li
 | 988 | Tooling | macOS bash 3.2: fullwidth punctuation after `$var` joins the variable NAME, and a successful EXIT-trap command masks the real exit code（c_4x5oms 并入「bash 3.2 + set -u 把「$var 紧跟多字节字符」…」） | 0 | W1 | — |
 | 995 | Tooling | modernize -fix turns `s[i].Field = x` into `v.Field = x` under slices.Backward — a silent write-to-copy no-op | 0 | W1 | — |
 | 1002 | Tooling | 无头浏览器验收脚本三连坑：await 死亡 Promise 当查活、bash 拼 URL 双斜杠 307、跨块 textContent 无分隔 | 0 | W1 | — |
-| 1009 | Tooling | 新验收脚本忘了登记 selftest.sh → 验证车道拒跑、整卡 unverified 停人审（已机制化：登记制→发现制） | 0 | W1 | — |
+| 1009 | Tooling | 新验收脚本忘了登记 selftest.sh → 验证车道拒跑、整卡 unverified 停人审（已机制化：登记制→发现制） | 0 | W1 | c_ftnfpp 移入 absorbed/（selftest.sh 已是发现制，登记点不存在） |
 | 1016 | Tooling | env 的 -u 排在 KEY=VALUE 赋值之后会被当命令名执行（rc=127、静默空捕获） | 0 | W1 | — |
 | 1023 | Tooling | A/B eval binaries built from the same commit share the -version string, so run.sh writes both sides into ONE results file | 0 | W1 | — |
 | 1030 | Tooling | jq `a // b as $x \| c` binds `as` INTO the `//` alternative — the pipeline disappears | 0 | W1 | — |
@@ -369,7 +369,7 @@ main 的 `f05d23cc`（卡 c_554rlg）把台账 Status 节的三个派生量（li
 | 1917 | Git / merge | 纯搬移拆文件时 `git diff -M` 检不出 rename——一份源拆成两份，配对是一对多 | 0 | W1 | 方法论条目（Fix = 等值口径随拆分形态变，`c_3mny65` 已执行）；三个文件锚 `cmd/seek/main.go` / `planbridge.go` / `subagent_glue.go` 均在库 |
 | 1924 | Git / merge | 合并后追加的编号小节与 main 撞号——`### 9.5` 出现两次、`### 9.4` 消失 | 0 | W1 | — |
 | 1933 | Web frontend / asset plane | session/messages elements arrive as objects after r.json() — JSON.parse on them throws and silently drops every message | 0 | W1 | — |
-| 1940 | Web frontend / asset plane | macOS bash 3.2 under set -u mangles $VAR followed by a multi-byte character ("TMP\ufeff: unbound variable") | 0 | W1 | — |
+| 1940 | Web frontend / asset plane | macOS bash 3.2 under set -u mangles $VAR followed by a multi-byte character ("TMP\ufeff: unbound variable") | 0 | W1 | c_ftnfpp 并入 tooling「bash 3.2 + set -u 把「$var 紧跟多字节字符」…」（同一机制，按段归 tooling） |
 | 1947 | Web frontend / asset plane | `${VAR-default}` under set -u passes a set-but-EMPTY value through — the `:-` form is the house discipline; and mktemp'd $tmp must be canonicalised before string-matching it | 1 | W1 | — |
 | 1954 | Web frontend / asset plane | W1.2 Host allowlist must match the host PART only — literal bind-addr matching 403s the documented tailnet posture and every httptest hit | 0 | W1 | — |
 | 1960 | Web frontend / asset plane | A blanket "POST needs Origin" CSRF gate breaks the script face — the W1.2 write gate is credential-conditional | 0 | W1 | — |
