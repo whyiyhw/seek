@@ -1,6 +1,6 @@
 ### Empty tool result + `omitempty` on `Message.Content` → "missing field `content`" from DeepSeek
 - **Saw**: `deepseek api error: invalid_request_error: Failed to deserialize the JSON body into the target type: messages[15]: missing field 'content'` after `memory_observe(...) → 0 bytes`.
-- **Why**: `memorytool.Observe.Execute` returns `("", nil)` (async enqueue, sync success); `Message.Content`'s `json:"content,omitempty"` drops the key for `Content=""`, which DeepSeek requires on tool-role messages. Removing `omitempty` breaks assistant messages with only `tool_calls`.
-- **Fix**: `pkg/agent.buildToolResultMsg` centralises tool-result creation, substituting `"(no output)"` on empty + nil error (errors win via `tool error: ...`); `session.Session.Repair`'s `backfillEmptyToolContent` resumes pre-guard sessions; pins `TestBuildToolResultMsg`, `TestAgent_EmptyToolResult_WirePresent`, `TestRepair_BackfillsEmptyToolContent`.
-- **Lesson**: `omitempty` on a shared field is a hidden contract risk — optional in one role, mandatory in another; check what serialisation does with a silent-success empty string.
-- **Refs**: `pkg/agent/agent.go:buildToolResultMsg`, `internal/session/session.go:backfillEmptyToolContent`, `internal/tools/memorytool/observe.go`
+- **Why**: `memorytool.Observe.Execute` returns `("", nil)` (async enqueue); `json:"content,omitempty"` drops it on `Content=""`, required on DeepSeek tool-role messages; removing it breaks `tool_calls`-only assistant messages.
+- **Fix**: all tool results via `pkg/agent.buildToolResultMsg`: empty+nil error → `"(no output)"` (errors win: `tool error: ...`); `session.Session.Repair` fixes old sessions; `TestBuildToolResultMsg`/`TestAgent_EmptyToolResult_WirePresent`/`TestRepair_BackfillsEmptyToolContent`.
+- **Lesson**: `omitempty` on a shared field: optional in one role, mandatory in another.
+- **Refs**: `pkg/agent/agent.go:buildToolResultMsg`,`internal/session/session.go:backfillEmptyToolContent`,`internal/tools/memorytool/observe.go`

@@ -1,6 +1,6 @@
 ### A panic-recover defer must sit INSIDE the stop observer — LIFO decides who reports the outcome
-- **Saw**: giving `PromptFiles` panic containment (it gained a `NotifyStop` observer on `main`): recovering right after `defer close(out)` reports the wrong outcome — the observer sees `Finish="max_turns"` (zero-ish default) on panic.
-- **Why**: defers are LIFO — the observer rule ("terminal observer is the LAST defer, runs before `close(out)`") pins only its relation to the channel close; anything registered after the observer runs before it, and only there can a recover mutate what the observer reads.
-- **Fix**: the recover defer is registered AFTER the Stop observer, before the `currentEvents` reset: it sets `stopFinish = "error"` then emits the `ErrorEvent`, so the observer fires with the honest finish; LIFO order is contract (c_vfgeam).
-- **Lesson**: defer order in `PromptFiles` is load-bearing: `currentEvents` cleared → panic recover → Stop observer → `close(out)`; observing defers last, mutating ones right after the observer, both before close.
-- **Refs**: `pkg/agent/agent.go:PromptFiles`, `docs/pitfalls/hook-memory/the-terminal-lifecycle-observer-must-be-the-last-defer-registered-…`, `pkg/agent/termination_test.go`
+- **Saw**: `PromptFiles` panic containment (with a `NotifyStop` observer on `main`): recovering right after `defer close(out)` makes the observer see `Finish="max_turns"` (zero-ish default).
+- **Why**: the rule ("terminal observer is the LAST defer, runs before `close(out)`") orders it only vs the close; only a defer registered after it runs first and can change what it reads.
+- **Fix**: recover registered AFTER the Stop observer, before the `currentEvents` reset: sets `stopFinish = "error"`, emits `ErrorEvent`; observer reports the honest finish (c_vfgeam).
+- **Lesson**: `PromptFiles` defer order is contract: `currentEvents` cleared → panic recover → Stop observer → `close(out)`; observers last, mutators just after, all before close.
+- **Refs**: `pkg/agent/agent.go:PromptFiles`,`docs/pitfalls/hook-memory/the-terminal-lifecycle-observer-must-be-the-last-defer-registered-…`,`pkg/agent/termination_test.go`

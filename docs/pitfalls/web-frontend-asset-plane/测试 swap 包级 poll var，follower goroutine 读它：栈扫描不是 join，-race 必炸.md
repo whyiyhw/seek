@@ -1,6 +1,6 @@
 ### 测试 swap 包级 poll var，follower goroutine 读它：栈扫描不是 join，-race 必炸
-- **Saw**: `go test -race ./internal/controlplane/` 间歇 DATA RACE：write `webfrontend_hookstopic_test.go:36`（t.Cleanup 还原 `hooksTopicPoll`）vs read `webfrontend_hookstopic.go:93`（`hooksFollowLoop` 里 `time.NewTicker(hooksTopicPoll)`），挂在 TestWeb_TopicHooksHeadIntegrity。
-- **Why**: follower 首条读可在任何时刻，可能晚到错过 `waitHooksHubEmpty` 栈扫描；轮询 `runtime.Stack` 到函数名消失不建立 happens-before，race detector 只认真同步。
-- **Fix**: 读点钉进被 join 的 goroutine：`subscribeHooksTopic`（handler、持 f.mu）读 `hooksTopicPoll` 作参数传 `hooksFollowLoop(fo, fl, poll)`；handler 被 `httptest.Server.Close`（defer）真 join、defer 先于 t.Cleanup。`subagentsTopicPoll`/`followLoop` 同构改（W5 c_xz2bey）。
-- **Lesson**: 测试收紧包级 var：读点在 spawn 处捕获按值传入——goroutine 自读包级 var 就挂在无同步边的生命期上，`-race` 必炸；等退出用 done chan/WaitGroup，栈扫描只是观测。
-- **Refs**: `internal/controlplane/webfrontend_hookstopic.go`；`internal/controlplane/webfrontend_topic.go` 同构对。
+- **Saw**: `go test -race ./internal/controlplane/` 间歇 DATA RACE（TestWeb_TopicHooksHeadIntegrity）：write `webfrontend_hookstopic_test.go:36`（t.Cleanup 还原 `hooksTopicPoll`）vs read `webfrontend_hookstopic.go:93`（`hooksFollowLoop`：`time.NewTicker(hooksTopicPoll)`）。
+- **Why**: follower 首读可晚于 `waitHooksHubEmpty` 栈扫描；轮询 `runtime.Stack` 到函数名消失不建 happens-before。
+- **Fix**: 读点移入被 join 的 goroutine：`subscribeHooksTopic`（handler、持 f.mu）读 `hooksTopicPoll` 传给 `hooksFollowLoop(fo, fl, poll)`，handler 由 `httptest.Server.Close`（defer 先于 t.Cleanup）join；`subagentsTopicPoll`/`followLoop` 同构（W5 c_xz2bey）。
+- **Lesson**: 包级 var 在 spawn 处按值捕获；等退出用 done chan/WaitGroup，非栈扫描。
+- **Refs**: `internal/controlplane/webfrontend_hookstopic.go`, `internal/controlplane/webfrontend_topic.go`

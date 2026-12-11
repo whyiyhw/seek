@@ -1,6 +1,6 @@
 ### A read that reached EOF but got elided still vouched for the whole file
-- **Saw**: I3 (full-read vouches) + I4 (cap+elide) landed together; Observe checked only `reachedEOF && offset<=1 && !truncated` — scan terms, none about what the model RECEIVED. A 70 KiB file of sub-1-KiB lines reached EOF untruncated but over the 64 KiB cap, so the middle was elided — Observe fired anyway, authorising overwrite of ~38 KiB unseen; in-band elision (over-long line → 1 KiB + marker) likewise.
-- **Why**: "covered the file" is a scan property, "seen every byte" a result property; elision is where they diverge, and neither side's tests caught it.
-- **Fix**: `read` tracks both elision kinds — full-but-elided records `NoteElided` not `Observe`; `StatusElided`'s refusal names the real recovery (`edit` / ask the user), NOT "read it again" (same parts elide every time); stale outranks elided.
-- **Lesson**: when two features land together, test their INTERSECTION, not each side; a guard's recovery advice must be achievable — unachievable advice is worse than none, since the model retries it.
+- **Saw**: I3 (full-read vouches) + I4 (cap+elide) co-landed; Observe checked only `reachedEOF && offset<=1 && !truncated` (scan terms, not what the model RECEIVED): a 70 KiB file of sub-1-KiB lines hit EOF untruncated but over the 64 KiB cap → middle elided, Observe still fired, authorising overwrite of ~38 KiB unseen; ditto in-band elision (over-long line → 1 KiB + marker).
+- **Why**: scan property ("covered the file") ≠ result property ("seen every byte"); elision splits them, untested on both sides.
+- **Fix**: `read` tracks both elision kinds: full-but-elided → `NoteElided`, not `Observe`; `StatusElided` refusal names the real recovery (`edit` / ask the user), NOT "read it again" (same parts re-elide); stale outranks elided.
+- **Lesson**: test co-landing features' INTERSECTION; recovery advice must be achievable — the model retries the impossible.
 - **Refs**: `internal/tools/read/read.go`, `internal/fsobserve/fsobserve.go:StatusElided`, `internal/tools/read/read_improved_test.go:TestRead_ResultElidedFullReadDoesNotVouch`
