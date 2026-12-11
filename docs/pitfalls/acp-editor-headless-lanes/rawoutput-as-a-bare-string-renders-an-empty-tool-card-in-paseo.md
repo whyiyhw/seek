@@ -1,6 +1,6 @@
 ### rawOutput as a bare string renders an empty tool card in Paseo
-- **Saw**: bash/git/read/grep/webfetch cards in Paseo showed only the command line (`$ git log`), never the output; `edit` (diff block) and kind=`other` cards rendered fine.
-- **Why**: after text content blocks were banned (3c1c03a2) the detail rode `rawOutput`, sent as a plain string for non-JSON results. Paseo's `mapToolDetail` runs `readRecord(snapshot.rawOutput)` (non-object → null) before its per-kind builders, which then read `["output","text"]` / `["content","text"]` / `["result",…]`. Only `buildDefaultToolDetail` (kind `other`) shows a raw value — the control that worked.
-- **Fix**: `acpToolOutput` (`cmd/seek/main.go`, live + session/load replay) wraps per kind: execute → `{output, exitCode?}` (exit code read off bash's `$ cmd\n(exit=N` header only), read/search → `{content}`, fetch → `{result}`, failure → `{error}`; edit/other keep the old shape. Card c_7caqcj.
-- **Lesson**: "the data is on the wire" is not "the client renders it" — read the client's detail builder (Paseo.app's `app.asar` ships readable JS), and use the kind that still works as the control.
-- **Refs**: `cmd/seek/acp_test.go` `TestACPToolOutput*`; sibling `acp-toolcallcontent-has-no-shape-…`.
+- **Saw**: Paseo bash/git/read/grep/webfetch cards showed only the command (`$ git log`); `edit` (diff), kind=`other` were fine.
+- **Why**: with text content blocks banned (3c1c03a2), non-JSON detail rode `rawOutput` as a plain string; `mapToolDetail` runs `readRecord(snapshot.rawOutput)` (non-object→null) before per-kind builders read `["output","text"]`/`["content","text"]`/`["result",…]`; only `buildDefaultToolDetail` (kind `other`) shows raw.
+- **Fix**: `acpToolOutput` (`cmd/seek/main.go`, live + session/load replay) wraps per kind: execute →`{output, exitCode?}` (code from bash's `$ cmd\n(exit=N` header), read/search →`{content}`, fetch →`{result}`, failure →`{error}`; edit/other unchanged. c_7caqcj.
+- **Lesson**: on the wire ≠ rendered — read the client's builder (Paseo.app's `app.asar` is readable JS); the still-working kind is the control.
+- **Refs**: `cmd/seek/acp_test.go` `TestACPToolOutput*`; `acp-toolcallcontent-has-no-shape-…`.

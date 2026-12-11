@@ -1,6 +1,6 @@
 ### resource_link 是 ACP 基线不是能力——不申报 embeddedContext 只是把 @ 引用变成 link，不是让它消失
-- **Saw**: Zed 里 @ 一个文件或附选区，模型完全看不见，也没有任何提示。`Params.Segments()` 只留 text/image，其余块静默丢弃；`server_test.go` 还把 `{Type:"resource_link"}` → dropped 写成断言；guide-zed 写着「不申报 embeddedContext ⇒ 客户端不会发」。
-- **Why**: schema `PromptCapabilities` 原文：Baseline agent functionality requires `ContentBlock::ResourceLink`——link 没有能力位，agent MUST 收；能力位只管 `resource`（embeddedContext）/image/audio。客户端见没有 embeddedContext 就**降级成 resource_link** 发来，「没申报」恰好把每次 @ 送进被丢的分支。
-- **Fix**: 卡 c_u2urne：`internal/acp/resource.go` 把 link 渲成 `@path` 引用行、`resource` 文本内联为 `<context type="file">`（32 KiB/块、128 KiB/prompt），未知块行内注明；申报 `embeddedContext=true`。
-- **Lesson**: 「不申报 X ⇒ 客户端不发 X」先查 schema 里 X 是不是基线、客户端降级形态是什么；丢弃分支一律行内注明——锁死丢弃行为的测试本身是 bug 的证据。规范以客户端打包的 `@agentclientprotocol/sdk/schema/schema.json` 为准。
-- **Refs**: `internal/acp/resource.go`、`cmd/seek/main.go` `buildACPPromptText`、`docs/guide-zed.md` §5.4
+- **Saw**: Zed 里 @ 文件/选区，模型看不见也无提示：`Params.Segments()` 只留 text/image；`server_test.go` 断言 `{Type:"resource_link"}` → dropped；guide-zed 称「不申报 embeddedContext ⇒ 客户端不会发」。
+- **Why**: `PromptCapabilities`：Baseline agent functionality requires `ContentBlock::ResourceLink`——agent MUST 收；能力位只管 `resource`/image/audio。客户端无 embeddedContext 即降级发 resource_link，正进丢弃分支。
+- **Fix**: c_u2urne `internal/acp/resource.go`：link 渲成 `@path` 行，`resource` 内联 `<context type="file">`（32 KiB/块、128 KiB/prompt），未知块行内注明；申报 `embeddedContext=true`。
+- **Lesson**: 「不申报 X ⇒ 不发 X」先查 X 是否基线、如何降级；锁死丢弃的测试就是 bug 证据。以 `@agentclientprotocol/sdk/schema/schema.json` 为准。
+- **Refs**: `cmd/seek/main.go` `buildACPPromptText`、`docs/guide-zed.md` §5.4

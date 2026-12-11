@@ -1,6 +1,6 @@
 ### O_APPEND|O_CREATE doesn't create the parent dir — a lazy-mkdir sibling silently lost the first rows
-- **Saw**: the billing ledger (`<serve>/voice-usage.jsonl`) opens `O_APPEND|O_CREATE|O_WRONLY`; on a fresh host (`~/.seek/serve/` never written) the first append hit ENOENT; best-effort swallowed it into a stderr WARN — spend recorded, row lost.
-- **Why**: `O_CREATE` creates the FILE, never its parent dirs. It worked because sibling `BindingStore.saveLocked` MkdirAll's the same serve dir — hosts that had `/bind`-ed got rows; only paths preceding a bind (cron broadcast before any conversation) produced nothing.
-- **Fix**: `internal/controlplane/voiceusage.go` — `appendVoiceUsageLine` MkdirAll's `filepath.Dir(path)` at 0o700 (binding store's mode; env file holds creds) before opening; both lanes (TTS/ASR) use it. `TestAppendVoiceUsageLine_CreatesParentDir` pins a not-yet-existing nested path. Card c_yc2thl.
-- **Lesson**: "append-only, best-effort" and "create the parent lazily" must be decided together: a quietly-failing append's parent-dir creation can't be another component's side effect.
+- **Saw**: billing ledger (`<serve>/voice-usage.jsonl`) opens `O_APPEND|O_CREATE|O_WRONLY`; fresh host (`~/.seek/serve/` unwritten): first append → ENOENT, swallowed as stderr WARN; spend recorded, row lost.
+- **Why**: `O_CREATE` makes the FILE, not parent dirs; worked only via sibling `BindingStore.saveLocked` MkdirAll's the dir — `/bind`-ed hosts got rows, pre-bind paths (cron broadcast) didn't.
+- **Fix**: `appendVoiceUsageLine` (`internal/controlplane/voiceusage.go`, both TTS/ASR lanes) MkdirAll's `filepath.Dir(path)` at 0o700 (binding store's mode; env file holds creds) first; `TestAppendVoiceUsageLine_CreatesParentDir` (nested path); c_yc2thl.
+- **Lesson**: a best-effort append-only log must own its parent-dir creation — not another component's side effect.
 - **Refs**: `internal/controlplane/speaker.go`, `internal/controlplane/voicefrontend.go`, `internal/controlplane/bindings.go`

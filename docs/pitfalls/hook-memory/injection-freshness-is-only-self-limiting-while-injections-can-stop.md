@@ -1,6 +1,6 @@
 ### Injection-freshness is only self-limiting while injections can stop
-- **Saw**: the fast path injects EVERY non-stale M-index entry, refreshing `last_injected_at` each session; under the 1500-token budget the active set escapes the stale cliff.
-- **Why**: "injection is effective use" (c_ff4pcp) counts freshness against the names `buildMIndex` injected; three stop channels bound the exemption: born-stale exclusion (`Index()` skips stale), token-budget squeeze, project abandonment.
-- **Fix**: accounting set = injected set (`injectSnapshot` touches exactly `buildMIndex`'s returned names); locked by tests: `TestLifecycle_InjectedEntrySurvivesDay21`, `TestHook_OnPrePrompt_TruncatedEntriesNotTouched`, `TestLifecycle_FreshnessExpiresWhenInjectionStops`.
-- **Lesson**: freshness follows injected bytes, not the entry table — widening the surface (raising `maxMIndexTokens`, injecting outside `buildMIndex`, delta-path touching with the full entry list) makes the exemption permanent; every new injection site re-derives its touched set from what landed in the prompt.
+- **Saw**: fast path injects EVERY non-stale M-index entry, refreshing `last_injected_at` per session → within the 1500-token budget nothing goes stale.
+- **Why**: "injection is effective use" (c_ff4pcp) refreshes what `buildMIndex` injected; only born-stale exclusion (`Index()` skips stale), budget squeeze, project abandonment bound it.
+- **Fix**: touched = injected (`injectSnapshot` touches exactly `buildMIndex`'s returned names); `TestLifecycle_InjectedEntrySurvivesDay21`, `TestHook_OnPrePrompt_TruncatedEntriesNotTouched`, `TestLifecycle_FreshnessExpiresWhenInjectionStops`.
+- **Lesson**: freshness follows injected bytes, not the entry table: raising `maxMIndexTokens`, injecting outside `buildMIndex`, or delta-path touching all entries makes it permanent.
 - **Refs**: `internal/memory/hook.go`, `internal/memory/score.go` `Score`, `internal/memory/active_memory_test.go`, `docs/prd/archive/feature-active-memory.md` §1.1–1.2
