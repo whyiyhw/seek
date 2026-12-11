@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
-
-	"github.com/whyiyhw/seek/internal/permission"
 )
 
 // requireGit skips the test if the git binary is missing — CI runners
@@ -341,19 +342,46 @@ func TestExecute_MissingSubcommand(t *testing.T) {
 	}
 }
 
-func TestExecute_PlanModeAllowsGit(t *testing.T) {
-	// permission.KindGit must pass Check in plan mode. The git
-	// tool itself doesn't consult the policy directly (the
-	// subcommand whitelist is the safety boundary), but plan mode
-	// is the case the whole tool exists for — verify the policy
-	// would say yes if asked.
-	p, err := permission.New("/", permission.PrefAsk)
+// TestNoPolicyGate_PlanModeAvailability pins the mechanism that keeps
+// git usable in plan mode: the tool holds no *permission.Policy and
+// never calls Check, so plan-analyze (which denies every Kind it does
+// not list) cannot reach it. The registry is identical across modes
+// (prefix cache), so "not gated" is the whole story. This replaced a
+// test that called Check with a dedicated git Kind no production code
+// ever produced — green, and proving nothing about the tool.
+//
+// If you add a Policy gate here, give the tool a Kind, allow it in
+// permission.planAnalyzeGate, and rewrite this test to exercise the
+// tool through that gate.
+func TestNoPolicyGate_PlanModeAvailability(t *testing.T) {
+	// Resolve the package dir from this file, not the cwd: sibling
+	// tests chdir into temp repos.
+	_, here, _, _ := runtime.Caller(0)
+	dir := filepath.Dir(here)
+	ents, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatalf("permission.New: %v", err)
+		t.Fatal(err)
 	}
-	p.SetWorkflow(permission.WorkflowPlanAnalyze)
-	if err := p.Check(permission.Action{Kind: permission.KindGit}); err != nil {
-		t.Errorf("plan mode must allow KindGit, got: %v", err)
+	fset := token.NewFileSet()
+	scanned := 0
+	for _, e := range ents {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		scanned++
+		for _, imp := range f.Imports {
+			if strings.HasSuffix(strings.Trim(imp.Path.Value, `"`), "/internal/permission") {
+				t.Errorf("%s imports internal/permission: a Policy gate on git would be denied in plan mode unless its Kind is allowed by planAnalyzeGate — see this test's doc", name)
+			}
+		}
+	}
+	if scanned == 0 {
+		t.Fatal("no production .go files scanned — the check is vacuous")
 	}
 }
 

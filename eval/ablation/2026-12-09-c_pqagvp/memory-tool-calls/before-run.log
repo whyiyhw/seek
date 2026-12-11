@@ -1,0 +1,7 @@
+eval: binary  /tmp/pq-rework/seek-before (dev)
+eval: results /tmp/pq-rework/memres-before2/2026-12-09-dev-.jsonl
+
+PASS  memory-tool-calls  (0s, {"unknown_field_errors":0,"total_tool_calls":2,"read_calls":0,"grep_calls":0,"mcp_calls":0,"list_dir_calls":0,"bash_calls":0,"bash_chains":0,"bash_git_calls":0,"bash_grep_calls":0,"bash_cd_prefix_calls":0,"parallel_turns":0,"bash_before_dedicated":0,"edit_calls":0,"git_calls":0,"git_subcommand_dupes":0,"probe_reads":0,"write_refusals":0,"write_ok":0,"denied_tool_ends":0,"agent_ends":1,"session_id_missing":1,"session_id_distinct":0,"nonzero_exits":0,"runner_assert_failures":0,"turns":3,"review_line_refs":0,"completion_tokens":80,"cache_hit_tokens":0})
+RECORD  memory-tool-calls  (1/1 rounds, record-only — not gated)
+
+eval: 0 passed, 0 failed, 1 recorded (record-only)

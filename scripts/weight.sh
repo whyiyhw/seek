@@ -7,7 +7,10 @@
 # out/weight-<UTC-date>.jsonl. READ-ONLY, REPORT-ONLY: over-budget is
 # advice (「SLIM 建议」), never a failure — the hard word freeze for
 # AGENTS.md stays with scripts/verify-doc-budgets.sh; this is
-# the soft, wider radar around it.
+# the soft, wider radar around it. The one exception is the opt-in
+# `--check <area>` mode (c_lfqdk3): same measurement + budget helpers,
+# one verdict line, no trend write, exit 1 over budget — the merge-gate
+# form for docs/pitfalls, which two cards pushed over unnoticed.
 #
 # Measured:
 #   code  per-package Go LOC (non-test / test) under internal/ and pkg/,
@@ -22,7 +25,8 @@
 # up silently. Anti-self-consumption precedent: this script budgets
 # ITSELF at <300 lines and reports its own line count every run.
 #
-# Usage: scripts/weight.sh
+# Usage: scripts/weight.sh                 # report, always exit 0
+#        scripts/weight.sh --check <area>  # gate: 0 within, 1 over, 2 config error
 # Env:   WEIGHT_ROOT    repo root   (default: parent of scripts/)
 #        WEIGHT_BUDGET  budget json (default: $WEIGHT_ROOT/docs/budget.json)
 #        WEIGHT_OUT     trend dir   (default: $ROOT/out; gitignored)
@@ -98,6 +102,25 @@ add_slim() {
   slim_comma=","
   slim_count=$((slim_count + 1))
 }
+
+# --- check mode (gate form; reuses the helpers above, writes nothing) -------
+
+if [ "${1:-}" = "--check" ]; then
+  area="${2:-}"
+  die() { echo "weight --check: $1" >&2; exit 2; }
+  [ -n "$area" ] || die "usage: scripts/weight.sh --check <area>"
+  [ -f "$BUDGET_FILE" ] || die "budget file not found: $BUDGET_FILE"
+  budget_of "$area"
+  [ -n "$BUDGET_BYTES" ] || die "no parseable \"$area\": {\"budget_bytes\": N} line in $BUDGET_FILE (key missing or malformed; see its _note PARSING CONTRACT)"
+  doc_size "$area"
+  [ "$BYTES" -gt 0 ] || die "$area measured 0 bytes under $ROOT (renamed or moved? a budget must not be orphaned silently)"
+  if [ "$BYTES" -gt "$BUDGET_BYTES" ]; then
+    echo "weight --check: $area OVER budget by $((BYTES - BUDGET_BYTES))B (actual ${BYTES}B / budget ${BUDGET_BYTES}B) — condense or archive; raising the line needs sign-off (budget.json _note)"
+    exit 1
+  fi
+  echo "weight --check: $area within budget (actual ${BYTES}B / budget ${BUDGET_BYTES}B, headroom $((BUDGET_BYTES - BYTES))B)"
+  exit 0
+fi
 
 # --- 1. code side ----------------------------------------------------------
 

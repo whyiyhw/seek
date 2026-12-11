@@ -516,8 +516,8 @@ func TestToolsFlagE2E_EmptyEqualsAbsent(t *testing.T) {
 		t.Errorf("absent vs empty -tools differ:\n%s\n%s", bodyNoFlag, bodyEmpty)
 	}
 	// Sanity: the default lane really is unfiltered — more than the
-	// bare five (references, list_dir, monitor, git, Skill, … all ride
-	// along), proving the empty value didn't silently whitelist.
+	// bare five (list_dir, monitor, git, Skill, … all ride along),
+	// proving the empty value didn't silently whitelist.
 	if got := toolNamesFromBody(t, bodyNoFlag); len(got) <= 5 {
 		t.Errorf("default registry has %d tools (≤5) — expected the full set, got %v", len(got), got)
 	}

@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -60,9 +59,17 @@ type ExecRequest struct {
 
 	// Model is the per-binding override (the web composer's model chip,
 	// card c_sbiect). Non-empty → the child gets `--model <Model>`,
-	// beating ExecutorConfig.Model (config `model`) and the resumed
-	// session's saved model. Priority, pinned as one line:
-	//   explicit --model (this field) > config.model > resumed session.Model > lane default.
+	// beating a resumed session's saved model AND config `model`. Priority,
+	// pinned as one line:
+	//   explicit --model (this field) > resumed session.Model > config.model > lane default.
+	//
+	// config `model` is NOT hoisted onto the argv: the child reads
+	// ~/.seek/config.json itself at startup (cmd/seek's
+	// runCfg.ModelOr(modelDefault), card c_c2hckz). An argv flag carrying
+	// the serve process's STARTUP snapshot would shadow every later
+	// write to that file — replaying stale values for the life of the
+	// process — which is exactly the bug c_rek5gq's rework removed.
+	//
 	// Empty keeps the pre-chip argv shape byte-for-byte (no flag).
 	Model string
 
@@ -113,26 +120,20 @@ type ExecResult struct {
 
 // ExecutorConfig tunes an Executor. Zero fields fill from the defaults
 // above; the M1b config wiring maps plane config onto this struct.
+//
+// Deliberately NOT here: config `model` / `temperature`. They live in
+// ~/.seek/config.json and are re-read by each `seek -p` child at startup
+// (cmd/seek's runCfg.ModelOr / runCfg.TemperatureValue — the ONE read
+// point). Hoisting the serve process's startup snapshot onto the child
+// argv made a `settings/set` write (classified live, "next message sees
+// it") silently ineffective until a serve restart, because the stale
+// flag shadowed the child's own re-read. c_rek5gq's rework deleted both
+// fields and their argv branches; the one argv-level knob left is the
+// per-binding override (ExecRequest.Model).
 type ExecutorConfig struct {
 	SeekPath    string        // seek binary; "" → "seek" (PATH lookup)
 	Timeout     time.Duration // per attempt; <=0 → defaultExecTimeout
 	MaxParallel int           // global concurrent runs; <=0 → default
-
-	// Model is the default model id appended as `--model` to every
-	// child argv (config `model` — servecli threads it in). Empty = no
-	// flag, so the child resolves its own lane default.
-	//
-	// Priority, highest first: a binding-level override (ExecRequest.Model,
-	// the web composer's chip — card c_sbiect) > this config value > the
-	// resumed session's saved model > the child's lane default. The flag
-	// always wins where it exists.
-	Model string
-	// Temperature is the default sampling temperature appended as
-	// `--temperature` to every child argv. Pointer so "unset" (no flag
-	// — the child sends no temperature key, keeping its request bytes
-	// byte-identical to a pre-knob build) stays distinct from an
-	// explicit 0 (the determinism pin).
-	Temperature *float64
 }
 
 // Executor runs seek subprocesses for the plane: same conversation
@@ -396,22 +397,16 @@ func (e *Executor) attempt(ctx context.Context, req ExecRequest, resume bool, em
 	if resume && req.SessionID != "" {
 		args = append(args, "-resume", req.SessionID)
 	}
-	// Model: the per-binding override (request) first, the config default
-	// second. Explicit --model wins wherever it exists (card c_sbiect's
-	// pinned priority: binding > config > resumed session.Model > lane
-	// default — and the child's own rule makes the flag beat a resumed
-	// session's saved model, which is exactly what "switch model from this
-	// page" should do). Unset stays unset: no flag at all, so the child
-	// keeps its lane default.
-	modelFlag := req.Model
-	if modelFlag == "" {
-		modelFlag = e.cfg.Model
-	}
-	if modelFlag != "" {
-		args = append(args, "--model", modelFlag)
-	}
-	if e.cfg.Temperature != nil {
-		args = append(args, "--temperature", strconv.FormatFloat(*e.cfg.Temperature, 'g', -1, 64))
+	// Model: the per-binding override (the composer chip, card c_sbiect)
+	// and NOTHING else. config `model` / `temperature` are read by the
+	// child itself at startup (cmd/seek) — carrying the serve process's
+	// startup snapshot here would shadow every settings/set write for the
+	// life of the process (the c_rek5gq live-classification bug). An
+	// explicit --model beats a resumed session's saved model, which is
+	// exactly what "switch model from this page" should do; unset stays
+	// unset: no flag at all.
+	if req.Model != "" {
+		args = append(args, "--model", req.Model)
 	}
 	if req.Yolo {
 		args = append(args, "--yolo")

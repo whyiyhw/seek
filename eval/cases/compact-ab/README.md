@@ -4,10 +4,11 @@
 同一模型、同一 cwd，唯一变量是送给模型的历史：**arm A 全历史** vs
 **arm B `/compact` 留下的 summary pair**。
 
-**为什么不用运行时 compact**: `/compact` 只在交互 TUI 内可执行，
-auto-compact 也仅 TUI 车道（[`docs/guide-budget.md`](../../../docs/guide-budget.md) §2.5），
-`seek -p` 没有 compact 命令。所以本用例**构造会话文件**做对照，而不是
-"先压再问"：两臂的差异被钉死在磁盘上，可复算、无随机性。
+**为什么不用运行时 compact**: `/compact` 是斜杠命令，只在交互 TUI 内可执行；
+print/json 车道没有这个命令（它的 auto-compact 是进程收尾时自动判，触发点来自
+`auto_compact` 配置，见 [`docs/guide-budget.md`](../../../docs/guide-budget.md) §2.5），
+本用例要的是「同一 prompt、历史只有一个变量」，自动压缩无法按需触发。所以**构造会话文件**做对照，
+而不是"先压再问"：两臂的差异被钉死在磁盘上，可复算、无随机性。
 
 **臂 B 的形状取自代码，不是我编的**：
 `handleCompactDone`（`internal/tui/update_agent.go`）把子会话 reset 成两条消息——

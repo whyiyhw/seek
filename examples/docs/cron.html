@@ -4,8 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="theme-color" content="#0b0b0e" />
-<meta name="description" content="seek cron — scheduled prompts, model self-wakeups, external triggers. Cross-platform setup for launchd / systemd / Task Scheduler." />
-<title>Cron &amp; Wakeup — seek docs</title>
+<meta name="description" content="seek cron — scheduled prompts (incl. one-shot jobs), external triggers. Cross-platform setup for launchd / systemd / Task Scheduler." />
+<title>Cron — seek docs</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
   html { scroll-behavior: smooth; font-size: 16px; }
@@ -129,14 +129,14 @@
 
 <div class="container">
   <div class="breadcrumb">
-    <a href="../index.html">Home</a> / <a href="index.html">Docs</a> / <span>Cron &amp; Wakeup</span>
+    <a href="../index.html">Home</a> / <a href="index.html">Docs</a> / <span>Cron</span>
   </div>
 
   <div class="page-header">
-    <h1 data-lang="en">Cron &amp; Wakeup</h1>
-    <h1 data-lang="zh" hidden>定时任务 &amp; 唤醒</h1>
-    <p class="subtitle" data-lang="en">Scheduled prompts, model self-wakeups, external triggers — v5 柱 H (shipped v0.6.1). Zero resident daemon.</p>
-    <p class="subtitle" data-lang="zh" hidden>定时 prompt、模型自我唤醒、外部触发——v5 柱 H（v0.6.1 已 ship）。零常驻 daemon。</p>
+    <h1 data-lang="en">Cron</h1>
+    <h1 data-lang="zh" hidden>定时任务</h1>
+    <p class="subtitle" data-lang="en">Scheduled prompts (one-shot jobs included), external triggers — v5 柱 H (shipped v0.6.1). Zero resident daemon.</p>
+    <p class="subtitle" data-lang="zh" hidden>定时 prompt（含一次性任务）、外部触发——v5 柱 H（v0.6.1 已 ship）。零常驻 daemon。</p>
   </div>
 
   <div class="reveal">
@@ -282,16 +282,15 @@ EOF</pre>
     <p data-lang="en">Rules: file mtime must be older than "now − 1s" (prevents tick reading partial writes); parse failure → file renamed to <code>triggers/.malformed/&lt;id&gt;.json</code> + WARN, doesn't block; <code>ttl_seconds</code> expired → silently dropped; consumed → deleted (the directory is an inbox, not history). Run history lives in <code>~/.seek/cron/runs/&lt;id&gt;.jsonl</code> with two-axis GC (keep 100 recent + 30d max-age).</p>
     <p data-lang="zh" hidden>规则：文件 mtime 必须早于"现在 − 1s"（防 tick 读半截）；解析失败 → 文件 rename 到 <code>triggers/.malformed/&lt;id&gt;.json</code> + WARN，不阻塞；<code>ttl_seconds</code> 过期 → silently 丢弃；跑完即删（目录是 inbox，不是历史）。历史在 <code>~/.seek/cron/runs/&lt;id&gt;.jsonl</code>，双轴 GC（保留 100 个最近 + 30 天最老）。</p>
 
-    <h2 data-lang="en">6. <code>schedule_wakeup</code> LLM tool</h2>
-    <h2 data-lang="zh" hidden>6. <code>schedule_wakeup</code> LLM 工具</h2>
-    <p data-lang="en">The model can schedule a future check-in on itself — e.g., "30 minutes from now, look at CI again." Internally this is just a one-shot cron job (<code>max_runs=1</code>) registered through the same <code>jobs.jsonl</code> pipeline.</p>
-    <p data-lang="zh" hidden>模型可以给自己安排未来回访——比如"30 分钟后再来检查 CI"。本质是通过同一 <code>jobs.jsonl</code> 管道注册一次性 cron 任务（<code>max_runs=1</code>）。</p>
-<pre><span class="dim"># Model calls (not user):</span>
-schedule_wakeup({
-  "seconds": 1800,
-  "prompt": "Check CI for branch foo-feature; report any new failures"
-})
-<span class="dim"># → registered as cron job; fires once; auto-deletes</span></pre>
+    <h2 data-lang="en">6. One-shot jobs (future check-ins)</h2>
+    <h2 data-lang="zh" hidden>6. 一次性任务（未来回访）</h2>
+    <p data-lang="en">"Check CI again 30 minutes from now" is just a one-shot cron job (<code>--max-runs 1</code>) through the same <code>jobs.jsonl</code> pipeline. It fires once and auto-deletes. (The model-facing <code>schedule_wakeup</code> tool was retired 2026-12-09 — the job shape stays, the LLM surface does not.)</p>
+    <p data-lang="zh" hidden>「30 分钟后再检查 CI」本质是通过同一 <code>jobs.jsonl</code> 管道注册的一次性 cron 任务（<code>--max-runs 1</code>），触发一次后自动删除。（模型侧的 <code>schedule_wakeup</code> 工具已于 2026-12-09 退役——任务形态保留，LLM 接口不再有。）</p>
+<pre><span class="dim"># User / CI registers it (the model can no longer self-schedule):</span>
+seek cron create --name check-ci \
+  --at @every 30m --max-runs 1 \
+  "Check CI for branch foo-feature; report any new failures"
+<span class="dim"># → fires once; auto-deletes</span></pre>
 
     <h2 data-lang="en">7. Troubleshooting</h2>
     <h2 data-lang="zh" hidden>7. 故障排查</h2>

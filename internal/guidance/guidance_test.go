@@ -149,6 +149,37 @@ func TestFailureRunAcrossDifferentTools(t *testing.T) {
 	}
 }
 
+// TestFailureRunWordingFollowsAskTools pins the c_agq2v4 split: the
+// failure-run advice offers ask_user as the escape hatch only on a lane
+// whose registry carries it. A headless lane (no picker) gets the prose
+// form — naming an unmounted tool sends the model at an "unknown tool"
+// wall, which costs a turn and teaches it nothing.
+func TestFailureRunWordingFollowsAskTools(t *testing.T) {
+	t.Parallel()
+	drive := func(g *Guide) string {
+		g.Advise(turn(0, 10, call("read", `{"path":"a.go"}`, true)))
+		g.Advise(turn(1, 10, call("read", `{"path":"b.go"}`, true)))
+		return g.Advise(turn(2, 10, call("read", `{"path":"c.go"}`, true)))
+	}
+
+	picker := drive(New()) // askTools defaults true
+	if !strings.Contains(picker, "ask_user") {
+		t.Errorf("picker lane's failure-run advice should offer ask_user: %q", picker)
+	}
+
+	headless := drive(New().WithAskTools(false))
+	if strings.Contains(headless, "ask_user") {
+		t.Errorf("headless lane's failure-run advice names ask_user (unmounted tool): %q", headless)
+	}
+	if !strings.Contains(headless, "in your reply") {
+		t.Errorf("headless lane's failure-run advice should point at prose: %q", headless)
+	}
+	// The semantics the rule exists for must survive the wording swap.
+	if !strings.Contains(headless, "approach is wrong") {
+		t.Errorf("headless lane's failure-run advice lost the diagnosis: %q", headless)
+	}
+}
+
 func TestFailureRunResetsAfterFiring(t *testing.T) {
 	t.Parallel()
 	g := New()

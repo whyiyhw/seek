@@ -68,4 +68,7 @@ bench-*.json
 # scheduler artefact, never part of a branch (same standing as .butler/ above).
 # On 2026-11-27 a close-out "insurance" `git add -A` swept it into a drive
 # branch (c_pozbmd); the dispatcher names the path, git never needs it.
+# .butler-verify.md is the verification session's handoff note — same standing
+# (c_ru7rbn first proposed both lines; only the commit note had landed).
 .butler-commit.md
+.butler-verify.md

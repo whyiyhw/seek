@@ -784,3 +784,28 @@ func TestRemoteGuard_RoundTrip(t *testing.T) {
 		t.Errorf("append lost on round trip: %+v", got.RemoteGuard.Append)
 	}
 }
+
+// TestWebSearchEnabled_DefaultOff: web_search is opt-in (2026-12 tool
+// slimming) — absent key and nil config are off; only an explicit true
+// turns it on, and the key survives Save/Load.
+func TestWebSearchEnabled_DefaultOff(t *testing.T) {
+	var nilCfg *Config
+	if nilCfg.WebSearchEnabled() {
+		t.Error("nil config must report web_search off")
+	}
+	var c Config
+	if c.WebSearchEnabled() {
+		t.Error("absent web_search must default off")
+	}
+	withSeekHome(t)
+	if err := Save(Config{WebSearch: true}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.WebSearchEnabled() {
+		t.Error(`"web_search": true must survive Save/Load and enable the tool`)
+	}
+}

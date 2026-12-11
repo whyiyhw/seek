@@ -520,50 +520,39 @@ func TestExecutor_YoloFlagPassed(t *testing.T) {
 	}
 }
 
-// Card c_c2hckz: config `model` / `temperature` reach the child argv.
-// Unset must add NEITHER flag (the child keeps its lane default and
-// sends no temperature key — the prefix-cache contract); set values
-// ride as explicit flags; a temperature of 0 is a real value, not
-// "unset".
-func TestExecutor_ConfigModelTemperatureArgs(t *testing.T) {
-	zero := 0.0
-	hot := 0.9
-	cases := []struct {
-		name      string
-		mutate    func(*ExecutorConfig)
-		wantModel string // "" = flag must be absent
-		wantTemp  string // "" = flag must be absent
-	}{
-		{"both unset → no flags", nil, "", ""},
-		{"model only", func(c *ExecutorConfig) { c.Model = "cfg-model" }, "cfg-model", ""},
-		{"temperature only", func(c *ExecutorConfig) { c.Temperature = &hot }, "", "0.9"},
-		{"both set", func(c *ExecutorConfig) { c.Model = "cfg-model"; c.Temperature = &hot }, "cfg-model", "0.9"},
-		{"explicit zero temperature is a flag", func(c *ExecutorConfig) { c.Temperature = &zero }, "", "0"},
+// Card c_rek5gq rework (acceptance a/b): with NO binding-level override
+// the child argv carries neither --model nor --temperature — config
+// `model` / `temperature` are the child's own startup read of
+// ~/.seek/config.json, never a serve-snapshot flag. A binding override
+// (req.Model) adds `--model <id>` and still no temperature flag (the
+// temperature knob has no binding-level surface at all).
+func TestExecutor_NoConfigSnapshotFlags(t *testing.T) {
+	ex, dir := newStubExecutor(t, nil)
+	if _, err := ex.Run(context.Background(), ExecRequest{
+		Conv: "feishu:oc_1", Dir: t.TempDir(), Message: "m",
+	}); err != nil {
+		t.Fatalf("run: %v", err)
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			ex, dir := newStubExecutor(t, c.mutate)
-			if _, err := ex.Run(context.Background(), ExecRequest{
-				Conv: "feishu:oc_1", Dir: t.TempDir(), Message: "m",
-			}); err != nil {
-				t.Fatalf("run: %v", err)
-			}
-			inv := readInvocations(t, dir)[0]
-			if c.wantModel == "" {
-				if argvHas(inv, "--model", "") {
-					t.Errorf("unset model must not add --model: %q", inv.Argv)
-				}
-			} else if !argvHas(inv, "--model", c.wantModel) {
-				t.Errorf("--model %q not passed: %q", c.wantModel, inv.Argv)
-			}
-			if c.wantTemp == "" {
-				if argvHas(inv, "--temperature", "") {
-					t.Errorf("unset temperature must not add --temperature: %q", inv.Argv)
-				}
-			} else if !argvHas(inv, "--temperature", c.wantTemp) {
-				t.Errorf("--temperature %q not passed: %q", c.wantTemp, inv.Argv)
-			}
-		})
+	inv := readInvocations(t, dir)[0]
+	if argvHas(inv, "--model", "") {
+		t.Errorf("no binding override must not add --model (the child re-reads config.json): %q", inv.Argv)
+	}
+	if argvHas(inv, "--temperature", "") {
+		t.Errorf("no binding override must not add --temperature: %q", inv.Argv)
+	}
+
+	ex2, dir2 := newStubExecutor(t, nil)
+	if _, err := ex2.Run(context.Background(), ExecRequest{
+		Conv: "feishu:oc_1", Dir: t.TempDir(), Message: "m", Model: "binding-model",
+	}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	inv = readInvocations(t, dir2)[0]
+	if !argvHas(inv, "--model", "binding-model") {
+		t.Errorf("binding override not passed as --model: %q", inv.Argv)
+	}
+	if argvHas(inv, "--temperature", "") {
+		t.Errorf("a model override must not drag a --temperature flag along: %q", inv.Argv)
 	}
 }
 
@@ -970,6 +959,18 @@ func TestParseSeekJSONL(t *testing.T) {
 			sid:    "abc",
 			sawEnd: true,
 			lines:  5,
+		},
+		{
+			name: "compact line is additive and ignored by the fold",
+			// c_to53xf: the print lane emits one `compact` line before
+			// agent_end. The fold must COUNT it (parseable) and must not
+			// let it disturb reply / session_id / sawAgentEnd — the run's
+			// outcome stays agent_end's.
+			in:     `{"type":"text_delta","delta":"Hi"}` + "\n" + `{"type":"compact","trigger":"auto","prompt_tokens":9,"completion_tokens":2,"session_id":"child","snapshot_id":"snap"}` + "\n" + `{"type":"agent_end","session_id":"child"}` + "\n",
+			reply:  "Hi",
+			sid:    "child",
+			sawEnd: true,
+			lines:  3,
 		},
 		{
 			name:   "crlf tolerated",

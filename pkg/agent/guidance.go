@@ -97,8 +97,8 @@ type GuidanceNamer interface {
 // a guidance message is indistinguishable in form from a real one — the
 // model should treat it as the operator speaking, not as a system
 // annotation it can discount.
-func guidanceText(text, modeLabel string) string {
-	return text + modeReminder(modeLabel)
+func guidanceText(text, modeLabel string, askTools bool) string {
+	return text + modeReminderFor(modeLabel, askTools)
 }
 
 // commitGuidance runs the configured Guidance for this turn and appends
@@ -125,7 +125,7 @@ func (a *Agent) commitGuidance(turn int, brief TurnBrief, out chan<- Event) bool
 	if n, ok := a.cfg.Guidance.(GuidanceNamer); ok {
 		rule = n.LastAdviceRule()
 	}
-	msg := deepseek.Message{Role: deepseek.RoleUser, Content: guidanceText(text, a.cfg.ModeLabel)}
+	msg := deepseek.Message{Role: deepseek.RoleUser, Content: guidanceText(text, a.cfg.ModeLabel, a.cfg.AskTools)}
 	a.appendMessage(msg)
 	out <- InjectedMessage{Index: turn, Message: msg, Source: InjectedSourceGuidance, Rule: rule}
 	return true

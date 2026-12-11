@@ -49,10 +49,6 @@ const (
 	// because that's the irreversible filesystem mutation that puts
 	// model-influenced content on the user's machine.
 	KindSkillInstall Kind = "skill_install"
-	// KindGit is the read-only git tool. Both PlanAnalyze workflow
-	// and ModeAsk allow it unconditionally — the tool's subcommand
-	// whitelist enforces the read-only guarantee at construction.
-	KindGit Kind = "git"
 )
 
 // Action describes one attempt to perform a guarded operation. The
@@ -735,8 +731,8 @@ func (p *Policy) Check(a Action) error {
 	}
 
 	// 3. Checkpoint hook. Fire ONLY on success and ONLY for
-	//    destructive actions. Read / git / read-only bash are out of
-	//    scope (read-only bash already short-circuited at step 0).
+	//    destructive actions. Read / read-only bash are out of scope
+	//    (read-only bash already short-circuited at step 0).
 	//    The Manager owns the "one per turn" gate — we just fire
 	//    every time and let it decide. Wrapped in a recover'd helper
 	//    so a buggy hook can't take down the permission gate.
@@ -771,8 +767,9 @@ func safeFireDestructive(fn func(Action), a Action) {
 }
 
 // planAnalyzeGate is the read-only constraint set for plan-analyze:
-// reads / git / read-only bash allowed; everything else hard-rejected
-// with a model-readable hint.
+// reads / read-only bash allowed; everything else hard-rejected with
+// a model-readable hint. (The git tool never reaches here: it holds
+// no Policy — its safety is its own subcommand whitelist.)
 func planAnalyzeGate(a Action, cwd string) error {
 	switch a.Kind {
 	case KindRead:
@@ -795,12 +792,6 @@ func planAnalyzeGate(a Action, cwd string) error {
 		// guidance pointing at alternatives.
 		return fmt.Errorf("%w: plan mode: bash is not allowed for this command — explore with read/grep/list_dir/git, or run a read-only inspector (go vet, go list, npm ls, …) which is whitelisted",
 			ErrDenied)
-	case KindGit:
-		// Git tool is read-only by construction (subcommand whitelist
-		// enforced at tool layer). Plan-analyze allows it so the
-		// model can inspect history / diffs / blame while producing
-		// the plan.
-		return nil
 	case KindWrite, KindEdit:
 		return fmt.Errorf("%w: plan mode: %s is not allowed — produce a plan in your response instead",
 			ErrDenied, a.Kind)
@@ -860,10 +851,6 @@ func prefGate(pref Preference, a Action, cwd string, askFn func(Action) bool) er
 			return fmt.Errorf("%w: skill_install requires a skill name", ErrDenied)
 		}
 		dangerous = true
-	case KindGit:
-		// Read-only by construction (tool layer enforces a subcommand
-		// whitelist). Treated as safe.
-		return nil
 	default:
 		return fmt.Errorf("%w: unknown action kind %q", ErrDenied, a.Kind)
 	}

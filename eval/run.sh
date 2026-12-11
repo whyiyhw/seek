@@ -32,7 +32,8 @@
 # explicit <case-name> positional. Shipped lanes (eval/README.md §
 # "发版前跑什么"): release = load-bearing axes + calibration-stable
 # cases (the pre-release human gate), core = the low-cost nightly
-# subset. No --lane = all cases, byte for byte the historical behaviour
+# subset, anchor = the external-anchor task set, ablation = the
+# measurement set eval/ablate.sh runs (not a gate). No --lane = all cases, byte for byte the historical behaviour
 # (guard: scripts/eval-lane-test.sh pins the no-flag output against the
 # pre-E6 run.sh blob from git history).
 #
@@ -55,8 +56,8 @@
 # four UNSET = DEFAULT opencode lane — the OpenCode Go subscription,
 # NOT the metered key; falling back to the metered DeepSeek lane
 # requires the explicit opt-in SEEK_EVAL_PROVIDER=deepseek):
-#   SEEK_EVAL_PROVIDER      deepseek | opencode | compatible — which
-#                           lane eval traffic bills. Unset = opencode
+#   SEEK_EVAL_PROVIDER      deepseek | opencode | opendesign | compatible
+#                           — which lane eval traffic bills. Unset = opencode
 #                           (subscription, default lane model
 #                           deepseek-v4.1-flash); deepseek = explicit
 #                           fallback to the metered key lane (the only
@@ -148,8 +149,8 @@ seek_extra_args=${SEEK_EVAL_EXTRA_ARGS-}
 # knobs unset = opencode lane（缺省订阅车道；scripts/eval-provider-test.sh
 # ① pins the default and the explicit-fallback legs）。
 #
-#   SEEK_EVAL_PROVIDER   deepseek | opencode | compatible (unset =
-#                        opencode). opencode = OpenCode Go plan ($10/mo
+#   SEEK_EVAL_PROVIDER   deepseek | opencode | opendesign | compatible
+#                        (unset = opencode). opencode = OpenCode Go plan ($10/mo
 #                        subscription) riding seek's own -provider
 #                        opencode lane, whose default model IS
 #                        deepseek-v4.1-flash — pass SEEK_EVAL_MODEL only
@@ -166,22 +167,36 @@ seek_extra_args=${SEEK_EVAL_EXTRA_ARGS-}
 #                        historical invocation shape (no -provider flag,
 #                        env DEEPSEEK_API_KEY left alone); it bills the
 #                        metered key, so setting it is a human decision.
-#                        compatible = any OpenAI-compatible endpoint;
-#                        requires SEEK_EVAL_BASE_URL + SEEK_EVAL_MODEL.
+#                        opendesign = OpenDesign Cloud subscription
+#                        (seek's -provider opendesign lane, default model
+#                        deepseek-v4.1-flash — the same wire id as the
+#                        opencode default, so rows stay comparable across
+#                        the two subscription lanes). Credentials resolve
+#                        inside seek: OPENDESIGN_API_KEY env >
+#                        providers.opendesign.api_key in the SANDBOXED
+#                        $SEEK_HOME/config.json (not the real ~/.seek).
+#                        The judge default switches to kimi-k2.7-code
+#                        there (kimi-k3.1-pro is not on that lane's menu;
+#                        still cross-family vs the deepseek SUT, but NOT
+#                        the calibrated judge — see eval/README.md §
+#                        "Provider lane"). compatible = any
+#                        OpenAI-compatible endpoint; requires
+#                        SEEK_EVAL_BASE_URL + SEEK_EVAL_MODEL.
 #   SEEK_EVAL_MODEL      model id, passed through as -model.
 #   SEEK_EVAL_BASE_URL   endpoint override (the FULL POST target), passed
 #                        as -base-url AND exported as the lane's own env
-#                        override (OPENCODE_BASE_URL) so a config.json
+#                        override (OPENCODE_BASE_URL / OPENDESIGN_BASE_URL)
+#                        so a config.json
 #                        preset can't out-rank the flag (config.BaseURLFor
 #                        beats --base-url inside seek; env beats config).
 #   SEEK_EVAL_API_KEY    lane credential, exported as the lane's canonical
 #                        env var (DEEPSEEK_API_KEY for deepseek,
-#                        OPENCODE_API_KEY for opencode, OPENAI_API_KEY for
-#                        compatible). Never write a real key into card
+#                        OPENCODE_API_KEY for opencode, OPENDESIGN_API_KEY
+#                        for opendesign, OPENAI_API_KEY for compatible). Never write a real key into card
 #                        text, logs or expect files — source it from the
 #                        machine environment.
 #
-# While the opencode/compatible lane is active, DEEPSEEK_API_KEY is
+# While a non-deepseek lane is active, DEEPSEEK_API_KEY is
 # scrubbed from this shell so no child (seek invocation, runner.sh,
 # setup/teardown) can see it: the metered key must have ZERO reach into
 # a switched lane — seek's `compatible` case would otherwise read
@@ -197,10 +212,11 @@ seek_eval_base_url=${SEEK_EVAL_BASE_URL-}
 seek_eval_api_key=${SEEK_EVAL_API_KEY-}
 provider_args=""
 case "$seek_eval_provider" in
-  opencode)
+  opencode|opendesign)
     # No further requirements: model defaults to the lane's
     # deepseek-v4.1-flash inside seek; credentials may legitimately be
-    # absent from this harness when seek's stored login serves them.
+    # absent from this harness when seek's stored login (opencode) or
+    # the sandboxed config (opendesign) serves them.
     ;;
   deepseek)
     # Explicit fallback to the metered key lane: the historical
@@ -214,7 +230,7 @@ case "$seek_eval_provider" in
     fi
     ;;
   *)
-    echo "eval: unknown SEEK_EVAL_PROVIDER '$seek_eval_provider' (deepseek | opencode | compatible)" >&2
+    echo "eval: unknown SEEK_EVAL_PROVIDER '$seek_eval_provider' (deepseek | opencode | opendesign | compatible)" >&2
     exit 2
     ;;
 esac
@@ -227,11 +243,15 @@ if [ -n "$seek_eval_api_key" ]; then
   case "$seek_eval_provider" in
     deepseek) export DEEPSEEK_API_KEY="$seek_eval_api_key" ;;
     opencode) export OPENCODE_API_KEY="$seek_eval_api_key" ;;
+    opendesign) export OPENDESIGN_API_KEY="$seek_eval_api_key" ;;
     *)        export OPENAI_API_KEY="$seek_eval_api_key" ;;
   esac
 fi
-if [ "$seek_eval_provider" = opencode ] && [ -n "$seek_eval_base_url" ]; then
-  export OPENCODE_BASE_URL="$seek_eval_base_url"
+if [ -n "$seek_eval_base_url" ]; then
+  case "$seek_eval_provider" in
+    opencode)   export OPENCODE_BASE_URL="$seek_eval_base_url" ;;
+    opendesign) export OPENDESIGN_BASE_URL="$seek_eval_base_url" ;;
+  esac
 fi
 if [ "$seek_eval_provider" != deepseek ]; then
   unset DEEPSEEK_API_KEY || true
@@ -248,7 +268,15 @@ export SEEK_EVAL_PROVIDER_ARGS="$provider_args"
 # exists to avoid. Cases opt in via the judge block (validated in
 # read_gate_config); SEEK_EVAL_JUDGE=0 is the global kill-switch (a
 # judged round costs one extra subscription call).
-seek_eval_judge_model=${SEEK_EVAL_JUDGE_MODEL:-kimi-k3.1-pro}
+# The opendesign lane's menu (pricing.OpenDesignModels) has no
+# kimi-k3.1-pro, so its default is the menu's Kimi (kimi-k2.7-code) —
+# still outside the SUT's family, but uncalibrated: read judged rows
+# from that lane as provisional.
+seek_eval_judge_default=kimi-k3.1-pro
+if [ "$seek_eval_provider" = opendesign ]; then
+  seek_eval_judge_default=kimi-k2.7-code
+fi
+seek_eval_judge_model=${SEEK_EVAL_JUDGE_MODEL:-$seek_eval_judge_default}
 export SEEK_EVAL_JUDGE_MODEL="$seek_eval_judge_model"
 seek_eval_judge_lane_args=""
 if [ "$seek_eval_provider" != deepseek ]; then
@@ -430,15 +458,6 @@ extract_metric() {
       ;;
     grep_calls)
       $JQ -s '[.[] | select(.type=="tool_start" and .name=="grep")] | length' "$path"
-      ;;
-    references_calls)
-      # tool_start events for the semantic `references` tool (internal/
-      # tools/references, the LSP lane). Landed 2026-11-21 with the
-      # 40-session baseline that motivated it: 0 calls across 6,474,
-      # while grep/git were reached for ~2,100 times from bash. The 0 is
-      # the measurement this metric exists to make visible — the tool is
-      # capable (gopls was on PATH) and simply never got a trigger.
-      $JQ -s '[.[] | select(.type=="tool_start" and .name=="references")] | length' "$path"
       ;;
     mcp_calls)
       # tool_start events whose tool name CONTAINS the "__" infix —
@@ -747,6 +766,51 @@ extract_metric() {
   esac
 }
 
+# billed_tokens FIELD OUT_FILE → the row's billed value of one agent_end
+# token field (prompt_tokens / completion_tokens / cache_hit_tokens).
+#
+# agent_end is NOT "this invocation": it is whatever the cost tracker
+# reports cumulatively, and on -resume seek replays the prior session's
+# saved usage into the tracker first (cmd/seek/main.go →
+# internal/cache Tracker.SetBase, so the status bar shows session-to-date
+# figures). So along a runner's fresh → -resume chain the n-th agent_end
+# reads n × that call's own usage — summing those bills the same history
+# 1+2+…+n times (a 10-link chain reads 5.5× its real cost; measured
+# against a constant-usage endpoint, c_bf4q4x).
+#
+# The rule that bills every input shape the case set can produce exactly
+# once:
+#   - agent_ends sharing a session_id = one session line, each a running
+#     cumulative → contribute the FINAL one (max: cumulative, so equal);
+#   - no session_id (-no-save runs) or distinct ids = separate bills →
+#     they add up.
+# One invocation emits one agent_end, so every plain case is unchanged,
+# and all three fields go through this one function — they used to be
+# read with two different aggregations (prompt/completion off the FIRST
+# agent_end, cache_hit off the MAX), which on a resumed chain spells
+# hit > prompt, a negative cache miss (c_bf4q4x). Taking the final
+# cumulative keeps glm-lane-contract's min_cache_hit_tokens ≥ 1
+# meaningful: the value is ≥ 1 iff some call in the line hit.
+#
+# KNOWN BOUNDARY — the rule assumes each session line continues linearly.
+# A mid-chain auto-compact forks a child session (agent_end then carries
+# the CHILD id while its cumulative still includes the parent's), so a
+# fresh → -resume-that-forked → -resume-child stream is read as two
+# groups and the pre-fork part is billed twice. Unreachable under the
+# eval defaults (auto-compact is off), but an inherited SEEK_AUTO_COMPACT
+# would turn it on — run.sh does not scrub that variable (open call for
+# the owner). A session resumed twice from the same baseline (a retrying
+# runner) is the mirror case: max reads the last leg only. Neither shape
+# exists among the cases; found by the cross-model diff review, c_bf4q4x.
+billed_tokens() {
+  $JQ -s --arg f "$1" '
+    [ .[] | select(.type=="agent_end") ] as $ends
+    | ( [ $ends[] | select((.session_id // "") == "") | (.[$f] // 0) ] | add // 0 )
+      + ( [ $ends[] | select((.session_id // "") != "") ]
+          | group_by(.session_id) | map(map(.[$f] // 0) | max) | add // 0 )
+  ' "$2"
+}
+
 # run_one CASE_DIR [ROUND_NO] → executes ONE round of one case: appends
 # its JSON row to the results file, prints the per-round PASS/FAIL lines,
 # and sets round_pass (1/0). Never touches the gate totals — judgement
@@ -803,6 +867,7 @@ run_one() {
   # own invocations (exported above; empty when the lane is off) and
   # inherit the lane's exported credential env vars.
   local runner_file="$case_dir/runner.sh"
+  local direct_run=0
   if [[ -f "$runner_file" ]]; then
     ( cd "$repo_root" && \
       SEEK_EVAL_BINARY="$binary" \
@@ -823,6 +888,7 @@ run_one() {
   # is empty for every non-ablation invocation. $provider_args likewise
   # (provider-lane flags; "-provider opencode" on the default lane,
   # empty only on the explicit SEEK_EVAL_PROVIDER=deepseek fallback).
+  direct_run=1
   ( cd "$repo_root" && "$binary" -yolo -no-save -max-turns "$max_turns" -json $seek_extra_args $provider_args -p "$prompt" ) \
     > "$out_file" 2>/dev/null
   fi
@@ -835,15 +901,12 @@ run_one() {
   # agent_end carries cumulative token counts; pull them straight out
   # so we can plot cost-vs-quality trends AND bound them as metrics
   # (completion_tokens is a robust verbosity proxy — load-bearing for
-  # the code-review-effort cases).
+  # the code-review-effort cases). All three go through billed_tokens
+  # (see its header for the session-cumulative rule).
   local prompt_tokens completion_tokens cache_hit_tokens
-  prompt_tokens=$($JQ -s 'map(select(.type=="agent_end")) | .[0].prompt_tokens // 0' "$out_file")
-  completion_tokens=$($JQ -s 'map(select(.type=="agent_end")) | .[0].completion_tokens // 0' "$out_file")
-  # cache_hit_tokens: MAX across agent_end events, not .[0] — in a
-  # runner-chained fresh+resume case the hit lands on the RESUME run's
-  # agent_end (the whole prefix is re-sent, so the provider's server
-  # cache is warm); .[0] would read the cold fresh run and report 0.
-  cache_hit_tokens=$($JQ -s '[.[] | select(.type=="agent_end") | .cache_hit_tokens // 0] | max // 0' "$out_file")
+  prompt_tokens=$(billed_tokens prompt_tokens "$out_file")
+  completion_tokens=$(billed_tokens completion_tokens "$out_file")
+  cache_hit_tokens=$(billed_tokens cache_hit_tokens "$out_file")
 
   # Final assistant text (all turns' text_delta joined, reasoning
   # excluded, capped) so offline gold-answer scoring works without
@@ -937,7 +1000,6 @@ run_one() {
     --argjson total_tool_calls     "$(extract_metric total_tool_calls     "$out_file")" \
     --argjson read_calls           "$(extract_metric read_calls           "$out_file")" \
     --argjson grep_calls           "$(extract_metric grep_calls           "$out_file")" \
-    --argjson references_calls     "$(extract_metric references_calls     "$out_file")" \
     --argjson mcp_calls            "$(extract_metric mcp_calls            "$out_file")" \
     --argjson list_dir_calls       "$(extract_metric list_dir_calls       "$out_file")" \
     --argjson agent_calls          "$(extract_metric agent_calls          "$out_file")" \
@@ -973,7 +1035,7 @@ run_one() {
     --argjson completion_tokens    "$completion_tokens" \
     --argjson cache_hit_tokens     "$cache_hit_tokens" \
     --argjson has_agent_surface    "$has_agent_surface" \
-    '{unknown_field_errors:$unknown_field_errors, total_tool_calls:$total_tool_calls, read_calls:$read_calls, grep_calls:$grep_calls, references_calls:$references_calls, mcp_calls:$mcp_calls, list_dir_calls:$list_dir_calls, bash_calls:$bash_calls, bash_chains:$bash_chains, bash_git_calls:$bash_git_calls, bash_grep_calls:$bash_grep_calls, bash_cd_prefix_calls:$bash_cd_prefix_calls, parallel_turns:$parallel_turns, bash_before_dedicated:$bash_before_dedicated, edit_calls:$edit_calls, git_calls:$git_calls, git_subcommand_dupes:$git_subcommand_dupes, probe_reads:$probe_reads, write_refusals:$write_refusals, write_ok:$write_ok, denied_tool_ends:$denied_tool_ends, agent_ends:$agent_ends, session_id_missing:$session_id_missing, session_id_distinct:$session_id_distinct, nonzero_exits:$nonzero_exits, runner_assert_failures:$runner_assert_failures, turns:$turns, review_line_refs:$review_line_refs, completion_tokens:$completion_tokens, cache_hit_tokens:$cache_hit_tokens}
+    '{unknown_field_errors:$unknown_field_errors, total_tool_calls:$total_tool_calls, read_calls:$read_calls, grep_calls:$grep_calls, mcp_calls:$mcp_calls, list_dir_calls:$list_dir_calls, bash_calls:$bash_calls, bash_chains:$bash_chains, bash_git_calls:$bash_git_calls, bash_grep_calls:$bash_grep_calls, bash_cd_prefix_calls:$bash_cd_prefix_calls, parallel_turns:$parallel_turns, bash_before_dedicated:$bash_before_dedicated, edit_calls:$edit_calls, git_calls:$git_calls, git_subcommand_dupes:$git_subcommand_dupes, probe_reads:$probe_reads, write_refusals:$write_refusals, write_ok:$write_ok, denied_tool_ends:$denied_tool_ends, agent_ends:$agent_ends, session_id_missing:$session_id_missing, session_id_distinct:$session_id_distinct, nonzero_exits:$nonzero_exits, runner_assert_failures:$runner_assert_failures, turns:$turns, review_line_refs:$review_line_refs, completion_tokens:$completion_tokens, cache_hit_tokens:$cache_hit_tokens}
      + (if $has_agent_surface then {agent_calls:$agent_calls, agent_bg_calls:$agent_bg_calls, agent_continue_calls:$agent_continue_calls, bg_started_events:$bg_started_events, bg_completed_events:$bg_completed_events, bg_notified_events:$bg_notified_events, bg_notified_transcript:$bg_notified_transcript, bg_resumed_lineage:$bg_resumed_lineage, bg_artifacts_missing:$bg_artifacts_missing} else {} end)')
 
   # Serve-plane metrics (E5 serve-web-stream, card c_lbtdqw): merged in
@@ -1034,6 +1096,17 @@ run_one() {
   if [[ "$judge_verdict" == "fail" && "$judge_mode" == "gate" ]]; then
     failures=$($JQ -n --argjson f "$failures" --arg m "$judge_reason" \
       '$f + [$m | .[0:200] | "judge: \(.)"]')
+  fi
+
+  # No-run floor: a direct invocation that emitted no agent_end never ran
+  # the agent (startup exit — e.g. -tools naming an unmounted tool — or a
+  # provider/quota failure before the first turn). Bounds are all
+  # ceilings for most cases, so without this floor such a row reads as a
+  # zero-token PASS and drags ablation cost ratios down. Runner cases are
+  # exempt: several legitimately emit no agent_end and bind
+  # exact_/min_agent_ends themselves.
+  if (( direct_run )) && [[ "$($JQ -r '.agent_ends' <<<"$metrics")" == "0" ]]; then
+    failures=$($JQ -c '. + ["agent_ends: no run (seek emitted no agent_end)"]' <<<"$failures")
   fi
 
   local pass="true"

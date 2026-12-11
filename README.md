@@ -30,7 +30,7 @@ The three behaviors that carry the platform, each backed by shipping code:
 
 - **🧭 Plans before it acts** — `/plan` gates work behind `analyze → propose → you approve → execute`. Read-only until you approve a step-by-step task list; push back mid-run and it re-plans *without redoing finished work*. State rebuilds from the transcript, so `seek -resume` resumes the plan exactly where it left off.
 - **👥 Spawns a team of sub-agents** — fans a task out to sub-agents that run **in parallel, each isolated in its own git worktree** so they never collide. Permissions narrow monotonically; cost aggregates to the parent's status bar. Watch live with `/agents` · `/worktrees`. → [guide](docs/guide-subagent.md)
-- **🌙 Ships while you sleep** — **zero-daemon** scheduling on your OS (launchd / systemd / Task Scheduler). `seek cron`, a model-scheduled `schedule_wakeup`, or a CI trigger file runs unattended, commits, and **pushes the result to your phone** (ntfy / Slack / Discord / any URL). → [guide](docs/guide-cron.md)
+- **🌙 Ships while you sleep** — **zero-daemon** scheduling on your OS (launchd / systemd / Task Scheduler). `seek cron` (one-shot `--max-runs 1` jobs included), or a CI trigger file runs unattended, commits, and **pushes the result to your phone** (ntfy / Slack / Discord / any URL). → [guide](docs/guide-cron.md)
 
 ---
 
@@ -102,13 +102,12 @@ Measured **95–97% prefix-cache hit** — discipline, not luck: tool schemas ar
 | **Three-tier memory** | session · project (decay-score GC) · cross-project "soul" (`seek -dream`). [📘](docs/guide-memory.md) |
 | **Checkpoints** | per-turn git snapshot + file-level `/undo` `/redo` `/restore`. [📘](docs/guide-checkpoint.md) |
 | **Background jobs** | detach long builds/servers → `bg-N`; `monitor` polls / waits / kills. [📘](docs/guide-background.md) |
-| **Semantic references** | LSP "who calls this?" (gopls / pyright / tsserver), grep fallback. [📘](docs/guide-references.md) |
 | **Native vision input** | paste or `@img.png` → image bytes sent natively to any vision-capable model, on every lane (DeepSeek, GLM, OpenAI-compatible, Anthropic, Gemini, OpenCode Go). [📘](docs/guide-vision.md) |
 | **Document input** | `@report.pdf` → parsed server-side via the DeepSeek Files API (`@rich:` for layout), or carried natively as PDF on every second-tier lane; the local asset library keeps the only copy. [📘](docs/guide-files.md) |
 | **Code review** | effort-graded diff review with `--fix` and `--comment`. [📘](docs/guide-code-review.md) |
 | **Batch judging** | `seek judge --rubric f.md` — JSONL in/out, bounded concurrency, `--max-cost` hard stop, exit codes 0/1/2/3 for program consumers. [📘](docs/guide-commands.md) |
 | **MCP client** | pass through any MCP server's tools. [📘](docs/guide-mcp.md) |
-| **Web search** | built-in `web_search` tool over the DeepSeek Search API — fresh docs without leaving the loop. |
+| **Web search** | opt-in `web_search` tool over the DeepSeek Search API (`"web_search": true` in `~/.seek/config.json`) — fresh docs without leaving the loop. |
 | **Per-agent model routing** | the `agent` tool takes `provider` / `model` — explore on the cheap lane, write on the strong one. |
 | **Push to phone** | cron / autopilot / long-turn completions → webhook. [📘](docs/guide-webhooks.md) |
 | **Dual-axis permissions** | Preference (Deny / Ask / Yolo) × Workflow (None / Plan-analyze / Plan-execute). |

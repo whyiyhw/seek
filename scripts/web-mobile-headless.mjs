@@ -292,9 +292,12 @@ for (const theme of ['dark', 'light']) {
   ck(`${theme} 390px 遮罩可见`, modal.scrim !== 'none', modal.scrim);
   const setStat = await evalJS(`(() => {
     const row = document.querySelector('.set-row');
-    const vs = document.querySelectorAll('.set-row .v');
+    // c_o4v4h7 起服务配置 8 行是控件（不再有 .v 只读文本）：长路径现在落在
+    // 候选项目行的 .set-proj .p（mono 单行 + ellipsis，title 带全文）。断言
+    // 因此改看 .p；UI 若回退成 ╳ 的只读文本，这里拿不到元素即红。
+    const ps = document.querySelectorAll('#set-body .set-proj .p');
     let ell = null;
-    for (const v of vs) {
+    for (const v of ps) {
       if ((v.textContent || '').includes('/')) { ell = {
         text: v.textContent.slice(0, 16), cs: getComputedStyle(v) }; break; }
     }

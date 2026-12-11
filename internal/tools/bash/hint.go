@@ -31,7 +31,7 @@ import "strings"
 // matches (e.g. `cd /x && git log` triggers BOTH the cd hint AND
 // the git-tool hint). Falls back to the generic "use the whitelist"
 // pointer when no specific pattern matches.
-func planAnalyzeBashHint(command string) string {
+func planAnalyzeBashHint(command string, askTools bool) string {
 	trimmed := strings.TrimSpace(command)
 	if trimmed == "" {
 		return ""
@@ -56,12 +56,16 @@ func planAnalyzeBashHint(command string) string {
 	if len(hints) == 0 {
 		// No pattern matched — the command is genuinely outside the
 		// whitelist (curl, docker, kubectl, …) and the model can't
-		// rewrite it as a whitelisted equivalent. Point at the THREE
-		// escape paths in order of seek-nativeness:
+		// rewrite it as a whitelisted equivalent. Point at the escape
+		// paths in order of seek-nativeness:
 		//
 		// (1) propose: stay in plan-mode, add the work as a plan
 		//     step, then execute it in plan-execute where bash is
-		//     allowed (per-call y/N).
+		//     allowed (per-call y/N). ONLY on a lane that mounts the
+		//     tool — a headless lane's registry has neither propose
+		//     nor ask_user, so naming it would send the model at an
+		//     "unknown tool" wall (card c_agq2v4: the lean print lane
+		//     drops both).
 		// (2) mode switch: ask user to press Shift+Tab (cycles
 		//     mode) or type /yolo (in-session toggle). Both keep
 		//     the session, neither requires a restart.
@@ -72,6 +76,9 @@ func planAnalyzeBashHint(command string) string {
 		// Crucially, do NOT suggest --yolo flag restart. That loses
 		// session state. Models that learned curl habits often
 		// suggest it; the hint here exists to retrain that.
+		if !askTools {
+			return "no whitelist match. If you genuinely need this command: (1) ask the user to press Shift+Tab to switch modes (cycles Ask → Plan → Yolo) or type /yolo to allow writes in-session — both keep your session intact, no restart needed; or (2) if the question can be answered by reading source, use read/grep/list_dir/git tool or a whitelisted inspector (go vet, go list, npm ls, …) — this lane has no approval picker, so state in your reply what you need, what you would run, and why. NEVER suggest restarting with --yolo flag — that destroys session state and the user can switch modes without it."
+		}
 		return "no whitelist match. If you genuinely need this command: (1) call propose() with this work as a step — it will run in plan-execute where bash is allowed (per-call y/N); or (2) ask the user to press Shift+Tab to switch modes (cycles Ask → Plan → Yolo) or type /yolo to allow writes in-session — both keep your session intact, no restart needed; or (3) if the question can be answered by reading source, use read/grep/list_dir/git tool or a whitelisted inspector (go vet, go list, npm ls, …). NEVER suggest restarting with --yolo flag — that destroys session state and the user can switch modes without it."
 	}
 	return strings.Join(hints, "; ")

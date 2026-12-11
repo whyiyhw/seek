@@ -65,7 +65,15 @@
 #             near-full only — the threshold alert frame whose notice
 #             carries the /compact nudge. size is cross-checked against
 #             budget.Limit(glm-5.3) = 1M, so the assertion is on the
-#             same-source reading the TUI/Web meters use, not on a copy.
+#             same-source reading the TUI/Web meters use, not on a copy →
+#             [c_c26s26] MID-TURN INPUT: one more fresh process whose
+#             FIRST turn is held open by the fake endpoint (DELAY_MS), a
+#             SECOND session/prompt arrives while it runs, and the wire
+#             must show the hole card: the second prompt answers
+#             end_turn with a `_seek_turn_stop` frame carrying
+#             stopReason=injected, while the first turn still ends
+#             end_turn — i.e. the text was steered into the running turn
+#             instead of being swallowed (c_n3hdal) or cancelling it.
 #   NOT       session/prompt against a REAL LLM — every prompt here is
 #             either the empty-text short-circuit (no key, no network)
 #             or answered by the loopback fake, so nothing can cost
@@ -621,5 +629,93 @@ PY
 ctx_case low   1000 12 0  ok       0
 ctx_case full 800000 12 80 critical 1
 
-echo "ACP-NDJSON-SMOKE-OK binary=real handshake=initialize+session/new+reply-routing+prompt-term+modes+session-list+image-block+two-session ctx=low,full anchor=$WS rc=0"
+# --- mid-turn input (c_c26s26): a second session/prompt while one runs ---
+# The running turn needs a slow upstream: the fake answers instantly, so a
+# second prompt would arrive after the turn had already finished and the
+# probe would silently test nothing. DELAY_MS holds the FIRST response
+# body for that long (one-shot, so later turns answer immediately).
+inject_case() {
+  local port fifo out err pid i sid rc
+  port="$(free_port)" || fail "inject: free_port"
+  fifo="$SANDBOX/inject.fifo"; out="$SANDBOX/inject.ndjson"; err="$SANDBOX/inject.err"
+  mkfifo "$fifo" || fail "inject: mkfifo"
+
+  DELAY_MS=4000 PORT="$port" PROMPT=1000 COMPLET=12 CACHED=0 \
+    python3 "$FAKE_PY" >/dev/null 2>&1 &
+  FAKEPID=$!
+  i=0
+  while ! python3 -c "import socket,sys;s=socket.socket();sys.exit(0 if s.connect_ex(('127.0.0.1',$port))==0 else 1)"; do
+    kill -0 "$FAKEPID" 2>/dev/null || fail "inject: fake endpoint died"
+    i=$((i+1)); [ "$i" -ge 50 ] && fail "inject: fake endpoint never listened"
+    sleep 0.2
+  done
+
+  env -i PATH="$PATH" HOME="$SMOKE_HOME" SEEK_HOME="$SMOKE_HOME" \
+      SEEK_ACP_PROVIDER=glm SEEK_ACP_MODEL=glm-5.3 \
+      GLM_API_KEY=selftest-dummy GLM_BASE_URL="http://127.0.0.1:$port/chat/completions" \
+      "$SANDBOX/seek" acp < "$fifo" > "$out" 2> "$err" &
+  pid=$!
+  exec 4> "$fifo"
+
+  echo '{"jsonrpc":"2.0","id":12,"method":"initialize","params":{"protocolVersion":1}}' >&4
+  echo "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"session/new\",\"params\":{\"cwd\":\"$WS\"}}" >&4
+  i=0
+  while ! grep -q '"id":13,' "$out" 2>/dev/null; do
+    kill -0 "$pid" 2>/dev/null || { exec 4>&-; kill "$FAKEPID" 2>/dev/null; fail "inject: died before session/new"; }
+    i=$((i+1)); [ "$i" -ge 75 ] && { exec 4>&-; fail "inject: no session/new"; }
+    sleep 0.2
+  done
+  sid="$(python3 -c 'import json,sys;print([json.loads(l) for l in open(sys.argv[1]) if "\"id\":13" in l][-1]["result"]["sessionId"])' "$out")" \
+    || fail "inject: sessionId"
+
+  # First prompt: holds the upstream ~4s.
+  echo "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"$sid\",\"prompt\":[{\"type\":\"text\",\"text\":\"long turn\"}]}}" >&4
+  # Give the turn time to reach the (held) upstream, then steer it.
+  sleep 1
+  echo "{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"$sid\",\"prompt\":[{\"type\":\"text\",\"text\":\"steer it\"}]}}" >&4
+
+  i=0
+  while ! grep -q '"id":15,' "$out" 2>/dev/null; do
+    kill -0 "$pid" 2>/dev/null || { exec 4>&-; kill "$FAKEPID" 2>/dev/null; fail "inject: died during the turn (stderr: $(tail -3 "$err"))"; }
+    i=$((i+1)); [ "$i" -ge 150 ] && { exec 4>&-; fail "inject: second prompt never answered"; }
+    sleep 0.2
+  done
+  i=0
+  while ! grep -q '"id":14,' "$out" 2>/dev/null; do
+    kill -0 "$pid" 2>/dev/null || { exec 4>&-; fail "inject: died before the first turn finished"; }
+    i=$((i+1)); [ "$i" -ge 150 ] && { exec 4>&-; fail "inject: first turn never finished"; }
+    sleep 0.2
+  done
+  exec 4>&-
+  wait "$pid"; rc=$?
+  [ "$rc" -eq 0 ] || fail "inject: seek acp exited rc=$rc"
+  kill "$FAKEPID" 2>/dev/null; wait "$FAKEPID" 2>/dev/null; FAKEPID=""
+
+  python3 - "$out" <<'PY' || fail "inject: wire assertions failed"
+import json, sys
+path = sys.argv[1]
+stops, resp = [], {}
+for line in open(path):
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        continue
+    if msg.get("method") == "session/update":
+        upd = msg.get("params", {}).get("update", {})
+        if upd.get("sessionUpdate") == "_seek_turn_stop":
+            stops.append(upd.get("stopReason"))
+    elif msg.get("id") == 15:
+        resp = msg
+assert stops.count("injected") == 1, f"want exactly one injected frame, got {stops}"
+assert resp.get("result", {}).get("stopReason") == "end_turn", f"second prompt response = {resp}"
+assert stops.count("end_turn") == 1, f"first turn did not end with end_turn: {stops}"
+print(f"  frames={stops} (one injected for the second prompt, one end_turn for the first)")
+PY
+  echo "acp-smoke: mid-turn input ok (second prompt injected, first turn still end_turn)"
+}
+
+command -v python3 >/dev/null 2>&1 || { echo "acp-smoke: FAIL: python3 required for the mid-turn case" >&2; exit 1; }
+inject_case
+
+echo "ACP-NDJSON-SMOKE-OK binary=real handshake=initialize+session/new+reply-routing+prompt-term+modes+session-list+image-block+two-session+mid-turn-input ctx=low,full anchor=$WS rc=0"
 echo "ACP-MCP-SMOKE-OK two-state=no-roster/noop+roster/connected tools=mcp__butler__* child=$CHILD reaped"

@@ -26,6 +26,7 @@ func TestCompose_ByteEquivalentToLegacy(t *testing.T) {
 		modeLabel string
 		section   string
 		manifest  string
+		askTools  bool
 	}{
 		{
 			name:      "all segments present",
@@ -33,6 +34,7 @@ func TestCompose_ByteEquivalentToLegacy(t *testing.T) {
 			modeLabel: "ask",
 			section:   "## Project conventions\nUse tabs.\n",
 			manifest:  "## Available skills\n- foo: bar\n",
+			askTools:  true,
 		},
 		{
 			name:      "no section, no manifest",
@@ -40,6 +42,7 @@ func TestCompose_ByteEquivalentToLegacy(t *testing.T) {
 			modeLabel: "yolo",
 			section:   "",
 			manifest:  "",
+			askTools:  false,
 		},
 		{
 			name:      "section only",
@@ -47,6 +50,7 @@ func TestCompose_ByteEquivalentToLegacy(t *testing.T) {
 			modeLabel: "plan-analyze",
 			section:   "## Local rules\nDon't push.\n",
 			manifest:  "",
+			askTools:  true,
 		},
 		{
 			name:      "manifest only",
@@ -54,6 +58,15 @@ func TestCompose_ByteEquivalentToLegacy(t *testing.T) {
 			modeLabel: "plan-execute",
 			section:   "",
 			manifest:  "## Available skills\n- x: y\n",
+			askTools:  false,
+		},
+		{
+			name:      "ask tools, no project segments",
+			cwd:       "/tmp/p",
+			modeLabel: "ask",
+			section:   "",
+			manifest:  "",
+			askTools:  true,
 		},
 	}
 	// Date is orthogonal to the section/manifest matrix (it's an
@@ -67,8 +80,9 @@ func TestCompose_ByteEquivalentToLegacy(t *testing.T) {
 				ProjectSection: c.section,
 				SkillManifest:  c.manifest,
 				Date:           date,
+				AskTools:       c.askTools,
 			}, c.modeLabel)
-			want := legacyAssemble(c.cwd, c.modeLabel, c.section, c.manifest, date)
+			want := legacyAssemble(c.cwd, c.modeLabel, c.section, c.manifest, date, c.askTools)
 			if got != want {
 				t.Errorf("Compose output diverged from legacy assembly.\n--- got (%d bytes) ---\n%s\n--- want (%d bytes) ---\n%s",
 					len(got), got, len(want), want)
@@ -80,8 +94,12 @@ func TestCompose_ByteEquivalentToLegacy(t *testing.T) {
 // legacyAssemble reproduces the inline assembly that lived in
 // cmd/seek/main.go before this package was extracted. Kept here as
 // the byte-equivalence oracle for the test above.
-func legacyAssemble(cwd, modeLabel, section, manifest, date string) string {
-	sp := fmt.Sprintf(rootTpl, cwd, modeLabel, date)
+func legacyAssemble(cwd, modeLabel, section, manifest, date string, askTools bool) string {
+	ask := ""
+	if askTools {
+		ask = askToolsSection
+	}
+	sp := fmt.Sprintf(rootTpl, ask, cwd, modeLabel, date)
 	if section != "" {
 		sp = sp + "\n" + section
 	}
@@ -247,7 +265,7 @@ func TestCompose_MCPSection_ZeroBytesWhenEmpty(t *testing.T) {
 		t.Errorf("zero-value and explicit-empty MCPSection diverged (len %d vs %d)", len(a), len(b))
 	}
 	// And both must equal the pre-MCPSection legacy assembly verbatim.
-	if want := legacyAssemble(base.Cwd, "ask", base.ProjectSection, base.SkillManifest, base.Date); a != want {
+	if want := legacyAssemble(base.Cwd, "ask", base.ProjectSection, base.SkillManifest, base.Date, false); a != want {
 		t.Errorf("empty MCPSection changed output bytes vs legacy assembly.\n--- got (%d bytes) ---\n%s\n--- want (%d bytes) ---\n%s",
 			len(a), a, len(want), want)
 	}
@@ -268,7 +286,7 @@ func TestCompose_MCPSection_AppendedAfterSkillManifest(t *testing.T) {
 		Date:           "Wednesday, 2026-06-03",
 	}
 	got := Compose(h, "ask")
-	want := legacyAssemble(h.Cwd, "ask", h.ProjectSection, h.SkillManifest, h.Date) + "\n" + mcp
+	want := legacyAssemble(h.Cwd, "ask", h.ProjectSection, h.SkillManifest, h.Date, false) + "\n" + mcp
 	if got != want {
 		t.Errorf("MCP-section Compose diverged from expected assembly.\n--- got (%d bytes) ---\n%s\n--- want (%d bytes) ---\n%s",
 			len(got), got, len(want), want)

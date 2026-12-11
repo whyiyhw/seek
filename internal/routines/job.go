@@ -124,16 +124,15 @@ func (j *Job) UnmarshalJSON(data []byte) error {
 }
 
 // validNameRe permits alnum + dash + underscore, must start
-// with alnum, max 64 chars. The 64-char cap is generous — it
-// fits "schedule_wakeup-20260601-103412-abcdef" (the
-// auto-generated wakeup name pattern) plus room for descriptive
-// user names. Filesystem-safe by construction (these names
-// appear in runs/<name>.lock paths).
+// with alnum, max 64 chars. The 64-char cap is generous —
+// the auto-generated names plus room for descriptive user
+// names fit comfortably. Filesystem-safe by construction
+// (these names appear in runs/<name>.lock paths).
 var validNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 // ValidateName returns nil iff name passes the canonical job-
 // name shape. Surfaced as a public function (rather than
-// inline) so the CLI / wakeup tool can pre-flight names before
+// inline) so the CLI can pre-flight names before
 // reaching Store.Create.
 func ValidateName(name string) error {
 	if name == "" {

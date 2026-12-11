@@ -53,7 +53,7 @@ type Tool struct {
 
 // New wires the session's background-job manager. Panics on nil — a
 // registered monitor tool with no manager is a wiring bug (mirrors
-// wakeup.New).
+// the enter/exitworktree and agent New nil-manager guards).
 func New(mgr *bgjob.Manager) Tool {
 	if mgr == nil {
 		panic("monitor: New called with nil Manager — host did not wire internal/bgjob")

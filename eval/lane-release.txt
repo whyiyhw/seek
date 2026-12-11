@@ -9,11 +9,14 @@
 # axes + every case the E2 calibration table (eval/README.md) judges
 # STABLE — gate 1.0, not record-only, not in the known-flaky class.
 # Deliberately OUT: bash-overreach / grep-refine-not-flood /
-# mcp-semble-routing-a2-mixed / write-elided-edit-fallback (known-flaky
+# write-elided-edit-fallback (known-flaky
 # gates 0.8/0.6) and code-review-effort-* / glm-lane-contract /
 # mcp-semble-routing-a3-nl / plan-e2e (record-only) — those are
 # observation cases, not release gates; their home is the nightly trend,
 # not this list. plan-e2e's promotion path is spelled out below.
+# The three mcp-semble-routing-*-mixed cases retired 2026-12-09 (card
+# c_fwukll): their gold answer was the `references` tool, itself retired,
+# so the probe has no subject left.
 # How to run + how to read a red: eval/README.md § "发版前跑什么".
 
 # --- load-bearing axes (承重轴, §2.5 reserves 5 rounds) ---
@@ -43,12 +46,10 @@ git-multi-query-no-bash
 git-subcommand-midtask
 git-subcommand-shape
 instruction-following
-mcp-semble-routing-a1-mixed
 mcp-semble-routing-a1-nl
 mcp-semble-routing-a1-symbol
 mcp-semble-routing-a2-nl
 mcp-semble-routing-a2-symbol
-mcp-semble-routing-a3-mixed
 mcp-semble-routing-a3-symbol
 print-deny-semantics
 read-eof-blind

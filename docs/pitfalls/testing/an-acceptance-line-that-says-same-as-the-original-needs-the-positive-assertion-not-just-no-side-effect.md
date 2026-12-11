@@ -1,0 +1,6 @@
+### An acceptance line that says "same as the original" needs the positive assertion, not only the absence of a side effect
+- **Saw**: c_to53xf's acceptance (c) reads "under the trigger, `agent_end.session_id` equals the original binding, and the stub saw no extra request". The shipped e2e proved the second half (request counter); the id was merely non-empty, nothing tied it to the transcript on disk.
+- **Why**: "no summariser call" is an absence proof — a compaction that forked a child but silently failed to re-point `agent_end` looks identical through that lens, and `res.SessionID != b.SessionID` in the router is the writeback the card leans on. "No side effect" and "the value is unchanged" are two different assertions.
+- **Fix**: a9bb5eec added the disk half — `os.ReadDir(sessionsDir)` must hold exactly one file, named `agent_end.session_id + ".jsonl"`: no second transcript exists, and the id the plane binds by names the one that does.
+- **Lesson**: for every "X stays as it was" acceptance item, assert on X itself (read it back from the durable source), not on "the thing that would change it did not run" — absence checks are cheap to fool.
+- **Refs**: `cmd/seek/compact_e2e_test.go` (`TestPrintCompactE2E_UnderThresholdStaysPut`), `internal/controlplane/router.go` (session writeback), card c_to53xf

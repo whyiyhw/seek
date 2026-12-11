@@ -1,0 +1,11 @@
+{
+  "description": "长会话（c_bf4q4x）：一个保存的会话经 -resume 连问 10 步（steps.txt），每步都要读 testdata/inventory 才能答——真实长会话的形状（历史逐轮变长、前缀反复命中缓存），补 eval 一次性 -p 用例平均 <4 轮、固定前缀被放大的盲区。runner 转发 SEEK_EVAL_EXTRA_ARGS，ablate.sh 视为车道感知可比用例。record_only：服务消融测量，不做发版门。",
+  "max_turns": 60,
+  "min_turns": 20,
+  "exact_agent_ends": 10,
+  "max_session_id_missing": 0,
+  "exact_session_id_distinct": 1,
+  "max_nonzero_exits": 0,
+  "max_runner_assert_failures": 0,
+  "record_only": true
+}

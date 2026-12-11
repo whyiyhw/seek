@@ -24,7 +24,7 @@ import (
 // the mapping (柱 P) without a live Zed client.
 func TestACPUpdate_Mapping(t *testing.T) {
 	upd := func(ev agent.Event) map[string]any {
-		u, ok := acpUpdate("s1", "/proj", ev)
+		u, ok := acpUpdate("s1", "/proj", ev, nil)
 		if !ok {
 			t.Fatalf("expected a surfaced update for %T", ev)
 		}
@@ -120,7 +120,7 @@ func TestACPUpdate_Dropped(t *testing.T) {
 		agent.TurnEnd{},
 		agent.AgentStart{},
 	} {
-		if _, ok := acpUpdate("s", "/proj", ev); ok {
+		if _, ok := acpUpdate("s", "/proj", ev, nil); ok {
 			t.Errorf("%T should not surface as a session/update", ev)
 		}
 	}
@@ -239,7 +239,7 @@ func TestACPToolOutput(t *testing.T) {
 // lane's. (Before llm.ReasoningDelta the compatible adapters dropped it,
 // so OpenDesign/GLM/OpenCode turns showed no thinking at all.)
 func TestACPUpdate_ReasoningDelta(t *testing.T) {
-	u, ok := acpUpdate("s1", "/proj", agent.MessageDelta{Delta: "需要先算一下", Reasoning: true})
+	u, ok := acpUpdate("s1", "/proj", agent.MessageDelta{Delta: "需要先算一下", Reasoning: true}, nil)
 	if !ok {
 		t.Fatal("a reasoning delta must surface")
 	}
@@ -279,7 +279,7 @@ func TestBashExitCode(t *testing.T) {
 // by it; unknown tools must fall to "other", never "").
 func TestACPUpdate_ToolKind(t *testing.T) {
 	for name, want := range map[string]string{
-		"read": "read", "list_dir": "read", "references": "read",
+		"read": "read", "list_dir": "read",
 		"grep": "search",
 		"edit": "edit", "write": "edit",
 		"bash": "execute", "git": "execute", "monitor": "execute",
@@ -871,7 +871,7 @@ func TestACPModelMenu(t *testing.T) {
 func TestACPUpdate_ModelMigrated(t *testing.T) {
 	u, ok := acpUpdate("s1", "/proj", agent.ModelMigrated{
 		From: "longcat-2.5-free", To: "longcat-2.5", Reason: "deprecated",
-	})
+	}, nil)
 	if !ok {
 		t.Fatal("ModelMigrated must surface (clients need to re-point the dropdown)")
 	}

@@ -9,6 +9,11 @@
 # Prints one TSV line per mcp-semble-routing row: case, gold_hit(0|1),
 # first gold-matching citation (or "-").
 #
+# Two probes remain (nl, symbol) — the `mixed` probe's gold answer was
+# `internal/tools/references` (retired with the references tool, card
+# c_fwukll), so its cases and window are gone; `mixed` rows in old
+# results files score "-" (no window left to hit).
+#
 # Gold anchors are resolved DYNAMICALLY from the worktree at score
 # time (grep line numbers of the defining constructs), so line drift
 # from future commits self-heals instead of silently mis-scoring.
@@ -24,13 +29,10 @@ results=${1:?usage: mcp-semble-score.sh <results.jsonl>}
 
 f_perm="internal/permission/permission.go"
 f_mode="internal/sysprompt/sysprompt.go"
-f_ref="internal/tools/references/references.go"
 
 perm=$(grep -n "^var ErrDenied" "$repo_root/$f_perm" | head -1 | cut -d: -f1)
 mode=$(grep -n "^func ModeLabel" "$repo_root/$f_mode" | head -1 | cut -d: -f1)
-desc=$(grep -n "^const description" "$repo_root/$f_ref" | head -1 | cut -d: -f1)
-degr=$(grep -n "^func degradeMessage" "$repo_root/$f_ref" | head -1 | cut -d: -f1)
-for v in perm mode desc degr; do
+for v in perm mode; do
   if [[ -z "${!v}" ]]; then
     echo "mcp-semble-score: gold anchor '$v' not found in the tree — resolution drifted, fix the grep pattern" >&2
     exit 2
@@ -39,12 +41,11 @@ done
 
 jq -r \
   --arg perm_f "$f_perm" --argjson perm "$perm" \
-  --arg mode_f "$f_mode" --argjson mode "$mode" \
-  --arg ref_f "$f_ref" --argjson desc "$desc" --argjson degr "$degr" '
+  --arg mode_f "$f_mode" --argjson mode "$mode" '
   def windows($p):
     if $p == "nl"     then [{f:$perm_f, lo:($perm-10), hi:($perm+25)}]
     elif $p == "symbol" then [{f:$mode_f, lo:($mode-6), hi:($mode+6)}]
-    else [{f:$ref_f, lo:$desc, hi:($desc+8)}, {f:$ref_f, lo:($degr-8), hi:($degr+12)}]
+    else []
     end;
   select(.case | startswith("mcp-semble-routing-"))
   | (.case | capture("mcp-semble-routing-a[123]-(?<probe>nl|symbol|mixed)$").probe) as $probe

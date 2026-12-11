@@ -152,4 +152,3 @@ seek checkpoint — 检查安全网层
 - **不污染用户 git 历史**——使用 `refs/seek/checkpoints/` 自定义 ref 命名空间，不动 HEAD 和 stash
 - **优雅降级**——非 git 目录时 git checkpoint 静默跳过，文件 checkpoint 仍工作
 - **内容寻址去重**——相同内容的文件只存储一次 blob
-- **See also**：`docs/guide-references.md`——`references` 工具用 LSP 做语义符号引用查找（checkpoint 的 undo/redo 保护这些查找后的编辑操作）

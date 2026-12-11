@@ -2,9 +2,10 @@
 # compares a GOOS=linux GOARCH=amd64 CGO_ENABLED=0 build of ./cmd/seek
 # against (feature-web-frontend §4.3: net increase budget 200KB,
 # inheriting inspect-rpc §6.13's口径). Headroom note: the embedded web
-# page + net/http serving stack are the budget's subject; if the gate
-# ever trips from P2/P3 asset growth, the written-down escape hatch is
-# the `web` build tag (feishu D-F1 precedent) — never a tarball.
+# page + net/http serving stack are the budget's subject; frontend raw
+# source itself has an independent 280KB (286,720B) gate in web-gate.sh
+# (c_tlkp4n, 2026-12-03: `web` build tag vetoed; crossing either line
+# triggers subtraction / redundancy audit rather than splitting default build).
 #
 # Update this number IN THE SAME COMMIT that intentionally grows the
 # binary, and BY DELTA ONLY: scripts/web-gate.sh --ratchet +<bytes>
@@ -180,7 +181,23 @@
 #  主会话在主检出重跑 gate 自会落回该值。
 #  本次同时结清 ①+② 而非只抬 ①：合并闸是绝对字节数对 pin，留着 ② 不抬则闸
 #  恒红且无从 --force 之外落地（先例 c_vxh4ro 一次吸收 62 提交漂移，同姿势）。
-32077112
+32034048
+# 2026-12-03 c_tlkp4n 向下棘轮：−106288B（DELTA-added，32140336 → 32034048）。
+# 同路径非 -trimpath 实测（linux/amd64 CGO_ENABLED=0，本 worktree）：
+# 32228037B → 32121749B（−106288B）；-trimpath 交叉核：32150971B → 32048371B
+# （−102600B，差 ~3.7KB 为 embed 段 ~4KB 台阶）。增量全部来自前端源考古注释
+# 清理（webfrontend.html 309707→210324B、static/markdown.js 11750→9766B，
+# 合计 321457→220090B，净省 101367B，保留 why 注释 / Lucide 归属与全部测试
+# 锚点；另有既有 −579B 死代码减法）。不吸收 main 侧既有未棘轮漂移（+87701B
+# 在 204800B 预算内，按「谁长谁棘轮」归因）。
+# 2026-12-02 c_rek5gq 吸收 main 的合并点：main 的 pin 32077112B + 本卡自己的
+# delta 63224B = 32140336B（本卡既有的 c_rek5gq 注释块在文件末尾，逐条记了那
+# 63224B 的读数与归因）。合并时只做这一笔位移——不重测绝对值、不吸收别的漂移：
+# main 侧 e3ef9cfa 已把 af66550d 的遗留漂移结清，合并后没有第二笔未棘轮增长。
+# 2026-12-02 二次吸收 main（c_wi7hzl 守卫车道化 / c_rg4nl2 的 auth 交互闸）：合并后
+# 本 worktree 实测 built 32157112B 对 pin 32140336B = +16776B——这 16776B 是 main
+# 侧新提交的未棘轮漂移（不是本卡增量：本卡的 63224B 已在上一笔位移里入了 pin），
+# 按「谁长谁棘轮」归因口径**不动 pin**（gate 绿：16776 < 204800 预算），只记账。
 # 2026-12-02 c_scmwbi 合并收尾棘轮：+37124B（DELTA-added，只认这一笔）。
 # 来由：af66550d（c_sbiect 合入）落在 c-model-retired 的 pin 32039988B 之后，
 # 主检出跑 gate 得 built 32077112B / delta +37124B——无人棘轮，按本卡纪律
@@ -283,3 +300,21 @@
 # 抬 pin 而非 --update-baseline 绝对值：本卡只认自己的 delta（31827957 →
 # 31832005；首测 +4192B 是改定前的读数，embed 段 ~4KB 台阶内的抖动），不吸收
 # 既有未棘轮漂移（同 c_lf2qrc 归因口径）。
+# 2026-12-01 c_rek5gq 设置写口 settings/set（本卡 delta +63224B，DELTA-added）：
+# 同路径实测（linux/amd64 CGO_ENABLED=0，基线 = main 50e5a072）：非 -trimpath
+# 32021303B → 32084529B（+63224B）；-trimpath 交叉核 31957869B → 32007515B
+# （+49646B，两步 -trimpath 实测稳定）。增量是服务端配置写面：`config.UpdateRaw` 的 map[string]json.RawMessage
+# 读改写 + `writeAtomic` 收敛、servecli 的白名单/校验/生效面分类表、两套表驱动
+# 单测，以及 web 面板文件里的 SettingsWriter 注入形状——**没有页面资产改动**
+#（webfrontend.html / static/ 零字节，视觉过目条款不适用）。抬 pin 只认本卡
+# delta（31832005 → 31895229），不吸收既有未棘轮漂移（同 c_lf2qrc 归因口径）。
+# 2026-12-01 c_o4v4h7 设置面板可编辑（本卡 delta +27617B，DELTA-added）：
+# 同路径 -trimpath 实测（linux/amd64 CGO_ENABLED=0，基线 = 前一提交
+# c_rek5gq 654489e8 同树：32007603B → 本卡 32035220B，+27617B）。增量两块：
+# 页面源 webfrontend.html 284822→301508B（+16686B：8 行控件 + 逐项立刻写 +
+# live/restart 两行提示 + 动态顶部说明 + 模型菜单渲染），其余是
+# `internal/modelcap/menu.go` 的 curation 表复用、`settings/models` /
+# `SettingsProjector` 接线（既无 vendor、也无第三方依赖）。机制预算零新增：
+# 模型下拉的菜单表来自 modelcap 既有 curation 表（不是第三份模型表）。
+# 抬 pin 只认本卡 delta（31895229 → 31922846）；-trimpath 交叉核 31957869
+# → 本卡 32035220 同样 +27617B 量级（两口径同差）——不吸收既有未棘轮漂移。

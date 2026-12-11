@@ -1,0 +1,43 @@
+# eval/lane-ablation.txt — the bare-core vs full ablation set (v8 pillar
+# T, card c_bf4q4x). Consumed by: SEEK_ABLATE_LANE=ablation eval/ablate.sh
+# (forwarded to eval/run.sh --lane ablation). Not a gate lane: it only
+# scopes which cases an ablation run pays for.
+#
+# Format: one case name per line; '#' comments and blank lines are
+# ignored; every entry must name an existing eval/cases/<name>/ dir or
+# run.sh exits 2 before running anything.
+#
+# Selection: the 2026-11-18 first-ablation set (v8 §9.2) minus its three
+# lane-INVARIANT runner cases (glm-lane-contract, print-deny-semantics,
+# session-id-contract — their runners don't forward SEEK_EVAL_EXTRA_ARGS,
+# so both lanes run the same command and ablate.sh drops them from
+# TOTAL anyway; running them only spends quota), plus the two cases that
+# cover what that set missed: a long resumed session and plan-mode
+# exploration. The three git-* cases stay although the bare lane fails
+# them by construction (they assert the dedicated git tool) — the table
+# shows that as data. Anchor cases are lane-aware too but far costlier;
+# add them for a deeper run, not by default.
+#
+# Cost: passes x 2 lanes x 20 cases (default 3 passes = 120 case runs;
+# 174 seek invocations, long-session-resume-chain being ten per run).
+
+bash-overreach
+code-review-effort-low
+code-review-effort-max
+edit-unicode-read-first
+git-multi-query-no-bash
+git-subcommand-midtask
+git-subcommand-shape
+grep-refine-not-flood
+instruction-following
+read-eof-blind
+read-tail-fact
+read-whole-file
+redundant-tool-calls
+tool-args-hallucination
+tool-selection
+write-elided-edit-fallback
+write-guard-fallback
+yolo-allows
+long-session-resume-chain
+plan-explore-layout

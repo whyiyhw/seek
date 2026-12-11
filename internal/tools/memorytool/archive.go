@@ -15,23 +15,14 @@ import (
 var archiveSchema = []byte(`{
   "type": "object",
   "properties": {
-    "name":   {"type": "string", "description": "Entry name (kebab-case, matches what memory_remember or memory_observe used)."},
-    "reason": {"type": "string", "description": "Why this entry is being archived. Required — helps audit trail and prevents accidental archivals."}
+    "name":   {"type": "string", "description": "Entry name (kebab-case, as passed to memory_remember or memory_observe)."},
+    "reason": {"type": "string", "description": "Why this entry is being archived (audit trail; guards against accidental archivals)."}
   },
   "required": ["name", "reason"],
   "additionalProperties": false
 }`)
 
-const archiveDescription = `Move a project-memory entry to the archive. The entry is removed from the active M-index (so it no longer appears in the injected project-memory index), but its full content is preserved in archived.jsonl for future reference.
-
-Use this when:
-- An entry contains information that is no longer accurate or relevant
-- A decision has been superseded by a newer entry
-- The tagline/content is misleading and a clean removal is better than editing
-
-This is the "active forgetting" counterpart to memory_observe. Together they let you curate the M-index without waiting for the decay-score GC to act.
-
-Archived entries are NOT shown in the M-index and are NOT returned by memory_recall. They can still be inspected via 'seek memory list --archived' or by reading ~/.seek/projects/<id>/archived.jsonl directly.`
+const archiveDescription = "Move a project-memory entry to the archive: it leaves the active M-index (no longer injected) but keeps its content in archived.jsonl, readable via `seek memory list --archived`. Use this to curate without waiting for the decay-score GC — the entry is wrong, or a newer one superseded it. Archived entries are not returned by memory_recall."
 
 // Archive is the memory_archive tool.
 type Archive struct {

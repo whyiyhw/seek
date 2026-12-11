@@ -27,7 +27,7 @@ v5 柱 G 交付了**同步**子代理：同 turn 内并行 spawn（`agent` 工�
 | 能力 | Claude Code 实测行为（证据） | seek 现状 | 差距定性 |
 |---|---|---|---|
 | 异步 spawn | `Agent` 工具带 `run_in_background`："runs the agent asynchronously; you'll be notified when it completes. Never fabricate or predict a pending agent's results — **the notification is never something you write yourself**" | `Manager.Spawn` 同步阻塞至子终态；同 turn 并行已有（ReadOnlyTool + per-call goroutine） | ❌ 缺 agent 级异步；进程级先例已有（柱 K `bash run_in_background`） |
-| 完成通知/唤醒 | harness 在后台代理完成时**注入通知唤醒模型**（同 turn 不阻塞、后续 turn 收 task-notification） | 无通道：柱 K 延后了"job 退出自动 re-invoke agent"（feature-bash-monitor §2）；柱 H `schedule_wakeup` 是全新 `seek -p` 子进程、无会话上下文 | ❌ 缺通知协议；Prepend 注入缝（`hooks.PrePromptOut.Prepend`）+ TUI 事件流是现成地基 |
+| 完成通知/唤醒 | harness 在后台代理完成时**注入通知唤醒模型**（同 turn 不阻塞、后续 turn 收 task-notification） | 无通道：柱 K 延后了"job 退出自动 re-invoke agent"（feature-bash-monitor §2）；柱 H 的一次性 cron 任务（`schedule_wakeup` 工具已于 2026-12-09 退役，c_fwukll）是全新 `seek -p` 子进程、无会话上下文 | ❌ 缺通知协议；Prepend 注入缝（`hooks.PrePromptOut.Prepend`）+ TUI 事件流是现成地基 |
 | 续话复活 | `SendMessage`（to: `agent_<uuid>`）："continue a previously spawned agent with its context intact"（后台复活续话） | 子 transcript 平铺 + `seek subagent resume <sub-sid>` + `subagents.jsonl` orphaned 扫描**全部已有**；缺**父会话视角**调度面——父 `-resume` 后未收尾/已收尾未读结果如何回灌 | 🔶 存储已备，调度面缺 |
 | 查询 / 终止 | `TaskOutput(task_id, block=true/false, timeout)` / `TaskStop`——模型侧 poll/wait/kill | `/agents` + `seek subagent kill` 是**人用**面，模型侧无 poll（sync 下也不需要） | 🔶 P1 靠通知注入送达，不做模型侧 poll 工具（§3 不做什么 #4） |
 | 后台生命周期边界 | CC 依托 attended harness 常驻进程 | bgjob 语义：**session 死则 job 死**（零 daemon） | ✅ 已定，P1 直接继承 |
@@ -65,7 +65,7 @@ v5 柱 G 交付了**同步**子代理：同 turn 内并行 spawn（`agent` 工�
 | `subagents.jsonl` 事件源索引 + orphaned 扫描 + `StatusPromoted` | 柱 G §3.4 | 直接复用（后台子事件流） |
 | 子 transcript 平铺（`writeSubagentTranscript`，schema_version=2，可 `-resume`） | 柱 G G1 修复 | 直接复用（读末条 assistant） |
 | turn-ctx vs session-ctx 分离 + `Manager.Shutdown()` 全杀 + ring buffer | v6 柱 K `internal/bgjob` | **语义照抄**到 agent 级（坑已趟过） |
-| cron tick / `schedule_wakeup` / triggers 文件桥 / OS 通知 / webhook push | v5 柱 H + v6 柱 M | P1 不改；跨进程长任务仍是它们（§3 不做什么 #2） |
+| cron tick / 一次性 cron 任务 / triggers 文件桥 / OS 通知 / webhook push | v5 柱 H + v6 柱 M | P1 不改；跨进程长任务仍是它们（§3 不做什么 #2）。`schedule_wakeup` 工具 2026-12-09 退役（c_fwukll），任务形态不变 |
 | autopilot 舰队（headless 并行 worktree fleet + no-remote guard） | v7 柱 N | 不动；独立进程 driver，非会话内后台 |
 | GLM 车道（compatible + pricing 三口价 + TurnDone.CachedInputTokens） | token 三车道落地（narrative #2897） | P1 路由的量车道底座 |
 | Prepend 注入缝（cache-volatile、`<context>` 包裹） | `internal/hooks` PrePromptHook | P1 通知 + P3 注入的唯一注入口 |
@@ -84,7 +84,7 @@ v5 柱 G 交付了**同步**子代理：同 turn 内并行 spawn（`agent` 工�
 ### 不做什么（明确边界）
 
 1. ❌ **跨进程后台存活**——后台子生命周期 = seek 进程生命周期（柱 K：session 死则 job 死），进程退出即全取消 + 事件落盘；跨进程/过夜长任务走 autopilot / cron（已有）。
-2. ❌ **空闲自动拉起模型**——通知只排队到"下一次模型本来就要跑"（用户发消息 / resume 首turn / 同会话下一 turn），**不**在空闲时主动发起 LLM 调用：CC 的"通知即唤醒"依托 attended harness 常驻循环，seek turn-based + 零 daemon，主动拉起只能是 daemon。无人值守且需自动跟进：spawn 时让模型自己叠 `schedule_wakeup`（已有工具）。
+2. ❌ **空闲自动拉起模型**——通知只排队到"下一次模型本来就要跑"（用户发消息 / resume 首turn / 同会话下一 turn），**不**在空闲时主动发起 LLM 调用：CC 的"通知即唤醒"依托 attended harness 常驻循环，seek turn-based + 零 daemon，主动拉起只能是 daemon。无人值守且需自动跟进：让模型在答复里给出 `seek cron create --max-runs 1` 的建议（或由人/CI 直接排），`schedule_wakeup` 自排工具已于 2026-12-09 退役（c_fwukll）。
 3. ❌ **模型侧 poll 工具**（`TaskOutput` 等价物）——结果靠注入送达，人工查走 `/agents`；加工具 = schema 膨胀 + 鼓励忙等，与"通知必达"互斥。（实战反馈强烈则 P2 再评估。）
 4. ❌ **嵌套 spawn 深度 > 1**——维持 v5 边界。
 5. ❌ **CC 插件市场 / hooks 通用 args 改写**——维持 feature-shell-hooks 边界（deny or observe）。
@@ -355,7 +355,7 @@ max_bytes = 2048                                   # 而不是每次现场生成
 |---|---|
 | 柱 G sync spawn / 三模板 / worktree / `Policy.Spawn` / `AdoptChild` / `/agents` / `seek subagent` | **扩展不重写**：Spawn 原路径字节不动；SpawnBackground 共享 step 1–8；模板表 = 编译期常量 + 配置覆盖 |
 | 柱 K bgjob | **零改动**；只引用其 ctx 分离/Shutdown/并发上限语义作先例 |
-| 柱 H routines / wakeup / triggers / 柱 M push | **零改动**；跨进程跟进 = 现有 wakeup（§3 不做什么 #2 出口） |
+| 柱 H routines / triggers / 柱 M push | **零改动**；跨进程跟进 = 现有 cron 一次性任务（§3 不做什么 #2 出口；`schedule_wakeup` 工具 2026-12-09 退役，c_fwukll） |
 | v7 柱 N autopilot fleet | **零改动**；走自己的 headless driver；P1 后可选受益于 per-type 路由（type=general-purpose 可配 GLM 量车道），配置层红利非代码依赖 |
 | v7 柱 O sandbox | 零改动；后台子同样走 per-worktree confine（已有 wiring） |
 | v3 柱 B hooks Registry / shell hooks | **扩展不重写**：新 observer 走 `Registry.Register`；ShellRunner 加事件不改既有五事件语义 |

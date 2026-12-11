@@ -27,7 +27,8 @@ for f in "$dir"/*.jsonl; do
   case "$probe" in
     nl)     gold="internal/permission/permission.go" ;;
     symbol) gold="internal/sysprompt/sysprompt.go" ;;
-    mixed)  gold="internal/tools/references/references.go" ;;
+    # (mixed retired with the references tool, card c_fwukll — no gold
+    # file left to read; old archive traces print "-".)
     *)      continue ;;
   esac
   idx=$(jq -rs --arg gold "$gold" '

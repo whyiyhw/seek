@@ -7,7 +7,7 @@
 | 文件 | 对应版本 | 状态 | 说明 |
 |------|---------|------|------|
 | [`v7.md`](v7.md) | seek v0.8.x | 🚀 已交付 | 打擂台 Reasonix 专属护城河（Autopilot / 沙箱 / ACP / 离线 OCR 四柱落地）。留作 v8 的前置阅读。|
-| [`v8.md`](v8.md) | seek v0.12.x 起 | 📐 规划稿 | 薄内核 + 外围插件 + 可度量的自由生长。六柱：R 证据与裁判 / S 摩擦观测 / T 裸核对照与例行消融 / U 薄内核与外围接缝 / V 一次性进程与端 / W 试验田。第一波（R1/S1/T1/T2/U1）已开卡；§6 五项已拍板（2026-11-17）。|
+| [`v8.md`](v8.md) | seek v0.12.x 起 | 📐 规划稿（§10 冻结期生效） | 薄内核 + 外围插件 + 可度量的自由生长。六柱：R 证据与裁判 / S 摩擦观测 / T 裸核对照与例行消融 / U 薄内核与外围接缝 / V 一次性进程与端 / W 试验田。第一波（R1/S1/T1/T2/U1）已开卡；§6 五项已拍板（2026-11-17）。**§10 自 2026-12-04 起 30 天止痛冻结：Web 与自进化元系统只修 bug**（解冻门槛：一次过率 ≥75% + 人审中位 ≤30min）。|
 | [`vision.md`](vision.md) | 长期（3–5 年） | ⭐ 北向星 | seek 的未来愿景：从编程助手演化为本地计算机智能终端。方向而非路线图。|
 
 ## 独立 feature PRD（活跃）
@@ -18,10 +18,10 @@
 | [`feature-hooks-injection.md`](feature-hooks-injection.md) | 📐 设计稿 | hooks 注入面（编排 P3-a）：缓存稳定区与受控注入区分离。v8 D3 拍板延后到第二波之后。|
 | [`feature-memory-skill-bridge.md`](feature-memory-skill-bridge.md) | 📐 设计稿 | memory↔skill 打通：蒸馏落点 + 生命周期对齐（c_5fdsqb 设计已进 main，里程碑见其 §9）。|
 | [`feature-remote-control-plane.md`](feature-remote-control-plane.md) | 🚀 已交付（无剩余排期） | Frontend 端口定义所在——`seek serve` sidecar + 会话绑定路由 + 直连执行。v8「新的端只经 Frontend 端口或 ACP」的参照物，故留活跃区。|
-| [`feature-web-frontend.md`](feature-web-frontend.md) | 📐 设计稿（MVP 已交付） | Web Frontend：MVP 聊天已交付；P2 任务面板 → P3 资产面设计中。|
+| [`feature-web-frontend.md`](feature-web-frontend.md) | 🧊 冻结期（仅修 bug，禁止新功能扩张） | Web Frontend：全 W 卡（MVP 聊天 → P2 任务面板 → P3 资产面）已交付；自 2026-12-04 起 30 天冻结（[`v8.md`](v8.md) §10），只修缺陷/减法。|
 | [`feature-slim-loop.md`](feature-slim-loop.md) | 📐 设计稿 | 减法机制 L2 账与刀 / L3 自噬循环；本目录的预算由它看管。|
 | [`feature-mcp-client.md`](feature-mcp-client.md) | 📐 深度集成设计完成（可开卡） | MCP 客户端 infra 已于 M5.4 交付。深度集成设计（2026-11-16）以 Semble 为第一验证目标：引导三层落点（工具 schema / sysprompt MCPSection / AGENTS.md）+ 路由决策（默认 `server__tool` 前缀、grep 结果内 hint 后手、否决调度层拦截）+ 三臂对照评估口径，拆 D1–D5 五张 2h 卡。|
-| [`feature-skill-distill.md`](feature-skill-distill.md) | 🚀 一~三期已交付 | Skill 自动蒸馏（S→K）：四层新颖性漏斗 + `.drafts/` 草稿区 + 人审 install 铁律。AGENTS.md 架构节引用。|
+| [`feature-skill-distill.md`](feature-skill-distill.md) | 🧊 冻结期（仅修 bug，禁止新功能扩张） | Skill 自动蒸馏（S→K）：一~三期已交付（四层漏斗 + `.drafts/` + 人审 install 铁律）；自 2026-12-04 起 30 天冻结（[`v8.md`](v8.md) §10），不再加触发点/漏斗层。AGENTS.md 架构节引用。|
 | [`feature-plan-mode.md`](feature-plan-mode.md) | 🚀 已交付 | Plan 模式 v2：analyze → propose → execute 闭环 + event-sourcing resume。AGENTS.md 权限节引用。|
 | [`feature-permission-refactor.md`](feature-permission-refactor.md) | 🚀 已交付 | Permission 两轴（Preference/Workflow）重构。AGENTS.md 权限节引用。|
 | [`feature-inspect-rpc.md`](feature-inspect-rpc.md) | 🗄 已归档（冻结面留此） | RPC 单一数据面权威 + `--rpc` stdio 三 method 冻结的决定记录。AGENTS.md RPC 节引用。|

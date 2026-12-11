@@ -94,7 +94,12 @@ var frontends = map[string]func(*config.ServeConfig) controlplane.Frontend{
 		// W5 c_ni7mzw: the settings panel's method is registered here
 		// (frontend-native, like approval/*); its PAYLOAD is filled in
 		// Run via SetSettings once config.Load has produced the snapshot.
+		// c_rek5gq adds the write half: settings/set gets its config
+		// writer here (the whitelist + validation + unknown-key-preserving
+		// file write live in settings_write.go — controlplane never
+		// touches config.json).
 		fe.RegisterSettingsMethods(reg)
+		fe.SetSettingsWriter(newSettingsWriter())
 		return fe
 	},
 	// Voice v2 push-to-talk (feature-deepseek-app-api §4.3 V2): rides
@@ -179,15 +184,23 @@ func Run(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return badConfig(stderr, err)
 	}
-	// W5 c_ni7mzw: the page's read-only settings/about panel renders
-	// what THIS process actually resolved — the same cfg the plane runs
-	// off, the same effective address the frontend was constructed with
-	// (--listen already folded). Filled here rather than in the
-	// constructor because default_provider / auto_compact are top-level
-	// config fields the frontend registry never sees.
+	// W5 c_ni7mzw / W6-6 / c_o4v4h7: the web page's settings panel is
+	// EDITABLE and reads what THIS process actually resolved. The startup
+	// snapshot fills the non-editable half (the effective listen address
+	// after --listen folding, the candidate projects the running plane
+	// uses); the projector re-reads config.json on every settings/get so a
+	// settings/set is visible on the next read. Filled here rather than in
+	// the constructor because default_provider / model / auto_compact are
+	// top-level config fields the frontend registry never sees.
+	//
+	// settings/models rides modelcap's curated lane menus (credential
+	// filtered) — the same table the ACP dropdown renders, so the page
+	// never carries a model list of its own.
 	for _, fe := range srcs {
 		if w, ok := fe.(*controlplane.WebFrontend); ok {
-			w.SetSettings(webSettings(cfg, eff))
+			w.SetSettings(webSettings(cfg))
+			w.SetSettingsCatalog(newSettingsCatalog())
+			w.SetSettingsProjector(projectSettings)
 		}
 	}
 
@@ -203,51 +216,67 @@ func Run(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// webSettings projects the loaded config into the panel's read-only
-// snapshot (W5 c_ni7mzw). Every value is what this process EFFECTIVELY
-// uses, defaults resolved — the panel's whole point over reading
-// ~/.seek/config.json by hand:
+// webSettings projects the loaded config into the panel's settings
+// snapshot (W5 c_ni7mzw; the panel EDITS it since c_o4v4h7). The values
+// are the FILE's, with the documented defaults resolved — because that
+// is what the panel edits, and "write then read back" has to answer what
+// the file now says:
 //
 //   - max_concurrency 0/absent → the executor's default (4), read off
 //     controlplane.NewExecutor so the number keeps one home.
-//   - web_addr "" → DefaultWebAddr; eff already carries the --listen
-//     fold, so the panel shows the address this run actually listens on.
-//   - auto_compact 0 → "off"; otherwise the human "at_tokens"/"fraction"
-//     form (the resolver needs a model, so the display stays raw).
+//   - web_addr "" → DefaultWebAddr.
+//   - auto_compact is projected RAW (at_tokens / at_fraction, both zero
+//     = off): the panel edits those two keys, and a display string would
+//     be a second representation to keep in step.
+//   - model / temperature come from the top-level config keys (c_c2hckz);
+//     Temperature stays a pointer so "unset" keeps meaning "no
+//     temperature key on the wire". Empty Model still means "no
+//     preference" — the child resolves the lane default.
 //
-// Model / temperature have config knobs as of card c_c2hckz (top-level
-// `model` / `temperature`), so the panel now renders the configured
-// value; Model is projected below, and the temperature row follows with
-// the panel-UI card (this snapshot carries no temperature field yet).
-// Empty Model still means "no preference" — the child resolves the lane
-// default.
-func webSettings(cfg config.Config, eff *config.ServeConfig) controlplane.ServeSettings {
+// The --listen fold is deliberately NOT applied here: it is a startup
+// flag, not a persisted value, and letting it override an editable row
+// would make a web_addr write invisible on the next read. The restart
+// note on those rows is the honest place for "this needs a restart";
+// the actual listening address is on the startup banner.
+//
+// The same function backs SettingsProjector (re-run on every
+// settings/get), so the panel reads the CURRENT file, not a startup
+// snapshot: that is what makes a settings/set visible on the next read.
+func webSettings(cfg config.Config) controlplane.ServeSettings {
 	ss := controlplane.ServeSettings{
 		Version:         buildinfo.Version(),
 		DefaultProvider: cfg.DefaultProvider,
 		Model:           cfg.ModelOr(""),
+		Temperature:     cfg.TemperatureValue(),
 		MaxConcurrency:  controlplane.NewExecutor(controlplane.ExecutorConfig{}).MaxParallel(),
 		Yolo:            cfg.ServeYolo(),
 		WebAddr:         controlplane.DefaultWebAddr,
 	}
-	if eff != nil {
-		if eff.MaxConcurrency > 0 {
-			ss.MaxConcurrency = eff.MaxConcurrency
+	if sc := cfg.Serve; sc != nil {
+		if sc.MaxConcurrency > 0 {
+			ss.MaxConcurrency = sc.MaxConcurrency
 		}
-		if eff.WebAddr != "" {
-			ss.WebAddr = eff.WebAddr
+		if sc.WebAddr != "" {
+			ss.WebAddr = sc.WebAddr
 		}
-		ss.Projects = append([]string(nil), eff.Projects...)
+		ss.Projects = append([]string(nil), sc.Projects...)
 	}
 	if cfg.AutoCompact != nil {
-		switch {
-		case cfg.AutoCompact.AtTokens > 0:
-			ss.AutoCompact = fmt.Sprintf("%d tokens", cfg.AutoCompact.AtTokens)
-		case cfg.AutoCompact.AtFraction > 0:
-			ss.AutoCompact = fmt.Sprintf("%.0f%% of the model window", cfg.AutoCompact.AtFraction*100)
-		}
+		ss.AutoCompactTokens = cfg.AutoCompact.AtTokens
+		ss.AutoCompactFraction = cfg.AutoCompact.AtFraction
 	}
 	return ss
+}
+
+// projectSettings re-reads config.json for the panel's settings/get
+// (c_o4v4h7): a settings/set that just landed must be visible on the
+// next read, and a cached startup snapshot cannot do that.
+func projectSettings() (controlplane.ServeSettings, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return controlplane.ServeSettings{}, err
+	}
+	return webSettings(cfg), nil
 }
 
 // effectiveServe folds the --listen flag over the loaded serve
@@ -322,18 +351,16 @@ func registeredNames() string {
 // the plane's single child-argv surface, extracted so a test can
 // assert the wiring without booting a plane.
 //
-// Model / temperature defaults ride the child argv (config `model` /
-// `temperature` → --model / --temperature). Priority, highest first: a
-// binding-level override (another card) > config > the child's own
-// lane default; a flag always wins where it exists. Unset stays unset —
-// no flag, so the child keeps its lane default and no temperature key
-// on the wire.
-func executorConfig(cfg config.Config, maxParallel int) controlplane.ExecutorConfig {
-	return controlplane.ExecutorConfig{
-		MaxParallel: maxParallel,
-		Model:       cfg.ModelOr(""),
-		Temperature: cfg.TemperatureValue(),
-	}
+// MaxParallel is the ONLY config value that rides here. config `model` /
+// `temperature` are deliberately NOT copied: each `seek -p` child re-reads
+// ~/.seek/config.json at startup (cmd/seek's runCfg.ModelOr /
+// runCfg.TemperatureValue — the single read point), which is what makes
+// a settings/set write land on the very next message. Snapshotting them
+// into an argv flag at serve startup made the panel's "live" classification
+// a lie (the stale flag shadowed the child's re-read until a serve
+// restart); c_rek5gq's rework removed that path.
+func executorConfig(maxParallel int) controlplane.ExecutorConfig {
+	return controlplane.ExecutorConfig{MaxParallel: maxParallel}
 }
 
 // servePlane runs the plane to completion: frontends fan into the
@@ -351,7 +378,7 @@ func servePlane(ctx context.Context, fes []controlplane.Frontend, cfg config.Con
 		maxParallel = cfg.Serve.MaxConcurrency
 		projects = cfg.Serve.Projects
 	}
-	exec := controlplane.NewExecutor(executorConfig(cfg, maxParallel))
+	exec := controlplane.NewExecutor(executorConfig(maxParallel))
 
 	store, err := controlplane.OpenBindingStore()
 	if err != nil {
@@ -474,7 +501,9 @@ Usage:
       Config: the optional "serve" section of ~/.seek/config.json
       (projects / max_concurrency / yolo / web_addr — default
       yolo=false, web_addr=127.0.0.1:8790). The top-level "model" /
-      "temperature" keys are passed to every child run as
-      --model / --temperature.
+      "temperature" keys are read by every child run itself at startup
+      (the child reloads config.json on each spawn, so a write lands on
+      the next message; a resumed conversation keeps its own saved model
+      unless the composer chip passes --model).
       Older configs without the section work unchanged.`)
 }

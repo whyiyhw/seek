@@ -10,10 +10,23 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/whyiyhw/seek/pkg/retry"
 )
 
 // fakeSSE serves a canned SSE stream so we can exercise the parser without a
 // real DeepSeek key. The payload mimics the wire format DeepSeek emits.
+// fastStreamPolicy is retry.Default with millisecond waits: the attempt
+// CEILING is production's, the wall clock is not. Tests that deliberately
+// exhaust the ladder would otherwise spend seconds asleep.
+func fastStreamPolicy() retry.Policy {
+	p := retry.Default
+	p.Base = time.Millisecond
+	p.Max = 4 * time.Millisecond
+	p.Budget = 0
+	return p
+}
+
 func fakeSSE(t *testing.T, body string) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -441,9 +454,11 @@ func TestChatStream_RetryOnEmptyBody(t *testing.T) {
 	}
 }
 
-// TestChatStream_RetryBudgetCapped pins the "one retry, not infinite"
-// invariant. If the upstream is genuinely down, surface the error
-// rather than burning tokens (and the user's time) on an infinite loop.
+// TestChatStream_RetryBudgetCapped pins the "ladder, not infinite"
+// invariant. If the upstream is genuinely down, surface the error rather
+// than burning tokens (and the user's time) on an infinite loop. The
+// ceiling is retry.Default's attempt count (card c_46gjsq raised it from
+// two, because one gateway hiccup used to be fatal).
 func TestChatStream_RetryBudgetCapped(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
@@ -454,7 +469,7 @@ func TestChatStream_RetryBudgetCapped(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(WithAPIKey("t"), WithBaseURL(srv.URL))
+	c := New(WithAPIKey("t"), WithBaseURL(srv.URL), WithRetryPolicy(fastStreamPolicy()))
 	_, err := c.ChatStream(context.Background(), &ChatRequest{
 		Model:    ModelV41Flash,
 		Messages: []Message{{Role: RoleUser, Content: "hi"}},
@@ -465,20 +480,20 @@ func TestChatStream_RetryBudgetCapped(t *testing.T) {
 	if !strings.Contains(err.Error(), "boom") {
 		t.Errorf("error should preserve original message, got %v", err)
 	}
-	if !strings.Contains(err.Error(), "(after 2 attempts)") {
+	if !strings.Contains(err.Error(), "(after 5 attempts)") {
 		t.Errorf("error should be annotated with the attempt count, got %v", err)
 	}
-	if got := hits.Load(); got != 2 {
-		t.Errorf("server hits = %d, want exactly 2 (initial + one retry)", got)
+	if got := hits.Load(); got != int32(retry.Default.Attempts) {
+		t.Errorf("server hits = %d, want exactly %d (the ladder ceiling)", got, retry.Default.Attempts)
 	}
 }
 
 // TestChatStream_TransportEOFAnnotated pins the real-world case that
 // motivated the annotation: the connection is closed before any response
-// (upstream EOF, proxy kill, network blip). The transport error is
-// retried once; when the retry also dies the surfaced error must say how
-// many attempts were made, so "this retried and still failed" is visible
-// instead of looking like a naive single-shot failure.
+// (upstream EOF, proxy kill, network blip). The transport error walks the
+// ladder; when every attempt dies the surfaced error must say how many
+// were made, so "this retried and still failed" is visible instead of
+// looking like a naive single-shot failure.
 func TestChatStream_TransportEOFAnnotated(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
@@ -498,7 +513,7 @@ func TestChatStream_TransportEOFAnnotated(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(WithAPIKey("t"), WithBaseURL(srv.URL))
+	c := New(WithAPIKey("t"), WithBaseURL(srv.URL), WithRetryPolicy(fastStreamPolicy()))
 	_, err := c.ChatStream(context.Background(), &ChatRequest{
 		Model:    ModelV41Flash,
 		Messages: []Message{{Role: RoleUser, Content: "hi"}},
@@ -509,11 +524,82 @@ func TestChatStream_TransportEOFAnnotated(t *testing.T) {
 	if !strings.Contains(err.Error(), "EOF") {
 		t.Errorf("error should preserve the transport cause, got %v", err)
 	}
-	if !strings.Contains(err.Error(), "(after 2 attempts)") {
+	if !strings.Contains(err.Error(), "(after 5 attempts)") {
 		t.Errorf("error should be annotated with the attempt count, got %v", err)
 	}
+	if got := hits.Load(); got != int32(retry.Default.Attempts) {
+		t.Errorf("server hits = %d, want exactly %d (the ladder ceiling)", got, retry.Default.Attempts)
+	}
+}
+
+// TestChatStream_SharedBudgetAcrossPhases is the regression test for the
+// nested-budget bug: the SSE read phase used to get its OWN one-retry
+// budget inside the open phase's, so the real wire ceiling was attempts²
+// while the "(after N attempts)" annotation counted one phase. Here
+// attempt 1 dies before a status line (open, Fast) and every later attempt
+// returns a clean empty body (read, Empty). One pool: 2 POSTs.
+func TestChatStream_SharedBudgetAcrossPhases(t *testing.T) {
+	t.Parallel()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				t.Fatal("server does not support hijacking")
+			}
+			conn, _, err := hj.Hijack()
+			if err != nil {
+				t.Fatalf("hijack: %v", err)
+			}
+			conn.Close()
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	c := New(WithAPIKey("t"), WithBaseURL(srv.URL), WithRetryPolicy(fastStreamPolicy()))
+	ch, err := c.ChatStream(context.Background(), &ChatRequest{
+		Model:    ModelV41Flash,
+		Messages: []Message{{Role: RoleUser, Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("ChatStream: %v", err)
+	}
+	text, finish := drainStream(t, ch)
+	if text != "" || finish != "" {
+		t.Errorf("text=%q finish=%q, want a clean empty completion", text, finish)
+	}
 	if got := hits.Load(); got != 2 {
-		t.Errorf("server hits = %d, want exactly 2 (initial + one retry)", got)
+		t.Errorf("server hits = %d, want 2 (one pooled budget, not attempts per phase)", got)
+	}
+}
+
+// TestChatStream_EmptyBodyCapped pins the Empty class ceiling: a clean
+// body with no data is worth one more try, not the full ladder — each
+// attempt re-bills the whole prompt.
+func TestChatStream_EmptyBodyCapped(t *testing.T) {
+	t.Parallel()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	c := New(WithAPIKey("t"), WithBaseURL(srv.URL), WithRetryPolicy(fastStreamPolicy()))
+	ch, err := c.ChatStream(context.Background(), &ChatRequest{
+		Model:    ModelV41Flash,
+		Messages: []Message{{Role: RoleUser, Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("ChatStream: %v", err)
+	}
+	drainStream(t, ch)
+	if got := hits.Load(); got != int32(retry.Default.EmptyAttempts) {
+		t.Errorf("server hits = %d, want %d (the Empty class ceiling)", got, retry.Default.EmptyAttempts)
 	}
 }
 

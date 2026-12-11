@@ -1,33 +1,7 @@
 'use strict';
-// seek web — 消息正文 markdown 子集渲染器（W5 卡 c_x2au4t，feature-web-
-// frontend §13.1 markdown 行；2026-11-22 W5 后返工卡 c_k3pnlw 补齐 GFM
-// 表格 / blockquote / 段落 <p> / 列表折行续行）。static/ 拆分的第一个非
-// 内联资产：页面仍单 HTML，本文件由 /static/ 同源自供，CSP 的 script-src
-// 'self' 直接覆盖它（内联块才要 hash 钉）。
-//
-// 选型记录（为何手写而非 vendor）：marked ~39KB / markdown-it ~110KB 源字
-// 节双双超 ≤25KB 配额（§13.3 按 embed 源字节 1:1 计），且 HTML-string 输
-// 出必然要把字符串解析进 DOM——违反 §5.5「模型输出永不进 HTML 解析
-// 路径」的既有纪律。手写子集两头都占：线性一趟、无回溯正则，DOM API
-// 白名单构造。覆盖：围栏代码块、行内码、标题（#..######）、无序/有序列
-// 表（松散列表 + 折行续行折叠）、GFM 表格（含 \| 转义与对齐）、
-// blockquote（> 前缀递归剥层）、段落 <p>、链接；其余原样纯文本。
-//
-// XSS 纪律（转义优先 + 标签白名单）：文本一律 createTextNode/textContent
-// ——浏览器侧即为转义，不存在「先拼 HTML 再过滤」的窗口；元素构造仅限
-// PRE/CODE/UL/OL/LI/H1-H6/A/BLOCKQUOTE/DIV/TABLE/THEAD/TBODY/TR/TH/TD
-// 白名单；链接 href 过协议白名单（http/https/mailto + 相对路径按页面源
-// 解析），javascript:/data: 一类整链按字面渲染为文本。表格对齐走 CSSOM
-// 赋值（cell.style.textAlign——ContextMeter width 同款先例，CSP style-src
-// 只拦样式字符串，拦不到属性赋值）。整页不存在 HTML 字符串解析路径
-// （页面与 W2.1 静态断言同款纪律）。
-//
-// 流式语义（W2.1 合帧渲染的渲染半边）：纯函数、单趟、每帧对累积全文重
-// 渲的代价与文本长度线性相关（聊天级几 KB 亚毫秒）；未闭合围栏吞到文本
-// 末尾、未配对 ` 或 [ 保持字面——delta 半截文本天然可渲，reply 收口再全
-// 量重渲成权威形状。构造行的标记（## / - / | 竖线）在该行完整抵达的同一
-// 帧被吃掉——与 c_x2au4t 交付时同款语义，追加式 delta 的 textContent 单
-// 调不缩不受影响。
+// seek web — markdown 子集纯 DOM 渲染器（/static/ 同源自供，CSP script-src 'self'）。
+// 纪律：仅经 createTextNode/textContent 与固定标签/协议白名单构造 DOM，禁止 HTML 字符串解析；
+// 单趟线性扫描，支持流式未闭合围栏与表格对齐（CSSOM 赋值）。
 (function () {
   // ---- 行内：`code` 与 [text](url)，从左到右先到先得 ----
   // 链接目标不收空白/括号（嵌套括号的 URL 不支持——子集口径）；链接文字

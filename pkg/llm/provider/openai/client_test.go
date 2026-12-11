@@ -12,9 +12,27 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/whyiyhw/seek/pkg/llm"
+	"github.com/whyiyhw/seek/pkg/retry"
 )
+
+// fastPolicy is retry.Default with millisecond waits and no jitter: the
+// attempt CEILING is the one production uses, the wall clock is not. Tests
+// that deliberately exhaust the ladder would otherwise spend ~8s asleep.
+func fastPolicy() retry.Policy {
+	p := retry.Default
+	p.Base = time.Millisecond
+	p.Max = 4 * time.Millisecond
+	p.Budget = 0
+	return p
+}
+
+// fastClient is a client over srvURL whose ladder is fastPolicy's.
+func fastClient(srvURL string) *Client {
+	return newWithPolicy("k", srvURL, llm.NewHTTPClient(), fastPolicy())
+}
 
 func sseBody(chunks []string) string {
 	var b []byte
@@ -869,6 +887,8 @@ func TestChatStream_OpenFailure_RetriedOnce(t *testing.T) {
 // TestChatStream_OpenFailure_Exhausted: every attempt dies before a
 // status line. The error must be annotated with the attempt count so an
 // operator can tell "one blip, retried" from "endpoint stayed down".
+// The ceiling is the ladder's (retry.Default: five) — card c_46gjsq
+// raised it from two because a single gateway hiccup used to be fatal.
 func TestChatStream_OpenFailure_Exhausted(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -877,21 +897,21 @@ func TestChatStream_OpenFailure_Exhausted(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := NewCompatible("k", srv.URL).ChatStream(context.Background(), llm.ChatRequest{})
+	_, err := fastClient(srv.URL).ChatStream(context.Background(), llm.ChatRequest{})
 	if err == nil {
 		t.Fatal("expected an error once the retry budget is spent")
 	}
-	if !strings.Contains(err.Error(), "after 2 attempts") {
-		t.Errorf("error = %q, want it to carry \"after 2 attempts\"", err)
+	if !strings.Contains(err.Error(), "after 5 attempts") {
+		t.Errorf("error = %q, want it to carry \"after 5 attempts\"", err)
 	}
-	if got := hits.Load(); got != 2 {
-		t.Errorf("server saw %d attempts, want 2", got)
+	if got := hits.Load(); got != 5 {
+		t.Errorf("server saw %d attempts, want 5 (the ladder's ceiling)", got)
 	}
 }
 
-// TestChatStream_RetryStatus: 5xx and 429 are transient (retried once);
-// any other 4xx is a configuration problem and must fail immediately —
-// retrying a 401 just wastes a round.
+// TestChatStream_RetryStatus: 5xx and 429 are transient (they walk the
+// whole ladder); any other 4xx is a configuration problem and must fail
+// immediately — retrying a 401 just wastes a round.
 func TestChatStream_RetryStatus(t *testing.T) {
 	cases := []struct {
 		name         string
@@ -899,8 +919,8 @@ func TestChatStream_RetryStatus(t *testing.T) {
 		wantTries    int32
 		wantErrAnnot bool
 	}{
-		{"500", http.StatusInternalServerError, 2, true},
-		{"429", http.StatusTooManyRequests, 2, true},
+		{"500", http.StatusInternalServerError, 5, true},
+		{"429", http.StatusTooManyRequests, 5, true},
 		{"401", http.StatusUnauthorized, 1, false},
 		{"400", http.StatusBadRequest, 1, false},
 	}
@@ -914,14 +934,14 @@ func TestChatStream_RetryStatus(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			_, err := NewCompatible("k", srv.URL).ChatStream(context.Background(), llm.ChatRequest{})
+			_, err := fastClient(srv.URL).ChatStream(context.Background(), llm.ChatRequest{})
 			if err == nil {
 				t.Fatal("expected an error")
 			}
 			if got := hits.Load(); got != c.wantTries {
 				t.Errorf("server saw %d attempts, want %d", got, c.wantTries)
 			}
-			if c.wantErrAnnot && !strings.Contains(err.Error(), "after 2 attempts") {
+			if c.wantErrAnnot && !strings.Contains(err.Error(), "after 5 attempts") {
 				t.Errorf("error = %q, want it annotated with the attempt count", err)
 			}
 			if !c.wantErrAnnot && strings.Contains(err.Error(), "attempts") {
@@ -1042,8 +1062,8 @@ func TestChatStream_ReopenWhenBodyBreaksBeforeAnyEvent(t *testing.T) {
 	}
 }
 
-// TestChatStream_ReopenExhausted_BreakBeforeAnyEvent: both attempts' bodies
-// break before any event. Nothing reached the caller, so the break is
+// TestChatStream_ReopenExhausted_BreakBeforeAnyEvent: every attempt's body
+// breaks before any event. Nothing reached the caller, so the break is
 // reported as the stream_error: sentinel on TurnDone (the DeepSeek lane's
 // shape) — never as a silently empty finish, and never as an ErrorEvent
 // (which would end the agent's whole round instead of letting its
@@ -1056,14 +1076,14 @@ func TestChatStream_ReopenExhausted_BreakBeforeAnyEvent(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ch, err := NewCompatible("k", srv.URL).ChatStream(context.Background(), llm.ChatRequest{})
+	ch, err := fastClient(srv.URL).ChatStream(context.Background(), llm.ChatRequest{})
 	if err != nil {
 		t.Fatalf("ChatStream: %v", err)
 	}
 	events := drain(ch)
 
-	if got := hits.Load(); got != 2 {
-		t.Errorf("server saw %d attempts, want 2", got)
+	if got := hits.Load(); got != 5 {
+		t.Errorf("server saw %d attempts, want 5 (the ladder's ceiling)", got)
 	}
 	if errs := countErrors(events); len(errs) != 0 {
 		t.Errorf("an eventless break must not surface an ErrorEvent (it kills the round); got %v", errs)
@@ -1075,8 +1095,150 @@ func TestChatStream_ReopenExhausted_BreakBeforeAnyEvent(t *testing.T) {
 	if !strings.HasPrefix(done.FinishReason, "stream_error:") {
 		t.Errorf("finish_reason = %q, want the stream_error: sentinel", done.FinishReason)
 	}
-	if !strings.Contains(done.FinishReason, "after 2 attempts") {
+	if !strings.Contains(done.FinishReason, "after 5 attempts") {
 		t.Errorf("finish_reason = %q, want the attempt-count annotation", done.FinishReason)
+	}
+}
+
+// TestChatStream_EmptyBody_CappedAtTwo: a gateway that answers 200 and
+// then says nothing is worth one more try, not a full ladder — every
+// attempt re-bills the whole prompt. The ceiling is the Empty class's
+// (two), so a silent upstream costs two prompts instead of five.
+func TestChatStream_EmptyBody_CappedAtTwo(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK) // clean body, no delta at all
+	}))
+	defer srv.Close()
+
+	ch, err := fastClient(srv.URL).ChatStream(context.Background(), llm.ChatRequest{})
+	if err != nil {
+		t.Fatalf("ChatStream: %v", err)
+	}
+	events := drain(ch)
+
+	if got := hits.Load(); got != int32(retry.Default.EmptyAttempts) {
+		t.Errorf("server saw %d attempts, want %d (the Empty class ceiling)", got, retry.Default.EmptyAttempts)
+	}
+	if text := textOf(events); text != "" {
+		t.Errorf("text = %q, want nothing", text)
+	}
+	done := findTurnDone(t, events)
+	if done.FinishReason != "" {
+		t.Errorf("finish_reason = %q, want a clean empty finish (the agent's empty guard owns it)", done.FinishReason)
+	}
+}
+
+// TestChatStream_SharedBudgetAcrossPhases is the regression test for the
+// nested-budget bug: the read phase used to get its OWN one-retry budget
+// inside the open phase's, so the real ceiling was attempts² and the
+// "(after N attempts)" annotation under-reported it. Here attempt 1 dies
+// BEFORE the status line (open failure, Fast) and every later attempt
+// streams a clean empty body (read failure, Empty). The two phases must
+// draw from ONE pool: 2 POSTs, annotated "after 2 attempts".
+func TestChatStream_SharedBudgetAcrossPhases(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			abortBeforeHeaders(t, w)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	ch, err := fastClient(srv.URL).ChatStream(context.Background(), llm.ChatRequest{})
+	if err != nil {
+		t.Fatalf("ChatStream: %v", err)
+	}
+	events := drain(ch)
+
+	if got := hits.Load(); got != 2 {
+		t.Errorf("server saw %d POSTs, want 2 (one pool, not attempts per phase)", got)
+	}
+	done := findTurnDone(t, events)
+	if done.FinishReason != "" {
+		t.Errorf("finish_reason = %q, want a clean empty finish", done.FinishReason)
+	}
+}
+
+// TestChatStream_RetryAfterHonoured: a 429 that names its own wait is
+// obeyed — the second attempt lands after the named second, not after the
+// ladder's 500ms. Rate limiters are the one case where the upstream knows
+// better than the client.
+func TestChatStream_RetryAfterHonoured(t *testing.T) {
+	var (
+		hits atomic.Int32
+		mu   sync.Mutex
+		at   []time.Time
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		at = append(at, time.Now())
+		mu.Unlock()
+		if hits.Add(1) == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"slow down"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(stopThenDone))
+	}))
+	defer srv.Close()
+
+	// A policy that permits the named second (fastPolicy's Max is 4ms,
+	// too tight to honour "Retry-After: 1"), but whose OWN waits are
+	// still tiny — so the measured gap can only come from the header.
+	p := retry.Default
+	p.Base = time.Millisecond
+	p.Max = 2 * time.Second
+	p.Budget = 0
+	ch, err := newWithPolicy("k", srv.URL, llm.NewHTTPClient(), p).ChatStream(context.Background(), llm.ChatRequest{})
+	if err != nil {
+		t.Fatalf("ChatStream: %v", err)
+	}
+	drain(ch)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(at) != 2 {
+		t.Fatalf("server saw %d attempts, want 2", len(at))
+	}
+	if gap := at[1].Sub(at[0]); gap < time.Second {
+		t.Errorf("retry gap = %v, want >= 1s (Retry-After must beat the ladder's guess)", gap)
+	}
+}
+
+// TestChatStream_RetryAfterOverMax_GivesUp: when the upstream asks for
+// longer than one wait may cost, the lane surfaces the limit instead of
+// holding the turn. This is what keeps "Retry-After: 60" from turning a
+// 429 into a minute-long hang.
+func TestChatStream_RetryAfterOverMax_GivesUp(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"message":"rate limited"}}`))
+	}))
+	defer srv.Close()
+
+	// Production ladder: Max is 8s, and the server asks for 60.
+	_, err := NewCompatible("k", srv.URL).ChatStream(context.Background(), llm.ChatRequest{})
+	if err == nil {
+		t.Fatal("expected the rate-limit error to surface")
+	}
+	if !strings.Contains(err.Error(), "429") {
+		t.Errorf("error = %v, want the 429 status preserved", err)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Errorf("server saw %d attempts, want 1 (a Retry-After past Max is not slept out)", got)
+	}
+	if strings.Contains(err.Error(), "attempts") {
+		t.Errorf("error = %q, must not claim a retry it never made", err)
 	}
 }
 

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"runtime/debug"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/whyiyhw/seek/pkg/llm"
+	"github.com/whyiyhw/seek/pkg/retry"
 )
 
 const defaultBaseURL = "https://api.openai.com/v1/chat/completions"
@@ -53,6 +53,10 @@ type Client struct {
 	// headers are static extra headers (e.g. OpenCode's x-org-id, which
 	// the gateway requires alongside an OAuth bearer).
 	headers map[string]string
+	// policy is the retry ladder this lane draws attempts from. Zero value
+	// means retry.Default; constructors set it explicitly so a test can
+	// pin a schedule (Base/Jitter must be exact to measure a gap).
+	policy retry.Policy
 }
 
 // newHTTPClient builds the client every constructor uses. The transport
@@ -67,21 +71,27 @@ func newHTTPClient() *http.Client {
 
 // New returns a Client pointed at the official OpenAI endpoint.
 func New(apiKey string) *Client {
-	return &Client{apiKey: apiKey, baseURL: defaultBaseURL, http: newHTTPClient()}
+	return &Client{apiKey: apiKey, baseURL: defaultBaseURL, http: newHTTPClient(), policy: retry.Default}
 }
 
 // NewCompatible returns a Client pointed at an OpenAI-compatible endpoint.
 // Every second-tier lane (OpenCode Go, GLM, OpenDesign Cloud, --provider=
 // compatible) arrives here through pkg/llm/compatible.
 func NewCompatible(apiKey, baseURL string) *Client {
-	return &Client{apiKey: apiKey, baseURL: baseURL, http: newHTTPClient()}
+	return &Client{apiKey: apiKey, baseURL: baseURL, http: newHTTPClient(), policy: retry.Default}
 }
 
 // newWithClient is the constructor seam for tests: everything a real client
 // does, over a caller-supplied http.Client (a short TLSHandshakeTimeout,
 // say). Production code has no reason to reach for it.
 func newWithClient(apiKey, baseURL string, hc *http.Client) *Client {
-	return &Client{apiKey: apiKey, baseURL: baseURL, http: hc}
+	return &Client{apiKey: apiKey, baseURL: baseURL, http: hc, policy: retry.Default}
+}
+
+// newWithPolicy is the retry seam for tests: a ladder short enough to
+// measure (Jitter 0 makes the schedule exact). Production never passes one.
+func newWithPolicy(apiKey, baseURL string, hc *http.Client, p retry.Policy) *Client {
+	return &Client{apiKey: apiKey, baseURL: baseURL, http: hc, policy: p}
 }
 
 // SetTokenSource replaces the static apiKey with a per-request credential
@@ -338,44 +348,38 @@ func convertTools(tools []llm.ToolDef) []openAITool {
 //
 //   - openStream retries a transient OPEN failure — transport errors
 //     (connection reset, EOF before a status line, HTTP/2
-//     PROTOCOL_ERROR), 5xx and 429 — once. Other 4xx are configuration
-//     problems retrying cannot fix.
-//   - pumpStream re-opens the stream once when a body that DID open
-//     breaks (or ends cleanly) before producing a single event. Nothing
-//     reached the caller, so the re-open is invisible — the same shape
-//     as pkg/deepseek's pumpChatStream.
+//     PROTOCOL_ERROR), 5xx and 429. Other 4xx are configuration problems
+//     retrying cannot fix.
+//   - pumpStream re-opens the stream when a body that DID open breaks (or
+//     ends cleanly) before producing a single event. Nothing reached the
+//     caller, so the re-open is invisible — the same shape as
+//     pkg/deepseek's pumpChatStream.
 //
-// Both re-send the SAME marshalled bytes (see newRequest): a retry must
-// be byte-identical on the wire or the gateway's prompt cache misses,
-// which costs ~10× the tokens of a hit. Upstream may have billed the
-// discarded half-generation; that is the same trade the first-tier lane
-// makes, and one retry bounds it.
+// Both draw from ONE ladder (pkg/retry, the same budget pkg/deepseek
+// uses) rather than each getting its own retry: the previous code gave
+// the read phase a fresh one-retry budget nested inside the open phase's,
+// so a broken endpoint saw up to four POSTs for a "two attempt" policy and
+// the annotation under-reported it.
 //
-// The backoff is failure-class-dependent. A fast rejection (reset, EOF, a
-// 5xx body) is a blip: 500ms lets the upstream recover and costs nothing.
-// A TIMEOUT — net.Error with Timeout()==true, which is what a stalled TLS
-// handshake, a hung CONNECT or a dead proxy reports — means the path took
-// its whole budget and produced nothing. Retrying that 500ms later walks
-// straight back into the same stall; it needs a multiple of the time that
-// just elapsed to have any chance. Same rule in pkg/deepseek/retry.go
-// (that package cannot import pkg/llm; keep the two in step by hand).
-const (
-	maxRetries   = 1
-	retryBackoff = 500 * time.Millisecond
-	// timeoutBackoff backs off a retry whose previous attempt TIMED OUT.
-	// 3s is the shortest wait that both (a) clears a typical proxy/TLS
-	// stall and (b) stays inside a caller's patience for one turn.
-	timeoutBackoff = 3 * time.Second
-)
-
-// backoffFor picks the wait before the next attempt: a timeout gets the
-// long one, everything else the fixed short blip backoff.
-func backoffFor(lastErr error) time.Duration {
-	var ne net.Error
-	if errors.As(lastErr, &ne) && ne.Timeout() {
-		return timeoutBackoff
+// Every attempt re-sends the SAME marshalled bytes (see newRequest): a
+// retry must be byte-identical on the wire or the gateway's prompt cache
+// misses, which costs ~10× the tokens of a hit. Upstream may have billed
+// the discarded half-generation; that is the trade the first-tier lane
+// makes too, and the ladder's ceiling bounds it.
+//
+// The waits are failure-class-dependent (pkg/retry.ClassOf): a fast
+// rejection (reset, EOF, a 5xx body) is a blip and earns the doubling
+// ladder; a TIMEOUT — a stalled TLS handshake, a hung CONNECT, a dead
+// proxy — already consumed its whole deadline, so it gets one retry after
+// 3s instead of a ladder that would spend 20s per rung. A 429/503 naming
+// Retry-After is honoured verbatim (and gives up rather than waiting past
+// pkg/retry.Default.Max).
+func (c *Client) newLadder() *retry.Ladder {
+	p := c.policy
+	if p.Attempts < 1 {
+		p = retry.Default
 	}
-	return retryBackoff
+	return retry.New(p)
 }
 
 // ChatStream implements llm.Provider. The returned channel is always closed.
@@ -430,34 +434,64 @@ func (c *Client) ChatStream(ctx context.Context, req llm.ChatRequest) (<-chan ll
 		return httpReq, nil
 	}
 
-	resp, err := c.openStream(ctx, newRequest)
+	// ONE ladder for both phases. The open phase and the read phase draw
+	// from the same attempt pool, so "5 attempts" is 5 POSTs on the wire
+	// no matter where the failures happened.
+	l := c.newLadder()
+	resp, err := c.openStream(ctx, l, newRequest)
 	if err != nil {
 		return nil, err
 	}
 
 	out := make(chan llm.Event, 16)
-	go c.pumpStream(ctx, resp, newRequest, out)
+	go c.pumpStream(ctx, l, resp, newRequest, out)
 	return out, nil
 }
 
+// statusError is a non-2xx answer. It is typed (rather than a formatted
+// string) because the retry ladder needs two facts the message cannot
+// supply: the code (to decide transient vs configuration) and the
+// Retry-After header (a 429/503 rate limit names its own wait).
+type statusError struct {
+	code       int
+	body       []byte
+	retryAfter time.Duration
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("openai: status %d: %s", e.code, e.body)
+}
+
+// transient reports whether the code is worth another attempt: 5xx and 429.
+// Every other 4xx is a configuration problem (bad key, bad model id, bad
+// payload) that the SAME request cannot fix by being sent again.
+func (e *statusError) transient() bool {
+	return e.code/100 == 5 || e.code == http.StatusTooManyRequests
+}
+
 // openStream issues the request and returns the response once a 2xx is
-// observed, retrying transient failures once with a fixed backoff. On
+// observed, drawing retries from the request's shared ladder. On
 // exhaustion the error is annotated with the number of attempts made
 // ("… (after N attempts)") so a caller can tell a one-shot upstream blip
 // from an endpoint that stayed down across every attempt. ctx
 // cancellation returns immediately, unannotated (the caller already knows
 // why it stopped).
-func (c *Client) openStream(ctx context.Context, newRequest func() (*http.Request, error)) (*http.Response, error) {
+func (c *Client) openStream(ctx context.Context, l *retry.Ladder, newRequest func() (*http.Request, error)) (*http.Response, error) {
 	var lastErr error
-	attempts := 0
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		attempts++
-		if attempt > 0 {
-			traceRetry("open", attempts, lastErr)
-			if err := sleepCtx(ctx, backoffFor(lastErr)); err != nil {
-				return nil, err
+	for {
+		if lastErr != nil {
+			if !l.Wait(ctx, retry.ClassOf(lastErr), retryAfterOf(lastErr)) {
+				if ctx.Err() != nil {
+					return nil, ctx.Err() // caller already knows why it stopped
+				}
+				break // budget spent
 			}
+			// Trace only the retries that actually happen: a suppressed
+			// one (budget spent, or a Retry-After past Max) never reached
+			// the wire, and logging it would make the trace lie.
+			traceRetry("open", l.Attempts()+1, lastErr)
 		}
+		l.Start()
 		httpReq, err := newRequest()
 		if err != nil {
 			return nil, err // build failure, not transient
@@ -483,12 +517,30 @@ func (c *Client) openStream(ctx context.Context, newRequest func() (*http.Reques
 			// answer 410 again.
 			return nil, modelDeprecatedErr(raw)
 		}
-		lastErr = fmt.Errorf("openai: status %d: %s", resp.StatusCode, raw)
-		if resp.StatusCode/100 != 5 && resp.StatusCode != 429 {
-			return nil, lastErr // 4xx (other than 429) is not a transient
+		serr := &statusError{
+			code:       resp.StatusCode,
+			body:       raw,
+			retryAfter: retry.ParseAfter(resp.Header.Get("Retry-After"), time.Now()),
 		}
+		if !serr.transient() {
+			return nil, serr // 4xx (other than 429) is not a transient
+		}
+		lastErr = serr
 	}
-	return nil, fmt.Errorf("%w (after %d attempts)", lastErr, attempts)
+	if l.Attempts() > 1 {
+		return nil, fmt.Errorf("%w (after %d attempts)", lastErr, l.Attempts())
+	}
+	return nil, lastErr
+}
+
+// retryAfterOf extracts a server-named wait from a failed attempt, so the
+// ladder honours a rate limiter instead of out-guessing it.
+func retryAfterOf(err error) time.Duration {
+	var se *statusError
+	if errors.As(err, &se) {
+		return se.retryAfter
+	}
+	return 0
 }
 
 // modelDeprecatedWire is the 410 envelope both subscription gateways
@@ -533,34 +585,50 @@ func modelDeprecatedErr(raw []byte) error {
 
 // pumpStream owns the response body and drives one or more read passes.
 // A break (or a clean-but-empty body) before the first text delta reached
-// the caller discards nothing visible, so we re-open the request once —
-// the same shape as pkg/deepseek's pumpChatStream.
-func (c *Client) pumpStream(ctx context.Context, initial *http.Response, newRequest func() (*http.Request, error), out chan<- llm.Event) {
+// the caller discards nothing visible, so the ladder re-opens the request —
+// the same shape as pkg/deepseek's pumpChatStream, and the same ladder the
+// open phase spent its attempts from.
+func (c *Client) pumpStream(ctx context.Context, l *retry.Ladder, initial *http.Response, newRequest func() (*http.Request, error), out chan<- llm.Event) {
 	defer close(out)
 
 	resp := initial
-	attempts := 0
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		attempts++
+	for {
 		res := readStreamBody(ctx, resp.Body, out)
 
+		// The read failure's own class decides the ceiling: a body that
+		// broke on a stalled read is a Timeout (one retry), a body that
+		// broke fast or died decoding is Fast (the ladder), and a body
+		// that ended cleanly with nothing in it is Empty (two attempts,
+		// because each re-bills the whole prompt).
+		class := retry.Fast
+		switch {
+		case res.isEmpty():
+			class = retry.Empty
+		case res.streamErr != nil:
+			class = retry.ClassOf(res.streamErr)
+		}
+		// A re-open is safe only while nothing reached the caller: no
+		// text delta, no buffered tool call, no declared finish. The
+		// ladder then decides whether the budget allows one more.
 		canReopen := !res.emittedAny &&
 			len(res.accum) == 0 &&
 			res.lastFinish == "" &&
-			attempt < maxRetries &&
 			ctx.Err() == nil &&
-			(res.streamErr != nil || res.isEmpty())
+			(res.streamErr != nil || res.isEmpty()) &&
+			l.CanRetry(class, 0)
 		if !canReopen {
-			emitTerminal(ctx, out, res, nil, attempts)
+			emitTerminal(ctx, out, res, nil, l.Attempts())
 			return
 		}
 
-		if err := sleepCtx(ctx, backoffFor(readFailure(res))); err != nil {
-			emitTerminal(ctx, out, res, nil, attempts)
+		if !l.Wait(ctx, class, 0) {
+			emitTerminal(ctx, out, res, nil, l.Attempts())
 			return
 		}
-		traceRetry("reopen", attempts+1, readFailure(res))
-		next, err := c.openStream(ctx, newRequest)
+		// The re-open's attempt is counted by openStream (it owns the
+		// POST); counting it here too would spend two rungs per re-open.
+		traceRetry("reopen", l.Attempts()+1, readFailure(res))
+		next, err := c.openStream(ctx, l, newRequest)
 		if err != nil {
 			// openStream's error already carries its own attempt count;
 			// don't stack a second annotation on top of it.
@@ -799,15 +867,4 @@ func readFailure(res streamOutcome) error {
 		return res.streamErr
 	}
 	return fmt.Errorf("stream ended with no events (empty completion)")
-}
-
-// sleepCtx waits d unless ctx fires first; a cancelled context returns
-// immediately, which is how openStream / pumpStream abort a retry.
-func sleepCtx(ctx context.Context, d time.Duration) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(d):
-		return nil
-	}
 }

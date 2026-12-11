@@ -61,9 +61,15 @@ func Errorf(code int, format string, args ...any) *Error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
 }
 
-// Method is one RPC method handler. Implementations should be pure (or
-// read-only side-effecting at most — never mutate state via RPC in the
-// asset-plane phase). Return *Error for coded failures.
+// Method is one RPC method handler. Return *Error for coded failures.
+//
+// The asset-plane method set is read-only BY DISCIPLINE (inspect-rpc §9),
+// not by this type: the two sanctioned state-mutating surfaces are the
+// interactive-control family (approval/decide, c_n37tnr) and the config
+// write face (settings/set, c_rek5gq — it writes ~/.seek/config.json and
+// nothing else). A new method that mutates anything beyond those needs
+// the boundary question answered (feature-web-frontend §8), the same way
+// the approval methods did.
 type Method func(ctx context.Context, params json.RawMessage) (any, error)
 
 // Registry holds the method dispatch table (inspect-rpc §3.2 shape).

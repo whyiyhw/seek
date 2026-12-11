@@ -21,8 +21,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/whyiyhw/seek/internal/agenthook"
 	"github.com/whyiyhw/seek/internal/budget"
-	"github.com/whyiyhw/seek/internal/hooks"
 	"github.com/whyiyhw/seek/internal/modelcap"
 	"github.com/whyiyhw/seek/internal/tools"
 	"github.com/whyiyhw/seek/pkg/deepseek"
@@ -95,6 +95,17 @@ type Config struct {
 	// those few bytes differ across turns).
 	ModeLabel string
 
+	// AskTools says whether this agent's registry carries the picker
+	// tools (ask_user + propose). It does NOT gate anything — it picks
+	// the WORDING of the plan-mode reminders: with the tools mounted
+	// they name propose()/ask_user, and on a lane without them (print /
+	// json / rpc / goal / autopilot / benchmark) they ask for the plan
+	// as a prose answer instead. An instruction naming a tool the model
+	// cannot call is an invitation to an "unknown tool" turn (card
+	// c_agq2v4). A fixed per-session posture, like every other field
+	// here: the reminder bytes must stay identical across turns.
+	AskTools bool
+
 	// SessionID, when non-nil, is read before every second-tier LLM
 	// request and sent as ChatRequest.SessionID — which the openai
 	// client emits as x-opencode-session, the OpenCode Go lane's
@@ -134,14 +145,17 @@ type Config struct {
 
 	// Hooks, when non-nil, receive lifecycle callbacks: PrePrompt /
 	// PreToolUse decorators (synchronous, ordered, can mutate the
-	// request) and PreTurn / PostTurn / PostToolUse observers
-	// (read-only). nil is a zero-cost no-op — Registry's dispatch
-	// helpers are nil-receiver safe.
+	// request) and PreTurn / PostTurn / PostToolUse / Stop observers
+	// (read-only). In production this is a *hooks.Registry; the agent
+	// sees only the kernel-side interface (internal/agenthook) so the
+	// hook machinery stays out of the kernel. A nil interface is a
+	// no-op (see Agent.hooks); a typed-nil *hooks.Registry is too, its
+	// dispatch helpers being nil-receiver safe.
 	//
 	// Session lifecycle hooks (SessionStart / SessionEnd) are fired
 	// by the caller (typically cmd/seek/main.go), not by the agent —
 	// the agent doesn't know when its host program is "done".
-	Hooks *hooks.Registry
+	Hooks agenthook.Hooks
 
 	// PrepareMessages, when non-nil, runs as the final transform on
 	// the message slice immediately before every ChatRequest is sent
@@ -385,6 +399,64 @@ func modeReminder(label string) string {
 		return ""
 	}
 }
+
+// modeReminderFor picks the reminder wording for this agent. On a
+// registry WITHOUT the picker tools (askTools=false) the plan reminders
+// must not name propose()/ask_user — the model would call tools that
+// answer ErrUnknownTool, burning a turn on a mechanical error. Same
+// semantics (stay read-only, define the problem, design the solution),
+// only the deliverable changes: a prose plan in the reply (card c_agq2v4).
+func modeReminderFor(label string, askTools bool) string {
+	if askTools {
+		return modeReminder(label)
+	}
+	switch label {
+	case "plan-analyze":
+		// The legacy "plan" label needs no variant: its wording names no
+		// tool ("produce a plan instead"), so it reads correctly either way.
+		return "\n\n[Mode: plan-analyze — read context to define the problem and design a solution. Deliver the plan as a prose answer in your reply: this lane has no approval picker, so a plan is a message, not a tool call. No writes until the user accepts a plan.]"
+	case "plan-execute":
+		return "\n\n[Mode: plan-execute — the user approved your plan. Execute it step by step, narrating progress in chat. If the user signals disagreement, first summarize what's already done in chat, then re-state the revised plan as prose and wait for the user to accept it. Stay within the approved scope; if you need to do something the plan didn't cover, re-plan first.]"
+	default:
+		return modeReminder(label)
+	}
+}
+
+// ModeReminder is the per-turn reminder suffix this session's config
+// produces — the single read point for every injection site, so a
+// picker-less lane can never leak the picker wording.
+func (a *Agent) ModeReminder() string { return modeReminderFor(a.cfg.ModeLabel, a.cfg.AskTools) }
+
+// hooks is the single read point for cfg.Hooks. A nil interface (the
+// zero Config) maps to noHooks, which returns exactly what a nil
+// *hooks.Registry returns — so "no hooks" behaves as it did when the
+// field was a nil-safe pointer. Resolved per call, not once in New:
+// tests (and any future rewiring) assign cfg.Hooks after construction.
+func (a *Agent) hooks() agenthook.Hooks {
+	if a.cfg.Hooks == nil {
+		return noHooks{}
+	}
+	return a.cfg.Hooks
+}
+
+// noHooks is the nil-Hooks no-op. ApplyPrePrompt must echo UserText
+// (the caller appends prePrompt.UserText verbatim — an empty echo would
+// erase the user's message); ApplyPreToolUse returns a zero Out (no
+// deny, nil Args = keep the original).
+type noHooks struct{}
+
+func (noHooks) ApplyPrePrompt(_ context.Context, in agenthook.PrePromptIn) (agenthook.PrePromptOut, error) {
+	return agenthook.PrePromptOut{UserText: in.UserText}, nil
+}
+
+func (noHooks) ApplyPreToolUse(context.Context, agenthook.PreToolUseIn) (agenthook.PreToolUseOut, error) {
+	return agenthook.PreToolUseOut{}, nil
+}
+
+func (noHooks) NotifyPreTurn(context.Context, agenthook.PreTurnEvent)         {}
+func (noHooks) NotifyPostTurn(context.Context, agenthook.PostTurnEvent)       {}
+func (noHooks) NotifyPostToolUse(context.Context, agenthook.PostToolUseEvent) {}
+func (noHooks) NotifyStop(context.Context, agenthook.StopEvent)               {}
 
 // New constructs an Agent and seeds the system prompt (if any).
 func New(cfg Config) (*Agent, error) {
@@ -688,7 +760,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 			// WithoutCancel: a cancelled turn must still report its
 			// Stop event — the hook observes the outcome, it does not
 			// inherit the cancellation that produced it.
-			a.cfg.Hooks.NotifyStop(context.WithoutCancel(hookCtx), hooks.StopEvent{
+			a.hooks().NotifyStop(context.WithoutCancel(hookCtx), agenthook.StopEvent{
 				Turns:  settledTurns,
 				Finish: stopFinish,
 			})
@@ -720,7 +792,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 		// rewriting. Decorators are synchronous and ordered; an error
 		// from any hook aborts the prompt before the user message is
 		// committed to history.
-		prePrompt, err := a.cfg.Hooks.ApplyPrePrompt(ctx, hooks.PrePromptIn{
+		prePrompt, err := a.hooks().ApplyPrePrompt(ctx, agenthook.PrePromptIn{
 			UserText: userText,
 			History:  append([]deepseek.Message{}, a.messages...),
 		})
@@ -732,7 +804,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 		for _, m := range prePrompt.Prepend {
 			a.appendMessage(m)
 		}
-		userContent := prePrompt.UserText + modeReminder(a.cfg.ModeLabel) + workflowReminder
+		userContent := prePrompt.UserText + a.ModeReminder() + workflowReminder
 		userMsg := deepseek.Message{
 			Role:    deepseek.RoleUser,
 			Content: userContent,
@@ -786,7 +858,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				}
 			}
 			out <- TurnStart{Index: turn}
-			a.cfg.Hooks.NotifyPreTurn(ctx, hooks.PreTurnEvent{
+			a.hooks().NotifyPreTurn(ctx, agenthook.PreTurnEvent{
 				Index:   turn,
 				History: append([]deepseek.Message{}, a.messages...),
 			})
@@ -1056,7 +1128,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				}
 				lastFinish = finish
 				out <- TurnEnd{Index: turn, Usage: usage, ToolCalls: 0, Finish: turnFinish}
-				a.cfg.Hooks.NotifyPostTurn(ctx, hooks.PostTurnEvent{
+				a.hooks().NotifyPostTurn(ctx, agenthook.PostTurnEvent{
 					Index:     turn,
 					Usage:     usage,
 					ToolCalls: 0,
@@ -1084,7 +1156,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 							Role: deepseek.RoleUser,
 							Content: fmt.Sprintf(
 								"上回合 tool_calls 被输出上限截断（max_tokens=%d），共 %d 个调用未被执行。重发时一次一个调用、参数拆小（大文件分块写、大 JSON 分段提交），不要在同一条回复里堆多个大参数调用。",
-								a.turnMaxTokens(), truncatedCalls) + modeReminder(a.cfg.ModeLabel),
+								a.turnMaxTokens(), truncatedCalls) + a.ModeReminder(),
 						})
 					}
 					continue
@@ -1123,7 +1195,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 					if turn < a.cfg.MaxTurns-1 {
 						a.appendMessage(deepseek.Message{
 							Role:    deepseek.RoleUser,
-							Content: "continue" + modeReminder(a.cfg.ModeLabel),
+							Content: "continue" + a.ModeReminder(),
 						})
 					}
 					continue
@@ -1131,7 +1203,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				if a.cfg.AutoContinue && finish == "stop" && turn < a.cfg.MaxTurns-1 {
 					a.appendMessage(deepseek.Message{
 						Role:    deepseek.RoleUser,
-						Content: "continue" + modeReminder(a.cfg.ModeLabel),
+						Content: "continue" + a.ModeReminder(),
 					})
 					continue
 				}
@@ -1241,7 +1313,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 
 			lastFinish = finish
 			out <- TurnEnd{Index: turn, Usage: usage, ToolCalls: toolCount, Finish: finish}
-			a.cfg.Hooks.NotifyPostTurn(ctx, hooks.PostTurnEvent{
+			a.hooks().NotifyPostTurn(ctx, agenthook.PostTurnEvent{
 				Index:     turn,
 				Usage:     usage,
 				ToolCalls: toolCount,
@@ -1817,6 +1889,10 @@ func (a *Agent) runTurnLLM(ctx context.Context, out chan<- Event) (deepseek.Mess
 // piped through as ToolDelta events so the TUI can render reasoner
 // chain-of-thought live instead of staring at a spinner for 30+ seconds.
 func (a *Agent) dispatchTool(ctx context.Context, tc deepseek.ToolCall, out chan<- Event) (string, error) {
+	// The tool-call id rides the ctx so a tool that ties side state to the
+	// call (bash's ACP terminal runner, c_jvz5cu) can key on it without a
+	// Sink/interface change.
+	ctx = tools.WithCallID(ctx, tc.ID)
 	out <- ToolExecStart{
 		CallID: tc.ID,
 		Name:   tc.Function.Name,
@@ -1847,7 +1923,7 @@ func (a *Agent) dispatchTool(ctx context.Context, tc deepseek.ToolCall, out chan
 	// short-circuits — the deny text becomes the tool result (mirrors
 	// permission.ErrDenied flow). Args rewrite is reserved for narrow
 	// uses like redacting secrets out of bash commands.
-	preTool, hookErr := a.cfg.Hooks.ApplyPreToolUse(ctx, hooks.PreToolUseIn{
+	preTool, hookErr := a.hooks().ApplyPreToolUse(ctx, agenthook.PreToolUseIn{
 		CallID: tc.ID,
 		Name:   tc.Function.Name,
 		Args:   args,
@@ -1857,7 +1933,7 @@ func (a *Agent) dispatchTool(ctx context.Context, tc deepseek.ToolCall, out chan
 		return "", hookErr
 	}
 	if preTool.Deny != "" {
-		a.cfg.Hooks.NotifyPostToolUse(ctx, hooks.PostToolUseEvent{
+		a.hooks().NotifyPostToolUse(ctx, agenthook.PostToolUseEvent{
 			CallID: tc.ID, Name: tc.Function.Name, Args: args, Result: preTool.Deny,
 		})
 		out <- ToolExecEnd{CallID: tc.ID, Name: tc.Function.Name, Result: preTool.Deny, Args: tc.Function.Arguments}
@@ -1909,7 +1985,7 @@ func (a *Agent) dispatchTool(ctx context.Context, tc deepseek.ToolCall, out chan
 		}
 	}()
 
-	a.cfg.Hooks.NotifyPostToolUse(ctx, hooks.PostToolUseEvent{
+	a.hooks().NotifyPostToolUse(ctx, agenthook.PostToolUseEvent{
 		CallID: tc.ID,
 		Name:   tc.Function.Name,
 		Args:   args,

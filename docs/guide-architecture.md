@@ -37,7 +37,7 @@ Code: `internal/permission/` · `cmd/seek/approval_stdin.go` · `cmd/seek/acp_ap
 
 ## 3. Tool System / 工具系统
 
-seek exposes tools to the LLM as JSON schema definitions. Current tools: `read`, `grep`, `list_dir`, `write`, `edit`, `bash`, `git`, `webfetch`, `ask_user`, `agent`, `enter_worktree`, `exit_worktree`, `monitor`, `schedule_wakeup`, `plan`, `propose`, `references`, `Skill`, `skill_fetch`, `skill_commit`, `memory_observe`, `memory_remember`, `memory_amend`, `memory_archive`, `memory_recall`.
+seek exposes tools to the LLM as JSON schema definitions. Current tools: `read`, `grep`, `list_dir`, `write`, `edit`, `bash`, `git`, `webfetch`, `ask_user`, `agent`, `enter_worktree`, `exit_worktree`, `monitor`, `plan`, `propose`, `Skill`, `skill_fetch`, `skill_commit`, `memory_observe`, `memory_remember`, `memory_amend`, `memory_archive`, `memory_recall`.
 
 **Two ways external tools join the same registry** — both through one MCP client stack (`pkg/mcp` stdio transport + handshake + `tools/list`, bridged by `internal/tools/mcptool`), never a second implementation: `~/.seek/mcp.json` at startup (tools named `<server>__<tool>`, live until process exit) and an ACP client's `session/new`/`session/load` `mcpServers` (named `mcp__<server>__<tool>`, reaped when the session's transport ends). Names are folded into the provider alphabet `^[a-zA-Z0-9_-]{1,64}$` on the injected path — MCP allows dots, model APIs do not. `internal/acp` stays transport-only (it does not import `internal/tools`); the wiring lives in `cmd/seek/acp_mcp.go`.
 
@@ -68,7 +68,9 @@ seek is DeepSeek-first but provider-agnostic. The architecture splits into two t
 
 **Critical rule (CI-enforced)**: `pkg/deepseek` must not import `pkg/llm`. DeepSeek-specific optimisations must never be lowered into a generic interface.
 
-Code: `pkg/deepseek/` · `pkg/llm/` · `pkg/agent/` (type switch between tiers).
+**`pkg/retry`** is the one exception both lanes are allowed to import: transport retry policy is neither a DeepSeek optimisation nor an llm abstraction. One `Policy` + `Ladder` per request (the same ladder spans a streaming request's OPEN and READ phases, so "N attempts" is N POSTs on the wire), failure-class-dependent waits (Fast walks 0.5/1/2/4s with jitter; Timeout retries once after 3s; Empty twice), `Retry-After` honoured when it fits, cumulative budget as the second bound. Non-streaming calls keep one retry — they re-send whole payloads.
+
+Code: `pkg/deepseek/` · `pkg/llm/` · `pkg/retry/` · `pkg/agent/` (type switch between tiers).
 
 ---
 
@@ -113,7 +115,7 @@ Code: `internal/subagent/` · `internal/worktree/` · `internal/tools/agent/`.
 
 seek runs **no resident daemon**. Scheduling delegates to the OS (launchd / systemd / cron / Task Scheduler), which invokes `seek cron tick` once a minute.
 
-- **Three input sources** — scheduled jobs (`seek cron create`), model self-scheduled wakeups (`schedule_wakeup` tool), external triggers (JSON files in `~/.seek/cron/triggers/`).
+- **Two input sources** — scheduled jobs (`seek cron create`, one-shot `--max-runs 1` jobs included; the model-facing `schedule_wakeup` tool was retired 2026-12-09, card c_fwukll) and external triggers (JSON files in `~/.seek/cron/triggers/`).
 - **Explicit env injection** — opt-in `~/.seek/cron/env` overlay file (dotenv format).
 
 Guide: [`docs/guide-cron.md`](guide-cron.md).  
@@ -161,3 +163,13 @@ Not in v1: session-state handover / resume-after-restart (the detach full semant
 - **The context meter is a projection, not a table.** Each completed model turn emits one `usage_update` (`session/update`) with ACP's own `used`/`size`; the numbers are the LAST turn's prompt+completion against `budget.Limit(model)` with `budget.Classify`'s 0.60/0.75 — exactly what the TUI's `formatBudget` and the Web ContextMeter read. A cumulative token sum would inflate quadratically (every turn re-sends the history); a second threshold table would drift from the surfaces users already trust. Extras (`percent`/`severity`, the threshold-crossing alert frame) ride the spec's `_meta` namespace, never new top-level fields (`internal/acp/usage.go`, `guide-zed.md` §5.6).
 
 Code: `internal/acp/` · `cmd/seek/acp_approval.go` · `cmd/seek/visioninput.go` · Guide: [`docs/guide-zed.md`](guide-zed.md).
+
+---
+
+## 13. Repo-wide guards (`internal/guards`)
+
+Three conventions that were only prose are now predicates. Each guard must pass on the real tree, must catch a synthesised fixture that violates it, and must prove it inspected a non-empty set — a guard that silently stops matching fails `go test` instead of going quietly green.
+
+- **kernel direction** — no new `kernel -> non-kernel` in-module import; the two remaining unclassified edges are pinned in `kernelEdgesPinned` (`pkg/agent -> internal/hooks` was inverted via `internal/agenthook`, v8 U3) and a *stale* pin fails too. `scripts/kernel-deps.sh` stays advisory (always exit 0) and is now the report, not the gate; the guard scans the whole release matrix (linux/darwin/windows × amd64/arm64), so an edge declared in a `_windows.go` or `_arm64.go` file is caught from any host.
+- **schema byte-stability** — every `Tool.Schema()` must be `return <package-level value | struct field>`; a call or literal is rejected at `go test` time, closing the "the new tool forgot its idempotency test" hole.
+- **test home isolation** — a test function that reaches a home-rooted `internal/paths` helper must pin `SEEK_HOME` somewhere on its same-package call path (helpers included: the original leak travelled through a shared fixture). `internal/paths` itself is exempt — it defines `Home()`. **Known gap:** the walk is same-package only; a leak through a *cross-package* helper is not statically visible.
