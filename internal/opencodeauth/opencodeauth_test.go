@@ -503,7 +503,7 @@ func TestStore_PermissionsAndCorruption(t *testing.T) {
 	if info.Mode().Perm() != 0o600 {
 		t.Errorf("mode = %v, want 0600", info.Mode().Perm())
 	}
-	if _, err := os.Stat(filepath.Join(home, "opencode-auth.json.tmp")); err == nil {
+	if m, _ := filepath.Glob(filepath.Join(home, "opencode-auth.json.*.tmp")); len(m) != 0 {
 		t.Error("temp file left behind")
 	}
 

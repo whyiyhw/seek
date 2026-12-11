@@ -326,8 +326,8 @@ func TestCache_RoundTripCorruptAndMissing(t *testing.T) {
 	if !ok || len(got.Models) != 1 || got.Models[0].ID != "x" {
 		t.Fatalf("round trip = %+v ok=%v", got, ok)
 	}
-	// No .tmp left behind (SaveCached writes <path>.tmp then renames).
-	if _, err := os.Stat(filepath.Join(home, "opencode-catalog.json.tmp")); err == nil {
+	// No temp left behind (SaveCached stages a unique *.tmp then renames).
+	if m, _ := filepath.Glob(filepath.Join(home, "opencode-catalog.json.*.tmp")); len(m) != 0 {
 		t.Error("temp file left behind")
 	}
 

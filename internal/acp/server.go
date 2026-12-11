@@ -135,6 +135,18 @@ type AgentCapabilities struct {
 	// (feature-vision; M-P.5's OCR-to-text is long gone). Omitted when zero
 	// so a text-only agent stays silent.
 	PromptCapabilities PromptCapabilities `json:"promptCapabilities"`
+	// MCPCapabilities declares which non-stdio McpServer variants
+	// session/new may carry. The schema defaults both to false, and
+	// clients filter on it (Paseo drops its own http "paseo" server only
+	// when http === false), so http must be said out loud.
+	MCPCapabilities MCPCapabilities `json:"mcpCapabilities"`
+}
+
+// MCPCapabilities is ACP's McpCapabilities. SSE (the deprecated
+// HTTP+SSE MCP transport) is not spoken, so it stays false and omitted.
+type MCPCapabilities struct {
+	HTTP bool `json:"http,omitempty"`
+	SSE  bool `json:"sse,omitempty"`
 }
 
 // SessionCapabilities is the ACP sessionCapabilities object. Only the
@@ -169,8 +181,8 @@ type PromptCapabilities struct {
 type NewSessionParams struct {
 	Cwd string `json:"cwd"`
 	// MCPServers is the client's MCP roster for this session (ACP schema
-	// NewSessionRequest.mcpServers). seek connects its stdio entries for
-	// the session's lifetime and registers their tools as
+	// NewSessionRequest.mcpServers). seek connects its stdio and http
+	// entries for the session's lifetime and registers their tools as
 	// "mcp__<server>__<tool>" (backlog ⑦, internal/acp/mcp.go). Absent or
 	// empty ⇒ exactly the pre-passthrough behaviour: no child processes,
 	// no extra tools, no prompt bytes.

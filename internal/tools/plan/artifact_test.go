@@ -242,8 +242,8 @@ func TestWriteArtifact_NoTmpLeftBehindOnSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
-		t.Errorf(".tmp sibling should be cleaned up after success, got %v", err)
+	if m, _ := filepath.Glob(path + ".*.tmp"); len(m) != 0 {
+		t.Errorf(".tmp sibling should be cleaned up after success, got %v", m)
 	}
 }
 

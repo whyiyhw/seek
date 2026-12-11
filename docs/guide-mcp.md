@@ -1,6 +1,6 @@
 # MCP Server Configuration
 
-seek can connect to external tools via the [Model Context Protocol](https://modelcontextprotocol.io/) (MCP). Each MCP server you configure is started as a subprocess and its tools are merged into seek's tool set.
+seek can connect to external tools via the [Model Context Protocol](https://modelcontextprotocol.io/) (MCP). Each MCP server you configure is started as a subprocess (or reached over HTTP) and its tools are merged into seek's tool set.
 
 ## Config file location
 
@@ -30,6 +30,15 @@ The format is compatible with Claude Code and Cursor, so you can reuse an existi
 - **`command`** — the executable to launch.
 - **`args`** — command-line arguments (optional).
 - **`env`** — extra environment variables passed to the subprocess (optional).
+
+Remote servers use Claude Code's Streamable HTTP shape instead of `command` (a `url` with no `type` is read the same way, as Cursor writes it):
+
+```json
+{ "mcpServers": { "web": { "type": "http", "url": "https://host/mcp", "headers": { "Authorization": "Bearer …" } } } }
+```
+
+- **`url`** — the MCP endpoint, used verbatim. **`headers`** — sent on every request; values are literal (no `${VAR}` expansion) and never logged.
+- `"type": "sse"` (the deprecated HTTP+SSE transport) is not supported and is skipped with a stderr note.
 
 ## Name collisions
 

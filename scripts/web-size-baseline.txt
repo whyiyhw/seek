@@ -181,7 +181,7 @@
 #  主会话在主检出重跑 gate 自会落回该值。
 #  本次同时结清 ①+② 而非只抬 ①：合并闸是绝对字节数对 pin，留着 ② 不抬则闸
 #  恒红且无从 --force 之外落地（先例 c_vxh4ro 一次吸收 62 提交漂移，同姿势）。
-32034048
+32080905
 # 2026-12-03 c_tlkp4n 向下棘轮：−106288B（DELTA-added，32140336 → 32034048）。
 # 同路径非 -trimpath 实测（linux/amd64 CGO_ENABLED=0，本 worktree）：
 # 32228037B → 32121749B（−106288B）；-trimpath 交叉核：32150971B → 32048371B
@@ -318,3 +318,10 @@
 # 模型下拉的菜单表来自 modelcap 既有 curation 表（不是第三份模型表）。
 # 抬 pin 只认本卡 delta（31895229 → 31922846）；-trimpath 交叉核 31957869
 # → 本卡 32035220 同样 +27617B 量级（两口径同差）——不吸收既有未棘轮漂移。
+# 2026-12-11 c_zbxkgu ACP effort 选项 + plan / available_commands / session_info
+# 更新（本卡 delta +46857B，DELTA-added）：同机同路径 web-gate 实测，基线 =
+# main 07f8dac0 32199297B → 本卡（已合 main）32246154B。增量全是 Go：
+# cmd/seek/acp_effort.go / acp_plan.go / acp_commands.go 与 internal/acp/updates.go
+# 的 wire 形状 + 接线，没有页面资产改动（webfrontend.html / static/ 零字节）。
+# 抬 pin 只认本卡 delta（32034048 → 32080905）；main 上今天其他卡合入留下的
+# ~165KB 未棘轮漂移不吸收（同 c_lf2qrc 归因口径，谁长谁棘轮）。
