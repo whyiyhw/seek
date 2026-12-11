@@ -280,6 +280,14 @@ func TestMain(m *testing.M) {
 		stubMCPMain()
 		os.Exit(0)
 	}
+	// The stdout-stream harness guard (c_ybvcj5) needs a child that writes a
+	// known number of lines and exits, without seek's startup cost. Same
+	// re-exec-the-test-binary shape as the MCP stub above — a shebang stub
+	// can't be the exec target on Windows.
+	if len(os.Args) > 1 && os.Args[1] == "-stream-helper" {
+		childStreamHelper()
+		os.Exit(0)
+	}
 	code := m.Run()
 	if seekBinDir != "" {
 		_ = os.RemoveAll(seekBinDir)
