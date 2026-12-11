@@ -1,6 +1,7 @@
 ### 首启向导一次性——任一车道已有 key 时，另一个车道缺 key 没有任何引导入口
-- **Saw**: 装了 DeepSeek key 的机器上 `seek --provider=opendesign` 缺 key 只有 `no OpenDesign API key — …` + exit 1；向导不再出现，`seek auth` 只服务 opencode。
-- **Why**: 两处闸互锁：`run()` 的闸是 `*providerFlag == "" && shouldTriggerWizard()`；`shouldTriggerWizard` 扫 `providerOptions` 全量 env + config——**任意**车道有凭证就 return false；`buildProvider` 的 key 检查是终点错误。
-- **Fix**: 卡 `c_rg4nl2`：新增 `missingKeyProvider`（只看**目标**车道 + 交互式判据），交互式缺 key 复用 `promptAPIKey` 并 `config.SetKey`/`Save`；`seek auth <lane>` 泛化为可重入入口（`runAuthCommand`）；第 3–4 步抽成 `verifyAndSaveKey(…, setDefault bool)`，向导独享 `default_provider` 填充。
-- **Lesson**: 「只在空环境触发」的引导 = 只有一次机会；用户补第二个 provider 是常态，别把入口绑在「全局为空」上，判据要按**目标**车道而非全局面。「交互式」≠「有 TTY」：`acp` / `goal` / `autopilot` 同样无人值守（`startupKeyPromptAllowed`）。
-- **Refs**: `cmd/seek/setup.go`、`cmd/seek/auth.go`、`cmd/seek/main.go`、`internal/config/config.go`（`KeyFor`）。
+- **Saw**: ① 装了 DeepSeek key 的机器上 `seek --provider=opendesign` 缺 key 只有 `no OpenDesign API key — …` + exit 1；向导不再出现，`seek auth` 只服务 opencode。② `seek --provider=opendesign < /dev/null`（cron / systemd 最常见的手势）弹出「opendesign has no credential — paste one now」，读 stdin 到 EOF 报 `setup: aborted at key entry`；管道 `printf '' | seek …` 反而正确报单行错误。
+- **Why**: ① 两处闸互锁——`run()` 的闸是 `*providerFlag == "" && shouldTriggerWizard()`，而 `shouldTriggerWizard` 扫 `providerOptions` 全量 env + config，**任意**车道有凭证就 return false；`buildProvider` 的 key 检查是终点错误。② `stdinIsTTY` 用 `stat.Mode()&os.ModeCharDevice != 0`，而 `/dev/null` 与 Windows 的 `NUL` 都是字符设备——这一位只回答「按字节流访问」，不回答「有没有人在敲键盘」，PTY 与 /dev/null 完全相同。
+- **Fix**（卡 c_rg4nl2）：新增 `missingKeyProvider`（只看**目标**车道 + 交互式判据），交互式缺 key 复用 `promptAPIKey` 并 `config.SetKey`/`Save`；`seek auth <lane>` 泛化为可重入入口（`runAuthCommand`）；第 3–4 步抽成 `verifyAndSaveKey(…, setDefault bool)`。`stdinIsTTY` 改用 `isatty.IsTerminal || isatty.IsCygwinTerminal`（`hooks_trust.go` 早已在用）；`TestStdinIsTTY_DevNullIsNotATerminal` 直接开 `os.DevNull` 断言为假。
+- **Lesson**: 「只在空环境触发」的引导 = 只有一次机会；用户补第二个 provider 是常态，判据要按**目标**车道而非全局面。「交互式」≠「有 TTY」，也≠「stdin 是字符设备」——问「现在是人还是脚本」用 `isatty`；反例 `/dev/null`、`/dev/zero`、`NUL`，`stdinIsPiped` 同理会把 /dev/null 判成「有管道输入」。另注 `acp` / `goal` / `autopilot` 同样无人值守（`startupKeyPromptAllowed`）。
+- **并入**（c_ftnfpp 合二为一，旧标题仍可 grep）: 「「有 TTY」不等于「stdin 是字符设备」——/dev/null 让无人值守启动停在一个没人能答的粘贴提示上」。
+- **Refs**: `cmd/seek/setup.go`、`cmd/seek/auth.go`、`cmd/seek/main.go`（`startupKeyPromptAllowed`）、`internal/config/config.go`（`KeyFor`）、卡 c_rg4nl2
