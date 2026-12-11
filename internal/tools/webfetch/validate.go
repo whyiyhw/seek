@@ -22,7 +22,7 @@
 // to `http://10.0.0.1/` is just as dangerous as a model that types
 // the URL directly.
 //
-// See docs/prd/feature-webfetch.md §2.3 for the full SSRF defense
+// See docs/prd/archive/feature-webfetch.md §2.3 for the full SSRF defense
 // layering and rationale.
 package webfetch
 

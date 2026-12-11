@@ -41,7 +41,7 @@ func sembleTools() []ToolInfo {
 	}
 }
 
-// goldenSemble is docs/prd/feature-mcp-client.md §3.2's example copy,
+// goldenSemble is docs/prd/archive/feature-mcp-client.md §3.2's example copy,
 // byte for byte (D3 acceptance: §3.2 示例文案为 golden).
 const goldenSemble = `MCP tools (external servers loaded this session):
 

@@ -1309,7 +1309,7 @@ func run() error {
 	// webfetch: opt-out via SEEK_NO_WEBFETCH for air-gapped /
 	// privacy-sensitive sessions. SEEK_WEBFETCH_ALLOW_HTTP opens
 	// the http:// scheme for internal docs sites. See PRD
-	// docs/prd/feature-webfetch.md.
+	// docs/prd/archive/feature-webfetch.md.
 	if !envBoolTrue("SEEK_NO_WEBFETCH") {
 		wfOpts := webfetch.DefaultOptions()
 		if envBoolTrue("SEEK_WEBFETCH_ALLOW_HTTP") {

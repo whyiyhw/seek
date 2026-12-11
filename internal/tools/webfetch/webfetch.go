@@ -17,7 +17,7 @@
 //   - JS rendering, PDF parsing, binary content
 //   - caching — every call is independent
 //
-// See docs/prd/feature-webfetch.md for the full design + threat model.
+// See docs/prd/archive/feature-webfetch.md for the full design + threat model.
 
 package webfetch
 

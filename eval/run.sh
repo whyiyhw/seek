@@ -467,7 +467,7 @@ extract_metric() {
       # before it the bridge registered bare server-side names
       # (prefix only on conflict), so this reads 0 even when MCP
       # tools are actively used. Basis of the mcp-semble-routing
-      # three-arm comparison, docs/prd/feature-mcp-client.md §5.2.
+      # three-arm comparison, docs/prd/archive/feature-mcp-client.md §5.2.
       $JQ -s '[.[] | select(.type=="tool_start" and ((.name // "") | test("__")))] | length' "$path"
       ;;
     list_dir_calls)

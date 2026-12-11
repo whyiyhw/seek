@@ -1,6 +1,6 @@
 # mcp-semble-routing: arm a1 / probe nl
 
-Three-arm comparison case for MCP tool routing (docs/prd/feature-mcp-client.md §5.1–§5.4, card MCP-D4).
+Three-arm comparison case for MCP tool routing (docs/prd/archive/feature-mcp-client.md §5.1–§5.4, card MCP-D4).
 
 - **Arm a1**: no mcp.json in the scratch SEEK_HOME — MCP never registered (baseline: the grep/read workflow ceiling)
 - **Probe nl**: natural-language intent locate — the POSITIVE routing case (semantic search should win; PRD §5.4 #1/#2)

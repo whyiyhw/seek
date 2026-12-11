@@ -27,7 +27,7 @@ type ServerEntry struct {
 	// this server is for and when to reach for its tools. When set, it
 	// replaces seek's own per-server copy in the system-prompt MCP
 	// section verbatim — the user knows their server better than seek
-	// does (docs/prd/feature-mcp-client.md §3.2, tier 1 of 3).
+	// does (docs/prd/archive/feature-mcp-client.md §3.2, tier 1 of 3).
 	Hint string `json:"hint,omitempty"`
 }
 

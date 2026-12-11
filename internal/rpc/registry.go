@@ -7,7 +7,7 @@ package rpc
 // (internal/controlplane/webfrontend_rpc.go). The stdio Server keeps
 // its own frozen 3-method switch in server.go forever: the IDE line
 // was closed 2026-11-16 (ACP covers IDE drive; see the status header
-// of docs/prd/feature-inspect-rpc.md) — stdio never adopts this
+// of docs/prd/archive/feature-inspect-rpc.md) — stdio never adopts this
 // registry and never grows its method set.
 
 import (

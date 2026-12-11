@@ -1,6 +1,6 @@
 # mcp-semble-routing: arm a2 / probe symbol
 
-Three-arm comparison case for MCP tool routing (docs/prd/feature-mcp-client.md §5.1–§5.4, card MCP-D4).
+Three-arm comparison case for MCP tool routing (docs/prd/archive/feature-mcp-client.md §5.1–§5.4, card MCP-D4).
 
 - **Arm a2**: semble registered, guidance OFF (mcp_prompt:false per PRD §5.1)
 - **Probe symbol**: exact-symbol locate — the ANTI-OVER-GUIDANCE case (grep should win; PRD §5.4 #3)

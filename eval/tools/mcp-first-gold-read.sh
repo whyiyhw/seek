@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # mcp-first-gold-read.sh — offline first_gold_read for the
-# mcp-semble-routing case group (docs/prd/feature-mcp-client.md §5.2:
+# mcp-semble-routing case group (docs/prd/archive/feature-mcp-client.md §5.2:
 # "第几个 tool_call 首次 read 到 gold 文件（离线 jq 算，不进 vocab）").
 #
 # Usage: mcp-first-gold-read.sh <traces-dir>
