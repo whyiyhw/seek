@@ -2,7 +2,7 @@
 
 **所属版本**：独立 feature（[`archive/feature-vision.md`](archive/feature-vision.md) §五 M-V.4「工具产图路径」储备项的落地）· card c_ki7gdn
 **前置阅读**：[`archive/feature-vision.md`](archive/feature-vision.md)（D1 双形态序列化 / D2 持久层 vs 发送层 / D5 资产库 / D7 缓存）、[`archive/feature-deepseek-app-api.md`](archive/feature-deepseek-app-api.md)（附件第二家族的同站先例）、`docs/guide-vision.md`、`pkg/agent/inject.go`（回合边界追加 user 消息的先例）、`docs/pitfalls/tool-decorators/a-tool-decorator-silently-drops-the-optional-interfaces-the-agent-upcasts-to.md`
-**状态**：📐 **设计稿**（2026-12-11）。只出文档，不动代码；§10 是拆卡建议，§11 待拍板。依赖并行卡 c_vwxtsx（`read` 对二进制/图片返回一行描述，不再吐原始字节）。
+**状态**：✅ **已实施**（2026-12-11，card c_ki7gdn，§10 步骤 1–5）。§11 五问已拍板；真 API 探针结果回填在 §9/§13，偏差记在 §13。依赖 c_vwxtsx（已合入 main efbfb9a4）；TUI `/new` 重建的 `ImageLoader` 依赖 c_6bz57e。
 
 **一句话**：今天图片只能由**人**附进来（TUI 粘贴 / `@img`、ACP `image` block、web attach）；agent 自己 `read` 一张截图，只能拿到文字。本特性让**视觉模型**上的 `read` 真正"看到"图片：工具结果仍是一行文字，图片以**紧随该批工具结果之后追加的一条 user 消息**进历史，复用现有资产库、`ResolveImages`、`WithoutImages` 与三家 adapter 的图片编码。**不改 `read` 的参数 schema，不改 `pkg/deepseek` / `pkg/llm` 的类型，不改 session schema（仍是 3）。**
 
@@ -55,7 +55,7 @@
 
 | 情形 | 工具结果（`RoleTool` content） | 之后 |
 |---|---|---|
-| 视觉模型，附图成功 | `<abs> (214 KiB, image/png 1280x800) — image file, not shown as text.`<br>`[image attached in the next message · 1280x800]`（降采样时加 `· downscaled from 3024x1964`） | 本批工具结果之后追加一条 user 消息，带图 |
+| 视觉模型，附图成功 | `<abs>: PNG image, 1280x800, 214.0 KiB — read returns text only; the pixels are not shown.`（c_vwxtsx 的实际描述行）<br>`[image attached in the next message · 1280x800]`（降采样时加 `· downscaled from 3024x1964`） | 本批工具结果之后追加一条 user 消息，带图 |
 | 非视觉模型 | 描述行 + `[image not attached: the current model cannot view images]` | 无追加 |
 | 超限 / 解码失败 / 资产库不可用 | 描述行 + `[image not attached: <reason>]`（reason 见 §7） | 无追加 |
 
@@ -78,7 +78,7 @@ Images:  [{Asset: "3f9a0c1d2e4b.png"}]
 
 | 车道 | tool 消息能否带图 | 依据 |
 |---|---|---|
-| DeepSeek 直连 chat/completions | **未验证**。官方文档（2026-08-21，记于 archive/feature-vision §四）只写"图片**仅** user 消息，system/assistant 放图 → 400"，没提 tool | 注意 `toWire`（`vision.go`）**不检查 role**：任何带 `Images` 的消息都会被编码成数组 content，所以"不往 tool 消息放图"必须由调用方保证（§9 加守卫） |
+| DeepSeek 直连 chat/completions | **实测不能**（2026-12-11，P4）：tool 消息放 `image_url` 数组 → 200，但模型答"看不到图"——静默丢弃；OpenDesign 同 | 注意 `toWire`（`vision.go`）**不检查 role**：任何带 `Images` 的消息都会被编码成数组 content，所以"不往 tool 消息放图"必须由调用方保证（`pkg/agent` 测试钉住） |
 | OpenAI 兼容（OpenDesign / OpenCode / GLM 走 `pkg/llm/compatible` → `openai`） | 适配器层面**不能**：`convertMessages` 的 `case "tool"` 只取 `m.Content`，`Images` 被忽略 | `pkg/llm/provider/openai/client.go:288`；`llm.Message.Images` 注释："Legal on user messages only" |
 | Anthropic | API 允许 `tool_result` 内嵌 image block（厂商文档；**本仓未验证**）；但适配器的 `contentBlock.Content` 是 `string` | `pkg/llm/provider/anthropic/client.go:139–155` |
 | Gemini | 适配器把 tool 消息编成 `functionResponse{response:{content:<string>}}` | `pkg/llm/provider/gemini/client.go:162` |
@@ -105,7 +105,7 @@ user      {content: 两行 "[image: … from read call_#1 …]" / "… call_#3 �
 
 - **DeepSeek 直连**：user 消息经 `toWire` 编成 `[{"type":"text",…},{"type":"image_url","image_url":{"url":"data:image/png;base64,…"}}]`——与人附图逐字同形。
 - **OpenAI 兼容**：`contentFor` 出同样的数组形；tool 消息仍是纯字符串。
-- **Anthropic**：适配器把连续 tool 消息并成一条 `user{tool_result…}`，随后这条图片 user 消息成为**第二条连续 user 消息**。Anthropic 文档称连续同角色消息会被合并（**本仓未验证**；inject 先例在该车道产生同样形状）→ 探针 P9。
+- **Anthropic**：适配器把连续 tool 消息并成一条 `user{tool_result…}`，随后这条图片 user 消息成为**第二条连续 user 消息**。Anthropic 文档称连续同角色消息会被合并（**未验证**：无 Anthropic key，P9 未跑；适配器形状由 `TestBuildRequest_ToolResultThenUserImage` 钉住）。
 - **Gemini**：每条 tool 消息本就各自成一条 `user{functionResponse}`，多工具批次今天就产生连续 user content；图片消息再接一条 `user{text, inlineData}`。
 
 **不做**适配器专属优化（如 Anthropic 把图并进 `tool_result`）：那会让同一历史在不同车道有两种语义形状，且首版没有收益证据。P4 探针记录"tool 消息带图"在各车道的真实反应，留作后续选项。
@@ -131,7 +131,7 @@ func WithImageSink(ctx context.Context, sink func(ImageCandidate)) context.Conte
 func ImageSinkFrom(ctx context.Context) func(ImageCandidate) // nil = 不附图
 ```
 
-- **谁决定要不要看**：`pkg/agent` 在 `dispatchTool` 处、每次调用时判定——`modelcap.Vision(a.cfg.Model) && a.cfg.ImageLoader != nil && a.cfg.ToolImageStore != nil && a.cfg.ToolImages`。全真才装 sink。与发送期能力门同一权威、同一时机口径（`/model` 随时可换）。
+- **谁决定要不要看**：`pkg/agent` 每次调用时判定（`sinkCtx`）。**实施形态**（§13）：sink 是 `*tools.ImageSink{Decline string; Put func(ImageCandidate)}`。`ToolImages` 关 → 装 **nil**（清掉外层 sink，子代理不会把图漏进父批次），`read` 输出与 c_vwxtsx 逐字节一致；开但 `!modelcap.Vision` 或 `ImageLoader`/`ToolImageStore` 为 nil → 装**拒收** sink（`Decline` 非空，`read` 不解码只报命中），agent 补 `[image not attached: <原因>]`；全真 → 正常 sink。与发送期能力门同一权威、同一时机口径（`/model` 随时可换）。
 - **`read` 做什么**：sink 为 nil → 只返回描述行 + not-attached 状态行；sink 非 nil → 适配图片（§7）→ `sink(candidate)` → 返回描述行（状态行由 agent 补，见下）。`read` 不 import `modelcap`、不碰资产库。
 - **状态行由 agent 统一补**：只读工具在一批里**并发**执行（`agent.go` :1262 起），若让 `read` 自己判上限，谁先抢到名额不确定。agent 在 `wg.Wait()` 后按**调用顺序**逐个裁决（批上限、会话预算，§7），再 `assets.Store`（经 `Config.ToolImageStore`，main 注入），再给对应 tool 消息补状态行。结果对同一批输入确定。
 - **原子追加**：tool 消息与图片 user 消息用**一次** `appendMessage(toolMsgs..., imgMsg)` 落历史。中途取消时要么都在、要么都不在，不会出现"工具结果说附了图、历史里没有图"的半态。
@@ -149,7 +149,7 @@ func ImageSinkFrom(ctx context.Context) func(ImageCandidate) // nil = 不附图
 - **工具 schema 字节不变**：参数 schema 不动。唯一可能的变化是 description 加一句"images are shown to vision-capable models"（§11 Q2），推荐与 c_vwxtsx 的 description 改动**同一发版**落地，让 `tools` 前缀只变一次。会话内工具列表本就冻结（`Registry.Wire` 的 `sync.Once`），所以影响仅限"升级后第一个请求的跨会话缓存"。
 - **代价**：
   - 首次：图片 user 消息本身是 miss。DeepSeek 直连每图封顶 384 token（archive/feature-vision §四，官方 2026-08-21），按 `deepseek-flash` $0.30/M miss ≈ **$0.00012/图**；之后每轮按 hit $0.006/M ≈ **$0.0000023/图/轮**。
-  - 图片 token 参与前缀缓存已有实测（archive/feature-vision M-V.3：带图会话 resume 后命中 49.2%），但**那是 DeepSeek 直连**；OpenDesign 网关上的图片 token 计数与缓存**未验证** → 探针 P5/P7。
+  - **实测**（2026-12-11，P7）：32/48/64 px 小图在 DeepSeek 直连与 OpenDesign 上都计 **184** prompt token（613 vs 纯文本 429）。缓存（P5 + 真 E2E）：OpenDesign 续轮命中覆盖图片（512/640；E2E resume 10240/10325）；DeepSeek 直连在探针窗口内命中停在图片消息之前（384/640；E2E resume 9856/10080，整体仍 97.8%）——直连图片段是否入缓存**未定论**，影响 ≤ 每图 184 token 的 miss 价。
   - 真正的成本是**上行字节**：base64 data URL 每个请求都重发历史里的所有图。这是 §7 会话预算存在的原因，而非 token 价。
 
 ---
@@ -185,7 +185,7 @@ func ImageSinkFrom(ctx context.Context) func(ImageCandidate) // nil = 不附图
 
 **权限/路径边界与 `read` 完全一致**：图片分支在 `read` 现有的 `policy.Resolve` + `policy.Check(KindRead)` **之后**，用同一个已解析路径打开同一个文件——不是第二条读路径，不存在边界漂移。plan-analyze 下 `read` 照常可用（只读），看图同样可用。注意：读到的图会以快照形式拷进 `~/.seek/projects/<id>/assets/`，即使原文件在项目外——这与人附图的现状相同（`visioninput.go` copy-at-submit），在 guide 里写明。
 
-**估算**（1568×1000 截图，PNG 约 300 KB–1.5 MB）：DeepSeek 直连 ≤384 token/图；20 张图满预算时每请求多上行 ~10–40 MB。Anthropic（≈ w×h/750 token，约 1.6K/图）与 OpenAI 系（按 tile 计）的数字来自厂商文档，**本仓未验证**；OpenDesign 网关的计数**未知** → P7。
+**估算**（1568×1000 截图，PNG 约 300 KB–1.5 MB）：DeepSeek 直连 ≤384 token/图；20 张图满预算时每请求多上行 ~10–40 MB。Anthropic（≈ w×h/750 token，约 1.6K/图）与 OpenAI 系（按 tile 计）的数字来自厂商文档，**本仓未验证**；OpenDesign 网关小图实测 184 token/图（P7）；大图计数未测。
 
 ---
 
@@ -194,10 +194,10 @@ func ImageSinkFrom(ctx context.Context) func(ImageCandidate) // nil = 不附图
 | 车道 | 行为 | 需要的改动 |
 |---|---|---|
 | **TUI** | `↳ read(shot.png)` 工具行之下一行暗色 `image attached · 1280x800 · 214 KiB`（或 not-attached 原因） | `update_agent.go` 处理 `ToolImageAttached`；replay 规则（§6） |
-| **`-p` / `--json`（butler）** | 主要受益者。新增一行 `{"type":"tool_image","id":<call>,"name":"read","path":…,"asset":…,"width":…,"height":…,"bytes":…,"attached":true}`（未附时带 `"reason"`）。`tool_end` 字段集不变 | `jsonLine` 加字段，**只增不改**（feature-web-frontend §2.5 契约）。butler 解析器是否忽略未知 `type` **未验证**，需确认 |
+| **`-p` / `--json`（butler）** | 主要受益者。新增一行 `{"type":"tool_image","id":<call>,"name":"read","path":…,"asset":…,"width":…,"height":…,"bytes":…,"attached":true}`（未附时只带 `"reason"`）。`tool_end` 字段集与内容不变；print 模式 stderr 一行 | `jsonLine` 加字段，**只增不改**。本仓 fold（`webfrontend_stream.go` `default: return nil`）已核实丢弃未知 type；**butler 自己的解析器未核实**（不在本仓） |
 | **ACP（Paseo）** | 工具卡照旧：`rawOutput: {"content": <工具结果文本>}`，即描述行 + `[image attached in the next message …]`。**不发** ACP `image` content block | `acpToolContent` 注释（2026-11-19）：Paseo 的 zod 对 content 数组无容错，一个非 diff 项就让整条 `tool_call_update` 校验失败、卡片永远转圈。要发缩略图须先对 Paseo 做专门探针，另开卡 |
 | **serve / web** | 子进程是 `seek -p --json`（`internal/controlplane/executor.go`），工具卡显示 `tool_end` 文本；`tool_image` 行被忽略（是否安全忽略需核 `webfrontend_stream.go`）。Web 在 v8 §10 冻结期，**不加缩略图** | 无（冻结期后可用资产面显示缩略图） |
-| **子代理** | 子 agent 用自己的模型判能力（路由可能换车道） | `subagent_glue.go:300` 的 `agent.Config` **今天没有 `ImageLoader`**；必须补上 `ImageLoader` + `ToolImageStore`，否则 sink 不装（安全降级为描述行）。资产库与父会话同项目共享 |
+| **子代理** | 子 agent 用自己的模型判能力（路由可能换车道） | 已补 `ImageLoader` + `ToolImages` + `ToolImageStore`（`subagentRunnerOpts`）。资产库与父会话同项目共享 |
 | **autopilot / goal** | 走同一 agent loop，无特殊处理 | 无 |
 
 ---
@@ -247,13 +247,15 @@ func ImageSinkFrom(ctx context.Context) func(ImageCandidate) // nil = 不附图
 4. **车道**：`--json` `tool_image` 行、TUI live + replay、子代理与 `/new` 重建处补 `ImageLoader`（见下注）、transcript 消费者审计、config `read.view_images`、`docs/guide-vision.md` 一节。
 5. **探针 P1–P9 + E2E**，回填 §3/§7 的"未验证"。
 
-> 注：`cmd/seek/main.go:2545`（TUI `/reset`、`/new` 重建 agent）的 `agent.Config` 也没有 `ImageLoader`（以及 `FileResolver`、`Hooks`）。若属实，则今天 `/new` 之后人附图在 DeepSeek 车道会在 marshal 时报 "run ResolveImages before sending"，在二线车道被错误地提示"模型不支持图片"。这与本卡无关但同一根因，建议单独开卡核实。
+> 注：TUI `/reset`、`/new` 重建缺 `ImageLoader` / `FileResolver` / `Hooks`，由 c_6bz57e 修。本卡只在重建处加了 `ToolImages` + `ToolImageStore`：c_6bz57e 合入前，`/new` 之后 `read` 看图会拒收并写 `[image not attached: this session has no image store]`；合入后自动可用（两卡改同一个 struct 字面量，合并时注意）。
 
 ---
 
-## 11. 待拍板
+## 11. 拍板记录
 
-| # | 问题 | 推荐 |
+**已拍板（2026-12-11，用户，全部按推荐）**：Q1 扩展 `read`，不加新工具；Q2 加那一句 description，与 c_vwxtsx 同一发版；Q3 按表首发（1568 px / 2 MiB / 每批 4 / 会话 20 张且 32 MiB）；Q4 默认开，config `read.view_images=false` 关；Q5 首版不做 Anthropic `tool_result` 内嵌图，统一追加 user 消息。
+
+| # | 问题 | 推荐（= 决定） |
 |---|---|---|
 | Q1 | 入口：扩展 `read`（A）还是新工具 `view_image`（B）？ | **A**。零新工具，模型对图片调 `read` 本就是看图意图；B 多一轮往返和一份 description 维护 |
 | Q2 | `read` 的 description 要不要加一句 "Images (png/jpg/gif/webp) are shown to vision-capable models"？会让 `tools` 前缀字节在升级后变一次 | **加**，与 c_vwxtsx 的 description 改动**同一发版**，只破一次跨会话缓存；不加的话 butler 车道的模型多半不知道 `read` 能看图，会继续走 OCR |
@@ -270,3 +272,21 @@ func ImageSinkFrom(ctx context.Context) func(ImageCandidate) // nil = 不附图
 - 不给 ACP / web 发缩略图（Paseo 校验风险 / web 冻结期）。
 - 不引入 `golang.org/x/image`（WebP 解码、高质量缩放）：stdlib first。
 - 不让其它工具（webfetch 图档、截图工具）产图——sink 机制是通用的，接哪个工具另开卡。
+
+---
+
+## 13. 实施记录与偏差（2026-12-11，c_ki7gdn）
+
+**落地**：`internal/imgfit`（stdlib，入 kernel 清单，零模块内依赖；WebP 头解析从 `read/binary.go` 挪来）→ `internal/tools` `ImageSink` / `ImageCandidate` → `read/image.go` `offerImage` → `pkg/agent/toolimage.go`（`sinkCtx`、`adjudicateToolImages`、`historyImageBudget`、`IsToolImageMessage`）+ `ToolImageAttached` 事件 → `cmd/seek`（config、资产库 store、`tool_image` 行、子代理、重建）→ TUI live/replay → transcript 消费者。
+
+**与设计稿的偏差**（以代码为准）：
+
+1. **`read` 自身输出在任何情况下都不变**，状态行一律由 agent 补。非视觉 / 无 store 走"拒收 sink"而非"不装 sink"，同时满足"无 sink 逐字节一致"与"非视觉要有状态行"（§4.1）。sink 是结构体，不是裸 func。
+2. **描述行**按 c_vwxtsx 实际文字（"…— read returns text only; the pixels are not shown."），后接状态行；两句略有张力，但 P1/P3/E2E 模型都答对。
+3. **标记**泛化为 `[image: <path> — from <tool> <call id>, attached natively · WxH · size]`；判定 = 首行以 `[image: ` 开头且含 ` — from ` 与 `, attached natively`（人附图标记没有 ` — from `）。
+4. **已合规的 PNG/JPEG 原样透传**（先完整解码验证：坏图进历史会让之后每个请求失败），不重编码；GIF 取首帧转 PNG；回退阶梯 PNG→JPEG q85→q75，JPEG→q90→q75。WebP 额外校验 RIFF 长度防截断（内容损坏仍检不出：stdlib 无解码器）。
+5. **一次 append**：tool 消息与图片消息一次 `appendMessage`，之后再逐条发 `MessageStart/End`（原先每条在 Start/End 之间 append）。
+6. **消费者审计**：TUI replay（暗行）、ACP load（跳过）、Markdown 导出（`## Tool image`）、suggester 窗口 / titlesug / memory distill+dream / skilldistill（跳过）。suggester 侧信道另加 `WithoutImages`（Asset-only 图会让它 marshal 失败，人附图早有此问题）。既有机器 user 消息（"continue"、guidance）同样被这些消费者当人话，**未处理**（超出本卡）。
+7. 没加 `internal/guards` 守卫；"tool 消息永不带 Images" 由 `pkg/agent` 测试钉住。
+
+**探针**（tiny 图，2026-12-11）：P1 OpenDesign eco 200 "Red"；P3 直连 `deepseek-flash` 200 "Red"（带 / 不带 reasoning_content）；P4 两车道 tool 消息带图 200 但模型看不见；P5 见 §5；P6 图片消息后紧跟 user 消息两车道 200；P7 184 token/图；真 E2E（本仓二进制、临时 SEEK_HOME、key 走 env）两车道出 `tool_image` attached、答 Red，删原文件后 `--resume` 仍答 Red。**未跑**：P2（v4-pro）、P8（需 2 MiB 图，超出小图约定）、P9（无 Anthropic / Gemini key）。
