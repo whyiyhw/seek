@@ -45,7 +45,7 @@ MCP tools are merged into seek's standard tool set at startup, listed alongside 
 
 ## Prompt integration (design phase)
 
-The current MCP integration is a thin bridge: tools are available but the agent receives no special instruction about when to prefer an MCP tool over a built-in one. A planned enhancement ([`docs/prd/feature-mcp-client.md`](./prd/feature-mcp-client.md)) will add:
+The current MCP integration is a thin bridge: tools are available but the agent receives no special instruction about when to prefer an MCP tool over a built-in one. A planned enhancement ([`docs/prd/archive/feature-mcp-client.md`](./prd/archive/feature-mcp-client.md)) will add:
 
 - Prompt-layer guidance telling the agent which tool categories are available via MCP
 - Query-type routing (symbol lookup → `grep`; NL question → MCP semantic search)

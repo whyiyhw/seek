@@ -1,7 +1,7 @@
 # Feature: Web Frontend——control-plane 首个真实渠道 + inspect-rpc 数据面并入
 
 **所属版本**：独立 feature（平台化线，挂在 remote-control-plane 之下）
-**前置阅读**：[`feature-remote-control-plane.md`](feature-remote-control-plane.md)（父设计——Frontend 端口 / M2 路由 / M3 执行器 / D-C1…D-C5 全部本文复用；其 §8「未来增强」第一条「网页（WS+SSE）」即本文）、[`feature-orchestration.md`](feature-orchestration.md)（P2 任务面板对齐对象）、[`feature-inspect-rpc.md`](feature-inspect-rpc.md)（P3 并入评估对象）、[`docs/dsh-analysis.md`](../dsh-analysis.md) §7/§8.0（dsh web app 参考与两赛道论）、[`docs/guide-serve.md`](../guide-serve.md)
+**前置阅读**：[`feature-remote-control-plane.md`](feature-remote-control-plane.md)（父设计——Frontend 端口 / M2 路由 / M3 执行器 / D-C1…D-C5 全部本文复用；其 §8「未来增强」第一条「网页（WS+SSE）」即本文）、[`feature-orchestration.md`](feature-orchestration.md)（P2 任务面板对齐对象）、[`archive/feature-inspect-rpc.md`](archive/feature-inspect-rpc.md)（P3 并入评估对象）、[`docs/dsh-analysis.md`](../dsh-analysis.md) §7/§8.0（dsh web app 参考与两赛道论）、[`docs/guide-serve.md`](../guide-serve.md)
 **状态**：🧊 **冻结期（仅修 bug，禁止新功能扩张）**——2026-12-04 起 30 天，解冻门槛见 [`v8.md`](v8.md) §10（一次过率稳定 ≥75% 且人审中位 ≤30min）。设计稿（2026-11-13，卡 c_7pptol；同日返工对齐已交付 web MVP，见 §1.4）；2026-11-19 增补 §13「W5 对齐 dsh web UI」（卡 c_zdkwoa）。W0–W4 全部卡已交付，逐卡细节在 §13.1；冻结期内只修缺陷与减法
 **定位依据**：用户 2026-11-13 指认——多端通用主轴的关键缺口是「无 web 页」；同日飞书 adapter（M4/M5）撤销排期、首个 frontend 选型开放，web 是第一个落地的真实渠道。最小聊天回路已随卡 c_qucxtu 落地并进 main（§1.4），本文是它的完整化设计。
 

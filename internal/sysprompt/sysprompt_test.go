@@ -248,7 +248,7 @@ func TestComposeSubagent_OmitsExtraWhenEmpty(t *testing.T) {
 // guard: an empty MCPSection appends ZERO bytes — Compose output for
 // a no-MCP session must be byte-identical to a Header that never knew
 // the field existed. This is what keeps every existing user's prefix
-// cache hot across the MCP-D2 rollout (docs/prd/feature-mcp-client.md
+// cache hot across the MCP-D2 rollout (docs/prd/archive/feature-mcp-client.md
 // §3.1 "无 MCP 用户零失效").
 func TestCompose_MCPSection_ZeroBytesWhenEmpty(t *testing.T) {
 	base := Header{
