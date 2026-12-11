@@ -10,8 +10,10 @@
 // Only read operations are dispatched; mutating ones (push, commit,
 // reset, checkout, rebase, merge, clean, fetch, pull, clone,
 // worktree) are refused before exec.Command is even constructed.
-// permission.KindGit treats the tool as safe in every mode — the
-// safety property comes from THIS file, not from the policy.
+// The tool holds no *permission.Policy and never calls Check: that is
+// why it stays usable in plan mode and never prompts in ask mode. The
+// safety property comes from THIS file's package-level whitelist, not
+// from the permission policy — there is deliberately no git Kind.
 //
 // Defence in depth:
 //   - No shell. exec.Command("git", subcommand, args...) directly;
