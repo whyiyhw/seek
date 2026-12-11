@@ -102,7 +102,7 @@ func TestACPReplayUpdates_SystemSkippedAndSessionIDStamped(t *testing.T) {
 // TestACPReplayUpdates_ReplaysThinking: a saved assistant turn that
 // thought before it answered replays that thinking on the thought
 // channel, BEFORE the answer chunk — the same order a live turn produced
-// (2026-12-03, card acp-output-and-thinking).
+// (2026-12-03, card c_7caqcj).
 func TestACPReplayUpdates_ReplaysThinking(t *testing.T) {
 	ups := acpReplayUpdates("s", []deepseek.Message{
 		{Role: deepseek.RoleAssistant, ReasoningContent: "weighing options", Content: "the answer"},
@@ -291,4 +291,73 @@ func mustGetwd(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return wd
+}
+
+// TestACPReplayUpdates_NoReasoningNoThought: a transcript without
+// persisted reasoning (older sessions, non-thinking models) replays no
+// thought chunk at all — never an empty one.
+func TestACPReplayUpdates_NoReasoningNoThought(t *testing.T) {
+	ups := acpReplayUpdates("s", []deepseek.Message{
+		{Role: deepseek.RoleUser, Content: "q"},
+		{Role: deepseek.RoleAssistant, Content: "a"},
+		{Role: deepseek.RoleAssistant, ToolCalls: []deepseek.ToolCall{{
+			ID: "c1", Type: "function",
+			Function: deepseek.ToolCallFunc{Name: "bash", Arguments: `{"command":"false"}`},
+		}}},
+		{Role: deepseek.RoleTool, ToolCallID: "c1", Content: "$ false\n(exit=1, elapsed=1ms)\n"},
+		{Role: deepseek.RoleTool, ToolCallID: "orphan", Content: "no matching call"},
+	}, "/proj")
+	for _, u := range ups {
+		if u.Update.(map[string]any)["sessionUpdate"] == "agent_thought_chunk" {
+			t.Fatalf("no reasoning persisted → no thought chunk: %+v", ups)
+		}
+	}
+	// Replayed bash result has the live shape: {output, exitCode}.
+	bash := ups[3].Update.(map[string]any)
+	ro, ok := bash["rawOutput"].(map[string]any)
+	if !ok || ro["exitCode"] != 1 {
+		t.Fatalf("replayed bash rawOutput = %T %v", bash["rawOutput"], bash["rawOutput"])
+	}
+	// A tool result whose call is unknown (corrupt/truncated transcript)
+	// still replays, in the fallback shape, without a name.
+	orphan := ups[4].Update.(map[string]any)
+	if _, has := orphan["name"]; has || orphan["rawOutput"] != "no matching call" {
+		t.Fatalf("orphan tool result = %v", orphan)
+	}
+}
+
+// TestACPBackend_LoadSession_ReplaysPersistedReasoning: reasoning saved by
+// a live turn survives the JSONL round-trip (store.Save → session/load)
+// both into the agent's history and onto the thought channel.
+func TestACPBackend_LoadSession_ReplaysPersistedReasoning(t *testing.T) {
+	b, store := loadTestBackend(t)
+	stored := session.New("glm-5.3", mustGetwd(t), "sys", false, false)
+	stored.Messages = []deepseek.Message{
+		{Role: deepseek.RoleUser, Content: "q"},
+		{Role: deepseek.RoleAssistant, ReasoningContent: "思考：先读文件", Content: "answer"},
+	}
+	if err := store.Save(stored); err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	var thought string
+	if _, err := b.LoadSession(acp.LoadSessionParams{SessionID: stored.ID}, func(u acp.SessionUpdate) {
+		m := u.Update.(map[string]any)
+		kinds = append(kinds, m["sessionUpdate"].(string))
+		if m["sessionUpdate"] == "agent_thought_chunk" {
+			thought = m["content"].(map[string]any)["text"].(string)
+		}
+	}); err != nil {
+		t.Fatalf("LoadSession: %v", err)
+	}
+	if want := []string{"user_message_chunk", "agent_thought_chunk", "agent_message_chunk"}; !slices.Equal(kinds, want) {
+		t.Fatalf("replay = %v, want %v", kinds, want)
+	}
+	if thought != "思考：先读文件" {
+		t.Fatalf("thought = %q", thought)
+	}
+	hist := b.ag.Messages()
+	if last := hist[len(hist)-1]; last.ReasoningContent != "思考：先读文件" {
+		t.Fatalf("reasoning lost in the JSONL round-trip: %+v", last)
+	}
 }

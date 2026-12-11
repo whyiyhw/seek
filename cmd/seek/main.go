@@ -4668,35 +4668,22 @@ func acpRawValue(s string) any {
 	return s
 }
 
-// acpToolOutput shapes a tool result for paseo's detail panel.
+// acpToolOutput shapes a tool result as the object each paseo detail
+// builder reads. Paseo runs rawOutput through readRecord (non-object →
+// null) before its kind builders, so a bare string left every
+// execute/read/search/fetch card with only the command line and an empty
+// body (card c_7caqcj; checked against Paseo.app's bundled acp-agent.ts):
 //
-// Why this exists (card acp-output-and-thinking): sending the raw text
-// string loses the whole body of every non-edit tool card. Paseo's
-// `mergeToolSnapshot` keeps rawOutput as-is, but its per-kind detail
-// builders all go through `readRecord(rawOutput)` — `isRecord()` is
-// `typeof value === "object" && value !== null`, so a STRING is dropped
-// and `buildShellToolDetail`'s `readString(rawOutput, ["output"])`
-// returns undefined. The card then renders only the command line
-// (`$ git log`) with an empty body — the reported symptom.
+//	execute (bash/git/monitor) → {"output", "exitCode"?}  readString ["output","text"]
+//	read / search              → {"content"}              readString ["content","text"]
+//	fetch (webfetch)           → {"result"}               readString ["result","text","content"]
+//	failure                    → {"error"}                readErrorMessage ["message","error"]
+//	edit / think / other       → acpRawValue (the diff block or the
+//	                             default builder renders these; it shows
+//	                             a string or a parsed JSON value as-is)
 //
-// So: same text, wrapped in the object each kind's builder reads
-// (paseo packages/server/.../acp-agent.ts):
-//
-//	execute (bash/git/monitor) → {"output": text, "exitCode": N?}
-//	read    (read/list_dir/references) → {"content": text}
-//	search  (grep)                     → {"content": text}
-//	fetch   (webfetch)                 → {"result": text}
-//	errors                             → {"error": text} (readErrorMessage
-//	                                     reads ["message","error"])
-//	edit/write and everything else     → the old acpRawValue shape (an
-//	                                     edit card renders its diff block
-//	                                     instead, and "other" only
-//	                                     JSON-renders whatever it gets).
-//
-// rawOutput is `z.unknown()` in the ACP schema, so an object is exactly
-// as legal as a string — and, unlike a text content block (which
-// paseo's client zod rejects, see 3c1c03a2), it cannot poison the
-// update.
+// rawOutput is schema-unknown, so an object validates exactly like a
+// string — unlike a text content block, it cannot poison the update.
 func acpToolOutput(name, result string, err error) any {
 	if err != nil {
 		return map[string]any{"error": acpTruncate(err.Error(), acpRawCap)}
@@ -4708,8 +4695,10 @@ func acpToolOutput(name, result string, err error) any {
 	switch acpToolKind(name) {
 	case "execute":
 		out := map[string]any{"output": text}
-		if code, ok := bashExitCode(result); ok {
-			out["exitCode"] = code
+		if name == "bash" {
+			if code, ok := bashExitCode(result); ok {
+				out["exitCode"] = code
+			}
 		}
 		return out
 	case "read", "search":
@@ -4720,22 +4709,22 @@ func acpToolOutput(name, result string, err error) any {
 	return acpRawValue(text)
 }
 
-// bashExitCode pulls the exit code out of the bash tool's result header
-// ("$ cmd\n(exit=3, elapsed=…"). Best-effort: a result without the
-// header (a denial message, a monitor note) simply carries no
-// exitCode, and paseo renders the output alone.
+// bashExitCode reads N off the bash tool's result header
+// ("$ cmd\n(exit=N, elapsed=…"; N is -1 for a killed command). Only the
+// header is trusted — a body that merely contains "(exit=" (git log of
+// a commit message, a denial note) yields no code, never a wrong one.
 func bashExitCode(result string) (int, bool) {
-	const marker = "(exit="
+	if !strings.HasPrefix(result, "$ ") {
+		return 0, false
+	}
+	const marker = "\n(exit="
 	i := strings.Index(result, marker)
 	if i < 0 {
 		return 0, false
 	}
 	rest := result[i+len(marker):]
-	end := 0
-	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
-		end++
-	}
-	if end == 0 {
+	end := strings.IndexAny(rest, ",)")
+	if end <= 0 {
 		return 0, false
 	}
 	n, err := strconv.Atoi(rest[:end])

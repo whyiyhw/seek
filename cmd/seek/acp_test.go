@@ -87,12 +87,9 @@ func TestACPUpdate_Mapping(t *testing.T) {
 		t.Fatalf("bash args carry no path — no locations: %v", ts)
 	}
 
-	// Tool-call end, success: rawOutput is a KIND-SHAPED OBJECT (not a
-	// bare string). That shape is the fix for a real bug: paseo's detail
-	// builders all go through readRecord(rawOutput) and drop a string,
-	// so a text result showed an empty body (card
-	// acp-output-and-thinking). Assert the wrapper under both names —
-	// the commit and the pitfall both point here.
+	// Tool-call end, success: rawOutput is a KIND-SHAPED OBJECT, not a
+	// bare string — paseo's detail builders drop a string (readRecord),
+	// leaving an empty card body (card c_7caqcj).
 	teOK := upd(agent.ToolExecEnd{CallID: "c1", Name: "bash", Result: "ok", Args: `{"command":"ls"}`})
 	if teOK["sessionUpdate"] != "tool_call_update" || teOK["status"] != "completed" {
 		t.Fatalf("tool end ok → %v", teOK)
@@ -266,6 +263,14 @@ func TestBashExitCode(t *testing.T) {
 		{"permission denied: no header here", 0, false},
 		{"", 0, false},
 		{"(exit=abc)", 0, false},
+		// A killed command (client-terminal timeout) reports -1.
+		{"$ sleep 9\n(exit=-1, elapsed=200ms, TIMED OUT)\n", -1, true},
+		// Only the header counts: "(exit=" inside the body or without the
+		// "$ " first line yields nothing, never a wrong code.
+		{"a1b2 fix (exit=3 on retry)\n", 0, false},
+		{"$ echo hi\nhi (exit=9)\n", 0, false},
+		{"$ x\n(exit=, elapsed=1ms)\n", 0, false},
+		{"$ x\n(exit=12", 0, false},
 	}
 	for _, c := range cases {
 		got, ok := bashExitCode(c.in)
@@ -884,5 +889,69 @@ func TestACPUpdate_ModelMigrated(t *testing.T) {
 	}
 	if u.SessionID != "s1" {
 		t.Fatalf("sessionId = %q", u.SessionID)
+	}
+}
+
+// TestACPToolOutput_Edges: failure modes of the kind-shaped wrapper that
+// the main table above does not reach.
+func TestACPToolOutput_Edges(t *testing.T) {
+	// An error wins over a non-empty result (the failed card reads
+	// readErrorMessage(rawOutput)), and long errors are capped too.
+	long := strings.Repeat("e", acpRawCap+100)
+	out, ok := acpToolOutput("bash", "$ x\n(exit=1, elapsed=1ms)\n", errors.New(long)).(map[string]any)
+	if !ok || len(out) != 1 {
+		t.Fatalf("error must be the only key, got %v", out)
+	}
+	if s, _ := out["error"].(string); !strings.HasSuffix(s, "…[truncated]") || len(s) > acpRawCap+32 {
+		t.Fatalf("error text not capped: len=%d", len(s))
+	}
+	// Truncated execute output: still {output}, exitCode parsed off the
+	// UNtruncated header.
+	big := "$ cat big\n(exit=0, elapsed=1ms)\n" + strings.Repeat("x", acpRawCap*2)
+	out, _ = acpToolOutput("bash", big, nil).(map[string]any)
+	if s, _ := out["output"].(string); len(s) > acpRawCap+32 || !strings.HasSuffix(s, "…[truncated]") {
+		t.Fatalf("execute output not capped: len=%d", len(s))
+	}
+	if out["exitCode"] != 0 {
+		t.Fatalf("exitCode lost on truncated output: %v", out["exitCode"])
+	}
+	// git output that happens to contain the bash header text must not
+	// grow an exitCode (only bash results carry the header).
+	gitOut := "$ fake\n(exit=7, elapsed=1ms)\n"
+	if _, has := acpToolOutput("git", gitOut, nil).(map[string]any)["exitCode"]; has {
+		t.Fatal("git must never carry a parsed exitCode")
+	}
+	// monitor rides execute; list_dir rides read.
+	if out, _ := acpToolOutput("monitor", "job 1 running", nil).(map[string]any); out["output"] != "job 1 running" {
+		t.Fatalf("monitor → %v", out)
+	}
+	if out, _ := acpToolOutput("list_dir", "a.go\nb.go", nil).(map[string]any); out["content"] != "a.go\nb.go" {
+		t.Fatalf("list_dir → %v", out)
+	}
+	// A JSON-looking read result stays wrapped text (the read builder
+	// reads a STRING under content), not a parsed object.
+	if out, _ := acpToolOutput("read", `{"a":1}`, nil).(map[string]any); out["content"] != `{"a":1}` {
+		t.Fatalf("read of JSON text → %v", out)
+	}
+}
+
+// TestACPUpdate_TerminalBlockKeepsObjectRawOutput: on the client-terminal
+// lane the closing update carries BOTH the terminal block and the
+// kind-shaped rawOutput (the fallback for clients without terminals).
+func TestACPUpdate_TerminalBlockKeepsObjectRawOutput(t *testing.T) {
+	end := agent.ToolExecEnd{CallID: "c1", Name: "bash", Args: `{"command":"false"}`,
+		Result: "$ false\n(exit=1, elapsed=1ms)\n"}
+	got, ok := acpUpdate("s", "/proj", end, func(string) string { return "term-1" })
+	if !ok {
+		t.Fatal("no update")
+	}
+	u := got.Update.(map[string]any)
+	blocks, _ := u["content"].([]map[string]any)
+	if len(blocks) != 1 || blocks[0]["type"] != "terminal" {
+		t.Fatalf("content = %v, want the terminal block", u["content"])
+	}
+	ro, ok := u["rawOutput"].(map[string]any)
+	if !ok || ro["exitCode"] != 1 || ro["output"] != end.Result {
+		t.Fatalf("rawOutput = %T %v, want {output, exitCode:1}", u["rawOutput"], u["rawOutput"])
 	}
 }
