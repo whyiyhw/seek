@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/whyiyhw/seek/internal/fsobserve"
+	"github.com/whyiyhw/seek/internal/imgfit"
 	"github.com/whyiyhw/seek/internal/permission"
 	"github.com/whyiyhw/seek/internal/tools"
 )
@@ -34,7 +35,7 @@ var schemaBytes = []byte(`{
   "additionalProperties": false
 }`)
 
-const description = "Read lines from a file (with 1-based line numbers). Small files (<= 32 KiB) are returned WHOLE in one call. Larger files: accepts optional limit (default 200, max 200) and offset (default 1); the header reports the total ('EOF at line N') when the read reached the end, so you never need a probing read. Over-long single lines are elided in-band. Use grep to locate the exact range first, then read(offset=N, limit=N) to retrieve it. OR list a directory's immediate entries when the path is a directory. For deeper recursion or to show hidden entries, use list_dir explicitly."
+const description = "Read lines from a file (with 1-based line numbers). Small files (<= 32 KiB) are returned WHOLE in one call. Larger files: accepts optional limit (default 200, max 200) and offset (default 1); the header reports the total ('EOF at line N') when the read reached the end, so you never need a probing read. Over-long single lines are elided in-band. Use grep to locate the exact range first, then read(offset=N, limit=N) to retrieve it. OR list a directory's immediate entries when the path is a directory. For deeper recursion or to show hidden entries, use list_dir explicitly. Images (png/jpg/gif/webp) are shown to vision-capable models."
 
 // Args is the decoded argument struct for `read`.
 type Args struct {
@@ -175,8 +176,14 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 	// instead of raw bytes, whatever offset/limit say. The model has not
 	// seen its bytes and re-reading cannot change that, so the write
 	// guard gets the elided note, not an observation.
+	// Sniff before binaryNotice consumes the header reader.
+	head, _ := r.Peek(16)
+	isImage := imgfit.Sniff(head) != ""
 	if notice, ok := binaryNotice(r, clean, info.Size()); ok {
 		t.observer.NoteElided(clean)
+		if sink := tools.ImageSinkFrom(ctx); sink != nil && isImage {
+			offerImage(ctx, sink, f, clean, info)
+		}
 		return notice, nil
 	}
 
