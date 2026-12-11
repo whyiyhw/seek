@@ -1858,7 +1858,11 @@ func run() error {
 		return activeSession.ID
 	}
 
-	ag, err := agent.New(agent.Config{
+	// mainCfg is the ONE agent.Config literal for the main
+	// conversation: RebuildAgent (/new, /reset) copies it through
+	// rebuildAgentConfig instead of re-listing fields, so session-lifetime
+	// wiring added here reaches the rebuilt agent automatically.
+	mainCfg := agent.Config{
 		Client:          dsClient,
 		Provider:        provider,
 		Model:           *model,
@@ -1890,7 +1894,8 @@ func run() error {
 		// cannot see from inside a single tool result, and the trace
 		// (seek ui-trace) is what decides whether that bet was right.
 		Guidance: guidanceFor(),
-	})
+	}
+	ag, err := agent.New(mainCfg)
 	if err != nil {
 		return err
 	}
@@ -2542,25 +2547,7 @@ func run() error {
 				Date:           sessionDate,
 				AskTools:       askTools,
 			}, sysprompt.ModeLabel(policy.Pref(), policy.Workflow()))
-			newAg, err := agent.New(agent.Config{
-				Client:       dsClient,
-				Provider:     provider,
-				Model:        sessionModel,
-				Effort:       sessionEffort,
-				Temperature:  temperatureValue,
-				SafetyCheck:  safetyCheck,
-				SystemPrompt: sp,
-				Tools:        reg,
-				MaxTokens:    *maxTokens,
-				MaxTurns:     *maxTurns,
-				AutoContinue: *autoContinue,
-				SessionID:    sessionIDFn,
-				// Same registry, same picker posture: without this the
-				// rebuilt agent's zero-value false would word a later
-				// /plan reminder as "no approval picker" while propose
-				// is mounted (TUI /reset, /new).
-				AskTools: askTools,
-			})
+			newAg, err := agent.New(rebuildAgentConfig(mainCfg, sp, sessionModel, sessionEffort, guidanceFor()))
 			if err != nil {
 				return nil, err
 			}
@@ -2631,6 +2618,33 @@ func run() error {
 			}
 		},
 	})
+}
+
+// rebuildAgentConfig derives the /new, /reset agent's config from the
+// startup one by COPY, so session-lifetime wiring (Hooks, ImageLoader,
+// FileResolver, PrepareMessages, AskTools, SessionID, ...) cannot be
+// left behind — a second hand-written literal once dropped Hooks,
+// ImageLoader, FileResolver, PrepareMessages and Guidance (c_6bz57e).
+// The overrides are exactly the intentional per-conversation resets:
+//   - SystemPrompt: recomposed by the caller (skills hot-reload, live
+//     mode label); same Compose inputs as startup otherwise.
+//   - Model / Effort: the live /model and /effort values, not the
+//     launch flags.
+//   - InitialMessages: nil — the rebuilt agent starts a fresh history.
+//   - Guidance: a fresh Guide — its counters are per-conversation.
+//
+// Everything else is shared on purpose, including the FileResolver
+// instance: its upload cache is keyed by project asset, so reuse across
+// conversations only saves re-uploads (/new refuses to run mid-turn, so
+// two agents never use it at once).
+func rebuildAgentConfig(base agent.Config, systemPrompt, model, effort string, guide agent.Guidance) agent.Config {
+	cfg := base
+	cfg.SystemPrompt = systemPrompt
+	cfg.Model = model
+	cfg.Effort = effort
+	cfg.InitialMessages = nil
+	cfg.Guidance = guide
+	return cfg
 }
 
 // stdinIsPiped returns true when stdin is not a terminal (i.e. data is
