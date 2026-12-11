@@ -3334,6 +3334,11 @@ type acpBackend struct {
 	// under mu by turnGate so every construction path (runACP's literal
 	// AND the test harnesses' literals) works unchanged.
 	turnSlot chan struct{}
+	// startDir is the process start dir (runACP), against which memory,
+	// the system prompt, skills, hooks and mcp.json were resolved. Only
+	// used for the session/new + session/load mismatch warning; "" (test
+	// literals) disables it.
+	startDir string
 }
 
 // acpSession is one live ACP session's per-session state — everything
@@ -3467,8 +3472,9 @@ func (b *acpBackend) Initialize(p acp.InitializeParams) acp.InitializeResult {
 }
 
 // NewSession anchors the session's working directory to p.Cwd
-// (feature-paseo-provider.md §2.2 D-1): headless ACP clients (paseo)
-// spawn seek without a cwd, so the project root only arrives here.
+// (feature-paseo-provider.md §2.2 D-1): the parameter is authoritative
+// — Paseo 0.20.x spawns one process per agent IN the agent's cwd, but
+// its model probes start at "/" and older drivers passed no cwd at all.
 // acp.AnchorSession chdirs the process AND re-anchors the shared
 // policy, so read/edit/write/bash (policy-anchored) and
 // git/grep/list_dir (process-anchored) all follow.
@@ -3581,6 +3587,9 @@ func (b *acpBackend) NewSession(p acp.NewSessionParams) (acp.NewSessionResult, e
 	}
 	b.mu.Unlock()
 	fmt.Fprintf(os.Stderr, "acp: session anchored cwd=%s project=%s id=%s\n", anchor.Abs, anchor.ProjectID, st.id)
+	if w := acp.StartDirMismatch(b.startDir, anchor.Abs); w != "" {
+		fmt.Fprintln(os.Stderr, w)
+	}
 	b.connectMCP(p.MCPServers)
 	return acp.NewSessionResult{SessionID: st.id, ConfigOptions: b.menuFor(st), Modes: acpSessionModes(st.workflow)}, nil
 }
@@ -3689,6 +3698,9 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 	// block the history replay that already went out.
 	b.connectMCP(p.MCPServers)
 	fmt.Fprintf(os.Stderr, "acp: session loaded id=%s messages=%d cwd=%s\n", originalID, len(loaded.Messages), anchor.Abs)
+	if w := acp.StartDirMismatch(b.startDir, anchor.Abs); w != "" {
+		fmt.Fprintln(os.Stderr, w)
+	}
 	return acp.LoadSessionResult{ConfigOptions: b.menuFor(st), Modes: acpSessionModes(b.policy.Workflow())}, nil
 }
 
@@ -5066,6 +5078,11 @@ type acpOptions struct {
 func runACP(ctx context.Context, o acpOptions) error {
 	var r io.Reader = os.Stdin
 	var w io.Writer = os.Stdout
+	// The process start dir: what memory, the system prompt, skills,
+	// hooks and mcp.json were resolved against (startup runs before any
+	// session/new can chdir). session/new and session/load warn when a
+	// session's cwd resolves elsewhere.
+	startDir, _ := os.Getwd()
 	// Opt-in protocol trace for debugging the Zed (or any ACP client)
 	// handshake: SEEK_ACP_LOG=/path records raw incoming ("<<") and
 	// outgoing (">>") JSON-RPC. Off by default — no overhead/noise. The
@@ -5075,8 +5092,7 @@ func runACP(ctx context.Context, o acpOptions) error {
 	if lp := strings.TrimSpace(os.Getenv("SEEK_ACP_LOG")); lp != "" {
 		if tl, err := acp.OpenTraceLog(lp, acp.TraceLogMaxBytes); err == nil {
 			defer tl.Close()
-			wd, _ := os.Getwd()
-			tl.Printf("=== seek acp start cwd=%s ===", wd)
+			tl.Printf("=== seek acp start cwd=%s ===", startDir)
 			r = io.TeeReader(os.Stdin, tl.Writer("<< "))
 			w = io.MultiWriter(os.Stdout, tl.Writer(">> "))
 		} else {
@@ -5117,6 +5133,7 @@ func runACP(ctx context.Context, o acpOptions) error {
 		askUser:   newACPAskUser(nil, acpAskTimeoutFromEnv(os.Getenv)),
 		askPolicy: o.askPolicy,
 		terminals: o.terminals,
+		startDir:  startDir,
 	}
 	srv := acp.NewServer(r, w, b)
 	// Hand the ask lane its transport now that the server exists. Doing it

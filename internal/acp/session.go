@@ -1,12 +1,15 @@
 // session.go owns the ACP session's working-directory contract
 // (feature-paseo-provider.md §2.2 D-1, feature-acp.md backlog ⑥).
 //
-// Headless ACP clients (paseo) spawn `seek acp` WITHOUT a cwd — the
-// child inherits the daemon's (often "/") — so the project root
-// reaches seek ONLY as session/new's `cwd` parameter. AnchorSession is
-// the single place that turns the parameter into the session's actual
-// working directory. It must cover BOTH path-resolution conventions
-// alive in the tool layer:
+// The session's working directory arrives as session/new's (and
+// session/load's) `cwd` parameter. Paseo 0.20.x spawns one `seek acp`
+// per agent IN the agent's cwd and sends the same dir; only its
+// model/controls probes start at "/" (one session/new, never a prompt).
+// Older headless drivers spawned seek without a cwd at all, so the
+// parameter is authoritative, never the inherited process cwd.
+// AnchorSession is the single place that turns the parameter into the
+// session's actual working directory. It must cover BOTH
+// path-resolution conventions alive in the tool layer:
 //
 //   - policy-anchored: read/edit/write (Policy.Resolve) and bash
 //     (cmd.Dir = Policy.CWD()) → covered by Policy.Reanchor;
@@ -88,6 +91,33 @@ var ErrCwdGone = errors.New("working directory no longer exists")
 func cwdGone(abs string) bool {
 	fi, err := os.Stat(abs)
 	return errors.Is(err, fs.ErrNotExist) || (err == nil && !fi.IsDir())
+}
+
+// StartDirMismatch returns a stderr warning when sessionCwd resolves to
+// a different directory than startDir (the `seek acp` process start
+// dir, against which memory, the system prompt, skills, hooks and
+// mcp.json were resolved), or "" when they match or startDir is
+// unknown. Both sides go through EvalSymlinks so /tmp vs /private/tmp
+// is a match. Callers emit it once per session/new or session/load —
+// never per turn.
+func StartDirMismatch(startDir, sessionCwd string) string {
+	if startDir == "" {
+		return ""
+	}
+	canon := func(p string) string {
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return filepath.Clean(p)
+	}
+	a, b := canon(startDir), canon(sessionCwd)
+	if a == b {
+		return ""
+	}
+	return fmt.Sprintf("acp: WARNING session cwd %s differs from process start dir %s — project memory/system prompt/skills/hooks/mcp.json come from the start dir; run one `seek acp` per project with that dir as its working directory", b, a)
 }
 
 // AnchorSession resolves session/new's cwd parameter into an Anchor

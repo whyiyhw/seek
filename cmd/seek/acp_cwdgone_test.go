@@ -248,6 +248,70 @@ func TestACPWire_LoadMissingCwd_PromptGetsJSONRPCError(t *testing.T) {
 	}
 }
 
+func TestStartDirMismatchWarning(t *testing.T) {
+	a, b := multiDir(t), multiDir(t)
+	if w := acp.StartDirMismatch(a, b); !strings.Contains(w, "acp: WARNING session cwd") || !strings.Contains(w, a) {
+		t.Fatalf("different dirs must warn, got %q", w)
+	}
+	if w := acp.StartDirMismatch(a, a); w != "" {
+		t.Fatalf("same dir warned: %q", w)
+	}
+	if w := acp.StartDirMismatch("", b); w != "" {
+		t.Fatalf("unknown start dir warned: %q", w)
+	}
+	// A symlinked spelling of the same dir (the /tmp vs /private/tmp
+	// case on macOS) must not warn, in either direction.
+	link := filepath.Join(multiDir(t), "link")
+	if err := os.Symlink(a, link); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	if w := acp.StartDirMismatch(link, a); w != "" {
+		t.Fatalf("symlinked start dir warned: %q", w)
+	}
+	if w := acp.StartDirMismatch(a, link+string(filepath.Separator)); w != "" {
+		t.Fatalf("symlinked session cwd warned: %q", w)
+	}
+}
+
+func TestStartDirMismatch_DarwinTmpAlias(t *testing.T) {
+	if fi, err := os.Lstat("/tmp"); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Skip("/tmp is not a symlink here")
+	}
+	if w := acp.StartDirMismatch("/tmp", "/private/tmp"); w != "" {
+		t.Fatalf("/tmp vs /private/tmp warned: %q", w)
+	}
+}
+
+// The warning is a session/new (and session/load) event, not a per-turn
+// one: two turns after one new → one warning line.
+func TestACPBackend_NewSession_WarnsOnceOnStartDirMismatch(t *testing.T) {
+	b := multiBackend(t, multiSSE(t).URL)
+	b.startDir = multiDir(t)
+	dir := multiDir(t)
+	out := captureStderr(t, func() {
+		res, err := b.NewSession(acp.NewSessionParams{Cwd: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runPrompt(t, b, res.SessionID, "one")
+		runPrompt(t, b, res.SessionID, "two")
+	})
+	if n := strings.Count(out, "acp: WARNING session cwd"); n != 1 {
+		t.Fatalf("want 1 warning, got %d:\n%s", n, out)
+	}
+	// Same dir → silent.
+	b2 := multiBackend(t, multiSSE(t).URL)
+	b2.startDir = dir
+	out = captureStderr(t, func() {
+		if _, err := b2.NewSession(acp.NewSessionParams{Cwd: dir}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if strings.Contains(out, "WARNING") {
+		t.Fatalf("matching start dir warned:\n%s", out)
+	}
+}
+
 // Concurrent prompts on a cwd-gone session while the directory comes
 // back: each either refuses with ErrCwdGone or runs in the restored
 // dir — never anywhere else — and the flag flip is race-free (-race).
