@@ -1,6 +1,6 @@
 # Plan Task List —— TUI 上的结构化任务追踪
 
-> ⚠️ **已归档 / ARCHIVED**：scope 误判（只覆盖了 plan 模式工作流的"执行追踪可视化"这一个窄面，忽略了 ANALYZE → PROPOSE → CONFIRM 的核心门）。继任者：[`../feature-plan-mode.md`](../feature-plan-mode.md)，把 plan 模式作为完整闭环重新设计，task list 面板已论证 v1 不必要（详见继任 PRD §3.2）。
+> ⚠️ **已归档 / ARCHIVED**：scope 误判（只覆盖了 plan 模式工作流的"执行追踪可视化"这一个窄面，忽略了 ANALYZE → PROPOSE → CONFIRM 的核心门）。继任者：[`feature-plan-mode.md`](feature-plan-mode.md)，把 plan 模式作为完整闭环重新设计，task list 面板已论证 v1 不必要（详见继任 PRD §3.2）。
 >
 > 本文归档在 `docs/prd/archive/` 作设计推演审计——为什么 .md checkpoint 文件方案被否决（§1.2）、为什么"派生自 transcript"的事件驱动 cache 是正确架构（§2.3）—— 这些推演若未来重新评估 task list 面板仍然适用。
 

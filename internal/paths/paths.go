@@ -176,7 +176,7 @@ func ProjectDir(absPath string) (string, error) {
 
 // ProjectPlans returns ~/.seek/projects/<id>/plans/ for the given
 // absolute project path. Used by the plan artifact writer
-// (internal/tools/plan/artifact.go) — see PRD docs/prd/feature-plan-mode.md
+// (internal/tools/plan/artifact.go) — see PRD docs/prd/archive/feature-plan-mode.md
 // §八. Does NOT create the directory.
 func ProjectPlans(absPath string) (string, error) {
 	dir, err := ProjectDir(absPath)

@@ -69,7 +69,7 @@ func TestLoad_BuiltinAlwaysAvailable(t *testing.T) {
 	// sessions called twice in 109 projects. Do NOT re-add a
 	// reasoner-pairing skill without a fresh usage case.
 
-	// plan-mode (PRD docs/prd/feature-plan-mode.md, P5) describes the
+	// plan-mode (PRD docs/prd/archive/feature-plan-mode.md, P5) describes the
 	// analyze → propose → execute loop the propose tool participates
 	// in. Same load-bearing pattern: presence + trigger
 	// keywords in the description.

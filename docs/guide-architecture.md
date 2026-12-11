@@ -94,7 +94,7 @@ Guide: [`docs/guide-sessions.md`](guide-sessions.md).
 - **approve_batch** — opt-in fast-path for auto-approve-per-step.
 - **Protocol surface** — the ACP lane drives the same workflow axis via the spec's session modes: `session/new` advertises `modes: {currentModeId, availableModes: [default, plan]}`, `session/set_mode` flips `default ⇄ plan` between turns (`plan` = PlanAnalyze, read-only), confirmed by a `current_mode_update` notification. `plan-execute` has no wire form — its gate (the propose approval picker) is TUI-only. Two-state behavior is pinned by a real-binary e2e (plan: write denied, no disk write; default: the same write lands). `guide-zed.md` §5.3.
 
-Code: `internal/tools/propose/` · `internal/tools/plan/` · `docs/prd/feature-plan-mode.md`.
+Code: `internal/tools/propose/` · `internal/tools/plan/` · `docs/prd/archive/feature-plan-mode.md`.
 
 ---
 

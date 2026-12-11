@@ -10,7 +10,7 @@
 - `ModePlan ↔ ModeAsk` 切换被同时用来表达"plan-analyze ↔ plan-execute"，让 plan 子态机器隐式
 - 每加一种工作流（未来可能的 review / dry-run / replay-debug）都要在 Mode enum 加一员，并污染所有 `switch mode { case ... }`
 
-详细分析见 [`feature-plan-mode.md`](feature-plan-mode.md) §八 上下文 + 本 session 设计 review 讨论摘要。
+详细分析见 [`archive/feature-plan-mode.md`](archive/feature-plan-mode.md) §八 上下文 + 本 session 设计 review 讨论摘要。
 
 ---
 
@@ -459,7 +459,7 @@ R2 / R3 是独立 PRD，目前判定**不值得做**——webfetch 实施已经�
 ### 文档更新
 
 - `CLAUDE.md` / `AGENTS.md` — "Permission model" 节描述改成 "Preference + Workflow"
-- `docs/prd/feature-plan-mode.md` — §2.5 permission 联动段落改写为新 API；§实施状态速览补 R1 条
+- `docs/prd/archive/feature-plan-mode.md` — §2.5 permission 联动段落改写为新 API；§实施状态速览补 R1 条
 - `docs/pitfalls.md` — 如果迁移过程踩到非显然坑，登记
 
 ---

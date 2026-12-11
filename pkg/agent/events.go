@@ -173,7 +173,7 @@ type InjectedMessage struct {
 // propose.Tool); v2 panel rendering will subscribe to this event to
 // render the approved scope.
 //
-// See docs/prd/feature-plan-mode.md §2.3 for the broader contract.
+// See docs/prd/archive/feature-plan-mode.md §2.3 for the broader contract.
 type PlanProposalApproved struct {
 	Steps []string
 }

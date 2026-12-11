@@ -4,13 +4,13 @@ Hooks 是 seek 的**生命周期拦截点**，让你在 agent 的关键事件（
 
 > Hooks define lifecycle interception points for the seek agent — inject custom logic before/after prompts, before/after tool use, and at session boundaries.
 
-设计决策见 [`docs/prd/archive/feature-shell-hooks.md`](prd/archive/feature-shell-hooks.md)（柱 B）与 [`docs/prd/feature-hooks-injection.md`](prd/feature-hooks-injection.md)（注入三区模型，M-O3.2 落地）。
+设计决策见 [`docs/prd/archive/feature-shell-hooks.md`](prd/archive/feature-shell-hooks.md)（柱 B）与 [`docs/prd/archive/feature-hooks-injection.md`](prd/archive/feature-hooks-injection.md)（注入三区模型，M-O3.2 落地）。
 
 ---
 
 ## 1. 注入三区模型 / The three-zone injection model
 
-seek 的成本护城河是 DeepSeek 的**前缀缓存**：缓存键是完整历史消息的**精确字节序列**，命中价格约为未命中的 1/10。因此「往 prompt 里加东西」的第一问题不是加什么，而是**加在字节流的哪个位置**。三区模型把这件事写成规矩（[设计论证](prd/feature-hooks-injection.md) §2 四命题 + §4 决策）：
+seek 的成本护城河是 DeepSeek 的**前缀缓存**：缓存键是完整历史消息的**精确字节序列**，命中价格约为未命中的 1/10。因此「往 prompt 里加东西」的第一问题不是加什么，而是**加在字节流的哪个位置**。三区模型把这件事写成规矩（[设计论证](prd/archive/feature-hooks-injection.md) §2 四命题 + §4 决策）：
 
 | 区 | 字节范围 | 内容 | 注入政策 |
 |---|---|---|---|
@@ -36,7 +36,7 @@ command = "cat .seek/ci-context.txt 2>/dev/null"   # 惯用法：从 context 文
 max_bytes = 2048                                   # 硬上限，默认 2048，上限 8192
 ```
 
-语义（[PRD §4.5](prd/feature-hooks-injection.md)）：
+语义（[PRD §4.5](prd/archive/feature-hooks-injection.md)）：
 
 - **执行时机**：每 turn PrePrompt 链内、in-process hooks（memory 快照、后台通知）**之后**；stdout 经 `<context type="hook" name="...">` 包裹后作为 user-role Prepend 消息注入（同一缝、FIFO 声明序，项目级先于用户级）。
 - **有界**：`max_bytes` 硬截断 + 追加 ` [truncated]` 标记（wire-format，同 `SEEK_TOOL_RESULT` 截断先例）。注意截断按**字节**进行，多字节字符可能被切在边界上。

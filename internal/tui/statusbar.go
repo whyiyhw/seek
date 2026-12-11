@@ -26,7 +26,7 @@ type StatusSnapshot struct {
 	// PlanSubstate is "analyze" / "execute" / "" — only meaningful
 	// when Plan=true. Empty substate renders the original "PLAN"
 	// badge (back-compat with sessions / callers that pre-date the
-	// substate split). See PRD docs/prd/feature-plan-mode.md §2.6.
+	// substate split). See PRD docs/prd/archive/feature-plan-mode.md §2.6.
 	PlanSubstate string
 	// PlanStepsTotal and PlanStepsDone drive the "N/M" counter on
 	// the PLAN:EXEC badge. Zero values suppress the counter — the
