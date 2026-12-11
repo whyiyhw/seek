@@ -83,11 +83,11 @@ func stubMCPMain() {
 	}
 }
 
-// stubRoster points one StdioServer at the test binary's stub mode.
-func stubRoster(t *testing.T, name string) (acp.StdioServer, string) {
+// stubRoster points one stdio MCPTarget at the test binary's stub mode.
+func stubRoster(t *testing.T, name string) (acp.MCPTarget, string) {
 	t.Helper()
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	return acp.StdioServer{
+	return acp.MCPTarget{
 		Name:    name,
 		Command: os.Args[0],
 		Args:    []string{"-acp-mcp-stub"},

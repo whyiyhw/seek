@@ -131,7 +131,7 @@ seek 出现在 **Agent 面板**里，不在 Extensions：
 | **capabilities** | **已修（P1-3）**：`initialize` 申报 `promptCapabilities.image=true` + `agentCapabilities.loadSession`（按持久化能力申报），并做**真正的版本协商**——响应带「客户端请求 ∩ seek 支持」里的最高版（现状只有 1），请求更高版则降级申报（响应即申报，stderr 另记一行 `acp: initialize negotiated requested=N answered=1 (downgrade)`）。**c_u2urne**：另申报 `embeddedContext=true`，`resource_link`（规范基线，本就不该丢）与 `resource` 块均已处理（§5.4）。**读侧**：`initialize` 现在也解 `clientCapabilities`，只读 `elicitation.form`——它决定 ask_user 走表单还是走 `session/request_permission` fallback（§5.7）。 | audio 未申报（收到即行内注明）。 |
 | **per-session cwd** | **已修**：`session/new` 的 `cwd` 生效——进程与权限策略一起切到该目录（Zed 传的就是启动目录，行为不变）。多会话下（P1-2）cwd 是**会话轴**：每个会话的回合把两半锚（进程 chdir + policy reanchor）切到自己的目录，回合间不漂移（见 §5 会话数行）。 | — |
 | **轮内输入 / mid-turn input** | **已修（c_c26s26 / c_n3hdal）**：同 session 的回合中再发一条 `session/prompt`，seek 不再吞掉也不再必须打断——文本并入正在跑的那一轮，落在**下一个推理边界**（工具批结果提交之后、下一次 LLM 调用之前），与 TUI 的 `/steer` 是同一条边界。wire 形状：响应是规范自己的 `end_turn` + 一条 `_seek_turn_stop{stopReason:"injected"}` 扩展帧；跨会话 / 图片 / 文档引用 / 空文本 / cap 超限显式拒绝（`-32000`，绝不排队静默）。详见 §5.8。**与 TUI `/steer` 的差别**：`/steer` 在两段式（先注入、被拒才打断本轮并重发）；ACP 只有注入这一段，被拒时给客户端 `-32000` 让**客户端自己**决定等还是 cancel——「打断并重发」在 ACP 不成立，`session/cancel` 是客户端的动词，不是 agent 的。 | — |
-| **MCP 透传** | **已修**：`session/new`（以及 `session/load`）的 `mcpServers` 现在生效——stdio 条目按声明起子进程、接进 seek 的 MCP 客户端栈（与 `~/.seek/mcp.json` 同一套 `pkg/mcp` 传输 + 握手 + `tools/list`），工具以 **`mcp__<server>__<tool>`** 进会话工具面（三段式，与 mcp.json 的 `<server>__<tool>` 可区分）；会话结束（stdin EOF / 进程退出）即断连回收子进程。http/sse/acp 变体跳过并在 stderr 说原因，**不**让 `session/new` 失败。不带 `mcpServers` 时零变化（见 §5.5）。 | 多 session 各自一套 roster（现多会话已落地但 roster 仍进程级共享，声明变化只告警不热换）。 |
+| **MCP 透传** | **已修**：`session/new`（以及 `session/load`）的 `mcpServers` 现在生效——stdio 条目按声明起子进程、http 条目走 Streamable HTTP（c_fiy3hm；paseo 自带的 `paseo` 控制面 server 就是 http），都接进 seek 的 MCP 客户端栈（与 `~/.seek/mcp.json` 同一套 `pkg/mcp` 传输 + 握手 + `tools/list`），工具以 **`mcp__<server>__<tool>`** 进会话工具面（三段式，与 mcp.json 的 `<server>__<tool>` 可区分）；会话结束（stdin EOF / 进程退出）即断连回收子进程。sse/acp 变体跳过并在 stderr 说原因，**不**让 `session/new` 失败。不带 `mcpServers` 时零变化（见 §5.5）。 | 多 session 各自一套 roster（现多会话已落地但 roster 仍进程级共享，声明变化只告警不热换）。 |
 
 ### 5.1 无头权限开关 `SEEK_ACP_YOLO` / Headless permission switch
 
@@ -259,8 +259,8 @@ ACP 客户端可以在 `session/new`（和 `session/load`）里带一份 MCP ros
 
 | 步 | 做什么 | 代码 |
 |---|---|---|
-| 声明 | 解 `mcpServers` 数组；只认 `stdio`（`pkg/mcp` 就是 stdio 传输），`http`/`sse`/`acp` 跳过并在 stderr 说明 | `internal/acp/mcp.go` |
-| 起连 | **复用 `~/.seek/mcp.json` 那一套客户端栈**：`mcptool.LoadServers` → `pkg/mcp.StartServer`（握手 + `tools/list`，无第二套实现） | `internal/tools/mcptool`、`cmd/seek/acp_mcp.go` |
+| 声明 | 解 `mcpServers` 数组；认 `stdio` 与 `http`（`initialize` 宣告 `mcpCapabilities.http`），`sse`/`acp` 跳过并在 stderr 说明 | `internal/acp/mcp.go` |
+| 起连 | **复用 `~/.seek/mcp.json` 那一套客户端栈**：`mcptool.LoadServers` → `pkg/mcp.StartServer` / `NewHTTPClient`（握手 + `tools/list`，无第二套实现） | `internal/tools/mcptool`、`cmd/seek/acp_mcp.go` |
 | 进工具面 | 注册进同一个 registry，名字 **`mcp__<server>__<tool>`** | `cmd/seek/acp_mcp.go` |
 | 随会话清理 | 会话结束（stdin EOF / 进程退出）→ 关客户端 → 子进程被 kill + 回收 | `cmd/seek` 的 `runACP` defer |
 
@@ -268,6 +268,7 @@ ACP 客户端可以在 `session/new`（和 `session/load`）里带一份 MCP ros
 
 - **名字是 `mcp__<server>__<tool>`，不是 `mcp.<server>.<tool>`。** 点号过不了模型 API 的函数名约束（`^[a-zA-Z0-9_-]{1,64}$`，DeepSeek / OpenAI / Anthropic 一致），首个请求就会 400。三段式把客户端注入的 server 与 `mcp.json` 的 `<server>__<tool>` 分开；server 名与工具名都会折进上面那个安全字母表（`card.read` → `mcp__butler__card_read`）。
 - **声明里给的 `env` 是子进程拿到凭据的唯一途径。** seek 先按 `internal/childenv` 擦掉父环境里的凭据形状变量（`*_API_KEY`、`*_TOKEN`、`SEEK_*` …），再叠加声明里的 `env`——所以 server 需要 key 就明写在声明里。
+- **http 条目**：`url` 原样使用（含 query），`headers` 每个请求都带（paseo 在这里放 bearer token，seek 不打印 header 值、不跟随重定向）。POST 回 JSON 或 SSE 都认；服务端发了 `Mcp-Session-Id` 就回显、会话结束 DELETE；握手每个请求 15s 上限、单次 `tools/call` 10min 上限，连不上只写 stderr。不实现可选的 GET 推送流与断线续传。
 - **坏声明不失败。** 起不来的 server / 不支持的传输只写 stderr，`session/new` 照常回 `sessionId`；会话照常能用，只是少了那批工具。
 - **一个进程 = 一个 session = 一份 roster。** 重复的 `session/new` 带同一份声明是幂等 no-op（paseo 重锚时会重发）；带**不同**声明只告警、不热换（registry 无法遗忘已注册的工具，换 roster 请重开 `seek acp`）。
 - **不进 system prompt。** `MCPSection` 在启动时组装并冻结（前缀缓存纪律），注入的 server 只出现在 tools 数组里。模型靠工具名与 description 认它。

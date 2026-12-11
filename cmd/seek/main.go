@@ -3447,6 +3447,10 @@ func (b *acpBackend) Initialize(p acp.InitializeParams) acp.InitializeResult {
 			// (inlined, capped — internal/acp/resource.go); without it
 			// they arrive as resource_link (still handled: spec baseline).
 			PromptCapabilities: acp.PromptCapabilities{Image: true, EmbeddedContext: true},
+			// mcpCapabilities.http: session/new's http McpServer entries
+			// are connected over Streamable HTTP (pkg/mcp). Without it
+			// Paseo strips its own agent-control server from the roster.
+			MCPCapabilities: acp.MCPCapabilities{HTTP: true},
 		},
 	}
 }

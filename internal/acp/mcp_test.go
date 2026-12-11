@@ -12,20 +12,20 @@ import (
 // here spawns a process — the wire shape and the launch parameters are
 // the whole contract (cmd/seek owns connecting).
 
-func TestStdioServers_ProjectsStdioAndSkipsTheRest(t *testing.T) {
+func TestMCPTargets_ProjectsStdioAndSkipsTheRest(t *testing.T) {
 	roster := []MCPServer{
 		{Name: "butler", Type: "stdio", Command: "/usr/local/bin/butler-mcp",
 			Args: []string{"--card", "c_1"}, Env: []MCPEnvVar{{Name: "BUTLER_TOKEN", Value: "t"}}},
 		{Name: "noprefix", Command: "/bin/echo"},             // stdio historically ships no discriminant
-		{Name: "remote", Type: "http", Command: "/bin/true"}, // not launchable by pkg/mcp
-		{Name: "sse", Type: "sse"},                           // ditto
-		{Name: "bridge", Type: "acp"},                        // ditto
+		{Name: "remote", Type: "http", Command: "/bin/true"}, // http without a url
+		{Name: "sse", Type: "sse"},                           // deprecated HTTP+SSE: not spoken
+		{Name: "bridge", Type: "acp"},                        // not spoken
 		{Name: "", Type: "stdio", Command: "/bin/true"},      // no name ⇒ no usable tool prefix
 		{Name: "nocmd", Type: "stdio"},                       // nothing to exec
 		{Name: "emptyenv", Type: "stdio", Command: "/bin/true", Env: []MCPEnvVar{{Name: "", Value: "x"}}},
 	}
 
-	got, skipped := StdioServers(roster)
+	got, skipped := MCPTargets(roster)
 
 	if len(got) != 3 {
 		t.Fatalf("launchable = %d (%+v), want 3", len(got), got)
@@ -50,7 +50,7 @@ func TestStdioServers_ProjectsStdioAndSkipsTheRest(t *testing.T) {
 
 	// Every skip is explained, and the unsupported types are named.
 	joined := strings.Join(skipped, "\n")
-	for _, want := range []string{"remote", "http", "sse", "bridge", "#5", "nocmd"} {
+	for _, want := range []string{"remote: missing url", "sse", "bridge", "#5", "nocmd"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("skipped reasons miss %q:\n%s", want, joined)
 		}
@@ -60,8 +60,36 @@ func TestStdioServers_ProjectsStdioAndSkipsTheRest(t *testing.T) {
 	}
 }
 
-func TestStdioServers_EmptyRosterIsNil(t *testing.T) {
-	got, skipped := StdioServers(nil)
+// http entries project onto URL + headers; a bad URL is a skip whose
+// reason never echoes the query or a header value (both may be tokens).
+func TestMCPTargets_HTTP(t *testing.T) {
+	roster := []MCPServer{
+		{Name: "paseo", Type: "http", URL: "http://127.0.0.1:6767/mcp/agents?callerAgentId=a1",
+			Headers: []MCPHeader{{Name: "Authorization", Value: "Bearer TOKEN"}, {Name: "", Value: "dropped"}}},
+		{Name: "ftp", Type: "http", URL: "ftp://h/x?k=SECRETQ", Headers: []MCPHeader{{Name: "A", Value: "TOKEN"}}},
+		{Name: "nohost", Type: "http", URL: "http:///x"},
+	}
+	got, skipped := MCPTargets(roster)
+	if len(got) != 1 || !got[0].IsHTTP() || got[0].URL != roster[0].URL || got[0].Command != "" {
+		t.Fatalf("targets = %+v", got)
+	}
+	if len(got[0].Headers) != 1 || got[0].Headers[0] != (MCPHeader{Name: "Authorization", Value: "Bearer TOKEN"}) {
+		t.Fatalf("headers = %+v", got[0].Headers)
+	}
+	if got[0].ToolPrefix() != "mcp__paseo__" {
+		t.Fatalf("prefix = %q", got[0].ToolPrefix())
+	}
+	joined := strings.Join(skipped, "\n")
+	if len(skipped) != 2 || !strings.Contains(joined, "ftp: url scheme") || !strings.Contains(joined, "nohost: url has no host") {
+		t.Fatalf("skipped = %q", skipped)
+	}
+	if strings.Contains(joined, "TOKEN") || strings.Contains(joined, "SECRETQ") {
+		t.Fatalf("skip reason leaks a credential: %q", joined)
+	}
+}
+
+func TestMCPTargets_EmptyRosterIsNil(t *testing.T) {
+	got, skipped := MCPTargets(nil)
 	if got != nil || skipped != nil {
 		t.Fatalf("empty roster = %+v %+v, want nil nil", got, skipped)
 	}
@@ -70,7 +98,7 @@ func TestStdioServers_EmptyRosterIsNil(t *testing.T) {
 // ToolPrefix is the card's `mcp.<server>.<tool>` shape, in the only
 // spelling provider APIs accept: dots are not in
 // ^[a-zA-Z0-9_-]{1,64}$ and 400 the very first request.
-func TestStdioServer_ToolPrefixIsProviderSafe(t *testing.T) {
+func TestMCPTarget_ToolPrefixIsProviderSafe(t *testing.T) {
 	cases := map[string]string{
 		"butler":                "mcp__butler__",
 		"butler.card":           "mcp__butler_card__",
@@ -80,7 +108,7 @@ func TestStdioServer_ToolPrefixIsProviderSafe(t *testing.T) {
 		strings.Repeat("x", 80): "mcp__" + strings.Repeat("x", maxNameSegment) + "__",
 	}
 	for name, want := range cases {
-		got := StdioServer{Name: name}.ToolPrefix()
+		got := MCPTarget{Name: name}.ToolPrefix()
 		if got != want {
 			t.Errorf("ToolPrefix(%q) = %q, want %q", name, got, want)
 		}
@@ -108,10 +136,9 @@ func TestNewSessionParams_DecodesMCPServers(t *testing.T) {
 		len(p.MCPServers[0].Env) != 1 || p.MCPServers[0].Env[0].Name != "K" {
 		t.Fatalf("stdio entry = %+v", p.MCPServers[0])
 	}
-	// Unknown variant fields are simply not decoded — the skipped reason
-	// names the type, which is all the operator needs.
-	if p.MCPServers[1].Type != "http" {
-		t.Fatalf("http entry = %+v", p.MCPServers[1])
+	h := p.MCPServers[1]
+	if h.Type != "http" || h.URL != "https://x" || len(h.Headers) != 1 || h.Headers[0] != (MCPHeader{Name: "A", Value: "B"}) {
+		t.Fatalf("http entry = %+v", h)
 	}
 }
 
