@@ -50,6 +50,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/whyiyhw/seek/internal/atomicfile"
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
@@ -648,11 +649,7 @@ func Save(cred Credentials) error {
 	if err != nil {
 		return err
 	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, p)
+	return atomicfile.Write(p, raw, 0o600)
 }
 
 // Clear deletes the credential file. Missing is success.

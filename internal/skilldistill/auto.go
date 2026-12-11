@@ -38,6 +38,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/whyiyhw/seek/internal/atomicfile"
 	"github.com/whyiyhw/seek/internal/hooks"
 	"github.com/whyiyhw/seek/internal/session"
 	"github.com/whyiyhw/seek/internal/skill"
@@ -136,11 +137,7 @@ func saveAutoState(projectDir string, s *AutoState) error {
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(projectDir, autoStateFile+".tmp")
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(projectDir, autoStateFile))
+	return atomicfile.Write(filepath.Join(projectDir, autoStateFile), append(data, '\n'), 0o644)
 }
 
 // ---- session access (injectable for tests) ----
