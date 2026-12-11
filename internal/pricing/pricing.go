@@ -183,7 +183,10 @@ var OpenDesignModels = []LaneModel{
 	{"minimax-m3.1-flash", "1M ctx · fast"},
 	{"mimo-v2.6-flash", "1M ctx · fast"},
 	{"mimo-v2.6-pro", "1M ctx"},
-	{"hy4-preview", "1M ctx · preview"},
+	// hy4-preview dropped 2026-12-11: the gateway answered 404
+	// upstream_error to a plain-text completion twice in a row. Re-add it
+	// once a real completion succeeds again. (It stays on the OpenCode
+	// menu, which this probe did not cover.)
 }
 
 // ModelV4Pro is DeepSeek's independent pro build (served by
