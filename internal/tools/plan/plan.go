@@ -24,7 +24,7 @@
 // from the message log avoids a second source of truth and dodges
 // session schema migrations (CLAUDE.md: "Session format is JSONL …").
 //
-// See docs/prd/feature-plan-mode.md for the full plan-mode workflow.
+// See docs/prd/archive/feature-plan-mode.md for the full plan-mode workflow.
 package plan
 
 import (

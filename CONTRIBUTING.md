@@ -44,7 +44,7 @@ seek 的 README 说它是「Claude Code 的工作流，DeepSeek 的价格」。�
 - [`docs/pitfalls/`](docs/pitfalls/) —— 经验教训的唯一真相来源，**一条目一文件**（`<段>/<slug>.md`，`absorbed/` 归档已吸收条目）；格式模板与 live/absorbed 规则见 [`docs/pitfalls/README.md`](docs/pitfalls/README.md)，**每次修非明显 bug 都要新建一个条目文件**
 - [`docs/prd/archive/v0.md`](docs/prd/archive/v0.md) §1–4 —— 核心设计决策
 - [`docs/prd/`](docs/prd/) 下你改动的对应版本 PRD
-- 相关 feature PRD（如果改的是 permission，读 `feature-permission-refactor.md`；改的是 plan mode，读 `feature-plan-mode.md`）
+- 相关 feature PRD（如果改的是 permission，读 `feature-permission-refactor.md`；改的是 plan mode，读 `archive/feature-plan-mode.md`）
 
 ---
 
@@ -176,7 +176,7 @@ eval/              # 行为比较测试框架
 
 seek 有一个 PRD 驱动的设计文化。在新功能（尤其涉及 3+ 文件、新包、新工具或行为变更的）开始编码之前：
 
-1. 读相关已有的 PRD（如果涉及 plan mode，先读 `feature-plan-mode.md`）
+1. 读相关已有的 PRD（如果涉及 plan mode，先读 `archive/feature-plan-mode.md`）
 2. 要么在已有的 umbrella PRD（如 `v6.md`）里增补一节，要么起一个新的 feature PRD
 3. 在 PRD 里记录设计决策、被排除的替代方案、跨设计约束
 4. 获得维护者的点头再开始编码
@@ -354,7 +354,7 @@ go test -race ./...
 - [`docs/pitfalls/`](docs/pitfalls/) — institutional memory, one entry per file under `<section>/<slug>.md` (template + live/absorbed rules in [`docs/pitfalls/README.md`](docs/pitfalls/README.md))
 - [`docs/prd/`](docs/prd/) — design docs, version by version
 - [`docs/prd/feature-permission-refactor.md`](docs/prd/feature-permission-refactor.md) if you touch permission gating
-- [`docs/prd/feature-plan-mode.md`](docs/prd/feature-plan-mode.md) if you touch the plan subsystem
+- [`docs/prd/archive/feature-plan-mode.md`](docs/prd/archive/feature-plan-mode.md) if you touch the plan subsystem
 
 ### What the project values
 

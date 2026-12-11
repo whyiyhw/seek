@@ -380,7 +380,7 @@ func (a *Agent) EmitEvent(e Event) {
 // makes it effective immediately after a /yolo or /plan toggle.
 //
 // Plan substates ("plan-analyze" / "plan-execute") are emitted by the
-// plan-mode workflow in PRD docs/prd/feature-plan-mode.md. The TUI
+// plan-mode workflow in PRD docs/prd/archive/feature-plan-mode.md. The TUI
 // flips the label on PlanProposalApproved / PlanProposalAdjustRequested
 // events from the propose tool. The literal "plan" label is preserved
 // for back-compat with sessions and tests that pre-date the substate

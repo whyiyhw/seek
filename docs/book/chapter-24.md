@@ -2,7 +2,7 @@
 
 > **对应版本**：v0.8.x
 > **对应代码**：`internal/autopilot/`、`internal/sandbox/`、`internal/acp/`、`internal/ocr/`、`cmd/seek/main.go`（acp/autopilot dispatch）、`internal/tools/bash/`（sandbox integration）、`internal/subagent/`（buildSubagentRunner sandbox wiring）、`scripts/build-vision-ocr.sh`。§24.7 增补：`internal/controlplane/`（frontend / router / executor / serve / webfrontend）。
-> **PRD**：[`docs/prd/v7.md`](../prd/v7.md) · `docs/prd/feature-{autopilot,sandbox,acp,image-ocr}.md` · [`docs/comparison.md`](../comparison.md) §R
+> **PRD**：[`docs/prd/archive/v7.md`](../prd/archive/v7.md) · `docs/prd/feature-{autopilot,sandbox,acp,image-ocr}.md` · [`docs/comparison.md`](../comparison.md) §R
 > **验收**：四柱全部落地。N autopilot 真环境 e2e（修复两个隔离 bug）；O 双平台 seatbelt + landlock CI 验证；P ACP stdio e2e；Q 真二进制 OCR e2e
 > **起点**：第 23 章（v6 五柱）。v6 把 P1 单点缺口全部补齐后，seek 与 Claude Code 的能力对标已经不再是主线任务——新的竞争对手出现在雷达上：Reasonix，一个同样基于 DeepSeek、同样用 Go 写的编程 agent。
 
