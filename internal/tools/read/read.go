@@ -170,6 +170,16 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 		limit = 1 << 30
 	}
 
+	r := bufio.NewReaderSize(f, 64*1024)
+	// A binary file (image, archive, UTF-16) gets one descriptive line
+	// instead of raw bytes, whatever offset/limit say. The model has not
+	// seen its bytes and re-reading cannot change that, so the write
+	// guard gets the elided note, not an observation.
+	if notice, ok := binaryNotice(r, clean, info.Size()); ok {
+		t.observer.NoteElided(clean)
+		return notice, nil
+	}
+
 	var (
 		out           strings.Builder
 		lineNo        = 0
@@ -178,7 +188,6 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 		reachedEOF    bool
 		anyLineElided bool
 	)
-	r := bufio.NewReaderSize(f, 64*1024)
 	for {
 		line, elided, lerr := readLine(r, maxLineBytes)
 		if lerr == io.EOF {
