@@ -281,9 +281,9 @@ func (t Tool) childEnv() []string {
 }
 
 // WithSandbox runs commands inside an OS sandbox (v7 柱 O) — on macOS,
-// seatbelt confining writes to opt.WritableDirs. Used by autopilot to jail
-// unattended subagents to the project tree. No-op off macOS until landlock
-// lands. Composes with WithDeny / WithBackground; nil = no sandbox.
+// seatbelt, on Linux Landlock, confining writes to opt.WritableDirs. Used
+// by autopilot to jail unattended subagents to the project tree. No-op on
+// Windows. Composes with WithDeny / WithBackground; nil = no sandbox.
 func (t Tool) WithSandbox(opt sandbox.Options) Tool {
 	t.sandbox = &opt
 	return t

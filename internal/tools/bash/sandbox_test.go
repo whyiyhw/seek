@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || linux
 
 package bash
 
@@ -14,10 +14,11 @@ import (
 
 // A bash tool with WithSandbox must confine writes to the allowed dirs —
 // a write outside is kernel-denied (the write that powers autopilot's
-// "can't escape the repo" guarantee on macOS). Real sandbox-exec.
+// "can't escape the repo" guarantee). Real seatbelt on macOS, real
+// Landlock via the trampoline (main_test.go's TestMain) on Linux.
 func TestBash_WithSandbox_ConfinesWrites(t *testing.T) {
 	if !sandbox.Available() {
-		t.Skip("sandbox-exec unavailable")
+		t.Skip("OS sandbox unavailable on this host")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -52,6 +53,13 @@ func TestBash_WithSandbox_ConfinesWrites(t *testing.T) {
 		t.Fatalf("allowed file not created: %v", err)
 	}
 
+	// The universal sinks stay writable — git opens /dev/null O_RDWR and
+	// exited 128 under Landlock before the device rule.
+	devnull, _ := run(t, tool, Args{Command: "echo x > /dev/null && exec 3<>/dev/null && echo sink-ok"})
+	if !strings.Contains(devnull, "exit=0") || !strings.Contains(devnull, "sink-ok") {
+		t.Fatalf("/dev/null must stay writable inside the sandbox: %s", devnull)
+	}
+
 	// Write outside is denied by the sandbox (non-zero exit, no file).
 	out2, _ := run(t, tool, Args{Command: "echo no > " + filepath.Join(denied, "f")})
 	if strings.Contains(out2, "exit=0") {
@@ -80,7 +88,7 @@ func TestBash_NoSandbox_Unchanged(t *testing.T) {
 // stops silently working instead of silently lying.
 func TestBash_SandboxDenial_IsAttributed(t *testing.T) {
 	if !sandbox.Available() {
-		t.Skip("sandbox-exec unavailable")
+		t.Skip("OS sandbox unavailable on this host")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

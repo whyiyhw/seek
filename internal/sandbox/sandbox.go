@@ -7,7 +7,8 @@
 //   - macOS: seatbelt via sandbox-exec — confines BOTH file writes and
 //     network. (Implemented; verified on darwin.)
 //   - Linux: landlock (filesystem only — landlock can't restrict
-//     network). (TODO — sandbox_other currently degrades to no-op.)
+//     network), applied by a self re-exec trampoline; the host binary's
+//     main (or TestMain) must call RunTrampolineIfRequested first.
 //   - Windows / others: unsupported → no-op (Available() == false).
 //
 // Use Available() to decide whether to rely on confinement; a caller that
