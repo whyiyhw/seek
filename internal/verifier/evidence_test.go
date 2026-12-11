@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -116,13 +117,20 @@ func writeFile(t *testing.T, path, content string) {
 // the timeout kills the process.
 func TestRunTests_ExecSurface(t *testing.T) {
 	dir := t.TempDir()
+	// The interpreter is the bash tool's: /bin/sh, or cmd.exe on Windows,
+	// whose spellings of "print cwd" / "sleep" and command-not-found exit
+	// differ.
+	pwd, sleep, notFound := "pwd", "sleep 5", 127
+	if runtime.GOOS == "windows" {
+		pwd, sleep, notFound = "cd", "ping -n 6 127.0.0.1 >nul", 9009
+	}
 	req := Request{
 		WorkDir: dir,
 		TestCmds: []string{
-			"pwd",
+			pwd,
 			"exit 3",
 			"definitely-not-a-real-binary-xyz --version",
-			"sleep 5",
+			sleep,
 		},
 		TestTimeout: 300 * time.Millisecond,
 	}
@@ -130,7 +138,11 @@ func TestRunTests_ExecSurface(t *testing.T) {
 	if len(runs) != 4 {
 		t.Fatalf("expected 4 runs, got %d", len(runs))
 	}
-	if !strings.HasPrefix(strings.TrimSpace(runs[0].Output), dir) {
+	// SameFile, not a string prefix: Windows may spell the temp dir in
+	// 8.3 short form (RUNNER~1) on one side only.
+	gotSt, gotErr := os.Stat(strings.TrimSpace(runs[0].Output))
+	dirSt, _ := os.Stat(dir)
+	if gotErr != nil || !os.SameFile(gotSt, dirSt) {
 		t.Fatalf("cmd must run inside WorkDir, output starts %q", runs[0].Output[:min(40, len(runs[0].Output))])
 	}
 	if runs[0].ExitCode != 0 || runs[0].RunErr != "" {
@@ -139,13 +151,13 @@ func TestRunTests_ExecSurface(t *testing.T) {
 	if runs[1].ExitCode != 3 {
 		t.Fatalf("exit 3 must be recorded, got %+v", runs[1])
 	}
-	// A missing binary under /bin/sh is exit 127 — a red run, not a
-	// spawn error (the shell handled it).
-	if runs[2].ExitCode != 127 || runs[2].RunErr != "" {
-		t.Fatalf("command-not-found must record exit 127, got %+v", runs[2])
+	// A missing binary is the shell's not-found exit (127; cmd.exe 9009)
+	// — a red run, not a spawn error (the shell handled it).
+	if runs[2].ExitCode != notFound || runs[2].RunErr != "" {
+		t.Fatalf("command-not-found must record exit %d, got %+v", notFound, runs[2])
 	}
 	if !runs[3].TimedOut {
-		t.Fatalf("sleep 5 under a 300ms timeout must be recorded as timed out, got %+v", runs[3])
+		t.Fatalf("a 5s sleep under a 300ms timeout must be recorded as timed out, got %+v", runs[3])
 	}
 	for i, want := range []string{"T1", "T2", "T3", "T4"} {
 		if runs[i].ID != want {
@@ -160,7 +172,7 @@ func TestRunTests_ExecSurface(t *testing.T) {
 	// failure: RunErr set, no exit code — the doubt path, never pass.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	dead := runTests(ctx, Request{WorkDir: dir, TestCmds: []string{"pwd"}})
+	dead := runTests(ctx, Request{WorkDir: dir, TestCmds: []string{pwd}})
 	if len(dead) != 1 || dead[0].RunErr == "" {
 		t.Fatalf("cancelled ctx must land in RunErr, got %+v", dead)
 	}

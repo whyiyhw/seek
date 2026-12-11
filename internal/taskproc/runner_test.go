@@ -11,6 +11,45 @@ import (
 	"time"
 )
 
+// stubDirEnv turns the test binary into the "seek binary" stub for
+// Spawn tests: Windows cannot exec a #!/bin/sh script, so the wrapper
+// re-execs this binary, which records its argv and env into the named
+// dir and exits (TestMain intercepts before any test runs).
+const stubDirEnv = "TASKPROC_TEST_STUB_DIR"
+
+func TestMain(m *testing.M) {
+	if dir := os.Getenv(stubDirEnv); dir != "" {
+		writeAtomic(filepath.Join(dir, "argv.txt"), strings.Join(os.Args[1:], "\n")+"\n")
+		writeAtomic(filepath.Join(dir, "env.txt"), strings.Join(os.Environ(), "\n")+"\n")
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// writeAtomic lands content via rename so the polling test never reads
+// a half-written file.
+func writeAtomic(path, content string) {
+	tmp := path + ".tmp"
+	if os.WriteFile(tmp, []byte(content), 0o644) == nil {
+		_ = os.Rename(tmp, path)
+	}
+}
+
+// removeWhenReleased registers a cleanup (run before t.TempDir's own,
+// cleanups being LIFO) that retries removing dirs while the detached
+// stub still holds them: on Windows its cwd and inherited log handle
+// block deletion until it exits.
+func removeWhenReleased(t *testing.T, dirs ...string) {
+	t.Cleanup(func() {
+		deadline := time.Now().Add(10 * time.Second)
+		for _, d := range dirs {
+			for os.RemoveAll(d) != nil && time.Now().Before(deadline) {
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+	})
+}
+
 // fakeProc is a scripted process table: it answers "alive?" from a set
 // the test flips, and records every signal it receives.
 type fakeProc struct {
@@ -225,17 +264,19 @@ func TestRunner_KillUnknownTask(t *testing.T) {
 // on and that a refactor could silently break: the wrapper argv
 // (`task exec --id <id> -- <shell> -c <command>`) and SEEK_HOME being
 // handed to the wrapper while the parent's other SEEK_* do not leak.
-// The "seek binary" is a stub script, so nothing is really detached.
+// The "seek binary" is the test binary itself (TestMain stub), which
+// records and exits at once.
 func TestRunner_SpawnShape(t *testing.T) {
 	s := newStore(t)
 	dir := t.TempDir()
+	removeWhenReleased(t, dir, s.HomeDir())
 	argvFile := filepath.Join(dir, "argv.txt")
 	envFile := filepath.Join(dir, "env.txt")
-	stub := filepath.Join(dir, "seek-stub")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + argvFile + "\nenv > " + envFile + "\n"
-	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
+	stub, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv(stubDirEnv, dir)
 	t.Setenv("SEEK_SHOULD_NOT_LEAK", "1")
 	t.Setenv("DEEPSEEK_API_KEY", "sk-secret")
 
@@ -266,8 +307,8 @@ func TestRunner_SpawnShape(t *testing.T) {
 			t.Errorf("argv[%d] = %q, want %q", i, lines[i], w)
 		}
 	}
-	if lines[len(want)] != "/bin/sh" || lines[len(want)+1] != "-c" || lines[len(want)+2] != "echo hi" {
-		t.Errorf("shell tail = %q, want /bin/sh -c 'echo hi'", lines[len(want):])
+	if tail := lines[len(want):]; strings.Join(tail, "\x00") != strings.Join(shellArgv("echo hi"), "\x00") {
+		t.Errorf("shell tail = %q, want %q", tail, shellArgv("echo hi"))
 	}
 
 	// The stub writes argv then env; poll for the second file rather than

@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -26,7 +27,7 @@ const (
 // runTests executes each command in req.TestCmds inside req.WorkDir,
 // bounded by req.TestTimeout. Each run records the exit code and a
 // capped head+tail of combined output. Commands run through the shell
-// ("/bin/sh -c") exactly like the bash tool — the caller composes
+// ("/bin/sh -c"; "cmd.exe /C" on Windows) exactly like the bash tool — the caller composes
 // real commands ("go test ./..."), not argv vectors.
 //
 // Execution surface (documented for the v8 R2 acceptance): the
@@ -232,8 +233,23 @@ func capOutput(s string) string {
 	return s[:maxOutputHead] + "\n…[" + fmt.Sprint(len(s)-maxOutputBytes) + " bytes elided]…\n" + s[len(s)-maxOutputHead:]
 }
 
-func shell() string    { return "/bin/sh" }
-func shellArg() string { return "-c" }
+// shell/shellArg mirror the bash tool's interpreter (bash.Tool.shellArgv):
+// the test commands were written against what the worker's bash ran, and
+// Windows has no /bin/sh — hardcoding it made every Windows verdict a
+// spawn-error doubt.
+func shell() string {
+	if runtime.GOOS == "windows" {
+		return "cmd.exe"
+	}
+	return "/bin/sh"
+}
+
+func shellArg() string {
+	if runtime.GOOS == "windows" {
+		return "/C"
+	}
+	return "-c"
+}
 
 func renderTestEvidence(t TestRun) string {
 	var b strings.Builder

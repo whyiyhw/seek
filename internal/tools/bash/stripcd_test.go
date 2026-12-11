@@ -1,6 +1,7 @@
 package bash
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -11,7 +12,16 @@ import (
 // what the shell does.
 func TestStripRedundantCD(t *testing.T) {
 	t.Parallel()
-	const cwd = "/repo/proj"
+	// The table is written in POSIX paths; on Windows "/repo" is not
+	// absolute (no volume), so sameDir rightly refuses it. Rebase the
+	// fixture onto a drive root there — mixed separators are what a
+	// model writes and filepath.Clean folds them.
+	root := "/repo"
+	if runtime.GOOS == "windows" {
+		root = `C:\repo`
+	}
+	rebase := func(s string) string { return strings.ReplaceAll(s, "/repo", root) }
+	cwd := rebase("/repo/proj")
 
 	cases := []struct {
 		name      string
@@ -47,6 +57,26 @@ func TestStripRedundantCD(t *testing.T) {
 		{"cdn-like token", "cdrom /x && go vet ./...", "cdrom /x && go vet ./...", false},
 		{"empty", "", "", false},
 		{"whitespace", "   ", "   ", false},
+	}
+
+	if runtime.GOOS == "windows" {
+		for i := range cases {
+			cases[i].command, cases[i].wantCmd = rebase(cases[i].command), rebase(cases[i].wantCmd)
+		}
+		cases = append(cases, []struct {
+			name      string
+			command   string
+			wantCmd   string
+			wantStrip bool
+		}{
+			{"windows case-insensitive", `cd c:\REPO\Proj && go vet ./...`, "go vet ./...", true},
+			{"windows backslash trailing", `cd C:\repo\proj\ && go vet ./...`, "go vet ./...", true},
+			// cmd.exe cannot cd into an MSYS path, so the cd fails and
+			// the chain stops — stripping would change that.
+			{"msys path not stripped", "cd /c/repo/proj && go vet ./...", "cd /c/repo/proj && go vet ./...", false},
+			{"cd /d is not a path", `cd /d C:\repo\proj && go vet ./...`, `cd /d C:\repo\proj && go vet ./...`, false},
+			{"other drive", `cd D:\repo\proj && go vet ./...`, `cd D:\repo\proj && go vet ./...`, false},
+		}...)
 	}
 
 	for _, c := range cases {
