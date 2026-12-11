@@ -177,7 +177,13 @@ func seedProjectMemory(t *testing.T, backendURL, workDir string) string {
 	if err != nil || len(dirs) != 1 {
 		t.Fatalf("seed run did not create exactly one project dir: %v %v", dirs, err)
 	}
-	entry := `{"schema_version":1,"name":"fixture-decision","tagline":"JSONL for storage","content":"append-only","created_at":"2026-11-20T00:00:00Z","updated_at":"2026-11-20T00:00:00Z","last_recalled_at":"2026-11-20T00:00:00Z","recall_count":0}` + "\n"
+	// Timestamps are relative to now, never a literal date: an rw startup
+	// runs memory GC, and a fixed date ages past the decay threshold
+	// (score < 0.5 ≈ 21 days at the default 30-day half-life) — the entry
+	// goes stale and the index block silently vanishes. An hour ago keeps
+	// it inside the 7-day grace period, so GC never touches it.
+	ts := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
+	entry := `{"schema_version":1,"name":"fixture-decision","tagline":"JSONL for storage","content":"append-only","created_at":"` + ts + `","updated_at":"` + ts + `","last_recalled_at":"` + ts + `","recall_count":0}` + "\n"
 	if err := os.WriteFile(filepath.Join(dirs[0], "memory.jsonl"), []byte(entry), 0o644); err != nil {
 		t.Fatalf("write memory.jsonl: %v", err)
 	}
