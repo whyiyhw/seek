@@ -136,7 +136,8 @@ func stopFrames(ups []acp.SessionUpdate) []acp.TurnStopUpdate {
 func TestACPBackend_PromptDuringTurn_InjectsIntoRunningTurn(t *testing.T) {
 	srv := newBlockingSSE(t)
 	b := injectBackend(t, srv.srv.URL)
-	ns, nsErr := b.NewSession(acp.NewSessionParams{Cwd: multiDir(t)})
+	cwd := multiDir(t)
+	ns, nsErr := b.NewSession(acp.NewSessionParams{Cwd: cwd})
 	if nsErr != nil {
 		t.Fatalf("session/new: %v", nsErr)
 	}
@@ -187,6 +188,19 @@ func TestACPBackend_PromptDuringTurn_InjectsIntoRunningTurn(t *testing.T) {
 	if len(frames) != 1 || frames[0].StopReason != acp.FrameStopInjected {
 		t.Fatalf("injection frames = %+v, want exactly one %q", frames, acp.FrameStopInjected)
 	}
+	// Resource blocks inject too (c_u2urne): once rendered they ARE text
+	// — the same "@path" reference / <context> block a full turn shows —
+	// so neither a reject nor a drop is warranted.
+	if _, err := b.PromptDuringTurn(context.Background(), acp.PromptParams{
+		SessionID: sid,
+		Prompt: []acp.ContentBlock{
+			{Type: "text", Text: "and look at"},
+			{Type: "resource_link", URI: "file://" + filepath.ToSlash(filepath.Join(cwd, "a.go")), Name: "a.go"},
+			{Type: "resource", Resource: &acp.ResourceContents{URI: "file://" + filepath.ToSlash(filepath.Join(cwd, "b.go")), Text: "package b"}},
+		},
+	}, func(acp.SessionUpdate) {}); err != nil {
+		t.Fatalf("resource injection: %v", err)
+	}
 
 	srv.open() // let the running turn finish
 	wg.Wait()
@@ -207,6 +221,16 @@ func TestACPBackend_PromptDuringTurn_InjectsIntoRunningTurn(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("injected text missing from the agent history: %+v", hist)
+	}
+	wantRes := "and look at\n@a.go\n\n<context type=\"file\" path=\"b.go\">\npackage b\n</context>"
+	found = false
+	for _, m := range hist {
+		if m.Role == deepseek.RoleUser && strings.HasPrefix(m.Content, wantRes) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("injected resource blocks missing from the agent history (want %q): %+v", wantRes, hist)
 	}
 	// Exactly ONE termination frame belongs to the original turn; the
 	// injected prompt's frame went to its own send callback (above).
@@ -318,6 +342,13 @@ func TestACPBackend_PromptDuringTurn_RejectsImageAndDocument(t *testing.T) {
 		}},
 		{"document reference", []acp.ContentBlock{
 			{Type: "text", Text: "read " + pdf + " please"},
+		}},
+		// c_u2urne: the same two classes arriving as resource blocks.
+		{"image blob resource", []acp.ContentBlock{
+			{Type: "resource", Resource: &acp.ResourceContents{URI: "file:///x.png", Blob: "aGVsbG8=", MimeType: "image/png"}},
+		}},
+		{"resource_link to a document", []acp.ContentBlock{
+			{Type: "resource_link", URI: "file://" + filepath.ToSlash(pdf), Name: "report.pdf"},
 		}},
 	}
 	for _, c := range cases {

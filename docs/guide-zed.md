@@ -128,7 +128,7 @@ seek 出现在 **Agent 面板**里，不在 Extensions：
 | **session resume** | **已修**：`agentCapabilities.loadSession=true`（有持久化时），`session/load` 会读出那份 JSONL transcript、重新锚定 cwd、恢复会话模型车道、把整段历史按 `user_message_chunk` / `agent_message_chunk` / `tool_call(_update)` 回放给客户端，并在回放**之后**才回响应。`session/new` 返回的 `sessionId` 现在是**持久 transcript id**（客户端存下来才能继续；这也是 paseo 存 native session id 的依据）。paseo 据此开启 session.persistence。`--no-save` 在 ACP 车道够不到（flag 停在 `acp` 位置参数），所以实际部署里 `loadSession` 恒为 true；无持久化的兜底路径会退回项目名并申报 false。 | **已修**（c_chzxgg，2026-11-21）：initialize 现在同时申报 `sessionCapabilities.list`（schema 形状是对象 `{}`，在场即"支持"，不是布尔；与 loadSession 同一道持久化闸），`session/list` 扫 transcript 存储返回 `{sessions:[{sessionId,cwd,title,updatedAt}]}`——数据源与 `session/load` 同一个 store（列出的 id 必可 load），标题取首条 user message 首行（80 rune 截断，与 serve `/rpc session/list` 同一派生），mtime 是 header 的 UpdatedAt（RFC3339）。空仓答 `sessions:[]`（数组恒在，不是 null）；`cwd` 过滤可选；不分页（单页全量，不回 nextCursor）。**未申报 `sessionCapabilities.delete`**——删 transcript 走 TUI/文件系统，不在协议上开口。 |
 | **会话数** | **已修（P1-2，backlog ③）**：一个 `seek` 进程可同时服务 **N 个会话**——`session/new` 第二次调用**新开一会话**（新的持久 transcript id，首个完成的回合后落盘），不再重锚定已有会话；第一个会话仍延续启动时的 transcript（单会话行为不变）。**per-session 各自独立的是四根轴**：cwd 锚（每次该会话的回合把进程+权限策略锚到它的目录）、权限策略的会话轴（plan 模式 + `[a]` 常许清单，各会话互不影响）、历史栈（各写各的 transcript）、模型车道（一个会话换模型不动另一个）。实现是**回合级时间复用**：agent/工具注册表/进程 cwd 是一台共享机器，跨会话的回合在 turn 闸上排队串行（两会话并发 prompt 不串扰，但不同时跑）；`session/set_config_option` / `set_mode` / `session/load` 的「回合间才受理」窗口相应变为「任一会话无回合在跑时」。**仍是进程级（非 per-session）的**：系统提示/memory/skills/checkpoint 子代理挂载——都按启动目录焊死，与会话 cwd 无关（单会话时代即如此）。ACP v1 无 session/delete，会话状态随进程存亡。 | 并行回合（每会话独立 agent+注册表）需要把 1700 行启动接线按会话重建，收益是跨会话真并发——当前回合串行对 Zed/paseo 的人机节奏无感，若出现跨会话长回合互等的真实场景再立卡。 |
 | **slash 命令** | **已修（P2，backlog ④）**：`/plan` 经 **session mode 通道**协议化——`session/new`/`session/load` 回 `modes` 能力（`currentModeId` + `availableModes: [default, plan]`），客户端用 `session/set_mode` 切换，成功后 `current_mode_update` 通知先于 `{}` 响应（§5.3）。**其余 slash 维持 TUI-only**（选型理由逐条列在 §5.3）。模型选择早已有协议通道（§5.2 configOptions）。 | 后续若接 propose 的人工审批门（plan 态 propose→approve 的协议承载），plan-execute 子态才有 ACP 形态；当前 ACP 下 plan 态 = 只读分析 + 计划文本，执行需切回 default。 |
-| **capabilities** | **已修（P1-3）**：`initialize` 申报 `promptCapabilities.image=true` + `agentCapabilities.loadSession`（按持久化能力申报），并做**真正的版本协商**——响应带「客户端请求 ∩ seek 支持」里的最高版（现状只有 1），请求更高版则降级申报（响应即申报，stderr 另记一行 `acp: initialize negotiated requested=N answered=1 (downgrade)`）。embedded context 仍未申报（seek 不处理该块类型）。**读侧**：`initialize` 现在也解 `clientCapabilities`，只读 `elicitation.form`——它决定 ask_user 走表单还是走 `session/request_permission` fallback（§5.7）。 | embedded-context 块（编辑器选中的代码片段）若要支持，另加 capability + 解析分支。 |
+| **capabilities** | **已修（P1-3）**：`initialize` 申报 `promptCapabilities.image=true` + `agentCapabilities.loadSession`（按持久化能力申报），并做**真正的版本协商**——响应带「客户端请求 ∩ seek 支持」里的最高版（现状只有 1），请求更高版则降级申报（响应即申报，stderr 另记一行 `acp: initialize negotiated requested=N answered=1 (downgrade)`）。**c_u2urne**：另申报 `embeddedContext=true`，`resource_link`（规范基线，本就不该丢）与 `resource` 块均已处理（§5.4）。**读侧**：`initialize` 现在也解 `clientCapabilities`，只读 `elicitation.form`——它决定 ask_user 走表单还是走 `session/request_permission` fallback（§5.7）。 | audio 未申报（收到即行内注明）。 |
 | **per-session cwd** | **已修**：`session/new` 的 `cwd` 生效——进程与权限策略一起切到该目录（Zed 传的就是启动目录，行为不变）。多会话下（P1-2）cwd 是**会话轴**：每个会话的回合把两半锚（进程 chdir + policy reanchor）切到自己的目录，回合间不漂移（见 §5 会话数行）。 | — |
 | **轮内输入 / mid-turn input** | **已修（c_c26s26 / c_n3hdal）**：同 session 的回合中再发一条 `session/prompt`，seek 不再吞掉也不再必须打断——文本并入正在跑的那一轮，落在**下一个推理边界**（工具批结果提交之后、下一次 LLM 调用之前），与 TUI 的 `/steer` 是同一条边界。wire 形状：响应是规范自己的 `end_turn` + 一条 `_seek_turn_stop{stopReason:"injected"}` 扩展帧；跨会话 / 图片 / 文档引用 / 空文本 / cap 超限显式拒绝（`-32000`，绝不排队静默）。详见 §5.8。**与 TUI `/steer` 的差别**：`/steer` 在两段式（先注入、被拒才打断本轮并重发）；ACP 只有注入这一段，被拒时给客户端 `-32000` 让**客户端自己**决定等还是 cancel——「打断并重发」在 ACP 不成立，`session/cancel` 是客户端的动词，不是 agent 的。 | — |
 | **MCP 透传** | **已修**：`session/new`（以及 `session/load`）的 `mcpServers` 现在生效——stdio 条目按声明起子进程、接进 seek 的 MCP 客户端栈（与 `~/.seek/mcp.json` 同一套 `pkg/mcp` 传输 + 握手 + `tools/list`），工具以 **`mcp__<server>__<tool>`** 进会话工具面（三段式，与 mcp.json 的 `<server>__<tool>` 可区分）；会话结束（stdin EOF / 进程退出）即断连回收子进程。http/sse/acp 变体跳过并在 stderr 说原因，**不**让 `session/new` 失败。不带 `mcpServers` 时零变化（见 §5.5）。 | 多 session 各自一套 roster（现多会话已落地但 roster 仍进程级共享，声明变化只告警不热换）。 |
@@ -242,7 +242,14 @@ wire 形状与参照实现出处：[`docs/prd/archive/feature-paseo-provider.md`
 
 **纯图 prompt** 也成一回合（旧行为是 `text==""` 直接 `end_turn`、什么都不做）。
 
-不申报的东西：`embeddedContext`（编辑器选中的代码上下文）——seek 不处理该块类型，客户端因此不会发。真 Zed 附图的人工实机验证仍待补（沙盒里能证的是"块被收下、标记按序进了请求"：`cmd/seek/testdata/acp-image/*.json` + `cmd/seek/acp_image_e2e_test.go` 驱动真二进制对假端点断言）。
+**文件 / 选区引用（c_u2urne）**：`resource_link` 是规范**基线**（无能力位，agent 必须收）——不申报 `embeddedContext` 只挡住 `resource`，挡不住 link；旧版两者都静默丢弃，@ 了文件模型却看不见。现在 `initialize` 申报 `embeddedContext=true`，两种块都按块序进 user 消息（`internal/acp/resource.go`）：
+
+- `resource_link` → 一行引用 `@src/a.go (lines 10-20)`（会话 cwd 内显示相对路径，与 TUI 的 @ 补全同形；非 `file://` URI 原样 `[@name](uri)`）。**不读文件**，模型自己用 `read`；指向 PDF/Word 的 link 与手打 `@x.pdf` 一样走文档路由。
+- `resource`（文本）→ `<context type="file" path="src/a.go" lines="3-4">…</context>` 独立段落。单块 32 KiB（= `read` 整读阈值）、单 prompt 合计 128 KiB；超出截在行尾并注明 `[truncated: … read the rest with the read tool: path=… offset=N]`，预算用完的块退化为引用行。内联内容**不**参与文档路由扫描。
+- `resource`（二进制）→ 图片 mimeType 同 image 块处理；其余一行引用 `(binary …, not inlined)`。
+- 其他块类型（audio 等）→ 行内一行 `[unsupported prompt content: "audio" block not forwarded]`，不再无声消失；块 JSON 畸形 → 整个请求 `-32602`。
+
+真 Zed 附图的人工实机验证仍待补（沙盒里能证的是"块被收下、标记按序进了请求"：`cmd/seek/testdata/acp-image/*.json` + `cmd/seek/acp_image_e2e_test.go` 驱动真二进制对假端点断言）。
 
 ### 5.5 MCP 透传 / MCP passthrough（session/new 的 `mcpServers`）
 
@@ -447,7 +454,7 @@ acp: mcp closed 1 server(s)
 
 - **另一个 session 的轮在跑**：agent 是进程级单例、共享机器一次只跑一轮，注入会把这条话投进**错的会话**。静默错投比拒绝糟得多。
 - **带图片**：图片要过视觉车道（`visionRouter`），注入通道只有字符串，没有 `ImageParts` 的位置。
-- **引用文档**（`filerefs.Detect` 命中）：文档要上传往返（`FileParts`），同一个理由。
+- **引用文档**（`filerefs.Detect` 命中，含指向 PDF 的 `resource_link`）：文档要上传往返（`FileParts`），同一个理由。图片型二进制 `resource` 按图片拒。其余 `resource_link` / 文本 `resource` 渲染后就是文本，照常注入（受 8 KiB cap 约束）。
 - **空文本 / cap 超限**（8 KiB 单条、每轮 4 条，`pkg/agent` 的既有 cap）。
 
 **为什么不做 mid-generation**：`pkg/agent` 的注入边界是「工具批之后」。往流中间插一条 user 消息会破坏 `assistant(tool_calls)` ↔ `tool` 的配对，DeepSeek 会对之后每个请求回 400（`docs/pitfalls/agent-loop/esc-mid-stream-poisoned-…`）。Claude Code 的 steer 也是这条边界。

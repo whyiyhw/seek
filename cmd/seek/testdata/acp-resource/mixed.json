@@ -1,0 +1,12 @@
+{
+  "_comment": "ACP session/prompt params (card c_u2urne): the two ways an editor attaches a file — a resource_link (spec baseline, what Zed sends without embeddedContext) and an embedded text resource (what it sends once seek declares embeddedContext). {{CWD_URI}} is replaced at test time with the session cwd as a file:// URI path, since the fixture cannot know the temp dir. Both must reach the model: the link as an @-reference, the resource inlined in a <context type=\"file\"> block.",
+  "prompt": [
+    { "type": "text", "text": "compare" },
+    { "type": "resource_link", "uri": "file://{{CWD_URI}}/src/linked.go", "name": "linked.go", "mimeType": "text/x-go" },
+    { "type": "text", "text": "with" },
+    {
+      "type": "resource",
+      "resource": { "uri": "file://{{CWD_URI}}/src/embedded.go#L3:4", "text": "func embeddedMarker() {}\n", "mimeType": "text/x-go" }
+    }
+  ]
+}

@@ -153,13 +153,17 @@ type SessionCapabilities struct {
 type SessionListCapabilities struct{}
 
 // PromptCapabilities is the subset of ACP prompt content types seek
-// accepts. Audio / embedded-context are not declared (seek does not
-// parse those blocks, so a client never sends them). Image IS declared:
-// an image content block is always accepted; what it becomes is decided
-// per turn — native attach on a vision model, an in-band switch-model
-// note otherwise (cmd/seek's visionRouter).
+// accepts beyond the spec baseline (text + resource_link, which every
+// agent MUST take — no flag exists for them; see resource.go). Audio is
+// not declared. Image IS declared: an image content block is always
+// accepted; what it becomes is decided per turn — native attach on a
+// vision model, an in-band switch-model note otherwise (cmd/seek's
+// visionRouter). EmbeddedContext is declared: a `resource` block's text
+// is inlined as a <context type="file"> paragraph (capped), so an
+// editor sends the @-mentioned file's contents instead of a bare link.
 type PromptCapabilities struct {
-	Image bool `json:"image,omitempty"`
+	Image           bool `json:"image,omitempty"`
+	EmbeddedContext bool `json:"embeddedContext,omitempty"`
 }
 
 type NewSessionParams struct {
@@ -311,6 +315,28 @@ type ContentBlock struct {
 	// (cmd/seek's visionRouter).
 	Data     string `json:"data,omitempty"`
 	MimeType string `json:"mimeType,omitempty"`
+	// URI / Name / Title are a resource_link block's fields (ACP schema
+	// ResourceLink; uri + name required, the rest optional — size,
+	// description and annotations are not decoded, seek has no use for
+	// them). MimeType above is shared with the link's optional mimeType.
+	URI   string `json:"uri,omitempty"`
+	Name  string `json:"name,omitempty"`
+	Title string `json:"title,omitempty"`
+	// Resource is a `resource` block's payload (ACP EmbeddedResource):
+	// text contents OR blob contents. A block whose "resource" is not an
+	// object fails the whole session/prompt decode with -32602 — loud,
+	// not a silent drop.
+	Resource *ResourceContents `json:"resource,omitempty"`
+}
+
+// ResourceContents is the ACP EmbeddedResourceResource union flattened:
+// TextResourceContents {uri, text, mimeType?} or BlobResourceContents
+// {uri, blob, mimeType?}. A non-empty Blob selects the blob variant.
+type ResourceContents struct {
+	URI      string `json:"uri"`
+	Text     string `json:"text,omitempty"`
+	Blob     string `json:"blob,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
 }
 
 type PromptParams struct {
@@ -336,26 +362,43 @@ func (p PromptParams) ImageBlocks() []ContentBlock {
 }
 
 // Segment is one ordered piece of a session/prompt as the backend
-// consumes it. Exactly one field is meaningful: Text for a text block,
-// Image for an image block (the pointer is into p.Prompt, so its Data /
-// MimeType are the wire bytes verbatim).
+// consumes it. Exactly one of Text / Image is meaningful: Text for a
+// text block or a rendered resource block, Image for an image block
+// (the pointer is into p.Prompt, so its Data / MimeType are the wire
+// bytes verbatim) or an image-typed blob resource.
 //
 // Why this exists (M-P.5 / card c_4pczu3 ④): PromptText() flattens all
 // text blocks into one string, which loses the ORDER relative to image
 // blocks. A prompt like ["look at this", <image>, "and this too"] must
 // reach the model with the image's marker BETWEEN the two sentences, so
-// the consumer needs a view that keeps the sequence. Unknown / empty
-// block types yield no segment (they carry nothing to forward).
+// the consumer needs a view that keeps the sequence. Empty text and
+// payload-less image blocks yield no segment (nothing to forward).
 type Segment struct {
 	Text  string
 	Image *ContentBlock
+	// Embedded marks Text as an inlined resource's contents (a
+	// <context type="file"> block, resource.go). It is its own paragraph
+	// — like an image marker — and it is the CLIENT's file content, not
+	// user prose: consumers must not scan it for document references
+	// (a README naming docs/spec.pdf must not upload that PDF).
+	Embedded bool
 }
 
-// Segments walks the prompt in wire order, yielding text and image
-// blocks as they were sent. Non-text non-image blocks (audio, embedded
-// context) are dropped: seek declares no capability for them.
-func (p PromptParams) Segments() []Segment {
+// Segments walks the prompt in wire order, yielding every block as the
+// backend should forward it. cwd is the session's working directory:
+// file:// URIs inside it render relative ("" ⇒ always absolute).
+//
+//   - text / image: as sent.
+//   - resource_link: a reference line ("@path", the TUI's @-mention
+//     form) — never auto-read; the model has the read tool.
+//   - resource (text): an Embedded <context type="file"> block, capped.
+//   - resource (blob): image mimeTypes ride the image path; anything
+//     else becomes a reference line (bytes are not inlined).
+//   - anything else (audio, unknown): an in-band note naming the type,
+//     so the model can tell the user instead of the block vanishing.
+func (p PromptParams) Segments(cwd string) []Segment {
 	var out []Segment
+	budget := maxEmbeddedTotalBytes
 	for i := range p.Prompt {
 		c := &p.Prompt[i]
 		switch c.Type {
@@ -369,6 +412,12 @@ func (p PromptParams) Segments() []Segment {
 			if c.Data != "" {
 				out = append(out, Segment{Image: c})
 			}
+		case "resource_link":
+			out = append(out, Segment{Text: renderLink(c, cwd)})
+		case "resource":
+			out = append(out, renderResource(c, cwd, &budget))
+		default:
+			out = append(out, Segment{Text: unsupportedNote(c.Type)})
 		}
 	}
 	return out
@@ -993,11 +1042,11 @@ func (s *Server) notify(method string, params any) {
 // projection of an ACP prompt.
 //
 // It is NO LONGER the path a prompt takes into seek: buildACPPromptText
-// consumes PromptParams.Segments so image markers keep their wire
-// position (M-P.5 / card c_4pczu3 ④). PromptText survives as the
-// obvious accessor for text-only consumers (fake backends in tests, a
-// protocol trace) — do not add image handling here, it would have no
-// place to put the block order.
+// consumes PromptParams.Segments so image markers and resource blocks
+// keep their wire position (M-P.5 / card c_4pczu3 ④, c_u2urne).
+// PromptText survives as the obvious accessor for text-only consumers
+// (fake backends in tests, a protocol trace) — do not add image or
+// resource handling here, it would have no place to put the block order.
 func (p PromptParams) PromptText() string {
 	var b []byte
 	for i, c := range p.Prompt {
