@@ -7,7 +7,7 @@
 // fixture trees that manufacture exactly one violation (must be caught) —
 // so a guard that silently stops detecting anything fails loudly.
 //
-// The three guards, and the prose rule each replaces:
+// The four guards, and the prose rule each replaces:
 //
 //   - KernelEdges: the kernel must not import non-kernel packages
 //     (scripts/kernel-packages.txt admission rule, docs/prd/v8.md §3).
@@ -26,6 +26,13 @@
 //     internal/paths helper must pin SEEK_HOME, or it writes into the
 //     real ~/.seek (docs/pitfalls/testing/ "A test that builds a project
 //     asset store writes into the real ~/.seek unless SEEK_HOME is set").
+//
+//   - ToolNames: every tool a built-in typed agent lists must still be
+//     declared somewhere (the check lives in toolnames_test.go, which owns
+//     the agenttypes import). Template.Filter intersects whitelists with
+//     the live registry SILENTLY, so retiring a listed tool narrowed
+//     explore/plan without a sound (docs/pitfalls/typed-agents-orchestration/
+//     "Retiring a tool silently narrows the built-in agent whitelists").
 //
 // Deliberately no panic/exit: guards return violations so a test can
 // print the full, actionable list instead of dying on the first one.
@@ -571,4 +578,95 @@ func sortedTestFuncs(funcs map[string]*testFunc) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// ToolNameReport is one ToolNames scan.
+type ToolNameReport struct {
+	// Names maps each statically known tool name to the "file:line" of
+	// the Name() method declaring it.
+	Names map[string]string
+	// Dynamic lists "file:line" of Name() methods whose result is not a
+	// string literal or a same-package string const/var (the MCP bridge
+	// returns a per-server field). Callers pin this set, so a new
+	// unresolvable shape fails loudly instead of silently shrinking Names.
+	Dynamic []string
+}
+
+// ToolNames collects the tool names declared under dirs by scanning every
+// production `func (recv) Name() <T> { return X }`, X being a string
+// literal or a package-level string const/var of the same package.
+//
+// Build constraints are deliberately ignored (every file is parsed), so a
+// tool compiled only under some tag, or registered only when config
+// enables it (web_search), still counts as existing — those are
+// legitimately conditional and Filter's silent intersection is right for
+// them. What this catches is a name no code declares at all.
+func ToolNames(root string, dirs []string) (ToolNameReport, error) {
+	rep := ToolNameReport{Names: map[string]string{}}
+	consts := map[string]map[string]string{} // pkg dir -> ident -> value
+	type nameRet struct {
+		dir, at string
+		expr    ast.Expr
+	}
+	var rets []nameRet
+	err := walkGoFiles(root, dirs, false, func(path string, f *ast.File, fset *token.FileSet) {
+		dir := filepath.Dir(path)
+		if consts[dir] == nil {
+			consts[dir] = map[string]string{}
+		}
+		for _, decl := range f.Decls {
+			switch d := decl.(type) {
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok || len(vs.Names) != len(vs.Values) {
+						continue
+					}
+					for i, id := range vs.Names {
+						if s, ok := stringLit(vs.Values[i]); ok {
+							consts[dir][id.Name] = s
+						}
+					}
+				}
+			case *ast.FuncDecl:
+				if d.Recv == nil || d.Name.Name != "Name" || d.Type.Params.NumFields() != 0 || d.Body == nil {
+					continue
+				}
+				pos := fset.Position(d.Pos())
+				rel, _ := filepath.Rel(root, pos.Filename)
+				r := nameRet{dir: dir, at: fmt.Sprintf("%s:%d", filepath.ToSlash(rel), pos.Line)}
+				if len(d.Body.List) == 1 {
+					if rs, ok := d.Body.List[0].(*ast.ReturnStmt); ok && len(rs.Results) == 1 {
+						r.expr = rs.Results[0]
+					}
+				}
+				rets = append(rets, r)
+			}
+		}
+	})
+	if err != nil {
+		return rep, err
+	}
+	for _, r := range rets {
+		name, ok := stringLit(r.expr)
+		if id, isIdent := r.expr.(*ast.Ident); isIdent {
+			name, ok = consts[r.dir][id.Name]
+		}
+		if !ok {
+			rep.Dynamic = append(rep.Dynamic, r.at)
+			continue
+		}
+		rep.Names[name] = r.at
+	}
+	sort.Strings(rep.Dynamic)
+	return rep, nil
+}
+
+func stringLit(e ast.Expr) (string, bool) {
+	lit, ok := e.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	s, err := strconv.Unquote(lit.Value)
+	return s, err == nil
 }

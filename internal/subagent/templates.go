@@ -139,7 +139,10 @@ func (t Template) Role(description string) sysprompt.SubagentRole {
 // keeps templates declarative ("explore needs grep+read+...") while
 // gracefully degrading when a tool isn't available (e.g. test
 // scaffolding with a partial registry, future deployments where
-// some tools are gated by build tags).
+// some tools are gated by build tags). The flip side: a DELETED tool
+// also drops out silently, so retiring one listed in
+// agenttypes/builtin.go must edit that list in the same change —
+// enforced by internal/guards TestGuardBuiltinAgentTools_RealTree.
 func (t Template) Filter(parentNames []string) []string {
 	exclude := map[string]bool{
 		"agent":    true,
