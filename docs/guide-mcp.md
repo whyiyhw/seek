@@ -33,23 +33,23 @@ The format is compatible with Claude Code and Cursor, so you can reuse an existi
 
 ## Name collisions
 
-If an MCP tool has the same name as one of seek's built-in tools, the built-in wins. MCP tools that collide are skipped with a warning on stderr.
-
-If two MCP servers export a tool with the same name, the one loaded last wins (server order follows the key order in `mcp.json`).
+MCP tools register as `<server>__<tool>` (e.g. `semble__search`), so they cannot collide with built-in tools or with each other. Servers load in server-name order, so the same `mcp.json` yields the same names on every start. `"prefix": false` on a server keeps its bare tool names where they are free; a taken name falls back to the prefixed form.
 
 ## Tool discovery
 
-MCP tools are merged into seek's standard tool set at startup, listed alongside built-in tools when the agent decides which to call. Unlike built-in tools, MCP tools have **no system-prompt-level guidance** — the agent discovers them by their name + description alone.
+MCP tools are merged into seek's standard tool set at startup, listed alongside built-in tools when the agent decides which to call. Besides each tool's name and description, the agent gets a short MCP section in the system prompt (below).
 
-> **Tip**: Give your MCP server tools descriptive names and descriptions so the agent can tell when to use them (e.g. `semble_search` vs `grep`).
+> **Tip**: Give your MCP server tools descriptive names and descriptions so the agent can tell when to use them (e.g. `semble__search` vs `grep`).
 
-## Prompt integration (design phase)
+## Prompt integration
 
-The current MCP integration is a thin bridge: tools are available but the agent receives no special instruction about when to prefer an MCP tool over a built-in one. A planned enhancement ([`docs/prd/archive/feature-mcp-client.md`](./prd/archive/feature-mcp-client.md)) will add:
+When any server loads, seek appends an MCP section to the system prompt: one block per server, sorted by name and fixed for the session (subagents get the same bytes). Each block's guidance comes from, in order:
 
-- Prompt-layer guidance telling the agent which tool categories are available via MCP
-- Query-type routing (symbol lookup → `grep`; NL question → MCP semantic search)
-- Parallel dispatch for mixed queries
+- the server's optional `"hint"` string in `mcp.json`, verbatim;
+- seek's built-in copy for servers it knows — currently only `semble`, whose copy routes natural-language intent → `semble__search` and exact symbols/strings → `grep`;
+- otherwise a plain listing: tool signatures plus the first sentence of a tool description.
+
+Top-level `"mcp_prompt": false` keeps the tools but drops the section. There is no routing layer — the model picks tools from this guidance. A grep-result hint nudging toward MCP search (Phase 3) was evaluated and not adopted. Design and eval data: [`docs/prd/archive/feature-mcp-client.md`](./prd/archive/feature-mcp-client.md).
 
 ## Startup behaviour
 
