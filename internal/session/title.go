@@ -16,6 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/whyiyhw/seek/internal/machineuser"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
@@ -51,8 +52,8 @@ func ResolveTitle(dir, id, headerTitle, override string) string {
 	return FirstUserTitle(dir, id)
 }
 
-// FirstUserTitle flattens a session's first user message into a
-// one-line label. Best-effort by design: a missing file, a torn tail
+// FirstUserTitle flattens a session's first human-written user message
+// into a one-line label (seek's own user turns are skipped). Best-effort by design: a missing file, a torn tail
 // (concurrent append) or a corrupt line ends the scan quietly — a list
 // view must never fail because one file is mid-write.
 func FirstUserTitle(dir, id string) string {
@@ -83,14 +84,14 @@ func FirstUserTitle(dir, id string) string {
 			return "" // torn or corrupt: no label rather than a failed list
 		}
 		scanned++
-		var m struct {
-			Role    string `json:"role"`
-			Content string `json:"content"`
-		}
+		var m deepseek.Message
 		if err := json.Unmarshal(trimmed, &m); err != nil {
 			return ""
 		}
-		if m.Role == deepseek.RoleUser {
+		// Skip user turns seek wrote itself: with memory on, the first
+		// user message is the injected <context source="memory.soul">
+		// block, not anything the human typed.
+		if m.Role == deepseek.RoleUser && !machineuser.Is(m) {
 			return oneLineTitle(m.Content)
 		}
 		if rerr != nil || scanned == firstUserScanLines {

@@ -53,25 +53,6 @@ const (
 	reasonBudget   = "session image budget exhausted — /compact or start a new session"
 )
 
-// toolImageMarkerInfix is what tells a machine-appended image message
-// from a human attachment ("[image: name — attached natively …]", the
-// same family prefix). Wire format: replay, export and the transcript
-// consumers fold "not the human's words" from it.
-const toolImageMarkerInfix = " — from "
-
-// IsToolImageMessage reports whether m is the user message read-vision
-// appended after a tool batch, not something the human wrote. It holds
-// after /model strips the images (WithoutImages): the Content is the
-// record. One case of MachineUserKind — session readers call
-// IsMachineUserMessage, not this.
-func IsToolImageMessage(m deepseek.Message) bool {
-	if m.Role != deepseek.RoleUser || !strings.HasPrefix(m.Content, "[image: ") {
-		return false
-	}
-	first, _, _ := strings.Cut(m.Content, "\n")
-	return strings.Contains(first, toolImageMarkerInfix) && strings.Contains(first, ", attached natively")
-}
-
 // imageBatch collects one tool batch's offers, indexed by call. Read-only
 // calls run concurrently, so Put is locked; the ORDER of adjudication
 // comes from the call index, never from arrival.

@@ -52,3 +52,8 @@ internal/tools/grep
 # (card c_ki7gdn, docs/prd/feature-read-vision.md), rule (b): zero
 # in-module imports
 internal/imgfit
+# internal/machineuser: the machine-written-user-message recognizer that
+# pkg/agent re-exports and internal/session's fallback title needs; a
+# leaf (pkg/deepseek + stdlib) so session can use it without a test-time
+# import cycle — admitted 2026-12-11
+internal/machineuser
