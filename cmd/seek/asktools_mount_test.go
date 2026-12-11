@@ -346,13 +346,14 @@ func TestMountsAskTools_LaneMatrix(t *testing.T) {
 	}
 }
 
-// TestAgentConfigsCarryAskTools is a source guard: every agent.New in
-// main.go builds a TOP-LEVEL agent over the process registry, so each
-// must pass AskTools explicitly. A missing field is a silent zero-value
-// false — the TUI RebuildAgent path (/reset, /new) once did exactly that,
-// and a later /plan then told the model "no approval picker" while
-// propose was mounted. (Subagents live in subagent_glue.go and never
-// carry ask_user, so they are out of scope here.)
+// TestAgentConfigsCarryAskTools is a source guard: every agent.Config
+// literal in main.go builds a TOP-LEVEL agent over the process registry,
+// so each must pass AskTools explicitly. A missing field is a silent
+// zero-value false — the TUI RebuildAgent path (/reset, /new) once did
+// exactly that, and a later /plan then told the model "no approval
+// picker" while propose was mounted. (The rebuild now copies the startup
+// config — rebuildAgentConfig; subagents live in subagent_glue.go and
+// never carry ask_user, so they are out of scope here.)
 func TestAgentConfigsCarryAskTools(t *testing.T) {
 	src, err := os.ReadFile("main.go")
 	if err != nil {
@@ -365,19 +366,8 @@ func TestAgentConfigsCarryAskTools(t *testing.T) {
 	}
 	found := 0
 	ast.Inspect(f, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "New" {
-			return true
-		}
-		if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "agent" || len(call.Args) != 1 {
-			return true
-		}
-		lit, ok := call.Args[0].(*ast.CompositeLit)
-		if !ok {
+		lit, ok := n.(*ast.CompositeLit)
+		if !ok || !isAgentConfigType(lit.Type) {
 			return true
 		}
 		found++
@@ -388,10 +378,10 @@ func TestAgentConfigsCarryAskTools(t *testing.T) {
 				}
 			}
 		}
-		t.Errorf("%s: agent.New(agent.Config{...}) without AskTools — zero value would word plan reminders as picker-less", fset.Position(call.Pos()))
+		t.Errorf("%s: agent.Config{...} without AskTools — zero value would word plan reminders as picker-less", fset.Position(lit.Pos()))
 		return true
 	})
-	if found < 2 {
-		t.Fatalf("expected ≥2 agent.New(agent.Config{...}) sites in main.go, found %d — guard went blind", found)
+	if found == 0 {
+		t.Fatal("no agent.Config literal in main.go — guard went blind")
 	}
 }
