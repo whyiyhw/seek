@@ -87,6 +87,12 @@ type subagentRunnerOpts struct {
 	// background manager re-attached; nil disables background jobs in the
 	// subagent (graceful — run_in_background just errors).
 	bgMgr *bgjob.Manager
+	// read-vision (docs/prd/feature-read-vision.md §8): without the
+	// loader and store the child's read declines in-band instead of
+	// showing the image to a vision child.
+	imageLoader    deepseek.ImageLoader
+	toolImages     bool
+	toolImageStore agent.ToolImageStore
 }
 
 // subagentRoute is one lane entry in subagentRunnerOpts.routes.
@@ -314,6 +320,11 @@ func buildSubagentRunner(opts subagentRunnerOpts) subagent.Runner {
 			// OpenCode lane thus gets its own stable x-opencode-session,
 			// distinct from the parent's and from sibling spawns.
 			SessionID: func() string { return job.SubSid },
+			// The child's model decides (modelcap) whether it sees
+			// images; a route may move it to a non-vision lane.
+			ImageLoader:    opts.imageLoader,
+			ToolImages:     opts.toolImages,
+			ToolImageStore: opts.toolImageStore,
 		})
 		if err != nil {
 			return subagent.RunnerResult{}, fmt.Errorf("subagent agent.New: %w", err)

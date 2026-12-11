@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whyiyhw/seek/pkg/agent"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
@@ -108,7 +109,9 @@ func predictionSuffix(msgs []deepseek.Message, maxTurns int) []deepseek.Message 
 	seen := 0
 	start := 0
 	for i, msg := range slices.Backward(msgs) {
-		if msg.Role == deepseek.RoleUser {
+		// read-vision's image message is machine-appended, not a turn
+		// of the human's.
+		if msg.Role == deepseek.RoleUser && !agent.IsToolImageMessage(msg) {
 			seen++
 			if seen >= maxTurns {
 				start = i
@@ -137,7 +140,9 @@ func (p *Predictor) Suggest(ctx context.Context, history []deepseek.Message) str
 
 	// Strip side-channel fields, then keep only the last 2 turns so the
 	// cheap Flash model doesn't have to ingest a 100K-token Pro transcript.
-	prepared := deepseek.StripReasoningContent(history)
+	// Images never ride this side channel (same as Summarise): an
+	// Asset-only part would fail the marshal, and the guess is about text.
+	prepared := deepseek.WithoutImages(deepseek.StripReasoningContent(history))
 	prepared = predictionSuffix(prepared, maxHistoryTurns)
 
 	msgs := make([]deepseek.Message, 0, len(prepared)+3)

@@ -23,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/whyiyhw/seek/internal/session"
+	"github.com/whyiyhw/seek/pkg/agent"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
@@ -104,8 +105,8 @@ func openingTranscript(history []deepseek.Message) string {
 			break
 		}
 		text := strings.TrimSpace(m.Content)
-		if text == "" || len(m.ToolCalls) > 0 {
-			continue // assistant tool dispatch: no intent text to name
+		if text == "" || len(m.ToolCalls) > 0 || agent.IsToolImageMessage(m) {
+			continue // tool dispatch / read-vision image: no intent text to name
 		}
 		var label string
 		switch m.Role {

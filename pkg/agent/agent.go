@@ -143,6 +143,20 @@ type Config struct {
 	// in-band note inside ResolveFiles.
 	FileResolver *deepseek.FileResolver
 
+	// ToolImages turns on read-vision (docs/prd/feature-read-vision.md):
+	// a tool that reads an image offers it through a ctx sink, and the
+	// agent attaches it to a user message appended after the batch. The
+	// zero value is OFF, and off means every tool result stays
+	// byte-identical to before the feature. cmd/seek sets it from config
+	// read.view_images (default on). When on but the model cannot see
+	// images, or ImageLoader / ToolImageStore is nil, the image is not
+	// attached and the tool result says why in one status line.
+	ToolImages bool
+
+	// ToolImageStore persists attached tool images as assets and sizes
+	// assets for the session image budget (see ToolImageStore).
+	ToolImageStore ToolImageStore
+
 	// Hooks, when non-nil, receive lifecycle callbacks: PrePrompt /
 	// PreToolUse decorators (synchronous, ordered, can mutate the
 	// request) and PreTurn / PostTurn / PostToolUse / Stop observers
@@ -1259,6 +1273,10 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 			// count failures should not re-parse strings.
 			toolErrs := make([]error, len(assistant.ToolCalls))
 			partitioned := len(assistant.ToolCalls) >= 2
+			// Read-vision: each call gets its own image sink (or a
+			// cleared one when viewing is off); offers are adjudicated
+			// in call order after Wait (toolimage.go).
+			images := a.newImageBatch(len(assistant.ToolCalls))
 			var seqIdx []int
 			var wg sync.WaitGroup
 			for i, tc := range assistant.ToolCalls {
@@ -1266,7 +1284,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 					wg.Add(1)
 					go func(i int, tc deepseek.ToolCall) {
 						defer wg.Done()
-						result, terr := a.dispatchTool(ctx, tc, out)
+						result, terr := a.dispatchTool(a.sinkCtx(ctx, images, i), tc, out)
 						toolMsgs[i] = buildToolResultMsg(tc.ID, result, terr)
 						toolErrs[i] = terr
 					}(i, tc)
@@ -1278,16 +1296,24 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				wg.Go(func() {
 					for _, i := range seqIdx {
 						tc := assistant.ToolCalls[i]
-						result, terr := a.dispatchTool(ctx, tc, out)
+						result, terr := a.dispatchTool(a.sinkCtx(ctx, images, i), tc, out)
 						toolMsgs[i] = buildToolResultMsg(tc.ID, result, terr)
 						toolErrs[i] = terr
 					}
 				})
 			}
 			wg.Wait()
-			for _, msg := range toolMsgs {
+			// One append for the whole batch plus its image message:
+			// a snapshot (session save, Messages()) sees all of it or
+			// none of it — never a tool result promising an image the
+			// history does not hold.
+			batch := toolMsgs
+			if img := a.adjudicateToolImages(images, assistant.ToolCalls, toolMsgs, toolErrs, out); img != nil {
+				batch = append(slices.Clip(toolMsgs), *img)
+			}
+			a.appendMessage(batch...)
+			for _, msg := range batch {
 				out <- MessageStart{Message: msg}
-				a.appendMessage(msg)
 				out <- MessageEnd{Message: msg}
 			}
 

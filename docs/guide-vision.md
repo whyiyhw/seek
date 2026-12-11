@@ -22,6 +22,17 @@ seek 支持把图片**原样**发给多模态模型：剪贴板截图、本地�
 - **限制**：单图 ≤ 32 MiB；JPEG/PNG/GIF/WebP；图片只进 user 消息。
 - **回放**：图片消息渲染为折叠标记 `[image: 名字 · 尺寸 · 大小]`（暗色），原文路径保留在 transcript 里，可自行用看图器打开。
 
+## agent 自己看图：`read` 一张图片
+
+视觉模型上，agent 用 `read` 读一个图片文件（PNG / JPEG / GIF 首帧 / WebP，按文件头魔数判，扩展名不算）时，模型直接看到这张图——截图验收不必再退回 OCR。设计见 [`prd/feature-read-vision.md`](prd/feature-read-vision.md)。
+
+- **怎么进历史**：`read` 的结果仍是一行文字描述，末尾补一行状态（`[image attached in the next message · 1280x800]`，没附上时是 `[image not attached: 原因]`）；图片随该批工具结果之后追加的**一条 user 消息**发出（标记 `[image: 路径 — from read <call id>, attached natively · 尺寸 · 大小]`）。各车道都只在 user 消息上编码图片，实测把图塞进 tool 消息会被静默忽略。
+- **不附图的情形**：模型不支持视觉（能力判定同上）、超限、解码失败——原因写在状态行里，TUI 一行暗色提示，`--json` 一行 `tool_image`（`attached` / `reason`）。
+- **限额（写入期执行）**：长边 > 1568 px 等比缩小；单图 ≤ 2 MiB（PNG 超了退 JPEG）；源文件 ≤ 20 MiB、≤ 40 MP（只读文件头判）；每批最多 4 张（按调用顺序）；整个会话里的图片（含人附的）≤ 20 张且 ≤ 32 MiB，满了请 `/compact` 或开新会话。
+- **快照**：附上的是适配后的字节，存进项目资产库 `~/.seek/projects/<id>/assets/`——**原文件在项目外也一样**（与人附图相同）。之后原文件改了、删了，`-resume` 仍重发同一份字节。
+- **关掉**：`~/.seek/config.json` 里 `"read": {"view_images": false}`，`read` 对图片回到只给描述行。
+- **成本**：实测 DeepSeek 直连与 OpenDesign 每张小图约 184 prompt token；真正的代价是每轮重发的上行字节，这正是会话限额存在的原因。
+
 ## 二线 provider（Anthropic / OpenAI / Gemini / GLM / OpenCode Go / OpenDesign）
 
 **图片照常透传**（feature-vision M-V.4，2026-11-19 交付）。每个 adapter 用自己协议的编码：

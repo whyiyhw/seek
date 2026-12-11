@@ -1730,6 +1730,11 @@ func run() error {
 				bashSandbox: autopilotMode,
 				bashEnvKeep: bashEnvKeep,
 				bgMgr:       bgMgr,
+				// read-vision for children: the child judges its own
+				// model; assets share the parent's project library.
+				imageLoader:    imageAssetsLoader(abs),
+				toolImages:     readCfg.ReadViewImages(),
+				toolImageStore: toolImageStore(abs),
 			}),
 		})
 		if smerr != nil {
@@ -1887,6 +1892,11 @@ func run() error {
 		// feature-deepseek-app-api F4: the document sibling — lazy
 		// upload / expiry re-upload of file_id from the asset library.
 		FileResolver: fileResolver(abs, dsClient),
+		// read-vision (docs/prd/feature-read-vision.md): on a vision
+		// model a read image is shown to the model. config
+		// read.view_images=false turns it off.
+		ToolImages:     readCfg.ReadViewImages(),
+		ToolImageStore: toolImageStore(abs),
 		// Deterministic turn-boundary guidance (internal/guidance):
 		// retry-loop / failure-run / silence-run, each capped and
 		// cooling down. Opt-OUT via $SEEK_GUIDANCE=0 — on by default
@@ -2724,6 +2734,9 @@ func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, mode
 				fmt.Fprintf(os.Stderr, "\x1b[36m[tool] ← %s (%d bytes)\x1b[0m\n", e.Name, len(e.Result))
 			}
 
+		case agent.ToolImageAttached:
+			fmt.Fprintf(os.Stderr, "\x1b[36m[tool] ← %s %s\x1b[0m\n", e.Name, toolImageSummary(e))
+
 		case agent.TurnEnd:
 			tracker.Record(e.Usage, model, pricing.CurrentTier(time.Now()))
 			turns++
@@ -2820,6 +2833,11 @@ func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, mode
 //	                   (W5 c_n37tnr, `--approval-stdin` only: the decision
 //	                   line arrives on stdin — cmd/seek/approval_stdin.go)
 //	approval_cancel  — that request is withdrawn (run ended first); req_id
+//	tool_image       — read-vision verdict on an image a tool read
+//	                   (docs/prd/feature-read-vision.md §8): id/name/path,
+//	                   attached:true with asset/width/height/bytes, or a
+//	                   reason when it was not attached. Additive: tool_end
+//	                   is unchanged and still carries the tool's own text
 type jsonLine struct {
 	Type  string `json:"type"`
 	Index int    `json:"index,omitempty"`
@@ -2880,6 +2898,14 @@ type jsonLine struct {
 	// the line, and the run continues either way.
 	FromModel string `json:"from_model,omitempty"`
 	Reason    string `json:"reason,omitempty"`
+	// tool_image only (read-vision); id/name/bytes/reason are shared
+	// with the lines above. attached is omitted when false — the line
+	// then carries reason.
+	Path     string `json:"path,omitempty"`
+	Asset    string `json:"asset,omitempty"`
+	Width    int    `json:"width,omitempty"`
+	Height   int    `json:"height,omitempty"`
+	Attached bool   `json:"attached,omitempty"`
 }
 
 // runJSON is the machine-readable output mode: one JSON object per line
@@ -2966,6 +2992,9 @@ func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model
 				line.Bytes = len(e.Result)
 			}
 			emit(line)
+
+		case agent.ToolImageAttached:
+			emit(toolImageLine(e))
 
 		case agent.TurnEnd:
 			tracker.Record(e.Usage, model, pricing.CurrentTier(time.Now()))

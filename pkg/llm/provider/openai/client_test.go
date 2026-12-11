@@ -1352,3 +1352,42 @@ func TestChatStream_410_UnparseableBody(t *testing.T) {
 		t.Errorf("Error() = %q, want it to say no replacement was named", dep.Error())
 	}
 }
+
+// Read-vision's history shape: the tool message stays a plain string and
+// the image rides the following user message in array form.
+func TestChatStream_ToolResultThenUserImage(t *testing.T) {
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+	ch, err := NewCompatible("k", srv.URL).ChatStream(context.Background(), llm.ChatRequest{
+		Messages: []llm.Message{
+			{Role: "user", Content: "look"},
+			{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "t1", Name: "read", Arguments: `{"path":"a.png"}`}}},
+			{Role: "tool", ToolCallID: "t1", Content: "a.png: PNG image", Images: []llm.Image{{URL: "data:image/png;base64,SEFDSw=="}}},
+			{Role: "user", Content: "[image: a.png — from read t1, attached natively]", Images: []llm.Image{{URL: "data:image/png;base64,QUJD"}}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	drain(ch)
+	var req struct {
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		t.Fatal(err)
+	}
+	if len(req.Messages) != 4 || string(req.Messages[2].Content) != `"a.png: PNG image"` {
+		t.Fatalf("tool message must stay a plain string (Images ignored): %s", body)
+	}
+	if req.Messages[3].Role != "user" || !strings.Contains(string(req.Messages[3].Content), `"image_url"`) {
+		t.Fatalf("image message = %s", req.Messages[3].Content)
+	}
+}

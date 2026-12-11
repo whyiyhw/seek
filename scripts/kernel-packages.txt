@@ -47,3 +47,8 @@ internal/tools/edit
 internal/tools/write
 internal/tools/bash
 internal/tools/grep
+# internal/imgfit: image sniff/downscale/re-encode the kernel read tool
+# calls to show images to vision models; stdlib only — admitted 2026-12-11
+# (card c_ki7gdn, docs/prd/feature-read-vision.md), rule (b): zero
+# in-module imports
+internal/imgfit

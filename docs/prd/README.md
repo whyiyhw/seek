@@ -21,6 +21,7 @@
 | [`feature-skill-distill.md`](feature-skill-distill.md) | 🧊 冻结期（仅修 bug，禁止新功能扩张） | Skill 自动蒸馏（S→K）：一~三期已交付（四层漏斗 + `.drafts/` + 人审 install 铁律）；自 2026-12-04 起 30 天冻结（[`v8.md`](v8.md) §10），不再加触发点/漏斗层。`docs/agents-detail.md` 架构节引用。|
 | [`feature-permission-refactor.md`](feature-permission-refactor.md) | 🚀 已交付 | Permission 两轴（Preference/Workflow）重构。AGENTS.md 权限节引用。|
 | [`feature-i18n.md`](feature-i18n.md) | 🚀 v1 已交付（§五 v2–v4 待做） | i18n view 层目录 + 奇偶校验。`docs/agents-detail.md` 架构节与根 README 引用。|
+| [`feature-read-vision.md`](feature-read-vision.md) | 📐 设计稿（2026-12-11） | read 看图（c_ki7gdn）：视觉模型上 `read` 图片文件 → 工具结果仍为一行文字，图片以本批工具结果后追加的 user 消息进历史；复用资产库 / `ResolveImages` / `WithoutImages`，不改 read schema、session schema 仍为 3。依赖 c_vwxtsx（二进制描述行）。|
 | [`feature-judge-engine.md`](feature-judge-engine.md) | 📐 设计稿（2026-11-24） | 判读引擎：`seek judge` 结构化判读面（JSONL in/out + 三值 verdict + 成本硬顶），供外部程序把 seek 当批处理推理引擎用。四个缺口：`--tools=none` 哨兵 / `--no-save`×`--memory` 解耦 / `--isolated`（skills+MCP 无关闭开关）/ `ResponseFormat` 已定义未使用。第一条消费线为信息流产品 winnow。|
 
 ## 归档区 [`archive/`](archive/)

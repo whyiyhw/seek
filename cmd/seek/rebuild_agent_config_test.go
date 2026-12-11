@@ -23,6 +23,8 @@ var rebuildResets = map[string]bool{
 
 type rebuildStubProvider struct{ llm.Provider }
 
+type rebuildStubImageStore struct{ agent.ToolImageStore }
+
 // TestRebuildAgentConfigCarriesEveryField fills EVERY agent.Config field
 // with a non-zero value and checks the rebuilt config keeps all of them
 // except the documented resets. A field added to agent.Config later is
@@ -33,6 +35,9 @@ func TestRebuildAgentConfigCarriesEveryField(t *testing.T) {
 		"Provider": rebuildStubProvider{},
 		"Hooks":    hooks.NewRegistry(),
 		"Guidance": guidance.New(),
+		// read-vision's asset store is session-wide like ImageLoader,
+		// so /new and /reset must carry it.
+		"ToolImageStore": rebuildStubImageStore{},
 	}
 	var base agent.Config
 	bv := reflect.ValueOf(&base).Elem()

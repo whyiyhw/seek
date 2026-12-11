@@ -101,6 +101,7 @@ seek --version              # Print version and exit
 | `turn_start` | `index` | One LLM call begins |
 | `text_delta` / `reasoning_delta` | `delta` | Incremental assistant text (`reasoning_delta` = CoT from thinking-mode responses) |
 | `tool_start` / `tool_delta` / `tool_end` | `id`, `name`, `args` / `delta` / `result` \| `error`, `bytes` | Tool lifecycle |
+| `tool_image` | `id`, `name`, `path`, `attached`, `asset`, `width`, `height`, `bytes` \| `reason` | read-vision verdict on an image a tool read: `attached:true` when it rides the next request, else `reason` ([guide-vision.md](guide-vision.md)). `tool_end` is unchanged |
 | `turn_end` | `index`, `prompt_tokens`, `completion_tokens`, `cache_hit_tokens`, `tool_calls`, `finish_reason` | One LLM call settled |
 | `agent_end` | `turns`, `tool_calls`, token totals, `session_id` | Run complete |
 | `compact` | `trigger`, `prompt_tokens`, `completion_tokens`, `session_id`, `snapshot_id` | Process-end auto-compaction ran (`auto_compact` crossed at process end). `session_id` names the forked **child** the conversation continues on; `snapshot_id` holds the full pre-compact history. Additive — the stream's outcome is still `agent_end` |

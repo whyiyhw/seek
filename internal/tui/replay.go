@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/whyiyhw/seek/internal/session"
+	"github.com/whyiyhw/seek/pkg/agent"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
@@ -48,6 +49,12 @@ func renderReplayHistory(sess *session.Session, showReasoning bool, width int, s
 		case deepseek.RoleSystem:
 			continue
 		case deepseek.RoleUser:
+			// read-vision's machine-appended image message is not the
+			// human speaking: one muted line per image, as live.
+			if agent.IsToolImageMessage(msg) {
+				lines = append(lines, replayToolImageLines(msg.Content)...)
+				continue
+			}
 			toolCallMap = nil // new user turn resets tracking context
 			// width=0 → no app-side wrap; renderUserBlock lets the
 			// terminal wrap natively at whatever the user's current

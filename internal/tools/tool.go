@@ -279,6 +279,53 @@ func CallIDFromContext(ctx context.Context) string {
 	return id
 }
 
+// ImageCandidate is one image a tool offers for the model to see
+// (docs/prd/feature-read-vision.md §4.1). Either Data is set (fitted
+// bytes, ready to store) or Reason says why it cannot be attached.
+type ImageCandidate struct {
+	Path          string // resolved absolute path the tool read
+	Data          []byte // fitted bytes; nil when Reason is set
+	Ext           string // ".png" / ".jpg" / ".webp"
+	Width, Height int    // after the fit (0 when unknown)
+	OrigW, OrigH  int    // source dimensions (differ when downscaled)
+	Reason        string // non-empty: not attachable, and why (English, LLM-visible)
+}
+
+// ImageSink receives a tool call's image candidates. It rides the ctx,
+// not an optional Tool interface, because decorators (WithRepeatGuard)
+// would drop an interface they do not re-export; a ctx value passes
+// through any wrapper. pkg/agent installs one per call and adjudicates
+// the candidates in call order after the batch.
+type ImageSink struct {
+	// Decline, when non-empty, is why nothing will be attached anyway
+	// (e.g. a non-vision model): the tool reports the hit with this
+	// Reason and skips the decode.
+	Decline string
+	Put     func(ImageCandidate)
+}
+
+type imageSinkKey struct{}
+
+// WithImageSink returns ctx carrying s. A nil s CLEARS any sink an
+// outer agent installed: pkg/agent sets it on every dispatch, so a
+// subagent's read can never feed its image into the parent's batch.
+func WithImageSink(ctx context.Context, s *ImageSink) context.Context {
+	if s == nil && ctx.Value(imageSinkKey{}) == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, imageSinkKey{}, s)
+}
+
+// ImageSinkFrom returns the sink for this call, or nil (no viewing: the
+// tool's output must stay exactly what it was before images existed).
+func ImageSinkFrom(ctx context.Context) *ImageSink {
+	s, _ := ctx.Value(imageSinkKey{}).(*ImageSink)
+	if s == nil || s.Put == nil {
+		return nil
+	}
+	return s
+}
+
 // Dispatch runs a single tool call and returns its result (or error).
 // Lookup-fail is wrapped with ErrUnknownTool so callers can distinguish.
 func (r *Registry) Dispatch(ctx context.Context, name string, raw json.RawMessage) (string, error) {
