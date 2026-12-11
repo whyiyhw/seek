@@ -103,6 +103,42 @@ func openSSEFrames(t *testing.T, srv *httptest.Server, tok string) (<-chan wireF
 	return tap, resp
 }
 
+// TestWeb_EventsSubscribedWhenHeadersArrive: the client's GET returns
+// on the handler's first Flush, so by then the hub must hold the
+// subscriber. The handler used to flush first and subscribe after; a
+// frame broadcast in that window was silently dropped (the one-per-run
+// ubuntu CI flake across the openSSEFrames tests). The probe checks AT
+// the flush, so the old order fails every time, not once per race.
+func TestWeb_EventsSubscribedWhenHeadersArrive(t *testing.T) {
+	fe, _, tok := newTestWeb(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := httptest.NewRequest(http.MethodGet, "/events?token="+tok, nil).WithContext(ctx)
+	p := &flushProbe{ResponseRecorder: httptest.NewRecorder(), atFlush: -1,
+		count: func() int { return subCount(fe, webConvID()) }, flushed: cancel}
+	fe.handleEvents(p, req) // returns once the probe cancels the request
+	if p.atFlush != 1 {
+		t.Fatalf("hub held %d subscribers at the first flush, want 1", p.atFlush)
+	}
+}
+
+// flushProbe records the hub's subscriber count at the FIRST Flush,
+// then ends the request.
+type flushProbe struct {
+	*httptest.ResponseRecorder
+	count   func() int
+	flushed func()
+	atFlush int
+}
+
+func (p *flushProbe) Flush() {
+	if p.atFlush < 0 {
+		p.atFlush = p.count()
+		p.flushed()
+	}
+	p.ResponseRecorder.Flush()
+}
+
 // wantFrame asserts the NEXT frame on the tap is exactly name (strict
 // order — an out-of-order family member is the failure the §10 table
 // worries about) and its data contains every substr. Returns the frame.

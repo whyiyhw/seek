@@ -599,15 +599,10 @@ func (f *WebFrontend) handleEvents(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "streaming unsupported"})
 		return
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	// Proxy hint (§10 risk table): tell nginx & co. not to buffer this
-	// stream — every event must reach the client the moment it is
-	// written (per-event Flush below is the other half).
-	w.Header().Set("X-Accel-Buffering", "no")
-	io.WriteString(w, "retry: 3000\n\n") // browser auto-reconnect, 3s
-	fl.Flush()
-
+	// Subscribe BEFORE the first flush: the client's GET (and a
+	// browser's EventSource onopen) returns on that flush, so a frame
+	// broadcast between it and a later subscribe would be dropped —
+	// "200 received" must mean "subscribed".
 	var (
 		ch    chan sseFrame
 		tch   chan string // nil without a topic: a nil chan blocks forever, one select serves both paths
@@ -622,6 +617,15 @@ func (f *WebFrontend) handleEvents(w http.ResponseWriter, r *http.Request) {
 		ch, unsub = f.subscribe(conv)
 	}
 	defer unsub()
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	// Proxy hint (§10 risk table): tell nginx & co. not to buffer this
+	// stream — every event must reach the client the moment it is
+	// written (per-event Flush below is the other half).
+	w.Header().Set("X-Accel-Buffering", "no")
+	io.WriteString(w, "retry: 3000\n\n") // browser auto-reconnect, 3s
+	fl.Flush()
 
 	beat := time.NewTicker(15 * time.Second)
 	defer beat.Stop()

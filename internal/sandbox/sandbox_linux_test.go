@@ -3,10 +3,14 @@
 package sandbox
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 // TestLandlock_ConfinesWrites verifies the kernel-level guarantee that
@@ -77,6 +81,13 @@ func runSandboxChild() {
 		os.Stderr.WriteString("child: write outside writable dirs SUCCEEDED (sandbox leak)\n")
 		os.Exit(12)
 	}
+	// git opens /dev/null O_RDWR; without the device rule it exits 128.
+	f, err := os.OpenFile("/dev/null", os.O_RDWR, 0)
+	if err != nil {
+		os.Stderr.WriteString("child: /dev/null O_RDWR denied: " + err.Error() + "\n")
+		os.Exit(13)
+	}
+	f.Close()
 	os.Exit(0)
 }
 
@@ -93,5 +104,36 @@ func TestEncodeDecodeOptions(t *testing.T) {
 	}
 	if _, err := decodeOptions("!!!not-base64!!!"); err == nil {
 		t.Fatal("expected error decoding garbage")
+	}
+}
+
+// TestArgv_NonHostFailsClosedAndFast: this test binary never calls
+// RunTrampolineIfRequested, so it cannot serve as the re-exec target.
+// Argv must refuse at once (exit 127, "seek sandbox:" marker, wrapped
+// command never run) — re-exec'ing a `go test` binary instead re-runs
+// its suite recursively until the caller's timeout.
+func TestArgv_NonHostFailsClosedAndFast(t *testing.T) {
+	if trampolineHost.Load() {
+		t.Fatal("precondition: the sandbox test binary must not be a trampoline host")
+	}
+	marker := filepath.Join(t.TempDir(), "ran")
+	name, args := Argv(Options{}, "touch", marker)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		t.Fatal("non-host Argv hung instead of failing fast")
+	}
+	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 127 {
+		t.Fatalf("want exit 127, got %v", err)
+	}
+	if !strings.Contains(stderr.String(), "seek sandbox:") {
+		t.Fatalf("stderr lacks the runner-failure marker: %q", stderr.String())
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the wrapped command ran unconfined")
 	}
 }
