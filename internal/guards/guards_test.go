@@ -29,28 +29,18 @@ var releaseTargets = []string{
 }
 
 // kernelEdgesPinned is the allowlist of accepted kernel -> non-kernel
-// edges. Every entry here is a KNOWN inversion, not an endorsement:
-//
-//   - pkg/agent -> internal/hooks: the hooks registry is a first-class
-//     public seam of the agent (Config.Hooks); inverting it would push
-//     the whole hook lifecycle into a callback soup. Admission rule
-//     (scripts/kernel-packages.txt header) accepts it as "the one
-//     genuine direction inversion left".
-//   - pkg/deepseek -> pkg/retry: pkg/deepseek is the first-class client
-//     and pkg/retry is a stdlib-only generic helper; the edge predates
-//     the kernel set.
-//   - internal/modelcap -> internal/opencodeauth: credential presence
-//     for the OpenCode lane; modelcap's menu must not offer a lane it
-//     cannot authenticate.
+// edges. Every entry here must be a KNOWN, still-unclassified edge
+// awaiting a verdict (admit the target or invert), not an endorsement.
+// It is empty since 2026-12-10 (v8 §9.9): pkg/agent -> internal/hooks
+// was inverted through internal/agenthook, pkg/retry was admitted to
+// the kernel, and modelcap's credential gate moved to
+// opencodeauth.LaneHasCredential. Any kernel -> non-kernel import now
+// fails here as a NEW edge.
 //
 // The pin cuts both ways: a NEW edge fails (that is the gate), and an
 // entry here that no longer exists also fails — otherwise the list
 // silently rots into a rubber stamp.
-var kernelEdgesPinned = []string{
-	"internal/modelcap -> internal/opencodeauth",
-	"pkg/agent -> internal/hooks",
-	"pkg/deepseek -> pkg/retry",
-}
+var kernelEdgesPinned = []string{}
 
 // TestGuardKernelEdges_RealTree checks the actual repository against the
 // allowlist. This is the mechanical form of the kernel admission rule

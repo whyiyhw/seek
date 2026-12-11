@@ -4,8 +4,13 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/whyiyhw/seek/internal/agenthook"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
+
+// *Registry is what cmd/seek hands pkg/agent as Config.Hooks; the agent
+// only sees the kernel-side interface (v8 U3 inversion).
+var _ agenthook.Hooks = (*Registry)(nil)
 
 // Registry is a typed dispatcher for hook implementations.
 //

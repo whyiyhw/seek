@@ -11,7 +11,7 @@ package agent
 //
 // Cost model: appending at the tail leaves every prior byte untouched,
 // so the prefix cache still hits. This is the same argument as
-// hooks.PrePromptOut.Prepend (docs/prd/feature-hooks-injection.md §4.1)
+// agenthook.PrePromptOut.Prepend (docs/prd/feature-hooks-injection.md §4.1)
 // at a finer granularity — Prepend is the PROMPT frontier, this is the
 // inner TURN frontier.
 //

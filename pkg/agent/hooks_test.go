@@ -1,12 +1,15 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -14,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whyiyhw/seek/internal/agenthook"
 	"github.com/whyiyhw/seek/internal/hooks"
 	"github.com/whyiyhw/seek/internal/tools"
 	"github.com/whyiyhw/seek/pkg/deepseek"
@@ -206,8 +210,9 @@ func TestAgent_PrePrompt_HistorySnapshotIsReadOnly(t *testing.T) {
 	// live slice — mutation by the hook would orphan tool_call_ids and
 	// poison subsequent turns.
 	rec2 := &recordingHook{}
-	ag.cfg.Hooks = hooks.NewRegistry()
-	ag.cfg.Hooks.Register(rec2)
+	reg2 := hooks.NewRegistry()
+	reg2.Register(rec2)
+	ag.cfg.Hooks = reg2
 
 	drainPrompt(ag, "second")
 
@@ -318,40 +323,124 @@ func TestAgent_PreToolUse_ArgsRewriteReachesTool(t *testing.T) {
 	}
 }
 
+// TestAgent_NilHooksRunsCleanly: "no hooks" comes in three shapes since
+// Config.Hooks became the kernel-side agenthook.Hooks interface (v8 U3):
+// a nil interface (zero Config — resolved to noHooks), a non-nil
+// interface holding a typed-nil *hooks.Registry (what cmd/seek passes
+// when wiring produced no registry — dispatched as-is, nil-receiver
+// safe), and an empty registry. All three must run a full tool round
+// without panicking and put byte-identical requests on the wire — the
+// prefix cache must not be able to tell which shape a session used.
 func TestAgent_NilHooksRunsCleanly(t *testing.T) {
-	// Defensive check: an agent constructed without a Hooks registry
-	// must behave identically to pre-hooks seek. This ensures every
-	// Notify*/Apply* helper survives nil-receiver dispatch in the
-	// real agent loop path (the hooks package unit tests cover the
-	// registry-level guarantees; this proves the wiring honours them).
-	srv, _ := twoTurnBackend(t)
-	defer srv.Close()
+	var typedNil *hooks.Registry
+	shapes := []struct {
+		name  string
+		hooks agenthook.Hooks
+	}{
+		{"nil interface", nil},
+		{"typed-nil registry", typedNil},
+		{"empty registry", hooks.NewRegistry()},
+	}
+	var want [][]byte
+	for _, sh := range shapes {
+		t.Run(sh.name, func(t *testing.T) {
+			bodies, srv := recordingTwoTurnBackend(t)
+			stub := &stubTool{name: "read", schema: `{"type":"object"}`, reply: "ok"}
+			ag, err := New(Config{
+				Client: deepseek.New(deepseek.WithAPIKey("test"), deepseek.WithBaseURL(srv.URL)),
+				Model:  deepseek.ModelV41Flash,
+				Tools:  tools.New().Add(stub),
+				Hooks:  sh.hooks,
+			})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			var sawEnd bool
+			for ev := range ag.Prompt(context.Background(), "hi") {
+				if _, ok := ev.(AgentEnd); ok {
+					sawEnd = true
+				}
+				if e, ok := ev.(ErrorEvent); ok {
+					t.Fatalf("unexpected error event: %v", e.Err)
+				}
+			}
+			if !sawEnd {
+				t.Fatal("expected AgentEnd event")
+			}
+			if got := stub.gotArg.Load(); got == nil || *got != `{"path":"hello.txt"}` {
+				t.Errorf("tool must run with the model's original args, got %v", got)
+			}
+			got := bodies()
+			if len(got) != 2 {
+				t.Fatalf("want 2 requests (tool turn + answer), got %d", len(got))
+			}
+			if want == nil {
+				want = got
+				return
+			}
+			for i := range got {
+				if !bytes.Equal(got[i], want[i]) {
+					t.Errorf("request %d bytes differ from the %q shape:\n got %s\nwant %s", i, shapes[0].name, got[i], want[i])
+				}
+			}
+		})
+	}
+}
 
-	stub := &stubTool{name: "read", schema: `{"type":"object"}`, reply: "ok"}
-	reg := tools.New().Add(stub)
+// TestNoHooks_MatchesNilRegistry pins noHooks to the nil *hooks.Registry
+// it replaces: every return value equal, so the nil-interface path is the
+// old nil-pointer path. If Registry's nil behaviour ever changes, this
+// fails instead of the two "no hooks" shapes silently diverging.
+func TestNoHooks_MatchesNilRegistry(t *testing.T) {
+	ctx := context.Background()
+	var nilReg *hooks.Registry
+	for _, in := range []agenthook.PrePromptIn{
+		{},
+		{UserText: "hello", History: []deepseek.Message{{Role: deepseek.RoleUser, Content: "x"}}},
+	} {
+		wantOut, wantErr := nilReg.ApplyPrePrompt(ctx, in)
+		gotOut, gotErr := noHooks{}.ApplyPrePrompt(ctx, in)
+		if !reflect.DeepEqual(gotOut, wantOut) || gotErr != wantErr {
+			t.Errorf("ApplyPrePrompt(%+v): noHooks=(%+v,%v) nil Registry=(%+v,%v)", in, gotOut, gotErr, wantOut, wantErr)
+		}
+	}
+	tin := agenthook.PreToolUseIn{CallID: "c", Name: "read", Args: json.RawMessage(`{"a":1}`)}
+	wantT, wantTErr := nilReg.ApplyPreToolUse(ctx, tin)
+	gotT, gotTErr := noHooks{}.ApplyPreToolUse(ctx, tin)
+	if !reflect.DeepEqual(gotT, wantT) || gotTErr != wantTErr {
+		t.Errorf("ApplyPreToolUse: noHooks=(%+v,%v) nil Registry=(%+v,%v)", gotT, gotTErr, wantT, wantTErr)
+	}
+}
 
-	ag, err := New(Config{
-		Client: deepseek.New(deepseek.WithAPIKey("test"), deepseek.WithBaseURL(srv.URL)),
-		Model:  deepseek.ModelV41Flash,
-		Tools:  reg,
-		// Hooks: nil — must not panic
-	})
+// recordingTwoTurnBackend fronts twoTurnBackend with a proxy that keeps
+// every request body verbatim, for wire-byte comparisons.
+func recordingTwoTurnBackend(t *testing.T) (bodies func() [][]byte, srv *httptest.Server) {
+	t.Helper()
+	up, _ := twoTurnBackend(t)
+	t.Cleanup(up.Close)
+	target, err := url.Parse(up.URL)
 	if err != nil {
-		t.Fatalf("New: %v", err)
+		t.Fatal(err)
 	}
-
-	var sawEnd bool
-	for ev := range ag.Prompt(context.Background(), "hi") {
-		if _, ok := ev.(AgentEnd); ok {
-			sawEnd = true
-		}
-		if e, ok := ev.(ErrorEvent); ok {
-			t.Fatalf("unexpected error event: %v", e.Err)
-		}
-	}
-	if !sawEnd {
-		t.Errorf("expected AgentEnd event with nil Hooks registry")
-	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var (
+		mu  sync.Mutex
+		got [][]byte
+	)
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		got = append(got, b)
+		mu.Unlock()
+		r.Body = io.NopCloser(bytes.NewReader(b))
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return func() [][]byte {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([][]byte(nil), got...)
+	}, srv
 }
 
 // ---- P3-a Stop trigger wiring (feature-orchestration D15) ----
