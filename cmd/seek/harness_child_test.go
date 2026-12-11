@@ -140,7 +140,11 @@ func exitPhrase(err error, reaped bool, waited time.Duration) string {
 // end, and the late reader sees "read |0: file already closed" and 0 lines —
 // exactly what the CI job logged.
 func TestHarnessStdoutStreamKeepsTheTail(t *testing.T) {
-	const lines = 200
+	// The child must be able to write every line while nobody reads, so
+	// the whole stream has to fit in the OS pipe buffer: ~30 B a line ×
+	// 100 ≈ 3 KB, under Windows' 4 KB anonymous-pipe default (200 lines
+	// overflowed it and the child blocked before dropping the signal).
+	const lines = 100
 	sig := t.TempDir() + "/written"
 
 	cmd := exec.Command(os.Args[0], "-stream-helper")
