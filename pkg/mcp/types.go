@@ -1,11 +1,13 @@
 // Package mcp implements a JSON-RPC 2.0 client for the Model Context
-// Protocol (MCP) stdio transport. It covers only the tools capability
+// Protocol (MCP) over the stdio and Streamable HTTP transports (http.go).
+// It covers only the tools capability
 // (resources and prompts are deferred to v1.1+).
 package mcp
 
 import "encoding/json"
 
-// ProtocolVersion is the MCP protocol version this client speaks.
+// ProtocolVersion is the MCP protocol version the stdio client speaks
+// (the HTTP transport asks for HTTPProtocolVersion).
 const ProtocolVersion = "2024-11-05"
 
 // ---------- JSON-RPC 2.0 wire types ----------

@@ -5,9 +5,9 @@
 //
 //	声明 (declared)   internal/acp/mcp.go — decode + validate + project
 //	起连 (connect)    here: mcptool.LoadServers, i.e. the SAME client
-//	                  stack mcp.json uses (pkg/mcp stdio transport,
-//	                  initialize handshake, tools/list) — no second
-//	                  implementation, no second config format
+//	                  stack mcp.json uses (pkg/mcp stdio or Streamable
+//	                  HTTP transport, initialize handshake, tools/list) —
+//	                  no second implementation, no second config format
 //	进工具面 (surface) here: reg.Add under "mcp__<server>__<tool>", so an
 //	                  editor-supplied server is distinguishable from the
 //	                  user's own mcp.json roster in the tools array
@@ -33,12 +33,13 @@ import (
 	"github.com/whyiyhw/seek/internal/acp"
 	"github.com/whyiyhw/seek/internal/tools"
 	"github.com/whyiyhw/seek/internal/tools/mcptool"
+	"github.com/whyiyhw/seek/pkg/mcp"
 )
 
 // acpMCP is one connected passthrough roster.
 type acpMCP struct {
 	result  mcptool.LoadResult
-	servers []acp.StdioServer
+	servers []acp.MCPTarget
 	tools   []string // registered names, sorted, for logging only
 	closed  bool
 }
@@ -58,17 +59,20 @@ type acpMCP struct {
 //
 // Connecting is SYNCHRONOUS, in the ACP read loop — the same shape
 // session/load already has (startup work on a request that the client
-// needs an answer to). A server that never answers `initialize` therefore
-// stalls the lane until it is killed, exactly as a wedged mcp.json server
-// stalls seek's startup; pkg/mcp's per-call ctx check cannot interrupt a
-// blocked pipe read, so a deadline here would be theatre. The dispatch
-// layer already rejects a roster while a turn is in flight, so no running
-// prompt can be starved.
+// needs an answer to). A stdio server that never answers `initialize`
+// therefore stalls the lane until it is killed, exactly as a wedged
+// mcp.json server stalls seek's startup; pkg/mcp's per-call ctx check
+// cannot interrupt a blocked pipe read, so a deadline here would be
+// theatre. An http server CAN be bounded, and is — pkg/mcp's handshake
+// timeout (DefaultHTTPHandshakeTimeout) caps each of its handshake
+// requests; an unreachable one fails at dial. The dispatch layer already
+// rejects a roster while a turn is in flight, so no running prompt can be
+// starved.
 func (b *acpBackend) connectMCP(decl []acp.MCPServer) {
 	if len(decl) == 0 {
 		return
 	}
-	servers, skipped := acp.StdioServers(decl)
+	servers, skipped := acp.MCPTargets(decl)
 	for _, s := range skipped {
 		fmt.Fprintf(os.Stderr, "acp: mcp: skipped %s\n", s)
 	}
@@ -134,7 +138,7 @@ func (b *acpBackend) closeMCP() error {
 // server that will not start is a config problem, and session/new must
 // still give the client a working conversation (same non-fatal posture
 // as mcp.json's startup load).
-func startACPMCP(ctx context.Context, reg *tools.Registry, roster []acp.StdioServer) *acpMCP {
+func startACPMCP(ctx context.Context, reg *tools.Registry, roster []acp.MCPTarget) *acpMCP {
 	m := &acpMCP{servers: roster}
 	if reg == nil || len(roster) == 0 {
 		return m
@@ -145,10 +149,16 @@ func startACPMCP(ctx context.Context, reg *tools.Registry, roster []acp.StdioSer
 			fmt.Fprintf(os.Stderr, "acp: mcp server %q declared twice — keeping the first\n", s.Name)
 			continue
 		}
+		var headers []mcp.Header
+		for _, h := range s.Headers {
+			headers = append(headers, mcp.Header{Name: h.Name, Value: h.Value})
+		}
 		cfg[s.Name] = mcptool.ServerConfig{
 			Command: s.Command,
 			Args:    s.Args,
 			Env:     s.Env,
+			URL:     s.URL,
+			Headers: headers,
 			// The three-segment house prefix (dsh's, and the shape that
 			// keeps injected servers distinguishable from mcp.json's
 			// "<server>__<tool>"). ToolPrefix sanitises the name into the
@@ -191,7 +201,8 @@ func startACPMCP(ctx context.Context, reg *tools.Registry, roster []acp.StdioSer
 	return m
 }
 
-// Close terminates every child process the roster spawned. Idempotent —
+// Close terminates every child process the roster spawned (and ends
+// every http session — a DELETE when the server minted one). Idempotent —
 // runACP defers it, and an explicit close (a future session-end hook)
 // must not double-reap.
 func (m *acpMCP) Close() error {
@@ -215,12 +226,16 @@ func (m *acpMCP) Close() error {
 // re-sends the same roster when it re-anchors, and spawning a second
 // copy of every server for the same session would be a leak with a
 // friendly name.
-func sameRoster(a, b []acp.StdioServer) bool {
+func sameRoster(a, b []acp.MCPTarget) bool {
 	if len(a) != len(b) {
 		return false
 	}
-	key := func(s acp.StdioServer) string {
-		return s.Name + "\x00" + s.Command + "\x00" + strings.Join(s.Args, "\x00") + "\x00" + strings.Join(s.Env, "\x00")
+	key := func(s acp.MCPTarget) string {
+		k := s.Name + "\x00" + s.Command + "\x00" + strings.Join(s.Args, "\x00") + "\x00" + strings.Join(s.Env, "\x00") + "\x00" + s.URL
+		for _, h := range s.Headers {
+			k += "\x00" + h.Name + "=" + h.Value
+		}
+		return k
 	}
 	as := make([]string, len(a))
 	bs := make([]string, len(b))

@@ -1373,15 +1373,7 @@ func run() error {
 		return err
 	}
 	if len(mcpCfg.MCPServers) > 0 {
-		servers := make(map[string]mcptool.ServerConfig, len(mcpCfg.MCPServers))
-		for name, e := range mcpCfg.MCPServers {
-			servers[name] = mcptool.ServerConfig{
-				Command:  e.Command,
-				Args:     e.Args,
-				Env:      mcptool.EnvMapToSlice(e.Env),
-				NoPrefix: !e.UsePrefix(),
-			}
-		}
+		servers := mcpServerConfigs(mcpCfg)
 		existing := make(map[string]bool, len(reg.Names()))
 		for _, n := range reg.Names() {
 			existing[n] = true
@@ -3467,6 +3459,10 @@ func (b *acpBackend) Initialize(p acp.InitializeParams) acp.InitializeResult {
 			// (inlined, capped — internal/acp/resource.go); without it
 			// they arrive as resource_link (still handled: spec baseline).
 			PromptCapabilities: acp.PromptCapabilities{Image: true, EmbeddedContext: true},
+			// mcpCapabilities.http: session/new's http McpServer entries
+			// are connected over Streamable HTTP (pkg/mcp). Without it
+			// Paseo strips its own agent-control server from the roster.
+			MCPCapabilities: acp.MCPCapabilities{HTTP: true},
 		},
 	}
 }
