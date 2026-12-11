@@ -24,7 +24,7 @@ import "github.com/whyiyhw/seek/pkg/deepseek"
 //     the hard way, 397 consecutive injections in the first run.
 //   - Guidance is a USER-role message appended at the tail, so the
 //     prefix cache keeps hitting (same argument as every other
-//     injection; see docs/prd/feature-hooks-injection.md §4.1).
+//     injection; see docs/prd/archive/feature-hooks-injection.md §4.1).
 //   - The implementation decides WHEN something is worth saying. This
 //     file only guarantees the facts are accurate and the insertion
 //     point is legal.

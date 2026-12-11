@@ -10,7 +10,7 @@
 // and produces a no-op. P1 builds and tests the tool in isolation;
 // the Sink stays nil until P2 wires it.
 //
-// See docs/prd/feature-plan-mode.md for the broader workflow.
+// See docs/prd/archive/feature-plan-mode.md for the broader workflow.
 package propose
 
 import (

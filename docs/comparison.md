@@ -307,7 +307,7 @@
 
 6. **明确边界（2026-11-12 #2575 起重划）**：原表述「Seek 定位为单用户本地 CLI 工具，而非平台 / 框架 / 多端产品」**已失效**——定位变更为自我进化的本地 agent 平台后，**多端进入目标**（Frontend 端口 + sidecar 路线，飞书第一个，见「平台化验收口径」）。维持出界的是：企业管理（SSO、用量分析、Managed MCP）、SDK（seek 是 agent 不是框架）；另按 #2575，公开跑分竞赛明确不做。CC 的桌面/Web/Chrome 形态不逐项复刻——多端验收以 Frontend 端口可驱动为准。
 
-7. **v7 四柱全交付**：Autopilot（无人值守编排）+ OS 沙箱（seatbelt/landlock）+ ACP（Zed 编辑器集成）+ 离线 OCR（图片→文字）——四柱已落地，详见 [`docs/prd/v7.md`](prd/v7.md)。新增 [`docs/guide-autopilot.md`](guide-autopilot.md)、[`docs/guide-sandbox.md`](guide-sandbox.md)、guide-ocr.md（后随柱 Q 下线移除，接替者 [guide-vision.md](guide-vision.md)）、[`docs/guide-webhooks.md`](guide-webhooks.md) 用户指南。本书新增第 23 章（v6 五柱）和第 24 章（v7 四柱）。
+7. **v7 四柱全交付**：Autopilot（无人值守编排）+ OS 沙箱（seatbelt/landlock）+ ACP（Zed 编辑器集成）+ 离线 OCR（图片→文字）——四柱已落地，详见 [`docs/prd/archive/v7.md`](prd/archive/v7.md)。新增 [`docs/guide-autopilot.md`](guide-autopilot.md)、[`docs/guide-sandbox.md`](guide-sandbox.md)、guide-ocr.md（后随柱 Q 下线移除，接替者 [guide-vision.md](guide-vision.md)）、[`docs/guide-webhooks.md`](guide-webhooks.md) 用户指南。本书新增第 23 章（v6 五柱）和第 24 章（v7 四柱）。
 
 ---
 

@@ -1,12 +1,11 @@
 # seek 产品需求文档（PRD）
 
-本目录只放**规划中 / 在飞**的 PRD 与长期锚点。已交付且只剩历史价值的文档在 [`archive/`](archive/)（v8 D5 归档减法，2026-11-17；c_istt6p 续归 3 份，2026-12-11）。
+本目录只放**规划中 / 在飞**的 PRD 与长期锚点。已交付且只剩历史价值的文档在 [`archive/`](archive/)（v8 D5 归档减法，2026-11-17；c_istt6p 续归 3 份，2026-12-11；c_4hfhlm 再归 3 份，2026-12-11）。
 
 ## 版本一览（活跃）
 
 | 文件 | 对应版本 | 状态 | 说明 |
 |------|---------|------|------|
-| [`v7.md`](v7.md) | seek v0.8.x | 🚀 已交付 | 打擂台 Reasonix 专属护城河（Autopilot / 沙箱 / ACP / 离线 OCR 四柱落地）。留作 v8 的前置阅读。|
 | [`v8.md`](v8.md) | seek v0.12.x 起 | 📐 规划稿（§10 冻结期生效） | 薄内核 + 外围插件 + 可度量的自由生长。六柱：R 证据与裁判 / S 摩擦观测 / T 裸核对照与例行消融 / U 薄内核与外围接缝 / V 一次性进程与端 / W 试验田。第一波（R1/S1/T1/T2/U1）已开卡；§6 五项已拍板（2026-11-17）。**§10 自 2026-12-04 起 30 天止痛冻结：Web 与自进化元系统只修 bug**（解冻门槛：一次过率 ≥75% + 人审中位 ≤30min）。|
 | [`vision.md`](vision.md) | 1–2 年（附录为 3–5 年远期指针） | ⭐ 北向星 | 定位：本地 headless 执行引擎（2026-12-07 拍板）；原「本地计算机智能终端」降为远期指针，摘要留在附录。方向而非路线图。|
 
@@ -15,13 +14,11 @@
 | 文件 | 状态 | 说明 |
 |------|------|------|
 | [`feature-orchestration.md`](feature-orchestration.md) | 📐 设计稿（P1 路由已交付） | 编排承重轴：后台子代理生命周期 + 模型路由（P1 已随 v0.11 交付）+ P2 类型化 agent + P3 hooks 面。|
-| [`feature-hooks-injection.md`](feature-hooks-injection.md) | 📐 设计稿 | hooks 注入面（编排 P3-a）：缓存稳定区与受控注入区分离。v8 D3 拍板延后到第二波之后。|
 | [`feature-memory-skill-bridge.md`](feature-memory-skill-bridge.md) | 📐 设计稿 | memory↔skill 打通：蒸馏落点 + 生命周期对齐（c_5fdsqb 设计已进 main，里程碑见其 §9）。|
 | [`feature-remote-control-plane.md`](feature-remote-control-plane.md) | 🚀 已交付（无剩余排期） | Frontend 端口定义所在——`seek serve` sidecar + 会话绑定路由 + 直连执行。v8「新的端只经 Frontend 端口或 ACP」的参照物，故留活跃区。|
 | [`feature-web-frontend.md`](feature-web-frontend.md) | 🧊 冻结期（仅修 bug，禁止新功能扩张） | Web Frontend：全 W 卡（MVP 聊天 → P2 任务面板 → P3 资产面）已交付；自 2026-12-04 起 30 天冻结（[`v8.md`](v8.md) §10），只修缺陷/减法。|
 | [`feature-slim-loop.md`](feature-slim-loop.md) | 📐 设计稿 | 减法机制 L2 账与刀 / L3 自噬循环；本目录的预算由它看管。|
-| [`feature-skill-distill.md`](feature-skill-distill.md) | 🧊 冻结期（仅修 bug，禁止新功能扩张） | Skill 自动蒸馏（S→K）：一~三期已交付（四层漏斗 + `.drafts/` + 人审 install 铁律）；自 2026-12-04 起 30 天冻结（[`v8.md`](v8.md) §10），不再加触发点/漏斗层。AGENTS.md 架构节引用。|
-| [`feature-plan-mode.md`](feature-plan-mode.md) | 🚀 已交付 | Plan 模式 v2：analyze → propose → execute 闭环 + event-sourcing resume。`docs/agents-detail.md` / CONTRIBUTING 指为 plan 子系统必读。|
+| [`feature-skill-distill.md`](feature-skill-distill.md) | 🧊 冻结期（仅修 bug，禁止新功能扩张） | Skill 自动蒸馏（S→K）：一~三期已交付（四层漏斗 + `.drafts/` + 人审 install 铁律）；自 2026-12-04 起 30 天冻结（[`v8.md`](v8.md) §10），不再加触发点/漏斗层。`docs/agents-detail.md` 架构节引用。|
 | [`feature-permission-refactor.md`](feature-permission-refactor.md) | 🚀 已交付 | Permission 两轴（Preference/Workflow）重构。AGENTS.md 权限节引用。|
 | [`feature-i18n.md`](feature-i18n.md) | 🚀 v1 已交付（§五 v2–v4 待做） | i18n view 层目录 + 奇偶校验。`docs/agents-detail.md` 架构节与根 README 引用。|
 | [`feature-judge-engine.md`](feature-judge-engine.md) | 📐 设计稿（2026-11-24） | 判读引擎：`seek judge` 结构化判读面（JSONL in/out + 三值 verdict + 成本硬顶），供外部程序把 seek 当批处理推理引擎用。四个缺口：`--tools=none` 哨兵 / `--no-save`×`--memory` 解耦 / `--isolated`（skills+MCP 无关闭开关）/ `ResponseFormat` 已定义未使用。第一条消费线为信息流产品 winnow。|
@@ -37,6 +34,7 @@
 - [`v4.md`](archive/v4.md) — v0.5.x 闭环工效（suggested-reply 自校准）
 - [`v5.md`](archive/v5.md) — v0.6.x 代理编排 umbrella（子代理+worktree / cron+routines）
 - [`v6.md`](archive/v6.md) — v0.7.x 单点工具补齐 P1 closure
+- [`v7.md`](archive/v7.md) — v0.8.x 打擂台 Reasonix：Autopilot / 沙箱 / ACP / 离线 OCR 四柱落地；v8 前置阅读
 - [`feature-checkpoint.md`](archive/feature-checkpoint.md) — v0.4.0 柱 A：双层 checkpoint（git ref 快照 + 文件 CAS undo/redo）
 - [`feature-shell-hooks.md`](archive/feature-shell-hooks.md) — v0.4.1 柱 B：用户 shell hooks（deny/observe）
 - [`feature-tui-ergonomics.md`](archive/feature-tui-ergonomics.md) — v0.4.2 柱 C：斜杠补全 + 自定义 keybindings
@@ -69,6 +67,8 @@
 - [`feature-inspect-rpc.md`](archive/feature-inspect-rpc.md) — RPC 单一数据面权威 + `--rpc` stdio 三 method 冻结的决定记录；数据面并入 feature-web-frontend P3，IDE 线 2026-11-16 关线（c_np5gzu），2026-12-11 随 c_istt6p 实际移入
 - [`feature-mcp-client.md`](archive/feature-mcp-client.md) — MCP 深度集成 D1–D5 完结（2026-11-19，Phase 3 grep-hint no-go），三臂对照口径 §5 仍为 `eval/` mcp-semble-routing 用例的出处
 - [`feature-webfetch.md`](archive/feature-webfetch.md) — WebFetch v1（W1–W6）：SSRF 防御 + §七 v1 锁定接口（v2 兼容契约）
+- [`feature-plan-mode.md`](archive/feature-plan-mode.md) — Plan 模式 v2（P1–P6 + v2.x 已上线）：analyze → propose → execute 闭环 + event-sourcing resume；CONTRIBUTING / `docs/agents-detail.md` 指为 plan 子系统必读
+- [`feature-hooks-injection.md`](archive/feature-hooks-injection.md) — hooks 注入三区模型（编排 P3-a）：M-O3.1/M-O3.2 已交付（2026-11-17，c_m2whz2）；仍是 `internal/hooks` / `pkg/agent` 注释与 guide-hooks 所引的三区规矩出处
 
 ## 阅读指引
 

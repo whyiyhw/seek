@@ -332,7 +332,7 @@ Plan Mode 实现中遇到的具体问题，以下是来自 [`docs/pitfalls.md`](
 
 ---
 
-*对应 commit：`31eb8a8`(propose 工具 + analyze/execute substate)、`9ca7f6c`(plan-mode 内置 skill)、`5ec12ab`(plan-mode v2 PRD)、`f3a0105`(git 工具初始实现)、`2e0b485`(git ls-remote 例外)、`b270f9e`(ask_user 工具)、`a2c14ae`(ask_user 使用指南扩展)、`57f17c7`(/review 快捷命令 + per-message 模式提醒)。运行 `go test -race ./internal/tools/propose/... ./internal/tools/git/... ./internal/askuser/... ./pkg/agent/...` 验证。详 PRD 见 `docs/prd/feature-plan-mode.md`。*
+*对应 commit：`31eb8a8`(propose 工具 + analyze/execute substate)、`9ca7f6c`(plan-mode 内置 skill)、`5ec12ab`(plan-mode v2 PRD)、`f3a0105`(git 工具初始实现)、`2e0b485`(git ls-remote 例外)、`b270f9e`(ask_user 工具)、`a2c14ae`(ask_user 使用指南扩展)、`57f17c7`(/review 快捷命令 + per-message 模式提醒)。运行 `go test -race ./internal/tools/propose/... ./internal/tools/git/... ./internal/askuser/... ./pkg/agent/...` 验证。详 PRD 见 `docs/prd/archive/feature-plan-mode.md`。*
 
 ---
 

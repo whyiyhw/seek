@@ -2,7 +2,7 @@
 
 **目标**：把 seek 的 `/plan` 从"单向只读 toggle"演化为一个**带显式用户确认门**的工作流：模型分析上下文 → 反思充分性 → 提案问题与解决方案 → 用户审批 → 解锁执行 → 完成报告。异议触发从中断点 re-plan，已完成工作不丢。
 
-**状态**：🚀 v2 P1-P6 + v2.x 全部 13 项扩展已上线（明细见下表）。明确推到未来的项（多 plan 并行 / artifact CLI / 跨设备同步）见 §"实施状态速览"下方。本 PRD 取代旧的 [`archive/feature-plan-tasklist.md`](archive/feature-plan-tasklist.md)（仅追踪 TUI task list 可视化，scope 过窄、误判了 plan 模式的核心价值在确认门而非可视化）。
+**状态**：🚀 v2 P1-P6 + v2.x 全部 13 项扩展已上线（明细见下表）。明确推到未来的项（多 plan 并行 / artifact CLI / 跨设备同步）见 §"实施状态速览"下方。本 PRD 取代旧的 [`feature-plan-tasklist.md`](feature-plan-tasklist.md)（仅追踪 TUI task list 可视化，scope 过窄、误判了 plan 模式的核心价值在确认门而非可视化）。
 
 ### 实施状态速览（2026-05）
 
@@ -84,7 +84,7 @@
 
 为避免 scope 漂移，以下统一推到 v2：
 
-- ❌ **TUI task list 面板**（步骤列表可视化、`[x]/[>]/[ ]` 状态机、strike-through）—— 旧 PRD [`archive/feature-plan-tasklist.md`](archive/feature-plan-tasklist.md) 的核心，已论证 v1 不必要
+- ❌ **TUI task list 面板**（步骤列表可视化、`[x]/[>]/[ ]` 状态机、strike-through）—— 旧 PRD [`feature-plan-tasklist.md`](feature-plan-tasklist.md) 的核心，已论证 v1 不必要
 - ❌ **per-step 进度追踪工具**（start / complete / skip 系列）—— EXECUTE 子态中模型靠 chat narration 报告进度
 - ❌ **Re-plan 时已完成步骤的结构化注入**—— v1 靠 mode reminder 提醒模型"在 re-propose 前先 summarize 已做工作"，模型自己在 chat 里写
 - ❌ **plan 历史 / plan 版本对比**—— transcript 本身已记录每次 propose 的 schema 参数
@@ -251,7 +251,7 @@ v1 用 mode reminder 引导模型，不做结构化注入：
 
 ### 3.2 为什么 v1 不做 TUI task list 面板
 
-旧 PRD [`archive/feature-plan-tasklist.md`](archive/feature-plan-tasklist.md) 设计了完整的面板渲染、状态机、in_progress 中断恢复。审查后发现：
+旧 PRD [`feature-plan-tasklist.md`](feature-plan-tasklist.md) 设计了完整的面板渲染、状态机、in_progress 中断恢复。审查后发现：
 
 - 它解决的是"用户视觉感知进度"问题——但 chat 本身就在做这件事（每次工具调用有 active tool 行，模型自然 narrate）
 - 真正 load-bearing 的是确认门（propose）和异议循环，不是面板
@@ -488,7 +488,7 @@ artifact **不替代** transcript。adjust / re-propose / cancel / duplicate 都
 
 **实际工作量**：约半天，总改动 +1124 / -83，跨 18 文件。`go vet` clean、`go test -race ./...` 44 个包全绿、0 failure。
 
-**关键设计调整 vs PRD 初稿**：propose 主 Sink 接口没动（避免第三次破坏性签名变更），新能力通过两个**可选 upcast 接口** `ContextReceiver` + `ArtifactReporter` 加入。理由见 [docs/pitfalls.md](../pitfalls.md) 的 "Plan artifact write needs context BEFORE Sink.Approved fires" 条。
+**关键设计调整 vs PRD 初稿**：propose 主 Sink 接口没动（避免第三次破坏性签名变更），新能力通过两个**可选 upcast 接口** `ContextReceiver` + `ArtifactReporter` 加入。理由见 [docs/pitfalls.md](../../pitfalls.md) 的 "Plan artifact write needs context BEFORE Sink.Approved fires" 条。
 
 ### 8.12 v2.x 锁定的接口
 
@@ -539,8 +539,8 @@ artifact **不替代** transcript。adjust / re-propose / cancel / duplicate 都
 
 ### 相邻 PRD
 
-- [`archive/feature-webfetch.md`](archive/feature-webfetch.md) — 解决 plan-analyze 下"想读外部文档但 bash 被 deny"的缺口。专用 HTTP GET 工具，强约束 + SSRF 防御，跟 plan-mode 的安全姿态完全对齐。✅ v1 已上线。
+- [`feature-webfetch.md`](feature-webfetch.md) — 解决 plan-analyze 下"想读外部文档但 bash 被 deny"的缺口。专用 HTTP GET 工具，强约束 + SSRF 防御，跟 plan-mode 的安全姿态完全对齐。✅ v1 已上线。
 
 ### 历史
 
-- [`archive/feature-plan-tasklist.md`](archive/feature-plan-tasklist.md) — 旧 PRD，被本文取代，归档在 `docs/prd/archive/` 作设计推演审计
+- [`feature-plan-tasklist.md`](feature-plan-tasklist.md) — 旧 PRD，被本文取代，归档在 `docs/prd/archive/` 作设计推演审计

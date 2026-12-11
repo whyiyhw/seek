@@ -9,7 +9,7 @@
 // file. The artifact's value is purely for human consumption: open
 // it in vim, browse the plans directory, reuse it on another project.
 //
-// Design constraints (PRD docs/prd/feature-plan-mode.md §八):
+// Design constraints (PRD docs/prd/archive/feature-plan-mode.md §八):
 //
 //   - **Failure is observational, not fatal.** The caller passes the
 //     return error up to the propose tool result, which surfaces it

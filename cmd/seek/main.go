@@ -1911,7 +1911,7 @@ func run() error {
 	// frozen until Wire() runs on the first Prompt). The plan tool is
 	// constructed first because the propose sink Seeds it on approval
 	// — both tools share that *plan.Tool pointer for the program's
-	// lifetime. See PRD docs/prd/feature-plan-mode.md for the full
+	// lifetime. See PRD docs/prd/archive/feature-plan-mode.md for the full
 	// plan-mode flow.
 	bridge := &planBridge{
 		getAgent:        func() *agent.Agent { return ag },
