@@ -83,8 +83,11 @@ func BuildDistillUserMessage(history []deepseek.Message, maxCandidates int) stri
 	for _, m := range history {
 		// System messages aren't conversation — skip. The reasoner
 		// already has its own framing in DistillSystemPrompt.
-		// read-vision's image message is machine-appended, not the user.
-		if m.Role == deepseek.RoleSystem || agent.IsToolImageMessage(m) {
+		// Machine-written user messages (guidance hints, auto-continue,
+		// injected context, read-vision images …) are not the user: a
+		// hint recorded as a "user preference" is the failure this
+		// guards (card c_eegyfs).
+		if m.Role == deepseek.RoleSystem || agent.IsMachineUserMessage(m) {
 			continue
 		}
 		switch m.Role {

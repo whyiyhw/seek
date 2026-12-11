@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/whyiyhw/seek/internal/hooksconfig"
+	"github.com/whyiyhw/seek/pkg/agent"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
@@ -57,6 +58,10 @@ func TestPrePromptInject_StdoutBecomesContextPrepend(t *testing.T) {
 	want := "<context type=\"hook\" name=\"ci-status\">\nCI: green\nlast build 5m ago\n</context>"
 	if m.Content != want {
 		t.Errorf("content = %q\nwant      %q", m.Content, want)
+	}
+	// Session readers must not take hook output for the human (c_eegyfs).
+	if k := agent.MachineUserKind(m); k != agent.MachineContext {
+		t.Errorf("hook block kind = %q, want %q", k, agent.MachineContext)
 	}
 }
 

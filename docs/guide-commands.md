@@ -69,7 +69,7 @@ seek --base-url <url>       # Endpoint override (always for --provider=compatibl
 seek --effort off|low|high|max   # Reasoning effort for this session (default: max; `none` = alias of off). `off` = no reasoning_effort override and the 16k completion cap; `low` is the cheapest documented reasoning rung (batch/judge lane); `max` raises the derived cap to 64k (clamped to the model). An explicit --max-tokens still wins
 seek --temperature <0..2>   # Sampling temperature (absent = provider default, NO key on the wire). 0 is the determinism pin the judge lane wants
 seek --max-turns <n>        # Safety bound on agent-loop iterations (default 200)
-seek --auto-continue        # Inject 'continue' on text-only turns so the model resumes mid-task without user input
+seek --auto-continue        # Inject an '[auto-continue]' nudge on text-only turns so the model resumes mid-task without user input
 seek --yolo                 # Bypass permission prompts
 seek --plan                 # Start in plan mode
 seek --list                 # List saved sessions (ID / UPDATED / MODEL / TURNS / TOOLS / PARENT / TITLE) and exit

@@ -120,11 +120,19 @@ func toolNames(msgs []deepseek.Message) map[string]string {
 func writeMessage(b *strings.Builder, m *deepseek.Message, names map[string]string) {
 	switch m.Role {
 	case deepseek.RoleUser:
-		if agent.IsToolImageMessage(*m) {
+		switch kind := agent.MachineUserKind(*m); kind {
+		case "":
+		case agent.MachineToolImage:
 			// read-vision attachment, machine-appended — not the human.
 			b.WriteString("---\n\n## Tool image\n\n")
 			writeContent(b, m.Content)
 			writeImages(b, m.Images)
+			return
+		default:
+			// Any other machine-written user turn (auto-continue,
+			// guidance, injected context …): kept, labelled as what it is.
+			fmt.Fprintf(b, "---\n\n## seek · %s\n\n", kind)
+			writeContent(b, m.Content)
 			return
 		}
 		b.WriteString("---\n\n## User\n\n")

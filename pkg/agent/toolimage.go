@@ -62,7 +62,8 @@ const toolImageMarkerInfix = " — from "
 // IsToolImageMessage reports whether m is the user message read-vision
 // appended after a tool batch, not something the human wrote. It holds
 // after /model strips the images (WithoutImages): the Content is the
-// record.
+// record. One case of MachineUserKind — session readers call
+// IsMachineUserMessage, not this.
 func IsToolImageMessage(m deepseek.Message) bool {
 	if m.Role != deepseek.RoleUser || !strings.HasPrefix(m.Content, "[image: ") {
 		return false

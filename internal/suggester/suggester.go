@@ -109,9 +109,9 @@ func predictionSuffix(msgs []deepseek.Message, maxTurns int) []deepseek.Message 
 	seen := 0
 	start := 0
 	for i, msg := range slices.Backward(msgs) {
-		// read-vision's image message is machine-appended, not a turn
-		// of the human's.
-		if msg.Role == deepseek.RoleUser && !agent.IsToolImageMessage(msg) {
+		// A machine-written user message (auto-continue, guidance,
+		// read-vision image …) is not a turn of the human's.
+		if msg.Role == deepseek.RoleUser && !agent.IsMachineUserMessage(msg) {
 			seen++
 			if seen >= maxTurns {
 				start = i

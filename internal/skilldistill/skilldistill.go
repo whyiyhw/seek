@@ -132,7 +132,7 @@ func MechanicalGate(history []deepseek.Message) GateResult {
 	msgs, calls := 0, 0
 	boost := false
 	for _, m := range history {
-		if m.Role == deepseek.RoleSystem || agent.IsToolImageMessage(m) {
+		if m.Role == deepseek.RoleSystem || agent.IsMachineUserMessage(m) {
 			continue
 		}
 		msgs++
@@ -236,7 +236,7 @@ func BuildSkillDistillUserMessage(history []deepseek.Message, manifest string, m
 
 	sb.WriteString("\n=== conversation ===\n")
 	for _, m := range history {
-		if m.Role == deepseek.RoleSystem || agent.IsToolImageMessage(m) {
+		if m.Role == deepseek.RoleSystem || agent.IsMachineUserMessage(m) {
 			continue
 		}
 		switch m.Role {

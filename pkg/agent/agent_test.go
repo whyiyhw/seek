@@ -1352,6 +1352,16 @@ func TestAgent_LengthTruncatedToolCalls_SalvagedAndNudged(t *testing.T) {
 		!strings.Contains(body, "一次一个调用") || !strings.Contains(body, "参数拆小") {
 		t.Errorf("continuation request lacks the corrective nudge: %s", body)
 	}
+	// Session readers must not take the notice for the human (c_eegyfs).
+	notices := 0
+	for _, m := range hist {
+		if MachineUserKind(m) == MachineTruncation {
+			notices++
+		}
+	}
+	if notices != 1 {
+		t.Errorf("history holds %d recognized truncation notices, want 1: %+v", notices, hist)
+	}
 }
 
 // TestAgent_LengthTruncatedToolCalls_HardStopsAfterTwo: the upstream
@@ -3397,6 +3407,17 @@ func TestRunTurnLLM_StreamBreakBeforeAnyEvent_SelfHeals(t *testing.T) {
 	}
 	if !sawMarker {
 		t.Errorf("history must book the budget-exhausted marker, history: %+v", a.Messages())
+	}
+	// The self-heal's user turn is the marked auto-continue, not a bare
+	// "continue" a reader would count as the human (c_eegyfs).
+	var nudges []string
+	for _, m := range a.Messages() {
+		if m.Role == deepseek.RoleUser && !strings.HasPrefix(m.Content, "hello") {
+			nudges = append(nudges, m.Content)
+		}
+	}
+	if len(nudges) != 1 || nudges[0] != autoContinueText {
+		t.Errorf("self-heal user turns = %q, want exactly [%q]", nudges, autoContinueText)
 	}
 }
 

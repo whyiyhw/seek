@@ -11,6 +11,7 @@ import (
 	"github.com/whyiyhw/seek/internal/hooks"
 	"github.com/whyiyhw/seek/internal/paths"
 	"github.com/whyiyhw/seek/internal/permission"
+	"github.com/whyiyhw/seek/pkg/agent"
 )
 
 // Background-spawn lifecycle tests (feature-orchestration PRD §4.1
@@ -509,6 +510,9 @@ func TestNotifier(t *testing.T) {
 	}
 	if !strings.HasSuffix(msg.Content, "</context>") {
 		t.Errorf("prepend content missing closing tag:\n%s", msg.Content)
+	}
+	if k := agent.MachineUserKind(msg); k != agent.MachineContext {
+		t.Errorf("notice kind = %q, want %q (session readers must not take it for the human)", k, agent.MachineContext)
 	}
 
 	// Drained — the next Prompt sees nothing (no double delivery).

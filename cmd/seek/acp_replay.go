@@ -60,9 +60,10 @@ func acpReplayUpdates(sessionID string, msgs []deepseek.Message, cwd string) []a
 			continue
 
 		case deepseek.RoleUser:
-			// read-vision's machine-appended image message is not the
-			// human: the tool card already shows the status line.
-			if m.Content == "" || agent.IsToolImageMessage(m) {
+			// A machine-written user message (read-vision image,
+			// auto-continue, guidance, injected context …) is not the
+			// human: the live ACP turn never showed it as theirs either.
+			if m.Content == "" || agent.IsMachineUserMessage(m) {
 				continue
 			}
 			emit(map[string]any{
