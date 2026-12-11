@@ -516,4 +516,6 @@ acp: mcp closed 1 server(s)
 
    > `SEEK_ACP_LOG` is opt-in and off by default — zero overhead when unset. The real stdio stream is untouched; only a tagged copy is logged.
 
+   每行带前缀 `<UTC 时间戳> pid=<pid> <<|>>`——多个 `seek acp` 指向同一文件时按 pid 区分。进程启动时文件超过 **64 MiB** 就改名为 `<path>.1`（覆盖旧的 `.1`）再新开；其他仍开着旧文件的进程继续写进 `.1`，不截断、不报错。
+
 3. **dropdown 里没有 seek** → `settings.json` 没被加载：检查 JSON 结构（`agent_servers` 拼写、大括号配对），或 Zed 日志里的 settings parse 错误。

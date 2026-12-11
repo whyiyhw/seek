@@ -5004,13 +5004,17 @@ func runACP(ctx context.Context, o acpOptions) error {
 	// handshake: SEEK_ACP_LOG=/path records raw incoming ("<<") and
 	// outgoing (">>") JSON-RPC. Off by default — no overhead/noise. The
 	// real stdio stream is untouched; only a tee copy is tagged + logged.
+	// Every line carries a timestamp + pid (many processes share one
+	// path) and the file rotates by size at open (acp.TraceLogMaxBytes).
 	if lp := strings.TrimSpace(os.Getenv("SEEK_ACP_LOG")); lp != "" {
-		if f, err := os.OpenFile(lp, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
-			defer f.Close()
+		if tl, err := acp.OpenTraceLog(lp, acp.TraceLogMaxBytes); err == nil {
+			defer tl.Close()
 			wd, _ := os.Getwd()
-			fmt.Fprintf(f, "\n=== seek acp start cwd=%s pid=%d ===\n", wd, os.Getpid())
-			r = io.TeeReader(os.Stdin, &taggedWriter{w: f, tag: "<< "})
-			w = io.MultiWriter(os.Stdout, &taggedWriter{w: f, tag: ">> "})
+			tl.Printf("=== seek acp start cwd=%s ===", wd)
+			r = io.TeeReader(os.Stdin, tl.Writer("<< "))
+			w = io.MultiWriter(os.Stdout, tl.Writer(">> "))
+		} else {
+			fmt.Fprintf(os.Stderr, "acp: SEEK_ACP_LOG %s: %v (trace disabled)\n", lp, err)
 		}
 	}
 	// The server is built first so the ask lane can hold a reference to it
@@ -5075,24 +5079,6 @@ func runACP(ctx context.Context, o acpOptions) error {
 		o.policy.SetAskFn(ask.ask)
 	}
 	return srv.Serve(ctx)
-}
-
-// taggedWriter prefixes each write with tag, for the SEEK_ACP_LOG trace
-// only. Best-effort: inner write errors are swallowed so tracing can never
-// disturb the live protocol stream, and it always reports a full write so
-// io.TeeReader / io.MultiWriter stay happy.
-type taggedWriter struct {
-	w   io.Writer
-	tag string
-}
-
-func (t *taggedWriter) Write(p []byte) (int, error) {
-	_, _ = t.w.Write([]byte(t.tag))
-	_, _ = t.w.Write(p)
-	if n := len(p); n == 0 || p[n-1] != '\n' {
-		_, _ = t.w.Write([]byte("\n"))
-	}
-	return len(p), nil
 }
 
 func resolvePrompt(flagPrompt string) (string, error) {
