@@ -313,22 +313,24 @@ func TestPromptParams_ImageBlocks(t *testing.T) {
 // TestPromptParams_Segments pins wire order (card c_4pczu3 ④): text and
 // image blocks come out interleaved exactly as sent, so a backend can
 // place each image's marker between the sentences that surround it.
-// Blocks with no payload (empty text, empty image data) and block types
-// seek declares no capability for are dropped — they carry nothing to
-// forward, and forwarding an empty text block would insert a stray
-// newline.
+// Payload-less blocks (empty text, empty image data) are dropped — they
+// carry nothing, and an empty text block would insert a stray newline.
+// Every OTHER block type yields a segment (c_u2urne): resource blocks
+// render (resource_test.go), anything undeclared becomes an in-band note
+// — never a silent drop.
 func TestPromptParams_Segments(t *testing.T) {
 	p := PromptParams{Prompt: []ContentBlock{
 		{Type: "text", Text: "before"},
 		{Type: "image", Data: "Zm9v", MimeType: "image/png"},
 		{Type: "text", Text: "   "},
 		{Type: "text", Text: "after"},
-		{Type: "audio", Data: "zzz"},                     // no capability → dropped
+		{Type: "audio", Data: "zzz"},                     // no capability → note
 		{Type: "image", Data: "", MimeType: "image/png"}, // payload-less → kept out
-		{Type: "resource_link", Text: "x"},               // unknown kind → dropped
+		{Type: "text", Text: ""},                         // payload-less → kept out
 	}}
-	segs := p.Segments()
-	want := []string{"text:before", "image:image/png", "text:   ", "text:after"}
+	segs := p.Segments("")
+	want := []string{"text:before", "image:image/png", "text:   ", "text:after",
+		`text:[unsupported prompt content: "audio" block not forwarded]`}
 	if len(segs) != len(want) {
 		t.Fatalf("segments = %d, want %d: %+v", len(segs), len(want), segs)
 	}

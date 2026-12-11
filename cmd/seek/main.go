@@ -3451,7 +3451,10 @@ func (b *acpBackend) Initialize(p acp.InitializeParams) acp.InitializeResult {
 			// Advertise image so editors (Zed) offer image attachment;
 			// on a vision model the bytes attach natively, otherwise an
 			// in-band note tells the model to suggest switching.
-			PromptCapabilities: acp.PromptCapabilities{Image: true},
+			// embeddedContext: @-mentioned files arrive as contents
+			// (inlined, capped — internal/acp/resource.go); without it
+			// they arrive as resource_link (still handled: spec baseline).
+			PromptCapabilities: acp.PromptCapabilities{Image: true, EmbeddedContext: true},
 		},
 	}
 }
@@ -3981,57 +3984,99 @@ func acpModelMenu(currentModel string, openCodeRows []pricing.OpenCodeGoModel) [
 // marker block per image content block, in the order the client sent
 // them (card c_4pczu3 ④) — native attach on vision models, a switch-model
 // note otherwise (feature-vision M-V.2, replacing the 柱 Q OCR path).
-// Document references in the text then route through the file router
-// (feature-deepseek-app-api F3) — copy-at-submit + eager upload, every
-// failure in-band. Corrupt base64 / unhandled mimeType degrade silently
-// (the block is skipped). The upload needs a context, so this is the one
-// impure seam; it still touches no agent state and stays unit-testable.
-//
-// Ordering: p.Segments() is the wire order. Text segments join with a
-// newline (PromptText's separator, kept identical so text-only prompts
-// produce the exact same bytes as before), and an image marker is
-// appended as its own paragraph (the "[image: …" family prefix is wire
-// format — TUI replay styling + tests pin it).
-func buildACPPromptText(ctx context.Context, model string, p acp.PromptParams, vroute visionRouter, froute fileroute.Router) (string, []deepseek.ImagePart, []deepseek.FilePart) {
-	var b strings.Builder
+// resource_link / resource blocks arrive pre-rendered by Segments (card
+// c_u2urne: "@path" reference lines and capped <context type="file">
+// paragraphs). Document references in the text then route through the
+// file router (feature-deepseek-app-api F3) — copy-at-submit + eager
+// upload, every failure in-band. Corrupt base64 / unhandled mimeType
+// degrade silently (the block is skipped). The upload needs a context,
+// so this is the one impure seam; it still touches no agent state and
+// stays unit-testable. cwd is the session's anchored working directory
+// (file:// URIs inside it render relative).
+func buildACPPromptText(ctx context.Context, model, cwd string, p acp.PromptParams, vroute visionRouter, froute fileroute.Router) (string, []deepseek.ImagePart, []deepseek.FilePart) {
 	var parts []deepseek.ImagePart
-	// Marker blocks are their own paragraphs; consecutive text blocks join
-	// with the single newline PromptText() uses, so a text-only prompt
-	// produces the exact same bytes as before this change.
-	lastWasMarker := false
-	for _, seg := range p.Segments() {
-		if seg.Image == nil {
-			if b.Len() > 0 {
-				if lastWasMarker {
-					b.WriteString("\n\n")
-				} else {
-					b.WriteByte('\n')
-				}
-			}
-			b.WriteString(seg.Text)
-			lastWasMarker = false
-			continue
-		}
-		data, err := base64.StdEncoding.DecodeString(seg.Image.Data)
+	full, scan := joinACPSegments(p.Segments(cwd), func(img *acp.ContentBlock) string {
+		data, err := base64.StdEncoding.DecodeString(img.Data)
 		if err != nil || len(data) == 0 {
-			continue
+			return ""
 		}
-		ext := imageExtForMime(seg.Image.MimeType)
+		ext := imageExtForMime(img.MimeType)
 		if ext == "" {
-			continue
+			return ""
 		}
 		block, part := vroute.routeBytes(model, "pasted-image"+ext, data, ext)
-		if b.Len() > 0 {
-			b.WriteString("\n\n")
-		}
-		b.WriteString(block)
-		lastWasMarker = true
 		if part.Asset != "" {
 			parts = append(parts, part)
 		}
+		return block
+	})
+	// Only the user's prose (and reference lines) is scanned for
+	// documents — never inlined file contents (Segment.Embedded). Route
+	// preserves its input and appends one marker per document, so the
+	// appended tail moves onto the full text unchanged. Without embedded
+	// segments scan == full: byte-identical to the pre-c_u2urne path.
+	routed, files := froute.Route(ctx, model, scan)
+	if tail, ok := strings.CutPrefix(routed, scan); ok {
+		return full + tail, parts, files
 	}
-	text, files := froute.Route(ctx, model, b.String())
-	return text, parts, files
+	// Unreachable while Route keeps its contract; if it ever rewrites
+	// its input, keep every user byte (the files still attach) rather
+	// than return a text with the embedded blocks missing.
+	return full, parts, files
+}
+
+// resourceCwd is the directory resource URIs render relative to: the
+// session's anchored cwd as the client sent it (filepath.Abs, NOT
+// symlink-resolved — the client builds its file:// URIs from the same
+// spelling, while os.Getwd may return the resolved one, e.g. macOS
+// /var → /private/var), falling back to the process cwd.
+func resourceCwd(st *acpSession, procCwd string) string {
+	if st != nil && st.cwd != "" {
+		return st.cwd
+	}
+	return procCwd
+}
+
+// joinACPSegments renders Segments into the prompt string. Text segments
+// join with a newline (PromptText's separator, kept identical so
+// text-only prompts produce the exact same bytes as before); image
+// markers (rendered by marker, "" = skip the block) and Embedded
+// resource blocks are their own paragraphs (the "[image: …" family
+// prefix is wire format — TUI replay styling + tests pin it). scan is
+// the same text minus Embedded segments: what the document router may
+// look at.
+func joinACPSegments(segs []acp.Segment, marker func(*acp.ContentBlock) string) (full, scan string) {
+	var fb, sb strings.Builder
+	write := func(b *strings.Builder, s string, para, lastPara bool) {
+		if b.Len() > 0 {
+			if para || lastPara {
+				b.WriteString("\n\n")
+			} else {
+				b.WriteByte('\n')
+			}
+		}
+		b.WriteString(s)
+	}
+	fLast, sLast := false, false
+	for _, seg := range segs {
+		text, para := seg.Text, seg.Embedded
+		if seg.Image != nil {
+			if marker == nil {
+				continue
+			}
+			if text = marker(seg.Image); text == "" {
+				continue
+			}
+			para = true
+		}
+		write(&fb, text, para, fLast)
+		fLast = para
+		if !seg.Embedded {
+			write(&sb, text, para, sLast)
+			sLast = para
+		}
+	}
+	return fb.String(), sb.String()
 }
 
 // imageExtForMime maps an ACP image block's mimeType to a file extension
@@ -4114,7 +4159,11 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 		}
 	}()
 
-	text, images, files := buildACPPromptText(ctx, b.ag.Model(), p, b.route, b.froute)
+	// cwd makes tool-call locations absolute (schema contract: "the
+	// absolute file path"), resolved once per turn — the session cwd was
+	// anchored at session/new (D-1) so this is the project root.
+	cwd, _ := os.Getwd()
+	text, images, files := buildACPPromptText(ctx, b.ag.Model(), resourceCwd(st, cwd), p, b.route, b.froute)
 	if text == "" {
 		turnStop(acp.FrameStopEndTurn, "empty prompt: no text after image/file routing", "")
 		return acp.PromptResult{StopReason: acp.StopEndTurn}, nil
@@ -4146,10 +4195,6 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 		defer b.terminals.endTurn()
 		defer b.terminals.releaseAll()
 	}
-	// cwd makes tool-call locations absolute (schema contract: "the
-	// absolute file path"), resolved once per turn — the session cwd was
-	// anchored at session/new (D-1) so this is the project root.
-	cwd, _ := os.Getwd()
 	// Subagent progress bridge: install a per-turn sink that streams a
 	// running child's condensed progress into paseo's reasoning region
 	// as standard agent_thought_chunk frames (the ONLY process-text
@@ -4394,10 +4439,11 @@ func (b *acpBackend) deactivate(st *acpSession) {
 //     time, so QueueUserMessage would hand this text to the wrong
 //     conversation. A quiet misroute is worse than a rejection; the
 //     client can retry between turns.
-//   - the prompt carries an image or a document reference. Injected
-//     text is a bare string (pkg/agent/inject.go) — there is no channel
-//     for ImageParts/FileParts, and dropping them while accepting the
-//     prose would tell the model to look at something it never received.
+//   - the prompt carries an image (or an image blob resource) or a
+//     document reference. Injected text is a bare string
+//     (pkg/agent/inject.go) — there is no channel for ImageParts/
+//     FileParts, and dropping them while accepting the prose would tell
+//     the model to look at something it never received.
 //   - the text is empty, or the agent's own caps reject it (8 KiB per
 //     message, 4 queued per turn) — QueueUserMessage reports those.
 //   - nothing is actually in flight any more (the transport's
@@ -4421,14 +4467,20 @@ func (b *acpBackend) PromptDuringTurn(_ context.Context, p acp.PromptParams, sen
 	}
 	// Text only. Images route through a vision lane and documents need an
 	// upload round-trip with FileParts — neither has an injection channel,
-	// and a marker without the payload would lie to the model.
-	text := p.PromptText()
-	for _, seg := range p.Segments() {
+	// and a marker without the payload would lie to the model. Resource
+	// blocks (c_u2urne) ARE text once rendered — a "@path" reference or a
+	// capped <context type="file"> block — so they inject exactly as a
+	// full turn would show them; the agent's 8 KiB injection cap rejects
+	// (loudly) an embedded file too big to steer with.
+	cwd, _ := os.Getwd()
+	segs := p.Segments(resourceCwd(live, cwd))
+	for _, seg := range segs {
 		if seg.Image != nil {
 			return acp.PromptResult{}, errors.New("mid-turn injection: prompt carries an image (send it between turns)")
 		}
 	}
-	if refs := filerefs.Detect(text); len(refs) > 0 {
+	text, scan := joinACPSegments(segs, nil)
+	if refs := filerefs.Detect(scan); len(refs) > 0 {
 		return acp.PromptResult{}, fmt.Errorf("mid-turn injection: prompt references %s — documents need a full turn (send it between turns)", refs[0])
 	}
 	if strings.TrimSpace(text) == "" {

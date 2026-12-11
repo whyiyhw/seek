@@ -380,6 +380,11 @@ func TestACPBackend_AdvertisesImage(t *testing.T) {
 	if !res.AgentCapabilities.PromptCapabilities.Image {
 		t.Fatal("initialize must advertise promptCapabilities.image=true so Zed offers image attach")
 	}
+	// c_u2urne: embedded resources are inlined, so editors may send an
+	// @-mentioned file's contents instead of a bare resource_link.
+	if !res.AgentCapabilities.PromptCapabilities.EmbeddedContext {
+		t.Fatal("initialize must advertise promptCapabilities.embeddedContext=true")
+	}
 }
 
 // TestACPBackend_InitializeNegotiatesVersion: protocolVersion is a real
@@ -498,7 +503,7 @@ func TestBuildACPPromptText(t *testing.T) {
 	}
 	txt := func(s string) acp.ContentBlock { return acp.ContentBlock{Type: "text", Text: s} }
 	build := func(model string, blocks ...acp.ContentBlock) (string, []deepseek.ImagePart) {
-		got, parts, _ := buildACPPromptText(context.Background(), model, acp.PromptParams{Prompt: blocks}, vroute, froute)
+		got, parts, _ := buildACPPromptText(context.Background(), model, "", acp.PromptParams{Prompt: blocks}, vroute, froute)
 		return got, parts
 	}
 
@@ -553,7 +558,7 @@ func TestBuildACPPromptText_Ordering(t *testing.T) {
 		{Type: "image", Data: png, MimeType: "image/png"},
 		{Type: "text", Text: "second sentence"},
 	}}
-	got, parts, _ := buildACPPromptText(context.Background(), deepseek.ModelV41Flash, p, vroute, froute)
+	got, parts, _ := buildACPPromptText(context.Background(), deepseek.ModelV41Flash, "", p, vroute, froute)
 	if len(parts) != 1 {
 		t.Fatalf("parts = %+v, want the one image attached", parts)
 	}
@@ -580,7 +585,7 @@ func TestBuildACPPromptText_Ordering(t *testing.T) {
 	two := acp.PromptParams{Prompt: []acp.ContentBlock{
 		{Type: "text", Text: "a"}, {Type: "text", Text: "b"},
 	}}
-	if got, _, _ := buildACPPromptText(context.Background(), deepseek.ModelV41Flash, two, vroute, froute); got != "a\nb" {
+	if got, _, _ := buildACPPromptText(context.Background(), deepseek.ModelV41Flash, "", two, vroute, froute); got != "a\nb" {
 		t.Fatalf("text-only join = %q, want %q (byte-identical to PromptText)", got, "a\nb")
 	}
 }
@@ -600,7 +605,7 @@ func TestBuildACPPromptText_FileRefs(t *testing.T) {
 	}
 	froute := fileroute.New(nil, dir, nil) // second-tier: no client
 
-	got, images, files := buildACPPromptText(context.Background(), "glm-4.7f",
+	got, images, files := buildACPPromptText(context.Background(), "glm-4.7f", "",
 		acp.PromptParams{Prompt: []acp.ContentBlock{{Type: "text", Text: "read @" + doc}}},
 		visionRouter{assetsDir: t.TempDir()}, froute)
 	if !strings.HasPrefix(got, "read @"+doc) {
@@ -613,7 +618,7 @@ func TestBuildACPPromptText_FileRefs(t *testing.T) {
 		t.Fatalf("incapable model → no parts: %+v %+v", images, files)
 	}
 
-	got, images, files = buildACPPromptText(context.Background(), "gpt-4o",
+	got, images, files = buildACPPromptText(context.Background(), "gpt-4o", "",
 		acp.PromptParams{Prompt: []acp.ContentBlock{{Type: "text", Text: "read @" + doc}}},
 		visionRouter{assetsDir: t.TempDir()}, froute)
 	if !strings.Contains(got, "[file: report.pdf — attached · 8 B]") {
