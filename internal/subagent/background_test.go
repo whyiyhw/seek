@@ -305,7 +305,9 @@ func TestSpawnBackground_FailureNotice(t *testing.T) {
 		Type:        TypeExplore,
 	})
 
-	waitFor(t, 5*time.Second, func() bool { return mgr.ActiveCount() == 0 })
+	// The notice is enqueued AFTER runAndFinish drops the sub from
+	// active, so ActiveCount()==0 alone races the enqueue (macOS CI).
+	waitFor(t, 5*time.Second, func() bool { return mgr.ActiveCount() == 0 && len(mgr.PendingNotices()) == 1 })
 
 	for _, e := range indexEvents(t, mgr) {
 		if e.Kind == "failed" && e.SubSid == res.SubSid && e.Reason == "timeout" {
