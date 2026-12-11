@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/whyiyhw/seek/pkg/agent"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
@@ -82,7 +83,8 @@ func BuildDistillUserMessage(history []deepseek.Message, maxCandidates int) stri
 	for _, m := range history {
 		// System messages aren't conversation — skip. The reasoner
 		// already has its own framing in DistillSystemPrompt.
-		if m.Role == deepseek.RoleSystem {
+		// read-vision's image message is machine-appended, not the user.
+		if m.Role == deepseek.RoleSystem || agent.IsToolImageMessage(m) {
 			continue
 		}
 		switch m.Role {

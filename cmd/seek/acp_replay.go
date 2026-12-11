@@ -16,6 +16,7 @@ package main
 
 import (
 	"github.com/whyiyhw/seek/internal/acp"
+	"github.com/whyiyhw/seek/pkg/agent"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
@@ -59,7 +60,9 @@ func acpReplayUpdates(sessionID string, msgs []deepseek.Message, cwd string) []a
 			continue
 
 		case deepseek.RoleUser:
-			if m.Content == "" {
+			// read-vision's machine-appended image message is not the
+			// human: the tool card already shows the status line.
+			if m.Content == "" || agent.IsToolImageMessage(m) {
 				continue
 			}
 			emit(map[string]any{

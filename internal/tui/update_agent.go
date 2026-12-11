@@ -663,6 +663,11 @@ func (m *Model) applyAgentEvent(ev agent.Event) []tea.Cmd {
 		// sum overlapping durations — "time inside tools", not wall time).
 		m.toolTime += duration
 
+	case agent.ToolImageAttached:
+		// read-vision verdict, one muted line under the batch's tool
+		// lines — the same renderer the --resume replay uses.
+		cmds = append(cmds, m.appendHistory(renderToolImageLine(toolImageSummary(e))))
+
 	case agent.TurnEnd:
 		// Defensive: the normal flow closes the LLM span at the
 		// assistant MessageEnd; close here too in case a future path

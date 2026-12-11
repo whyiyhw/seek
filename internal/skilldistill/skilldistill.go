@@ -37,6 +37,7 @@ import (
 	"unicode"
 
 	"github.com/whyiyhw/seek/internal/skill"
+	"github.com/whyiyhw/seek/pkg/agent"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
@@ -131,7 +132,7 @@ func MechanicalGate(history []deepseek.Message) GateResult {
 	msgs, calls := 0, 0
 	boost := false
 	for _, m := range history {
-		if m.Role == deepseek.RoleSystem {
+		if m.Role == deepseek.RoleSystem || agent.IsToolImageMessage(m) {
 			continue
 		}
 		msgs++
@@ -235,7 +236,7 @@ func BuildSkillDistillUserMessage(history []deepseek.Message, manifest string, m
 
 	sb.WriteString("\n=== conversation ===\n")
 	for _, m := range history {
-		if m.Role == deepseek.RoleSystem {
+		if m.Role == deepseek.RoleSystem || agent.IsToolImageMessage(m) {
 			continue
 		}
 		switch m.Role {

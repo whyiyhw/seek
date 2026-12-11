@@ -31,6 +31,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/whyiyhw/seek/internal/session"
+	"github.com/whyiyhw/seek/pkg/agent"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
@@ -119,6 +120,13 @@ func toolNames(msgs []deepseek.Message) map[string]string {
 func writeMessage(b *strings.Builder, m *deepseek.Message, names map[string]string) {
 	switch m.Role {
 	case deepseek.RoleUser:
+		if agent.IsToolImageMessage(*m) {
+			// read-vision attachment, machine-appended — not the human.
+			b.WriteString("---\n\n## Tool image\n\n")
+			writeContent(b, m.Content)
+			writeImages(b, m.Images)
+			return
+		}
 		b.WriteString("---\n\n## User\n\n")
 		if m.Content == "" && len(m.Images) == 0 {
 			b.WriteString("*(empty)*\n\n")

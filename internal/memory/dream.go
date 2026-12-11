@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whyiyhw/seek/pkg/agent"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
@@ -142,7 +143,7 @@ func BuildDreamUserMessage(in DreamInput) string {
 		for _, s := range in.Sessions {
 			fmt.Fprintf(&sb, "\n-- session %s --\n", s.ID)
 			for _, m := range s.Messages {
-				if m.Role == deepseek.RoleSystem {
+				if m.Role == deepseek.RoleSystem || agent.IsToolImageMessage(m) {
 					continue
 				}
 				fmt.Fprintf(&sb, "%s: %s\n", m.Role, truncate(m.Content, 300))

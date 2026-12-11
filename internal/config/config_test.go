@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -826,5 +827,18 @@ func TestWebSearchEnabled_DefaultOff(t *testing.T) {
 	}
 	if !got.WebSearchEnabled() {
 		t.Error(`"web_search": true must survive Save/Load and enable the tool`)
+	}
+}
+
+func TestReadViewImages_DefaultOnExplicitOff(t *testing.T) {
+	if !(Config{}).ReadViewImages() || !(Config{Read: &ReadConfig{}}).ReadViewImages() {
+		t.Fatal("default must be on")
+	}
+	var c Config
+	if err := json.Unmarshal([]byte(`{"read":{"view_images":false}}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	if c.ReadViewImages() {
+		t.Fatal("explicit false must turn it off")
 	}
 }

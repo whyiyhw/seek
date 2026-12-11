@@ -411,6 +411,19 @@ type ReadConfig struct {
 	// WholeReadBytes: regular files at or below this size are emitted
 	// whole in one call regardless of limit (default 16 KiB).
 	WholeReadBytes int `json:"whole_read_bytes,omitempty"`
+	// ViewImages: on a vision model, read shows an image file to the
+	// model (docs/prd/feature-read-vision.md). Pointer so absent means
+	// the default (on) and only an explicit false turns it off.
+	ViewImages *bool `json:"view_images,omitempty"`
+}
+
+// ReadViewImages reports whether read shows images to vision models
+// (default true; `"read": {"view_images": false}` turns it off).
+func (c Config) ReadViewImages() bool {
+	if c.Read == nil || c.Read.ViewImages == nil {
+		return true
+	}
+	return *c.Read.ViewImages
 }
 
 // ReadMaxLimit returns the per-call line cap (default 200).
