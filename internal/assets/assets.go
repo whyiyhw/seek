@@ -31,6 +31,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/whyiyhw/seek/internal/atomicfile"
 )
 
 // MaxAssetBytes caps one stored image at the API's base64/URL limit.
@@ -81,12 +83,7 @@ func Store(dir, origName string, data []byte) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
+	if err := atomicfile.Write(dst, data, 0o644); err != nil {
 		return "", err
 	}
 	return name, nil
@@ -114,12 +111,7 @@ func StoreDoc(dir, origName string, data []byte) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
+	if err := atomicfile.Write(dst, data, 0o644); err != nil {
 		return "", err
 	}
 	return name, nil

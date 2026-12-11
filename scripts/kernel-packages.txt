@@ -23,6 +23,10 @@ pkg/agent
 internal/agenthook
 pkg/llm
 internal/session
+# internal/atomicfile: unique-temp + rename body that session/config writes
+# need to stay uncorrupted under concurrent seek processes; stdlib only —
+# admitted 2026-12-10 (card c_7sqwnr), rule (b) holds: zero in-module imports
+internal/atomicfile
 internal/permission
 internal/sandbox
 internal/worktree

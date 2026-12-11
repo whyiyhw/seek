@@ -3326,6 +3326,11 @@ type acpBackend struct {
 	// under mu by turnGate so every construction path (runACP's literal
 	// AND the test harnesses' literals) works unchanged.
 	turnSlot chan struct{}
+	// startDir is the process start dir (runACP), against which memory,
+	// the system prompt, skills, hooks and mcp.json were resolved. Only
+	// used for the session/new + session/load mismatch warning; "" (test
+	// literals) disables it.
+	startDir string
 }
 
 // acpSession is one live ACP session's per-session state — everything
@@ -3347,6 +3352,13 @@ type acpSession struct {
 	modeLabel string            // agent per-message mode reminder
 	// menuValue is this session's configOptions pick ("<provider>:<model>").
 	menuValue string
+	// cwdGone marks a session/load whose cwd no longer exists: the
+	// transcript was replayed for viewing, but the session is never
+	// installed and every prompt is refused until the directory is back
+	// (it must never run in whatever directory the process happens to
+	// be in). Written at load (before publication) and cleared only
+	// under the turn gate.
+	cwdGone bool
 }
 
 // Initialize answers the ACP handshake: it negotiates the protocol
@@ -3456,8 +3468,9 @@ func (b *acpBackend) Initialize(p acp.InitializeParams) acp.InitializeResult {
 }
 
 // NewSession anchors the session's working directory to p.Cwd
-// (feature-paseo-provider.md §2.2 D-1): headless ACP clients (paseo)
-// spawn seek without a cwd, so the project root only arrives here.
+// (feature-paseo-provider.md §2.2 D-1): the parameter is authoritative
+// — Paseo 0.20.x spawns one process per agent IN the agent's cwd, but
+// its model probes start at "/" and older drivers passed no cwd at all.
 // acp.AnchorSession chdirs the process AND re-anchors the shared
 // policy, so read/edit/write/bash (policy-anchored) and
 // git/grep/list_dir (process-anchored) all follow.
@@ -3570,6 +3583,9 @@ func (b *acpBackend) NewSession(p acp.NewSessionParams) (acp.NewSessionResult, e
 	}
 	b.mu.Unlock()
 	fmt.Fprintf(os.Stderr, "acp: session anchored cwd=%s project=%s id=%s\n", anchor.Abs, anchor.ProjectID, st.id)
+	if w := acp.StartDirMismatch(b.startDir, anchor.Abs); w != "" {
+		fmt.Fprintln(os.Stderr, w)
+	}
 	b.connectMCP(p.MCPServers)
 	return acp.NewSessionResult{SessionID: st.id, ConfigOptions: b.menuFor(st), Modes: acpSessionModes(st.workflow)}, nil
 }
@@ -3620,6 +3636,9 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 	}
 	anchor, err := acp.AnchorSession(p.Cwd, b.policy)
 	if err != nil {
+		if errors.Is(err, acp.ErrCwdGone) {
+			return b.loadDetached(p, loaded, sendU, err)
+		}
 		return acp.LoadSessionResult{}, err
 	}
 	// Restore the lane the session was last using (applyLane: ResolveRoute
@@ -3675,7 +3694,55 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 	// block the history replay that already went out.
 	b.connectMCP(p.MCPServers)
 	fmt.Fprintf(os.Stderr, "acp: session loaded id=%s messages=%d cwd=%s\n", originalID, len(loaded.Messages), anchor.Abs)
+	if w := acp.StartDirMismatch(b.startDir, anchor.Abs); w != "" {
+		fmt.Fprintln(os.Stderr, w)
+	}
 	return acp.LoadSessionResult{ConfigOptions: b.menuFor(st), Modes: acpSessionModes(b.policy.Workflow())}, nil
+}
+
+// loadDetached is session/load's degraded path for a transcript whose
+// cwd no longer exists (Paseo resuming an archived agent whose worktree
+// was deleted: it spawns in ~ and loads with the dead cwd). Failing the
+// whole load would hide the history; anchoring anywhere else would run
+// the conversation in the wrong directory. So: replay the transcript,
+// record the session with cwdGone, and touch NOTHING in the shared
+// machine (no chdir, no reanchor, no lane, no agent reset, not
+// installed) — Prompt refuses it with a clear error until the directory
+// is back.
+func (b *acpBackend) loadDetached(p acp.LoadSessionParams, loaded *session.Session, sendU func(acp.SessionUpdate), cause error) (acp.LoadSessionResult, error) {
+	abs, aerr := filepath.Abs(p.Cwd)
+	if aerr != nil {
+		return acp.LoadSessionResult{}, cause
+	}
+	loadedCopy := *loaded
+	loadedCopy.CWD = abs
+	st := &acpSession{
+		id:        loaded.ID,
+		cwd:       abs,
+		sess:      &loadedCopy,
+		workflow:  b.policy.Workflow(),
+		menuValue: b.menuValue(),
+		cwdGone:   true,
+	}
+	if v := b.menuValueForModel(loaded.Model); v != "" {
+		st.menuValue = v
+	}
+	b.mu.Lock()
+	if b.sessions == nil {
+		b.sessions = make(map[string]*acpSession)
+	}
+	b.sessions[loaded.ID] = st
+	b.mu.Unlock()
+	for _, u := range acpReplayUpdates(loaded.ID, loaded.Messages, abs) {
+		sendU(u)
+	}
+	fmt.Fprintf(os.Stderr, "acp: session loaded READ-ONLY id=%s messages=%d — cwd %s no longer exists; history replayed, prompts will be refused until the directory is back\n", loaded.ID, len(loaded.Messages), abs)
+	return acp.LoadSessionResult{ConfigOptions: b.menuFor(st), Modes: acpSessionModes(st.workflow)}, nil
+}
+
+// cwdGoneError is the prompt-time refusal for a cwdGone session.
+func cwdGoneError(st *acpSession) error {
+	return fmt.Errorf("session %s cannot run: its working directory %s no longer exists (%w). The history was loaded for viewing only; seek will not run this session in another directory — restore the directory and prompt again, or start a new session", st.id, st.cwd, acp.ErrCwdGone)
 }
 
 // ListSessions enumerates the store's transcripts for session/list —
@@ -4136,6 +4203,17 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 	}
 	switching := st != nil && st != b.installed
 	b.mu.Unlock()
+	// A session loaded with a vanished cwd (loadDetached) is viewable,
+	// not runnable. Re-checked per prompt under the gate so restoring
+	// the directory revives it; never falls back to another directory.
+	if st != nil && st.cwdGone {
+		if fi, err := os.Stat(st.cwd); err != nil || !fi.IsDir() {
+			err := cwdGoneError(st)
+			turnStop(acp.FrameStopFromError(err), err.Error(), "")
+			return acp.PromptResult{}, err
+		}
+		st.cwdGone = false
+	}
 	if switching {
 		if err := b.activate(st); err != nil {
 			frameReason := acp.FrameStopFromError(err)
@@ -4996,17 +5074,25 @@ type acpOptions struct {
 func runACP(ctx context.Context, o acpOptions) error {
 	var r io.Reader = os.Stdin
 	var w io.Writer = os.Stdout
+	// The process start dir: what memory, the system prompt, skills,
+	// hooks and mcp.json were resolved against (startup runs before any
+	// session/new can chdir). session/new and session/load warn when a
+	// session's cwd resolves elsewhere.
+	startDir, _ := os.Getwd()
 	// Opt-in protocol trace for debugging the Zed (or any ACP client)
 	// handshake: SEEK_ACP_LOG=/path records raw incoming ("<<") and
 	// outgoing (">>") JSON-RPC. Off by default — no overhead/noise. The
 	// real stdio stream is untouched; only a tee copy is tagged + logged.
+	// Every line carries a timestamp + pid (many processes share one
+	// path) and the file rotates by size at open (acp.TraceLogMaxBytes).
 	if lp := strings.TrimSpace(os.Getenv("SEEK_ACP_LOG")); lp != "" {
-		if f, err := os.OpenFile(lp, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
-			defer f.Close()
-			wd, _ := os.Getwd()
-			fmt.Fprintf(f, "\n=== seek acp start cwd=%s pid=%d ===\n", wd, os.Getpid())
-			r = io.TeeReader(os.Stdin, &taggedWriter{w: f, tag: "<< "})
-			w = io.MultiWriter(os.Stdout, &taggedWriter{w: f, tag: ">> "})
+		if tl, err := acp.OpenTraceLog(lp, acp.TraceLogMaxBytes); err == nil {
+			defer tl.Close()
+			tl.Printf("=== seek acp start cwd=%s ===", startDir)
+			r = io.TeeReader(os.Stdin, tl.Writer("<< "))
+			w = io.MultiWriter(os.Stdout, tl.Writer(">> "))
+		} else {
+			fmt.Fprintf(os.Stderr, "acp: SEEK_ACP_LOG %s: %v (trace disabled)\n", lp, err)
 		}
 	}
 	// The server is built first so the ask lane can hold a reference to it
@@ -5043,6 +5129,7 @@ func runACP(ctx context.Context, o acpOptions) error {
 		askUser:   newACPAskUser(nil, acpAskTimeoutFromEnv(os.Getenv)),
 		askPolicy: o.askPolicy,
 		terminals: o.terminals,
+		startDir:  startDir,
 	}
 	srv := acp.NewServer(r, w, b)
 	// Hand the ask lane its transport now that the server exists. Doing it
@@ -5071,24 +5158,6 @@ func runACP(ctx context.Context, o acpOptions) error {
 		o.policy.SetAskFn(ask.ask)
 	}
 	return srv.Serve(ctx)
-}
-
-// taggedWriter prefixes each write with tag, for the SEEK_ACP_LOG trace
-// only. Best-effort: inner write errors are swallowed so tracing can never
-// disturb the live protocol stream, and it always reports a full write so
-// io.TeeReader / io.MultiWriter stay happy.
-type taggedWriter struct {
-	w   io.Writer
-	tag string
-}
-
-func (t *taggedWriter) Write(p []byte) (int, error) {
-	_, _ = t.w.Write([]byte(t.tag))
-	_, _ = t.w.Write(p)
-	if n := len(p); n == 0 || p[n-1] != '\n' {
-		_, _ = t.w.Write([]byte("\n"))
-	}
-	return len(p), nil
 }
 
 func resolvePrompt(flagPrompt string) (string, error) {

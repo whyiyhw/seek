@@ -193,9 +193,8 @@ func TestSave_AtomicViaTempThenRename(t *testing.T) {
 	if err := store.Save(sess); err != nil {
 		t.Fatal(err)
 	}
-	tmp := filepath.Join(store.Dir(), sess.ID+".jsonl.tmp")
-	if _, err := os.Stat(tmp); !os.IsNotExist(err) {
-		t.Errorf("tmp file left behind: err=%v", err)
+	if m, _ := filepath.Glob(filepath.Join(store.Dir(), sess.ID+".jsonl.*.tmp")); len(m) != 0 {
+		t.Errorf("tmp file left behind: %v", m)
 	}
 }
 

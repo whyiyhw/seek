@@ -16,9 +16,9 @@
 //     to both model and user; the rest of the plan workflow continues.
 //     A full disk MUST NOT brick plan mode.
 //
-//   - **Atomic write.** os.WriteFile to a sibling .tmp file, then
-//     os.Rename to the final path. Partial writes (e.g. SIGKILL
-//     mid-flush) leave only a .tmp behind, never a corrupt .md.
+//   - **Atomic write.** internal/atomicfile: uniquely named sibling
+//     temp, then rename. Partial writes (e.g. SIGKILL mid-flush)
+//     leave only a *.tmp behind, never a corrupt .md.
 //
 //   - **No external deps.** strings + regexp for slug extraction; no
 //     NLP, no stemming. The slug is a hint, not a contract.
@@ -33,6 +33,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whyiyhw/seek/internal/atomicfile"
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
@@ -87,9 +88,9 @@ const maxConflictSuffix = 99
 // to log + surface; the artifact is observational, so callers should
 // not treat an error as fatal to the plan workflow.
 //
-// The write is atomic: a .tmp sibling is written first, then renamed
-// into place. A partial write therefore leaves at most a .tmp turd,
-// never a corrupt final file.
+// The write is atomic: a uniquely named *.tmp sibling is written
+// first, then renamed into place. A partial write therefore leaves at
+// most a *.tmp turd, never a corrupt final file.
 func WriteArtifact(meta ArtifactMetadata) (string, error) {
 	if strings.TrimSpace(meta.ProjectAbsPath) == "" {
 		return "", fmt.Errorf("plan artifact: ProjectAbsPath is required")
@@ -122,17 +123,11 @@ func WriteArtifact(meta ArtifactMetadata) (string, error) {
 
 	body := renderArtifact(meta, slug)
 
-	// Atomic write: write to .tmp sibling, rename to final. Rename
-	// is atomic on the same filesystem (POSIX), so a reader either
-	// sees the old file (or nothing) or the complete new file —
-	// never a half-written one.
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, []byte(body), 0o600); err != nil {
-		return "", fmt.Errorf("plan artifact: write tmp %q: %w", tmpPath, err)
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		return "", fmt.Errorf("plan artifact: rename %q → %q: %w", tmpPath, path, err)
+	// Atomic write: uniquely named temp sibling, rename to final
+	// (internal/atomicfile). A reader either sees nothing or the
+	// complete file — never a half-written one.
+	if err := atomicfile.Write(path, []byte(body), 0o600); err != nil {
+		return "", fmt.Errorf("plan artifact: %w", err)
 	}
 	return path, nil
 }

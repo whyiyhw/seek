@@ -36,6 +36,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/whyiyhw/seek/internal/atomicfile"
 	"github.com/whyiyhw/seek/internal/paths"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
@@ -336,43 +337,26 @@ func SaveTo(path string, sess *Session) error {
 		return fmt.Errorf("session: mkdir %s: %w", filepath.Dir(path), err)
 	}
 
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return fmt.Errorf("session: open tmp %s: %w", sess.ID, err)
-	}
-	enc := json.NewEncoder(f)
-
-	// Line 1: header — Session with Messages nil so omitempty drops it.
-	header := *sess
-	header.Messages = nil
-	if err := enc.Encode(&header); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return fmt.Errorf("session: encode header %s: %w", sess.ID, err)
-	}
-
-	// Lines 2..N: messages.
-	for i := range sess.Messages {
-		if err := enc.Encode(&sess.Messages[i]); err != nil {
-			f.Close()
-			os.Remove(tmp)
-			return fmt.Errorf("session: encode message %d of %s: %w", i, sess.ID, err)
+	// Unique temp + rename (internal/atomicfile): two processes saving
+	// the same transcript must never interleave in a shared tmp.
+	err := atomicfile.WriteFunc(path, 0o600, func(w io.Writer) error {
+		enc := json.NewEncoder(w)
+		// Line 1: header — Session with Messages nil so omitempty drops it.
+		header := *sess
+		header.Messages = nil
+		if err := enc.Encode(&header); err != nil {
+			return fmt.Errorf("encode header: %w", err)
 		}
-	}
-
-	if err := f.Sync(); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return fmt.Errorf("session: sync tmp %s: %w", sess.ID, err)
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return fmt.Errorf("session: close tmp %s: %w", sess.ID, err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return fmt.Errorf("session: rename %s: %w", sess.ID, err)
+		// Lines 2..N: messages.
+		for i := range sess.Messages {
+			if err := enc.Encode(&sess.Messages[i]); err != nil {
+				return fmt.Errorf("encode message %d: %w", i, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("session: save %s: %w", sess.ID, err)
 	}
 	return nil
 }

@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/whyiyhw/seek/internal/atomicfile"
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
@@ -126,23 +127,17 @@ func isValidProjectID(s string) bool {
 	return true
 }
 
-// atomicWrite stages data to <path>.tmp and renames over <path>. A
-// crash between WriteFile and Rename leaves the original intact; a
-// crash during rename is OS-atomic on POSIX. Used for manifest.json,
-// memory.jsonl, and soul.md so a partial write never corrupts state.
+// atomicWrite replaces path via a uniquely named temp + rename
+// (internal/atomicfile). Used for manifest.json, memory.jsonl and
+// soul.md, which several seek processes (one `seek acp` per Paseo
+// agent, all in one project) write concurrently: a fixed "<path>.tmp"
+// let two writers interleave bytes and publish a corrupt manifest.
+// Concurrent read-modify-write is still last-writer-wins.
 func atomicWrite(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return atomicfile.Write(path, data, 0o644)
 }
 
 // ErrNotFound is returned by Project.TouchRecall when the named entry

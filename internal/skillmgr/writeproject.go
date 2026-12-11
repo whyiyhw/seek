@@ -86,10 +86,9 @@ func WriteProjectSkill(opts WriteProjectOptions) (string, error) {
 	}
 	if err := atomicWriteFile(filepath.Join(dir, "SKILL.md"), opts.MD); err != nil {
 		// Best-effort rollback so a failed write doesn't leave a
-		// half-occupied name slot: drop the orphan tmp (if the rename
-		// died after staging) and the now-empty dir. Cleanup failures
+		// half-occupied name slot: atomicWriteFile already dropped its
+		// temp, so only the now-empty dir remains. Cleanup failures
 		// don't mask the real error.
-		_ = os.Remove(filepath.Join(dir, "SKILL.md.tmp"))
 		_ = os.Remove(dir)
 		return "", fmt.Errorf("skillmgr: write-project: write SKILL.md: %w", err)
 	}

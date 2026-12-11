@@ -29,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whyiyhw/seek/internal/atomicfile"
 	"github.com/whyiyhw/seek/internal/skill"
 )
 
@@ -533,16 +534,10 @@ func (s *DraftStore) readUpdatedAt(name string) time.Time {
 	return time.Time{}
 }
 
-// atomicWriteFile stages data to <path>.tmp then renames over path —
-// same dance as memory.atomicWrite; duplicated (unexported) because
-// exporting memory's helper would couple the two subsystems for one
-// 10-line function.
+// atomicWriteFile replaces path via a uniquely named temp + rename
+// (internal/atomicfile); the temp is removed on every error path.
 func atomicWriteFile(path string, data []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.Write(path, data, 0o644)
 }
 
 func (s *DraftStore) now() time.Time {
