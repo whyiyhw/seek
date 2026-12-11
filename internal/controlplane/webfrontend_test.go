@@ -213,8 +213,8 @@ func TestWeb_SSEReceivesInjectedReply(t *testing.T) {
 		}
 	}()
 
-	// Wait for subscription to register (the retry line is written
-	// before the subscriber joins, so poll until Send lands).
+	// The 200 implies the subscriber is registered (handleEvents
+	// subscribes before its first flush); the retry loop is belt and braces.
 	want := Reply{Text: "已绑定项目 /tmp/demo。\n第二行"}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
