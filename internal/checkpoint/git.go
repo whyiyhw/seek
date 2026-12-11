@@ -33,6 +33,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whyiyhw/seek/internal/atomicfile"
 	"github.com/whyiyhw/seek/internal/permission"
 )
 
@@ -433,22 +434,15 @@ func (m *Manager) rewriteGitIndex(entries []GitCheckpoint) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	enc := json.NewEncoder(f)
-	for _, e := range entries {
-		if err := enc.Encode(e); err != nil {
-			f.Close()
-			return err
+	return atomicfile.WriteFunc(path, 0o600, func(w io.Writer) error {
+		enc := json.NewEncoder(w)
+		for _, e := range entries {
+			if err := enc.Encode(e); err != nil {
+				return err
+			}
 		}
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+		return nil
+	})
 }
 
 // isDestructive reports whether the action is one that should

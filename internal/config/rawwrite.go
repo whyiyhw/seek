@@ -30,6 +30,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/whyiyhw/seek/internal/atomicfile"
 )
 
 // rawWriteMu serialises whole read-modify-write cycles inside this
@@ -109,20 +111,14 @@ func saveRawAt(path string, obj map[string]json.RawMessage) error {
 	return writeAtomic(path, data)
 }
 
-// writeAtomic is the one atomic-write body for config.json: tmp file at
-// 0600, then rename over the target (atomic within a filesystem on
-// POSIX; os.Rename maps onto ReplaceFile on Windows, where rename over
-// an existing target would otherwise fail). Save and saveRawAt both
-// call it — a second implementation would be a second thing to keep
-// 0600-correct.
+// writeAtomic is the one atomic-write body for config.json: a uniquely
+// named temp at 0600, then rename over the target (internal/atomicfile
+// — a fixed "<path>.tmp" lets two seek processes interleave bytes).
+// Save and saveRawAt both call it — a second implementation would be a
+// second thing to keep 0600-correct.
 func writeAtomic(path string, data []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return fmt.Errorf("config: write tmp %s: %w", tmp, err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("config: rename %s: %w", path, err)
+	if err := atomicfile.Write(path, data, 0o600); err != nil {
+		return fmt.Errorf("config: %w", err)
 	}
 	return nil
 }

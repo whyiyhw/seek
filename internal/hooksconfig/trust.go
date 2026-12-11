@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+
+	"github.com/whyiyhw/seek/internal/atomicfile"
 )
 
 // TrustEntry records the user's approval of one project-level hooks
@@ -169,12 +171,8 @@ func (s *TrustStore) save() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return fmt.Errorf("hooksconfig: mkdir trust dir: %w", err)
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, body, 0o644); err != nil {
-		return fmt.Errorf("hooksconfig: write trust tmp: %w", err)
-	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		return fmt.Errorf("hooksconfig: rename trust: %w", err)
+	if err := atomicfile.Write(s.path, body, 0o644); err != nil {
+		return fmt.Errorf("hooksconfig: write trust: %w", err)
 	}
 	return nil
 }

@@ -3,6 +3,8 @@ package memory
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -96,7 +98,7 @@ func LoadOrCreate(cwd string) (*Project, error) {
 		entries: map[string]Entry{},
 	}
 
-	if err := p.loadManifest(); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := p.loadManifestRecover(); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	now := time.Now().UTC()
@@ -117,8 +119,19 @@ func LoadOrCreate(cwd string) (*Project, error) {
 		}
 	}
 
-	if err := p.loadEntries(); err != nil {
+	raw, dropped, err := p.loadEntries()
+	if err != nil {
 		return nil, err
+	}
+	if dropped > 0 {
+		// The next mutation rewrites memory.jsonl from the parsed
+		// entries, which would silently erase the unparseable lines —
+		// keep the original bytes first.
+		if kept, qerr := quarantine(filepath.Join(dir, "memory.jsonl"), raw); qerr != nil {
+			Warnf("memory: memory.jsonl has %d unparseable line(s) and the backup copy failed: %v", dropped, qerr)
+		} else {
+			Warnf("memory: memory.jsonl has %d unparseable line(s), skipped; original kept at %s", dropped, kept)
+		}
 	}
 
 	if err := p.writeManifest(); err != nil {
@@ -213,6 +226,63 @@ func (p *Project) loadManifest() error {
 	return json.Unmarshal(data, &p.Manifest)
 }
 
+// Warnf reports a recovered corrupt-state condition. stderr by
+// default (stdout is the JSON-RPC channel under `seek acp`); tests
+// swap it to capture.
+var Warnf = func(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, format+"\n", args...)
+}
+
+// loadManifestRecover is LoadOrCreate's manifest read. An unparseable
+// manifest.json (seen in the wild: a concurrent fixed-.tmp write left
+// an extra trailing "}") must neither fail the load — that silently
+// disables memory for the project on every start — nor be discarded:
+// the bytes are kept beside it (quarantine), the leading JSON object is
+// salvaged when it decodes, and LoadOrCreate rewrites a clean manifest.
+func (p *Project) loadManifestRecover() error {
+	path := filepath.Join(p.Dir, "manifest.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	perr := json.Unmarshal(data, &p.Manifest)
+	if perr == nil {
+		return nil
+	}
+	p.Manifest = Manifest{}
+	outcome := "recreated"
+	var salvaged Manifest
+	if json.NewDecoder(bytes.NewReader(data)).Decode(&salvaged) == nil && salvaged.SchemaVersion > 0 {
+		p.Manifest = salvaged
+		outcome = "salvaged its leading JSON object"
+	}
+	kept, qerr := quarantine(path, data)
+	if qerr != nil {
+		// Without a backup, overwriting would destroy the only copy.
+		return fmt.Errorf("memory: manifest.json unparseable (%v) and backup failed: %w", perr, qerr)
+	}
+	Warnf("memory: manifest.json unparseable (%v); original kept at %s, %s", perr, kept, outcome)
+	return nil
+}
+
+// quarantine copies data beside path as <path>.corrupt-<sha256[:12]>
+// and returns that path. Content-addressed on purpose: every process
+// that hits the same corrupt file (153 `seek acp` starts in one dir)
+// writes the same name with identical bytes, so repeated starts keep
+// one copy rather than one per start, and two racing processes never
+// overwrite a different original.
+func quarantine(path string, data []byte) (string, error) {
+	sum := sha256.Sum256(data)
+	dst := path + ".corrupt-" + hex.EncodeToString(sum[:6])
+	if _, err := os.Stat(dst); err == nil {
+		return dst, nil
+	}
+	if err := atomicWrite(dst, data); err != nil {
+		return "", err
+	}
+	return dst, nil
+}
+
 func (p *Project) writeManifest() error {
 	data, err := json.MarshalIndent(&p.Manifest, "", "  ")
 	if err != nil {
@@ -224,22 +294,23 @@ func (p *Project) writeManifest() error {
 
 // loadEntries reads memory.jsonl line-by-line with bufio.Scanner so a
 // single corrupt line doesn't poison the rest of the file. Empty lines
-// are skipped; entries with no Name are dropped (corrupt).
+// are skipped; unparseable lines and entries with no Name are dropped
+// and counted — the caller decides whether to keep a copy (raw is the
+// file's bytes as read).
 //
 // We deliberately avoid json.Decoder here: Decoder's internal state
 // across line boundaries makes single-line recovery ambiguous, and the
 // pitfall log already warns about it.
-func (p *Project) loadEntries() error {
-	f, err := os.Open(filepath.Join(p.Dir, "memory.jsonl"))
+func (p *Project) loadEntries() (raw []byte, dropped int, err error) {
+	raw, err = os.ReadFile(filepath.Join(p.Dir, "memory.jsonl"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil
+			return nil, 0, nil
 		}
-		return err
+		return nil, 0, err
 	}
-	defer f.Close()
 
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	// Raise the per-line buffer from the 64KB default — a Content field
 	// can legitimately hold multi-paragraph rationale, well past 64KB.
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
@@ -250,10 +321,8 @@ func (p *Project) loadEntries() error {
 			continue
 		}
 		var e Entry
-		if err := json.Unmarshal(line, &e); err != nil {
-			continue // corrupt line — drop, keep going
-		}
-		if e.Name == "" {
+		if err := json.Unmarshal(line, &e); err != nil || e.Name == "" {
+			dropped++ // corrupt line — drop, keep going
 			continue
 		}
 		if _, dup := p.entries[e.Name]; !dup {
@@ -261,7 +330,7 @@ func (p *Project) loadEntries() error {
 		}
 		p.entries[e.Name] = e
 	}
-	return scanner.Err()
+	return raw, dropped, scanner.Err()
 }
 
 // writeEntries serialises in insertion order using json.Encoder (which
@@ -641,15 +710,27 @@ func (p *Project) LoadArchived() ([]Entry, error) {
 // loadProjectReadOnly reads a project's manifest + entries from disk
 // without creating or modifying anything. Used by ListProjects.
 // Returns os.ErrNotExist when the manifest is missing — callers
-// (currently just ListProjects) skip those.
+// (currently just ListProjects) skip those. An unparseable manifest is
+// salvaged in memory only (read-only means no quarantine write); the
+// next LoadOrCreate keeps a copy and rewrites it.
 func loadProjectReadOnly(dir string) (*Project, error) {
 	p := &Project{Dir: dir, entries: map[string]Entry{}}
 	if err := p.loadManifest(); err != nil {
-		return nil, err
+		var syn *json.SyntaxError
+		var typ *json.UnmarshalTypeError
+		if !errors.As(err, &syn) && !errors.As(err, &typ) {
+			return nil, err
+		}
+		data, _ := os.ReadFile(filepath.Join(dir, "manifest.json"))
+		p.Manifest = Manifest{}
+		if json.NewDecoder(bytes.NewReader(data)).Decode(&p.Manifest) != nil || p.Manifest.SchemaVersion == 0 {
+			p.Manifest = Manifest{SchemaVersion: SchemaVersion, ProjectID: filepath.Base(dir)}
+		}
+		Warnf("memory: %s/manifest.json unparseable (%v); read without repairing", dir, err)
 	}
 	p.ID = p.Manifest.ProjectID
 	p.AbsPath = p.Manifest.AbsPath
-	if err := p.loadEntries(); err != nil {
+	if _, _, err := p.loadEntries(); err != nil {
 		return nil, err
 	}
 	return p, nil

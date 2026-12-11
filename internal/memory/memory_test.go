@@ -70,7 +70,7 @@ func TestAtomicWrite_CreatesParentAndOverwrites(t *testing.T) {
 	}
 
 	// No leftover .tmp file after successful write.
-	if _, err := os.Stat(target + ".tmp"); !os.IsNotExist(err) {
-		t.Errorf("expected no .tmp leftover, got err=%v", err)
+	if m, _ := filepath.Glob(target + ".*.tmp"); len(m) != 0 {
+		t.Errorf("expected no .tmp leftover, got %v", m)
 	}
 }
