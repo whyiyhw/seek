@@ -18,17 +18,11 @@ package modelcap
 // gateways. cmd/seek's ACP dropdown has always appended rows in exactly
 // this order, and the web settings panel's model select relies on it.
 //
-// Credential presence rides along (HasCredential): the same gate the ACP
-// dropdown uses to decide which lanes it may offer. It was
-// cmd/seek's laneHasCredential; it lives here because "is this lane
-// usable at all" is the question every menu consumer asks before
-// rendering, and a second copy is what let the two surfaces disagree.
+// Credential presence (is this lane usable at all) is NOT here: it needs
+// the stored OpenCode login, and modelcap is kernel — every menu consumer
+// asks opencodeauth.LaneHasCredential, the single shared gate (v8 §9.9).
 
-import (
-	"github.com/whyiyhw/seek/internal/config"
-	"github.com/whyiyhw/seek/internal/opencodeauth"
-	"github.com/whyiyhw/seek/internal/pricing"
-)
+import "github.com/whyiyhw/seek/internal/pricing"
 
 // MenuRow is one dropdown row: the wire model id plus its short human
 // label ("<id> (<lane>)"-shaped for the gateway lanes, a vendor note
@@ -68,23 +62,6 @@ func MenuRows(rows []pricing.LaneModel, suffix string) []MenuRow {
 		out = append(out, MenuRow{m.ID, m.ID + " (" + suffix + ")"})
 	}
 	return out
-}
-
-// HasCredential reports whether a curated lane has anything to
-// authenticate with: a static key for any lane, or — for opencode — a
-// stored browser login. Same presence gate as cmd/seek's buildProvider,
-// so a lane never appears in a dropdown and then fails on the first
-// prompt.
-func HasCredential(cfg config.Config, lane string) bool {
-	if config.KeyFor(cfg, lane) != "" {
-		return true
-	}
-	if lane == LaneOpenCode {
-		if cred, ok := opencodeauth.Load(); ok && cred.Valid() {
-			return true
-		}
-	}
-	return false
 }
 
 // laneMenus is the table. Keep model ids in lockstep with the TUI

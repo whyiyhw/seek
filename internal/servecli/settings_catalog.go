@@ -12,6 +12,7 @@ import (
 	"github.com/whyiyhw/seek/internal/config"
 	"github.com/whyiyhw/seek/internal/controlplane"
 	"github.com/whyiyhw/seek/internal/modelcap"
+	"github.com/whyiyhw/seek/internal/opencodeauth"
 )
 
 // settingsCatalog implements controlplane.SettingsCatalog.
@@ -30,7 +31,7 @@ func (settingsCatalog) LaneCatalog() []controlplane.LaneCatalog {
 	cfg, _ := config.Load()
 	out := make([]controlplane.LaneCatalog, 0, len(modelcap.Menus()))
 	for _, m := range modelcap.Menus() {
-		if !modelcap.HasCredential(cfg, m.Lane) {
+		if !opencodeauth.LaneHasCredential(cfg, m.Lane) {
 			continue
 		}
 		rows := make([]controlplane.LaneCatalogModel, 0, len(m.Rows))

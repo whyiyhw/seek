@@ -3915,14 +3915,13 @@ func acpSessionModes(w permission.Workflow) *acp.SessionModeState {
 	}
 }
 
-// laneHasCredential is modelcap.HasCredential under its old name — the
-// ACP dropdown's presence gate. The table and the gate both moved to
-// internal/modelcap (card c_o4v4h7) because the web settings panel needs
-// the SAME menu, and a second copy would drift the first time a lane
-// gained a model. Kept as a thin alias so this file's call sites (and
-// their tests) read unchanged.
+// laneHasCredential is opencodeauth.LaneHasCredential under its old
+// name — the ACP dropdown's presence gate, shared with the web settings
+// panel so the two surfaces cannot disagree (card c_o4v4h7; the gate
+// left kernel modelcap in v8 §9.9). Kept as a thin alias so this file's
+// call sites (and their tests) read unchanged.
 func laneHasCredential(cfg config.Config, provider string) bool {
-	return modelcap.HasCredential(cfg, provider)
+	return opencodeauth.LaneHasCredential(cfg, provider)
 }
 
 // acpModelMenu builds the session/new configOptions model select.
@@ -3947,7 +3946,7 @@ func acpModelMenu(currentModel string, openCodeRows []pricing.OpenCodeGoModel) [
 	var opts []acp.ConfigSelectOption
 	current := ""
 	for _, lane := range modelcap.Menus() {
-		if !modelcap.HasCredential(cfg, lane.Lane) {
+		if !opencodeauth.LaneHasCredential(cfg, lane.Lane) {
 			continue
 		}
 		models := lane.Rows

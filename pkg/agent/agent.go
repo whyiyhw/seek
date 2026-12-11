@@ -21,8 +21,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/whyiyhw/seek/internal/agenthook"
 	"github.com/whyiyhw/seek/internal/budget"
-	"github.com/whyiyhw/seek/internal/hooks"
 	"github.com/whyiyhw/seek/internal/modelcap"
 	"github.com/whyiyhw/seek/internal/tools"
 	"github.com/whyiyhw/seek/pkg/deepseek"
@@ -145,14 +145,17 @@ type Config struct {
 
 	// Hooks, when non-nil, receive lifecycle callbacks: PrePrompt /
 	// PreToolUse decorators (synchronous, ordered, can mutate the
-	// request) and PreTurn / PostTurn / PostToolUse observers
-	// (read-only). nil is a zero-cost no-op — Registry's dispatch
-	// helpers are nil-receiver safe.
+	// request) and PreTurn / PostTurn / PostToolUse / Stop observers
+	// (read-only). In production this is a *hooks.Registry; the agent
+	// sees only the kernel-side interface (internal/agenthook) so the
+	// hook machinery stays out of the kernel. A nil interface is a
+	// no-op (see Agent.hooks); a typed-nil *hooks.Registry is too, its
+	// dispatch helpers being nil-receiver safe.
 	//
 	// Session lifecycle hooks (SessionStart / SessionEnd) are fired
 	// by the caller (typically cmd/seek/main.go), not by the agent —
 	// the agent doesn't know when its host program is "done".
-	Hooks *hooks.Registry
+	Hooks agenthook.Hooks
 
 	// PrepareMessages, when non-nil, runs as the final transform on
 	// the message slice immediately before every ChatRequest is sent
@@ -423,6 +426,37 @@ func modeReminderFor(label string, askTools bool) string {
 // produces — the single read point for every injection site, so a
 // picker-less lane can never leak the picker wording.
 func (a *Agent) ModeReminder() string { return modeReminderFor(a.cfg.ModeLabel, a.cfg.AskTools) }
+
+// hooks is the single read point for cfg.Hooks. A nil interface (the
+// zero Config) maps to noHooks, which returns exactly what a nil
+// *hooks.Registry returns — so "no hooks" behaves as it did when the
+// field was a nil-safe pointer. Resolved per call, not once in New:
+// tests (and any future rewiring) assign cfg.Hooks after construction.
+func (a *Agent) hooks() agenthook.Hooks {
+	if a.cfg.Hooks == nil {
+		return noHooks{}
+	}
+	return a.cfg.Hooks
+}
+
+// noHooks is the nil-Hooks no-op. ApplyPrePrompt must echo UserText
+// (the caller appends prePrompt.UserText verbatim — an empty echo would
+// erase the user's message); ApplyPreToolUse returns a zero Out (no
+// deny, nil Args = keep the original).
+type noHooks struct{}
+
+func (noHooks) ApplyPrePrompt(_ context.Context, in agenthook.PrePromptIn) (agenthook.PrePromptOut, error) {
+	return agenthook.PrePromptOut{UserText: in.UserText}, nil
+}
+
+func (noHooks) ApplyPreToolUse(context.Context, agenthook.PreToolUseIn) (agenthook.PreToolUseOut, error) {
+	return agenthook.PreToolUseOut{}, nil
+}
+
+func (noHooks) NotifyPreTurn(context.Context, agenthook.PreTurnEvent)         {}
+func (noHooks) NotifyPostTurn(context.Context, agenthook.PostTurnEvent)       {}
+func (noHooks) NotifyPostToolUse(context.Context, agenthook.PostToolUseEvent) {}
+func (noHooks) NotifyStop(context.Context, agenthook.StopEvent)               {}
 
 // New constructs an Agent and seeds the system prompt (if any).
 func New(cfg Config) (*Agent, error) {
@@ -726,7 +760,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 			// WithoutCancel: a cancelled turn must still report its
 			// Stop event — the hook observes the outcome, it does not
 			// inherit the cancellation that produced it.
-			a.cfg.Hooks.NotifyStop(context.WithoutCancel(hookCtx), hooks.StopEvent{
+			a.hooks().NotifyStop(context.WithoutCancel(hookCtx), agenthook.StopEvent{
 				Turns:  settledTurns,
 				Finish: stopFinish,
 			})
@@ -758,7 +792,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 		// rewriting. Decorators are synchronous and ordered; an error
 		// from any hook aborts the prompt before the user message is
 		// committed to history.
-		prePrompt, err := a.cfg.Hooks.ApplyPrePrompt(ctx, hooks.PrePromptIn{
+		prePrompt, err := a.hooks().ApplyPrePrompt(ctx, agenthook.PrePromptIn{
 			UserText: userText,
 			History:  append([]deepseek.Message{}, a.messages...),
 		})
@@ -824,7 +858,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				}
 			}
 			out <- TurnStart{Index: turn}
-			a.cfg.Hooks.NotifyPreTurn(ctx, hooks.PreTurnEvent{
+			a.hooks().NotifyPreTurn(ctx, agenthook.PreTurnEvent{
 				Index:   turn,
 				History: append([]deepseek.Message{}, a.messages...),
 			})
@@ -1094,7 +1128,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				}
 				lastFinish = finish
 				out <- TurnEnd{Index: turn, Usage: usage, ToolCalls: 0, Finish: turnFinish}
-				a.cfg.Hooks.NotifyPostTurn(ctx, hooks.PostTurnEvent{
+				a.hooks().NotifyPostTurn(ctx, agenthook.PostTurnEvent{
 					Index:     turn,
 					Usage:     usage,
 					ToolCalls: 0,
@@ -1279,7 +1313,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 
 			lastFinish = finish
 			out <- TurnEnd{Index: turn, Usage: usage, ToolCalls: toolCount, Finish: finish}
-			a.cfg.Hooks.NotifyPostTurn(ctx, hooks.PostTurnEvent{
+			a.hooks().NotifyPostTurn(ctx, agenthook.PostTurnEvent{
 				Index:     turn,
 				Usage:     usage,
 				ToolCalls: toolCount,
@@ -1865,7 +1899,7 @@ func (a *Agent) dispatchTool(ctx context.Context, tc deepseek.ToolCall, out chan
 	// short-circuits — the deny text becomes the tool result (mirrors
 	// permission.ErrDenied flow). Args rewrite is reserved for narrow
 	// uses like redacting secrets out of bash commands.
-	preTool, hookErr := a.cfg.Hooks.ApplyPreToolUse(ctx, hooks.PreToolUseIn{
+	preTool, hookErr := a.hooks().ApplyPreToolUse(ctx, agenthook.PreToolUseIn{
 		CallID: tc.ID,
 		Name:   tc.Function.Name,
 		Args:   args,
@@ -1875,7 +1909,7 @@ func (a *Agent) dispatchTool(ctx context.Context, tc deepseek.ToolCall, out chan
 		return "", hookErr
 	}
 	if preTool.Deny != "" {
-		a.cfg.Hooks.NotifyPostToolUse(ctx, hooks.PostToolUseEvent{
+		a.hooks().NotifyPostToolUse(ctx, agenthook.PostToolUseEvent{
 			CallID: tc.ID, Name: tc.Function.Name, Args: args, Result: preTool.Deny,
 		})
 		out <- ToolExecEnd{CallID: tc.ID, Name: tc.Function.Name, Result: preTool.Deny, Args: tc.Function.Arguments}
@@ -1927,7 +1961,7 @@ func (a *Agent) dispatchTool(ctx context.Context, tc deepseek.ToolCall, out chan
 		}
 	}()
 
-	a.cfg.Hooks.NotifyPostToolUse(ctx, hooks.PostToolUseEvent{
+	a.hooks().NotifyPostToolUse(ctx, agenthook.PostToolUseEvent{
 		CallID: tc.ID,
 		Name:   tc.Function.Name,
 		Args:   args,

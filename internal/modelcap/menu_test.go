@@ -109,31 +109,3 @@ func TestMenuOf(t *testing.T) {
 		t.Error("opencode must have a curated menu")
 	}
 }
-
-// TestHasCredential pins the presence gate both surfaces share: a config
-// key counts for any lane; only opencode also accepts a stored browser
-// login.
-func TestHasCredential(t *testing.T) {
-	t.Setenv("SEEK_HOME", t.TempDir())
-	for _, env := range []string{
-		"DEEPSEEK_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
-		"GEMINI_API_KEY", "GLM_API_KEY", "OPENCODE_API_KEY", "OPENDESIGN_API_KEY",
-	} {
-		t.Setenv(env, "")
-	}
-	if HasCredential(config.Config{}, "deepseek") {
-		t.Error("no key must mean no credential")
-	}
-	var cfg config.Config
-	config.SetKey(&cfg, "glm", "k")
-	if !HasCredential(cfg, "glm") {
-		t.Error("a config key must satisfy the gate")
-	}
-	if HasCredential(cfg, "deepseek") {
-		t.Error("another lane's key must not leak")
-	}
-	t.Setenv("OPENDESIGN_API_KEY", "sk-amr-k")
-	if !HasCredential(config.Config{}, LaneOpenDesign) {
-		t.Error("an env key must satisfy the gate")
-	}
-}

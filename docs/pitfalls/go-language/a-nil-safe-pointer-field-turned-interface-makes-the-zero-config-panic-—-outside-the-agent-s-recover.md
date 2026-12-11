@@ -1,0 +1,6 @@
+### A nil-safe pointer field turned interface makes the zero Config panic — outside the agent's recover
+- **Saw**: inverting `Config.Hooks *hooks.Registry` to the kernel interface `agenthook.Hooks` (v8 U3): with the nil guard removed, `TestAgent_NilHooksRunsCleanly` crashed the whole test binary (nil pointer dereference), not an `ErrorEvent`.
+- **Why**: `*Registry`'s methods are nil-receiver safe, so the zero Config "just worked"; a nil *interface* has no method set to dispatch to. `ApplyPrePrompt`'s panic is recovered into an `ErrorEvent`, but `NotifyStop` sits in Prompt's outermost defer, which runs *after* that recover — its panic escapes as a process crash (stack: `agent.go` NotifyStop line).
+- **Fix**: one read point `Agent.hooks()` maps a nil interface to `noHooks` (returns exactly what a nil `*Registry` returns, pinned by `TestNoHooks_MatchesNilRegistry`); a typed-nil `*Registry` stays dispatched as-is. All three "no hooks" shapes must send byte-identical requests.
+- **Lesson**: when a nil-safe pointer field becomes an interface, test both nil shapes (nil interface, typed-nil pointer) through the real loop, and resolve nil at the call site, not once in `New` — fields get reassigned after construction.
+- **Refs**: `pkg/agent/agent.go` (`hooks`, `noHooks`), `pkg/agent/hooks_test.go`, `internal/agenthook`, `docs/prd/v8.md` §9.9

@@ -30,8 +30,8 @@ package hooks
 
 import (
 	"context"
-	"encoding/json"
 
+	"github.com/whyiyhw/seek/internal/agenthook"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
@@ -46,32 +46,13 @@ type PrePromptHook interface {
 	OnPrePrompt(ctx context.Context, in PrePromptIn) (PrePromptOut, error)
 }
 
-// PrePromptIn carries the original user text and a read-only snapshot of
-// history. Mutating History is undefined behaviour — Registry passes a
-// defensive copy but hooks should not rely on that.
-type PrePromptIn struct {
-	UserText string
-	History  []deepseek.Message
-}
-
-// PrePromptOut returns the modifications the hook wants applied. Both
-// fields are optional.
-//
-// UserText: empty string means "no change" — the working text from the
-// previous hook in the chain (or the original) is preserved. Hooks that
-// genuinely want to clear the user text should set a single space; the
-// "" convention is what makes the common no-op case ergonomic.
-//
-// Prepend: user-role messages inserted BEFORE the user turn. By
-// convention wrap injected content in <context>...</context> tags so the
-// model can tell context from instructions. Prepend stays user-role on
-// purpose — keeping injected bytes in the cache-volatile (this-turn) region
-// avoids rewriting the system prompt, which is the most cache-sensitive
-// part of the history.
-type PrePromptOut struct {
-	UserText string
-	Prepend  []deepseek.Message
-}
+// PrePromptIn / PrePromptOut are the kernel-side types (see
+// internal/agenthook for field semantics) — aliased, not copied, so a
+// hook written against this package is directly what pkg/agent fires.
+type (
+	PrePromptIn  = agenthook.PrePromptIn
+	PrePromptOut = agenthook.PrePromptOut
+)
 
 // PreToolUseHook fires before each tool invocation. Use it for permission
 // gates, audit logging, or redacting secrets out of args. The first hook
@@ -80,49 +61,19 @@ type PreToolUseHook interface {
 	OnPreToolUse(ctx context.Context, in PreToolUseIn) (PreToolUseOut, error)
 }
 
-type PreToolUseIn struct {
-	CallID string
-	Name   string
-	Args   json.RawMessage
-}
-
-// PreToolUseOut: at most one of Deny / Args should be set.
-//
-// Deny, non-empty, vetoes the call. The text becomes the tool result fed
-// back to the LLM (mirrors permission.ErrDenied — the model sees the
-// refusal and can ask the user, retry differently, or move on).
-//
-// Args, non-nil, replaces the args passed to the tool. This field exists
-// for one purpose only: redacting secrets out of args before execution
-// (e.g., scrubbing tokens from bash commands). General-purpose args
-// rewriting is intentionally not supported — that's middleware territory
-// and we don't want it; tools should validate their own args.
-type PreToolUseOut struct {
-	Deny string
-	Args json.RawMessage
-}
+type (
+	PreToolUseIn  = agenthook.PreToolUseIn
+	PreToolUseOut = agenthook.PreToolUseOut
+)
 
 // ----- Observer events -----
 
-type PreTurnEvent struct {
-	Index   int
-	History []deepseek.Message
-}
-
-type PostTurnEvent struct {
-	Index     int
-	Usage     deepseek.Usage
-	ToolCalls int
-	Finish    string
-}
-
-type PostToolUseEvent struct {
-	CallID string
-	Name   string
-	Args   json.RawMessage
-	Result string
-	Err    error
-}
+// The agent-loop observer events are kernel-side types too (aliases).
+type (
+	PreTurnEvent     = agenthook.PreTurnEvent
+	PostTurnEvent    = agenthook.PostTurnEvent
+	PostToolUseEvent = agenthook.PostToolUseEvent
+)
 
 type SessionStartEvent struct {
 	ID      string
@@ -165,15 +116,9 @@ type SubagentStopEvent struct {
 	Tokens int64  // prompt+completion total for the run
 }
 
-// StopEvent fires once per Prompt() call after the whole reply settles
-// — final answer, max turns, ctx cancel, or fatal error, whichever
-// ended it. Distinct granularity from PostTurn: PostTurn fires per
-// model turn (a Prompt may contain several), Stop fires once per
-// round.
-type StopEvent struct {
-	Turns  int    // total model turns in this Prompt() call
-	Finish string // Prompt-level outcome (wiring chooses vocabulary)
-}
+// StopEvent fires once per Prompt() call (kernel-side alias; doc on
+// agenthook.StopEvent).
+type StopEvent = agenthook.StopEvent
 
 // PreCompactEvent fires before /compact rewrites history (before the
 // LLM summarisation call, not after).

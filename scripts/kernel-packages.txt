@@ -12,10 +12,15 @@
 # (b) admitting it opens no NEW kernel->non-kernel edge (zero in-module
 # imports, or its in-module neighbours are already kernel). A package that
 # would drag more periphery in (internal/hooks -> hooksconfig -> BurntSushi/toml)
-# is INVERTED with a narrow interface in the kernel, never admitted: that is
-# the one genuine direction inversion left (pkg/agent -> internal/hooks).
+# is INVERTED with a narrow interface in the kernel, never admitted — done for
+# pkg/agent -> internal/hooks on 2026-12-10 (v8 U3): the agent fires hooks
+# through internal/agenthook below; internal/hooks aliases its types.
 pkg/deepseek
+# pkg/retry: pkg/deepseek's transport retry ladder (stream resilience is part
+# of the client contract); stdlib only — admitted 2026-12-10 (v8 §9.9)
+pkg/retry
 pkg/agent
+internal/agenthook
 pkg/llm
 internal/session
 internal/permission
