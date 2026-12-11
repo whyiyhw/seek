@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // payload is a JSON document whose length varies with n, so two
@@ -41,7 +42,8 @@ func assertParses(t *testing.T, path string) {
 // watch reads path in a loop until stop closes and reports how many
 // snapshots failed to parse. Every published version must parse — a
 // fixed shared temp fails this within milliseconds (shorter writer
-// over longer leaves the longer one's tail behind).
+// over longer leaves the longer one's tail behind). On Windows the
+// tight read loop also contends with every rename — the retry path.
 func watch(path string, stop <-chan struct{}) <-chan int {
 	out := make(chan int, 1)
 	go func() {
@@ -53,7 +55,7 @@ func watch(path string, stop <-chan struct{}) <-chan int {
 				return
 			default:
 			}
-			raw, err := os.ReadFile(path)
+			raw, err := ReadFile(path) // the reader production uses
 			if err != nil {
 				continue
 			}
@@ -224,4 +226,22 @@ func TestWrite_ConcurrentProcesses(t *testing.T) {
 	}
 	assertParses(t, p)
 	assertNoTemps(t, dir)
+}
+
+func TestReadFile_RoundTripAndNotExist(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "a.json")
+	if err := Write(p, []byte("v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadFile(p); err != nil || string(got) != "v1" {
+		t.Fatalf("ReadFile = %q, %v", got, err)
+	}
+	start := time.Now()
+	if _, err := ReadFile(filepath.Join(dir, "missing")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing file: err = %v, want ErrNotExist", err)
+	}
+	if d := time.Since(start); d > retryBound/2 {
+		t.Errorf("missing file took %v: not-found must not be retried", d)
+	}
 }

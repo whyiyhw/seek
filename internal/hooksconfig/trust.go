@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -45,17 +44,12 @@ func NewTrustStore(path string) (*TrustStore, error) {
 		path:    path,
 		entries: make(map[string]TrustEntry),
 	}
-	f, err := os.Open(path)
+	body, err := atomicfile.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return s, nil
 		}
-		return nil, fmt.Errorf("hooksconfig: open trust file %s: %w", path, err)
-	}
-	defer f.Close()
-	body, err := io.ReadAll(f)
-	if err != nil {
-		return nil, fmt.Errorf("hooksconfig: read trust file: %w", err)
+		return nil, fmt.Errorf("hooksconfig: read trust file %s: %w", path, err)
 	}
 	if len(body) == 0 {
 		return s, nil
