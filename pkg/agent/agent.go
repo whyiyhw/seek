@@ -1276,7 +1276,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 			// Read-vision: each call gets its own image sink (or a
 			// cleared one when viewing is off); offers are adjudicated
 			// in call order after Wait (toolimage.go).
-			images := newImageBatch(len(assistant.ToolCalls))
+			images := a.newImageBatch(len(assistant.ToolCalls))
 			var seqIdx []int
 			var wg sync.WaitGroup
 			for i, tc := range assistant.ToolCalls {

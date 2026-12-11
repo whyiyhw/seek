@@ -594,3 +594,38 @@ func TestStatusLine_Prefixes(t *testing.T) {
 		t.Errorf("no-dims: %q", s)
 	}
 }
+
+// A budget already spent at batch start declines up front, so the tool
+// skips the decode (the sink carries Decline) instead of decoding for
+// nothing.
+func TestToolImages_ExhaustedBudgetDeclinesBeforeDecode(t *testing.T) {
+	store := &memStore{}
+	asset, _ := store.Put(".png", []byte("seed"))
+	store.sizes[asset] = maxSessionImageBytes
+	srv := newScriptServer(t, toolCallsSSE(call{"c1", "read", readArgs("/a.png")}), textSSE("ok"))
+	var declined string
+	probe := &declineProbe{seen: &declined}
+	ag, _ := New(Config{Client: deepseek.New(deepseek.WithAPIKey("t"), deepseek.WithBaseURL(srv.URL)), Model: deepseek.ModelV41Flash,
+		Tools: tools.New().Add(probe), ImageLoader: loader, ToolImages: true, ToolImageStore: store,
+		InitialMessages: []deepseek.Message{{Role: deepseek.RoleUser, Content: "[image: h — attached natively]", Images: []deepseek.ImagePart{{Asset: asset}}}, {Role: deepseek.RoleAssistant, Content: "ok"}}})
+	runPrompt(context.Background(), ag, "x")
+	if declined != reasonBudget {
+		t.Fatalf("decline = %q", declined)
+	}
+	if h := ag.Messages(); !strings.HasSuffix(h[len(h)-2].Content, "[image not attached: "+reasonBudget+"]") {
+		t.Fatalf("status: %q", h[len(h)-2].Content)
+	}
+}
+
+type declineProbe struct{ seen *string }
+
+func (declineProbe) Name() string            { return "read" }
+func (declineProbe) Description() string     { return "probe" }
+func (declineProbe) Schema() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
+func (p declineProbe) Execute(ctx context.Context, _ json.RawMessage) (string, error) {
+	if s := tools.ImageSinkFrom(ctx); s != nil {
+		*p.seen = s.Decline
+		s.Put(tools.ImageCandidate{Path: "/a.png", Reason: s.Decline})
+	}
+	return "/a.png: PNG image", nil
+}

@@ -10,6 +10,9 @@ import (
 	"github.com/whyiyhw/seek/internal/tools"
 )
 
+// fitSlots caps concurrent image decodes process-wide.
+var fitSlots = make(chan struct{}, 2)
+
 // offerImage hands the image read just described to the agent's sink
 // (docs/prd/feature-read-vision.md §4.1). It reads the SAME open file
 // that the permission check and Resolve already vetted — no second path
@@ -39,7 +42,16 @@ func offerImage(ctx context.Context, sink *tools.ImageSink, f *os.File, path str
 		c.Reason = "image could not be read: " + err.Error()
 		return
 	}
+	// Bound peak memory: a 40 MP decode is ~160 MB, and read-only calls
+	// in a batch run concurrently. Results do not depend on the order.
+	select {
+	case fitSlots <- struct{}{}:
+	case <-ctx.Done():
+		c.Reason = "cancelled"
+		return
+	}
 	img, err := imgfit.Fit(ctx, data, imgfit.Default)
+	<-fitSlots
 	if err != nil {
 		var fe *imgfit.Error
 		switch {

@@ -50,6 +50,7 @@ const (
 const (
 	reasonNoVision = "the current model cannot view images"
 	reasonNoStore  = "this session has no image store"
+	reasonBudget   = "session image budget exhausted — /compact or start a new session"
 )
 
 // toolImageMarkerInfix is what tells a machine-appended image message
@@ -76,9 +77,31 @@ func IsToolImageMessage(m deepseek.Message) bool {
 type imageBatch struct {
 	mu    sync.Mutex
 	cands [][]tools.ImageCandidate
+	// decline is the batch-wide refusal, decided once before dispatch
+	// so a refused read skips its decode; count/bytes is the session
+	// budget folded from the history at that point (nothing appends
+	// to history while the batch runs, so the fold stays exact).
+	decline string
+	count   int
+	bytes   int64
 }
 
-func newImageBatch(n int) *imageBatch { return &imageBatch{cands: make([][]tools.ImageCandidate, n)} }
+func (a *Agent) newImageBatch(n int) *imageBatch {
+	b := &imageBatch{cands: make([][]tools.ImageCandidate, n)}
+	switch {
+	case !a.cfg.ToolImages:
+	case !modelcap.Vision(a.cfg.Model):
+		b.decline = reasonNoVision
+	case a.cfg.ImageLoader == nil || a.cfg.ToolImageStore == nil:
+		b.decline = reasonNoStore
+	default:
+		b.count, b.bytes = a.historyImageBudget()
+		if b.count >= maxSessionImages || b.bytes >= maxSessionImageBytes {
+			b.decline = reasonBudget
+		}
+	}
+	return b
+}
 
 // sinkCtx returns ctx with call i's sink — or with the sink CLEARED when
 // viewing is off, so a parent agent's sink never leaks into a subagent's
@@ -87,18 +110,11 @@ func (a *Agent) sinkCtx(ctx context.Context, b *imageBatch, i int) context.Conte
 	if !a.cfg.ToolImages {
 		return tools.WithImageSink(ctx, nil)
 	}
-	s := &tools.ImageSink{Put: func(c tools.ImageCandidate) {
+	return tools.WithImageSink(ctx, &tools.ImageSink{Decline: b.decline, Put: func(c tools.ImageCandidate) {
 		b.mu.Lock()
 		b.cands[i] = append(b.cands[i], c)
 		b.mu.Unlock()
-	}}
-	switch {
-	case !modelcap.Vision(a.cfg.Model):
-		s.Decline = reasonNoVision
-	case a.cfg.ImageLoader == nil || a.cfg.ToolImageStore == nil:
-		s.Decline = reasonNoStore
-	}
-	return tools.WithImageSink(ctx, s)
+	}})
 }
 
 // adjudicateToolImages decides every offer in call order, appends the
@@ -112,9 +128,8 @@ func (a *Agent) adjudicateToolImages(b *imageBatch, calls []deepseek.ToolCall, t
 	var (
 		markers []string
 		parts   []deepseek.ImagePart
-		count   int
-		bytes   int64
-		folded  bool
+		count   = b.count
+		bytes   = b.bytes
 	)
 	for i, cands := range b.cands {
 		if len(cands) == 0 || errs[i] != nil {
@@ -125,16 +140,12 @@ func (a *Agent) adjudicateToolImages(b *imageBatch, calls []deepseek.ToolCall, t
 		for _, c := range cands {
 			ev := ToolImageAttached{CallID: tc.ID, Name: tc.Function.Name, Path: c.Path,
 				Width: c.Width, Height: c.Height, OrigW: c.OrigW, OrigH: c.OrigH, Reason: c.Reason}
-			if ev.Reason == "" && !folded {
-				count, bytes = a.historyImageBudget()
-				folded = true
-			}
 			switch {
 			case ev.Reason != "":
 			case len(parts) >= maxBatchImages:
 				ev.Reason = fmt.Sprintf("per-turn limit (%d) reached — read the rest next turn", maxBatchImages)
 			case count+1 > maxSessionImages || bytes+int64(len(c.Data)) > maxSessionImageBytes:
-				ev.Reason = "session image budget exhausted — /compact or start a new session"
+				ev.Reason = reasonBudget
 			default:
 				asset, err := a.cfg.ToolImageStore.Put(c.Ext, c.Data)
 				if err != nil {
@@ -168,18 +179,20 @@ func (a *Agent) adjudicateToolImages(b *imageBatch, calls []deepseek.ToolCall, t
 // not be sent: ResolveImages drops it in-band).
 func (a *Agent) historyImageBudget() (count int, bytes int64) {
 	a.mu.RLock()
-	defer a.mu.RUnlock()
+	var parts []deepseek.ImagePart
 	for _, m := range a.messages {
-		for _, p := range m.Images {
-			count++
-			switch {
-			case p.Asset != "" && a.cfg.ToolImageStore != nil:
-				if n, err := a.cfg.ToolImageStore.Size(p.Asset); err == nil {
-					bytes += n
-				}
-			case p.URL != "":
-				bytes += int64(len(p.URL)) * 3 / 4
+		parts = append(parts, m.Images...)
+	}
+	a.mu.RUnlock() // stat outside the lock
+	for _, p := range parts {
+		count++
+		switch {
+		case p.Asset != "" && a.cfg.ToolImageStore != nil:
+			if n, err := a.cfg.ToolImageStore.Size(p.Asset); err == nil {
+				bytes += n
 			}
+		case p.URL != "":
+			bytes += int64(len(p.URL)) * 3 / 4
 		}
 	}
 	return count, bytes
