@@ -3355,6 +3355,13 @@ type acpSession struct {
 	modeLabel string            // agent per-message mode reminder
 	// menuValue is this session's configOptions pick ("<provider>:<model>").
 	menuValue string
+	// cwdGone marks a session/load whose cwd no longer exists: the
+	// transcript was replayed for viewing, but the session is never
+	// installed and every prompt is refused until the directory is back
+	// (it must never run in whatever directory the process happens to
+	// be in). Written at load (before publication) and cleared only
+	// under the turn gate.
+	cwdGone bool
 }
 
 // Initialize answers the ACP handshake: it negotiates the protocol
@@ -3624,6 +3631,9 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 	}
 	anchor, err := acp.AnchorSession(p.Cwd, b.policy)
 	if err != nil {
+		if errors.Is(err, acp.ErrCwdGone) {
+			return b.loadDetached(p, loaded, sendU, err)
+		}
 		return acp.LoadSessionResult{}, err
 	}
 	// Restore the lane the session was last using (applyLane: ResolveRoute
@@ -3680,6 +3690,51 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 	b.connectMCP(p.MCPServers)
 	fmt.Fprintf(os.Stderr, "acp: session loaded id=%s messages=%d cwd=%s\n", originalID, len(loaded.Messages), anchor.Abs)
 	return acp.LoadSessionResult{ConfigOptions: b.menuFor(st), Modes: acpSessionModes(b.policy.Workflow())}, nil
+}
+
+// loadDetached is session/load's degraded path for a transcript whose
+// cwd no longer exists (Paseo resuming an archived agent whose worktree
+// was deleted: it spawns in ~ and loads with the dead cwd). Failing the
+// whole load would hide the history; anchoring anywhere else would run
+// the conversation in the wrong directory. So: replay the transcript,
+// record the session with cwdGone, and touch NOTHING in the shared
+// machine (no chdir, no reanchor, no lane, no agent reset, not
+// installed) — Prompt refuses it with a clear error until the directory
+// is back.
+func (b *acpBackend) loadDetached(p acp.LoadSessionParams, loaded *session.Session, sendU func(acp.SessionUpdate), cause error) (acp.LoadSessionResult, error) {
+	abs, aerr := filepath.Abs(p.Cwd)
+	if aerr != nil {
+		return acp.LoadSessionResult{}, cause
+	}
+	loadedCopy := *loaded
+	loadedCopy.CWD = abs
+	st := &acpSession{
+		id:        loaded.ID,
+		cwd:       abs,
+		sess:      &loadedCopy,
+		workflow:  b.policy.Workflow(),
+		menuValue: b.menuValue(),
+		cwdGone:   true,
+	}
+	if v := b.menuValueForModel(loaded.Model); v != "" {
+		st.menuValue = v
+	}
+	b.mu.Lock()
+	if b.sessions == nil {
+		b.sessions = make(map[string]*acpSession)
+	}
+	b.sessions[loaded.ID] = st
+	b.mu.Unlock()
+	for _, u := range acpReplayUpdates(loaded.ID, loaded.Messages, abs) {
+		sendU(u)
+	}
+	fmt.Fprintf(os.Stderr, "acp: session loaded READ-ONLY id=%s messages=%d — cwd %s no longer exists; history replayed, prompts will be refused until the directory is back\n", loaded.ID, len(loaded.Messages), abs)
+	return acp.LoadSessionResult{ConfigOptions: b.menuFor(st), Modes: acpSessionModes(st.workflow)}, nil
+}
+
+// cwdGoneError is the prompt-time refusal for a cwdGone session.
+func cwdGoneError(st *acpSession) error {
+	return fmt.Errorf("session %s cannot run: its working directory %s no longer exists (%w). The history was loaded for viewing only; seek will not run this session in another directory — restore the directory and prompt again, or start a new session", st.id, st.cwd, acp.ErrCwdGone)
 }
 
 // ListSessions enumerates the store's transcripts for session/list —
@@ -4140,6 +4195,17 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 	}
 	switching := st != nil && st != b.installed
 	b.mu.Unlock()
+	// A session loaded with a vanished cwd (loadDetached) is viewable,
+	// not runnable. Re-checked per prompt under the gate so restoring
+	// the directory revives it; never falls back to another directory.
+	if st != nil && st.cwdGone {
+		if fi, err := os.Stat(st.cwd); err != nil || !fi.IsDir() {
+			err := cwdGoneError(st)
+			turnStop(acp.FrameStopFromError(err), err.Error(), "")
+			return acp.PromptResult{}, err
+		}
+		st.cwdGone = false
+	}
 	if switching {
 		if err := b.activate(st); err != nil {
 			frameReason := acp.FrameStopFromError(err)

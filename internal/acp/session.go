@@ -20,7 +20,9 @@
 package acp
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -65,12 +67,27 @@ func ResolveAnchor(cwd string) (Anchor, error) {
 	}
 	fi, serr := os.Stat(abs)
 	if serr != nil {
+		if errors.Is(serr, fs.ErrNotExist) {
+			return Anchor{}, fmt.Errorf("acp: session cwd %q: %w (%w)", abs, ErrCwdGone, serr)
+		}
 		return Anchor{}, fmt.Errorf("acp: session cwd %q: %w", abs, serr)
 	}
 	if !fi.IsDir() {
-		return Anchor{}, fmt.Errorf("acp: session cwd %q: not a directory", abs)
+		return Anchor{}, fmt.Errorf("acp: session cwd %q: %w (not a directory)", abs, ErrCwdGone)
 	}
 	return Anchor{Abs: abs, ProjectID: paths.ProjectID(abs), Name: filepath.Base(abs)}, nil
+}
+
+// ErrCwdGone marks a session cwd that no longer exists (or is no longer
+// a directory) — e.g. Paseo resuming an archived agent whose worktree
+// was deleted. session/load degrades on it (history viewable, session
+// not runnable) instead of failing the whole load.
+var ErrCwdGone = errors.New("working directory no longer exists")
+
+// cwdGone reports whether abs is missing or not a directory.
+func cwdGone(abs string) bool {
+	fi, err := os.Stat(abs)
+	return errors.Is(err, fs.ErrNotExist) || (err == nil && !fi.IsDir())
 }
 
 // AnchorSession resolves session/new's cwd parameter into an Anchor
@@ -91,6 +108,9 @@ func AnchorSession(cwd string, policy Reanchorer) (Anchor, error) {
 	// Process anchor first: covers git exec + the walking tools. A
 	// deleted/unreadable dir errors here instead of half-anchoring.
 	if err := os.Chdir(abs); err != nil {
+		if cwdGone(abs) {
+			return Anchor{}, fmt.Errorf("acp: session cwd %q: %w (%w)", abs, ErrCwdGone, err)
+		}
 		return Anchor{}, fmt.Errorf("acp: session cwd %q: %w", abs, err)
 	}
 	// Policy anchor second: read/edit/write/bash + the cwd-inside write
