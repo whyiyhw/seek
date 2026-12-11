@@ -420,7 +420,7 @@ func run() error {
 		model         = flag.String("model", "", "model id; absent → the config file's `model`, then the provider default (deepseek-flash for DeepSeek, etc.)")
 		maxTurns      = flag.Int("max-turns", 200, "safety bound on agent loop iterations")
 		maxTokens     = flag.Int("max-tokens", 0, "completion token cap per call; 0 → effort-linked default (16k; 64k under /effort max), clamped to the model's own output ceiling")
-		autoContinue  = flag.Bool("auto-continue", false, "inject 'continue' on text-only turns so the model resumes mid-task without user input")
+		autoContinue  = flag.Bool("auto-continue", false, "inject an '[auto-continue]' nudge on text-only turns so the model resumes mid-task without user input")
 		effortFlag    = flag.String("effort", "", "reasoning effort for this session: off | low | high | max; absent keeps the built-in default (max). 'max' also raises the derived completion cap to 64k (clamped to the model); an explicit --max-tokens still wins")
 		temperature   = flag.String("temperature", "", "sampling temperature, 0..2 (e.g. 0 for the judge lane's determinism pin). Absent → the config file's `temperature`; unset in both = the provider's own default and NO temperature key on the wire, i.e. byte-identical to a pre-knob request (prefix-cache discipline)")
 		yolo          = flag.Bool("yolo", false, "allow bash + writes outside CWD without prompting")

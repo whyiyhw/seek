@@ -11,6 +11,7 @@ import (
 	"github.com/whyiyhw/seek/internal/hooks"
 	"github.com/whyiyhw/seek/internal/paths"
 	"github.com/whyiyhw/seek/internal/permission"
+	"github.com/whyiyhw/seek/pkg/agent"
 )
 
 // Background-spawn lifecycle tests (feature-orchestration PRD §4.1
@@ -304,7 +305,9 @@ func TestSpawnBackground_FailureNotice(t *testing.T) {
 		Type:        TypeExplore,
 	})
 
-	waitFor(t, 5*time.Second, func() bool { return mgr.ActiveCount() == 0 })
+	// The notice is enqueued AFTER runAndFinish drops the sub from
+	// active, so ActiveCount()==0 alone races the enqueue (macOS CI).
+	waitFor(t, 5*time.Second, func() bool { return mgr.ActiveCount() == 0 && len(mgr.PendingNotices()) == 1 })
 
 	for _, e := range indexEvents(t, mgr) {
 		if e.Kind == "failed" && e.SubSid == res.SubSid && e.Reason == "timeout" {
@@ -509,6 +512,9 @@ func TestNotifier(t *testing.T) {
 	}
 	if !strings.HasSuffix(msg.Content, "</context>") {
 		t.Errorf("prepend content missing closing tag:\n%s", msg.Content)
+	}
+	if k := agent.MachineUserKind(msg); k != agent.MachineContext {
+		t.Errorf("notice kind = %q, want %q (session readers must not take it for the human)", k, agent.MachineContext)
 	}
 
 	// Drained — the next Prompt sees nothing (no double delivery).

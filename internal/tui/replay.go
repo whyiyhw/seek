@@ -49,10 +49,17 @@ func renderReplayHistory(sess *session.Session, showReasoning bool, width int, s
 		case deepseek.RoleSystem:
 			continue
 		case deepseek.RoleUser:
-			// read-vision's machine-appended image message is not the
-			// human speaking: one muted line per image, as live.
-			if agent.IsToolImageMessage(msg) {
+			// A machine-written user message is not the human speaking:
+			// read-vision images get one muted line per image (as
+			// live), every other kind one muted note (guidance reads
+			// exactly as its live line does).
+			switch kind := agent.MachineUserKind(msg); kind {
+			case "":
+			case agent.MachineToolImage:
 				lines = append(lines, replayToolImageLines(msg.Content)...)
+				continue
+			default:
+				lines = append(lines, renderMachineNote(string(kind), msg.Content))
 				continue
 			}
 			toolCallMap = nil // new user turn resets tracking context
@@ -92,4 +99,13 @@ func renderReplayHistory(sess *session.Session, showReasoning bool, width int, s
 		return ""
 	}
 	return strings.Join(lines, "\n")
+}
+
+// renderMachineNote is the muted one-liner for a user-role message seek
+// wrote itself (agent.MachineUserKind): the live guidance line and every
+// replayed machine turn share it, so none renders as `▌ you`. The
+// per-turn mode reminder suffix is noise on one line and is cut.
+func renderMachineNote(kind, content string) string {
+	content, _, _ = strings.Cut(content, "\n\n[Mode: ")
+	return styleMuted.Render("  ⚙ " + kind + ": " + truncateOneLine(content, 100))
 }

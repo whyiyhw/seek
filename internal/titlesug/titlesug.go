@@ -105,8 +105,8 @@ func openingTranscript(history []deepseek.Message) string {
 			break
 		}
 		text := strings.TrimSpace(m.Content)
-		if text == "" || len(m.ToolCalls) > 0 || agent.IsToolImageMessage(m) {
-			continue // tool dispatch / read-vision image: no intent text to name
+		if text == "" || len(m.ToolCalls) > 0 || agent.IsMachineUserMessage(m) {
+			continue // tool dispatch / machine-written user turn: no intent text to name
 		}
 		var label string
 		switch m.Role {

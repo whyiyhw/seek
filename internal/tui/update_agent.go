@@ -490,8 +490,7 @@ func (m *Model) applyAgentEvent(ev agent.Event) []tea.Cmd {
 		// something that looks like the user typed it.
 		if e.Source == agent.InjectedSourceGuidance {
 			m.traceGuidance(e.Rule, len(e.Message.Content))
-			cmds = append(cmds, m.appendHistory(styleMuted.Render(
-				"  ⚙ guidance: "+truncateOneLine(e.Message.Content, 100))))
+			cmds = append(cmds, m.appendHistory(renderMachineNote(string(agent.MachineGuidance), e.Message.Content)))
 			break
 		}
 		m.injectedPreview = ""

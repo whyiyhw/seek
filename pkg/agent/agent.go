@@ -44,7 +44,7 @@ type Config struct {
 	Tools        *tools.Registry // optional — nil means no tools
 	MaxTurns     int             // safety bound; defaults to 200
 	MaxTokens    int             // completion token cap per call; 0 → defaultMaxTokens
-	AutoContinue bool            // if true, inject "continue" on text-only turns so the model resumes mid-task without user input
+	AutoContinue bool            // if true, inject autoContinueText on text-only turns so the model resumes mid-task without user input
 
 	// Effort, when non-empty, overrides the per-request
 	// reasoning_effort sent to DeepSeek and force-enables Thinking
@@ -1168,8 +1168,8 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 					if turn < a.cfg.MaxTurns-1 {
 						a.appendMessage(deepseek.Message{
 							Role: deepseek.RoleUser,
-							Content: fmt.Sprintf(
-								"上回合 tool_calls 被输出上限截断（max_tokens=%d），共 %d 个调用未被执行。重发时一次一个调用、参数拆小（大文件分块写、大 JSON 分段提交），不要在同一条回复里堆多个大参数调用。",
+							Content: truncationNoticePrefix + fmt.Sprintf(
+								"（max_tokens=%d），共 %d 个调用未被执行。重发时一次一个调用、参数拆小（大文件分块写、大 JSON 分段提交），不要在同一条回复里堆多个大参数调用。",
 								a.turnMaxTokens(), truncatedCalls) + a.ModeReminder(),
 						})
 					}
@@ -1209,7 +1209,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 					if turn < a.cfg.MaxTurns-1 {
 						a.appendMessage(deepseek.Message{
 							Role:    deepseek.RoleUser,
-							Content: "continue" + a.ModeReminder(),
+							Content: autoContinueText + a.ModeReminder(),
 						})
 					}
 					continue
@@ -1217,7 +1217,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				if a.cfg.AutoContinue && finish == "stop" && turn < a.cfg.MaxTurns-1 {
 					a.appendMessage(deepseek.Message{
 						Role:    deepseek.RoleUser,
-						Content: "continue" + a.ModeReminder(),
+						Content: autoContinueText + a.ModeReminder(),
 					})
 					continue
 				}

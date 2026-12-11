@@ -143,7 +143,7 @@ func BuildDreamUserMessage(in DreamInput) string {
 		for _, s := range in.Sessions {
 			fmt.Fprintf(&sb, "\n-- session %s --\n", s.ID)
 			for _, m := range s.Messages {
-				if m.Role == deepseek.RoleSystem || agent.IsToolImageMessage(m) {
+				if m.Role == deepseek.RoleSystem || agent.IsMachineUserMessage(m) {
 					continue
 				}
 				fmt.Fprintf(&sb, "%s: %s\n", m.Role, truncate(m.Content, 300))

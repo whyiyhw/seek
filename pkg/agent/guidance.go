@@ -96,7 +96,9 @@ type GuidanceNamer interface {
 // guidanceText appends the mode reminder like every other user turn, so
 // a guidance message is indistinguishable in form from a real one — the
 // model should treat it as the operator speaking, not as a system
-// annotation it can discount.
+// annotation it can discount. Session READERS still tell it from the
+// human by its opening (MachineUserKind, machineuser.go): no marker on
+// the wire, internal/guidance pins its openings in its tests.
 func guidanceText(text, modeLabel string, askTools bool) string {
 	return text + modeReminderFor(modeLabel, askTools)
 }

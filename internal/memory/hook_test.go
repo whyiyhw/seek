@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/whyiyhw/seek/internal/hooks"
+	"github.com/whyiyhw/seek/pkg/agent"
 )
 
 func TestHook_OnPrePrompt_EmptyInputsProduceNoMessages(t *testing.T) {
@@ -67,6 +68,13 @@ func TestHook_OnPrePrompt_InjectsSoulAndIndex(t *testing.T) {
 
 	if !strings.Contains(soulMsg.Content, `<context source="memory.soul">`) {
 		t.Errorf("first message should wrap memory.soul, got %q", soulMsg.Content)
+	}
+	// Session readers (distill above all) must not take injected memory
+	// for the human's words (c_eegyfs).
+	for _, m := range out.Prepend {
+		if k := agent.MachineUserKind(m); k != agent.MachineContext {
+			t.Errorf("prepend kind = %q, want %q: %q", k, agent.MachineContext, m.Content)
+		}
 	}
 	if !strings.Contains(soulMsg.Content, "倾向显式错误处理胜过 panic") {
 		t.Errorf("soul content missing: %q", soulMsg.Content)
