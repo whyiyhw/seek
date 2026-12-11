@@ -680,9 +680,13 @@ func KeyFor(cfg Config, providerName string) string {
 // §3); opencode has one so a proxy/mirror can front the Go gateway
 // without editing config.json; opendesign has one for the same reason
 // (the Cloud API is a single pinned host, but a corporate proxy or a
-// regional relay is a legitimate front).
+// regional relay is a legitimate front). deepseek has one for the same
+// relay reason — and it is what lets a real-binary e2e point the
+// first-tier lane at an httptest backend (c_zbxkgu's effort fixture).
 func baseURLEnvFor(providerName string) string {
 	switch providerName {
+	case "deepseek":
+		return "DEEPSEEK_BASE_URL"
 	case "glm":
 		return "GLM_BASE_URL"
 	case "opencode":

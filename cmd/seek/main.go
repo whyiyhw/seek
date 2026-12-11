@@ -957,6 +957,14 @@ func run() error {
 	if effortSet {
 		sessionEffort = effortValue
 	}
+	// ACP lane: flags never parse past "acp", so the host's env block is
+	// the only way to pick the starting effort (acp_effort.go). Counts as
+	// "set" for the resume-stickiness rule below, like the flag would.
+	if acpLane {
+		if e, ok := acpEffortFromEnv(os.Getenv); ok {
+			sessionEffort, effortSet = e, true
+		}
+	}
 	tracker := cache.New()
 
 	// Project-level AGENTS.md, if present. Walks up from cwd. Failures
@@ -2191,6 +2199,12 @@ func run() error {
 			// Disabled and answers ErrDisabled.
 			askPolicy: askPolicy,
 			terminals: acpTerminalsLane,
+			skills:    skills,
+			restorePlan: func(msgs []deepseek.Message) {
+				steps, cur, batch := plantool.ReconstructFromTranscript(msgs)
+				bridge.RestoreApprovalMode(batch)
+				planTool.Restore(steps, cur)
+			},
 		})
 	}
 
@@ -3288,6 +3302,19 @@ type acpBackend struct {
 	// Runner seam is installed over it, which is why bash cards can render
 	// a real terminal stream in Paseo/Zed.
 	terminals *acpTerminals
+	// skills is the launch-time skill set the Skill tool serves (nil
+	// under --isolated). Advertised as ACP slash commands
+	// (acp_commands.go); never written.
+	skills *skill.Set
+	// effortDefault is the effort every new session starts at: the
+	// process default (SEEK_ACP_EFFORT, else the built-in "max") read off
+	// the agent at lane start (acp_effort.go).
+	effortDefault string
+	// restorePlan reseeds the process-level plan tool (and the bridge's
+	// approval mode) from a transcript — the TUI resume fold, run on
+	// session/load and on a session switch so plan(start|complete) acts on
+	// THIS session's approved plan. nil in tests that don't exercise it.
+	restorePlan func([]deepseek.Message)
 
 	// --- multi-session state (ACP·P1-2, backlog ③) -------------------
 	//
@@ -3355,6 +3382,13 @@ type acpSession struct {
 	modeLabel string            // agent per-message mode reminder
 	// menuValue is this session's configOptions pick ("<provider>:<model>").
 	menuValue string
+	// effort is this session's reasoning effort ("" | high | max — the
+	// agent's vocabulary), served as the effort select (acp_effort.go).
+	effort string
+	// title is the last title announced via session_info_update — a
+	// send-dedupe cache, not state (the title itself is derived from the
+	// transcript every time; acp_commands.go announceTitle).
+	title string
 }
 
 // Initialize answers the ACP handshake: it negotiates the protocol
@@ -3515,6 +3549,7 @@ func (b *acpBackend) NewSession(p acp.NewSessionParams) (acp.NewSessionResult, e
 		cwd:       anchor.Abs,
 		workflow:  permission.WorkflowNone,
 		menuValue: b.menuValue(),
+		effort:    b.effortDefault,
 	}
 	// The session-slot block runs under mu, together with the table
 	// insert: session/new is served inline in the read loop WITHOUT the
@@ -3539,6 +3574,7 @@ func (b *acpBackend) NewSession(p acp.NewSessionParams) (acp.NewSessionResult, e
 			// shared slot in place) cannot clobber this session's
 			// recorded state.
 			b.sess.CWD = anchor.Abs
+			b.sess.Effort = st.effort
 			c := *b.sess
 			st.sess = &c
 			st.id = anchor.Name
@@ -3553,7 +3589,9 @@ func (b *acpBackend) NewSession(p acp.NewSessionParams) (acp.NewSessionResult, e
 			// sysprompt/memory/skills stay launch-scoped — per-session
 			// is exactly the four axes (cwd/policy/history/lane).
 			fresh := session.New(b.sess.Model, anchor.Abs, b.sess.SystemPrompt, b.sess.Yolo, b.sess.Plan)
-			fresh.Effort = b.sess.Effort
+			// The process default, not the installed session's pick: an
+			// effort chosen in one panel must not leak into the next.
+			fresh.Effort = st.effort
 			st.sess = fresh
 			st.id = fresh.ID
 		}
@@ -3634,6 +3672,17 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 	if err := b.applyLane(loaded.Model); err != nil {
 		return acp.LoadSessionResult{}, fmt.Errorf("session/load: %w", err)
 	}
+	// Effort: a saved non-empty value wins; "" keeps the process default.
+	// "" is ambiguous on disk — ACP sessions written before this lane
+	// persisted effort carry "" although they ran at "max" (session.New
+	// never sets it) — so reading "" as "off" would silently downgrade
+	// every older Paseo conversation (docs/pitfalls/acp-editor-headless-
+	// lanes/acp-transcripts-carry-effort-empty-although-they-ran-at-max.md).
+	effort := b.effortDefault
+	if loaded.Effort != "" {
+		effort = loaded.Effort
+	}
+	loaded.Effort = effort
 	loadedCopy := *loaded // the table entry's private object (slot swaps must not clobber it)
 	st := &acpSession{
 		id:        loaded.ID,
@@ -3643,6 +3692,7 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 		grants:    b.policy.AlwaysAllowKinds(),
 		modeLabel: "",
 		menuValue: b.menuValue(),
+		effort:    effort,
 	}
 	if v := b.menuValueForModel(loaded.Model); v != "" {
 		st.menuValue = v
@@ -3656,6 +3706,10 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 	b.sess.CWD = anchor.Abs
 	originalID := loaded.ID
 	b.ag.Reset(loaded.Messages)
+	b.ag.SetEffort(effort)
+	if b.restorePlan != nil {
+		b.restorePlan(loaded.Messages)
+	}
 	b.mu.Lock()
 	if b.sessions == nil {
 		b.sessions = make(map[string]*acpSession)
@@ -3671,6 +3725,12 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 	b.ctxMeter.reset()
 
 	for _, u := range acpReplayUpdates(originalID, loaded.Messages, anchor.Abs) {
+		sendU(u)
+	}
+	// The plan as the transcript folds it (the same fold the plan tool was
+	// just reseeded from), after the history: one current snapshot, not a
+	// re-enactment of every step change.
+	if u, ok := acpReplayPlan(originalID, loaded.Messages); ok {
 		sendU(u)
 	}
 	// paseo re-sends the session's MCP roster on load (the array belongs
@@ -3782,14 +3842,22 @@ func (b *acpBackend) menuValueForModel(model string) string {
 // pre-P1-2 shape) would leak one session's model pick into every other
 // session's dropdown. A nil menu serves nil (the no-dropdown wire
 // shape); a session with no recorded pick shows the startup value.
+//
+// The effort select (acp_effort.go) is appended per session when its lane
+// takes one — so a session's option set may change shape across a model
+// switch; set_config_option echoes the full set either way.
 func (b *acpBackend) menuFor(st *acpSession) []acp.ConfigOption {
-	if len(b.menu) == 0 {
+	effort, hasEffort := b.effortOptionFor(st)
+	if len(b.menu) == 0 && !hasEffort {
 		return b.menu
 	}
-	menu := make([]acp.ConfigOption, len(b.menu))
+	menu := make([]acp.ConfigOption, len(b.menu), len(b.menu)+1)
 	copy(menu, b.menu)
-	if st != nil && st.menuValue != "" {
+	if len(menu) > 0 && st != nil && st.menuValue != "" {
 		menu[0].CurrentValue = st.menuValue
+	}
+	if hasEffort {
+		menu = append(menu, effort)
 	}
 	return menu
 }
@@ -3813,10 +3881,13 @@ func (b *acpBackend) SetConfigOption(p acp.SetConfigOptionParams) (acp.SetConfig
 	if st == nil {
 		return acp.SetConfigOptionResult{}, fmt.Errorf("unknown session %q", p.SessionID)
 	}
-	if p.ConfigID != "model" {
-		return acp.SetConfigOptionResult{}, fmt.Errorf("unknown config id %q (only \"model\" is served)", p.ConfigID)
+	if p.ConfigID == acpEffortConfigID {
+		return b.setEffort(st, installed, p.Value)
 	}
-	if len(b.menu) != 1 || b.menu[0].ID != "model" {
+	if p.ConfigID != "model" {
+		return acp.SetConfigOptionResult{}, fmt.Errorf("unknown config id %q (served: \"model\", \"effort\")", p.ConfigID)
+	}
+	if len(b.menu) == 0 || b.menu[0].ID != "model" {
 		return acp.SetConfigOptionResult{}, fmt.Errorf("model selection unavailable on this session (no model menu was served)")
 	}
 	// Only advertised values are accepted — a client echoing a stale or
@@ -3960,6 +4031,7 @@ func acpModelMenu(currentModel string, openCodeRows []pricing.OpenCodeGoModel) [
 			opts = append(opts, acp.ConfigSelectOption{
 				Value: lane.Lane + ":" + m.ID,
 				Name:  m.Label,
+				Meta:  acpModelRowMeta(lane.Lane),
 			})
 			if m.ID == currentModel {
 				current = lane.Lane + ":" + m.ID
@@ -4164,6 +4236,9 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 	// anchored at session/new (D-1) so this is the project root.
 	cwd, _ := os.Getwd()
 	text, images, files := buildACPPromptText(ctx, b.ag.Model(), resourceCwd(st, cwd), p, b.route, b.froute)
+	// An advertised skill command ("/<skill> task") becomes the TUI's
+	// /skill use text; anything else passes through byte-for-byte.
+	text = acpExpandSkillCommand(text, b.skills)
 	if text == "" {
 		turnStop(acp.FrameStopEndTurn, "empty prompt: no text after image/file routing", "")
 		return acp.PromptResult{StopReason: acp.StopEndTurn}, nil
@@ -4301,6 +4376,10 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 		pendingErr = nil
 	}
 	b.saveTurn()
+	// Session title once it is derivable (after the first saved turn).
+	// Wire-only, and sent BEFORE the termination frame so that frame stays
+	// the last thing ahead of the response.
+	b.announceTitle(st, p.SessionID, sendU)
 	switch {
 	case pendingErr != nil:
 		// Fatal turn error. Classification rides the frame; the
@@ -4379,6 +4458,7 @@ func (b *acpBackend) activate(st *acpSession) error {
 		b.policy.RestoreAlwaysAllow(st.grants)
 	}
 	b.ag.SetModeLabel(st.modeLabel)
+	b.ag.SetEffort(st.effort)
 	var history []deepseek.Message
 	if st.sess != nil {
 		if err := b.applyLane(st.sess.Model); err != nil {
@@ -4395,6 +4475,12 @@ func (b *acpBackend) activate(st *acpSession) error {
 	// history is "fresh", not "whatever the previous session left in
 	// the agent".
 	b.ag.Reset(history)
+	// The plan tool is process-level: reseed it from THIS session's
+	// transcript, or the switched-in session's plan() calls would mutate
+	// the previous session's plan.
+	if b.restorePlan != nil {
+		b.restorePlan(history)
+	}
 	b.mu.Lock()
 	b.installed = st
 	b.sessionID = st.id
@@ -4480,6 +4566,7 @@ func (b *acpBackend) PromptDuringTurn(_ context.Context, p acp.PromptParams, sen
 		}
 	}
 	text, scan := joinACPSegments(segs, nil)
+	text = acpExpandSkillCommand(text, b.skills)
 	if refs := filerefs.Detect(scan); len(refs) > 0 {
 		return acp.PromptResult{}, fmt.Errorf("mid-turn injection: prompt references %s — documents need a full turn (send it between turns)", refs[0])
 	}
@@ -4528,6 +4615,7 @@ func (b *acpBackend) saveTurn() {
 	b.mu.Lock()
 	b.sess.Messages = b.ag.Messages()
 	b.sess.Model = b.ag.Model()
+	b.sess.Effort = b.ag.Effort()
 	c := *b.sess
 	b.mu.Unlock()
 	if err := b.store.Save(&c); err != nil {
@@ -4639,6 +4727,11 @@ func acpUpdate(sessionID, cwd string, ev agent.Event, termID func(callID string)
 			u["rawOutput"] = out
 		}
 		return acp.SessionUpdate{SessionID: sessionID, Update: u}, true
+	case agent.PlanStepUpdated:
+		// The plan tool's snapshot (approve seeds it, plan(start|complete|
+		// skip) mutates it, a cancelled proposal clears it) → the
+		// protocol's own `plan` update, full list every time.
+		return acp.SessionUpdate{SessionID: sessionID, Update: acpPlanUpdate(e.Steps)}, true
 	case agent.ModelMigrated:
 		// seek extension frame: the gateway retired this session's model
 		// and the agent re-issued the turn on the id it named. No standard
@@ -4987,6 +5080,9 @@ type acpOptions struct {
 	// attaches the server to it and Initialize arms it from the client's
 	// capability advertisement.
 	terminals *acpTerminals
+	// skills / restorePlan: see the acpBackend fields of the same names.
+	skills      *skill.Set
+	restorePlan func([]deepseek.Message)
 }
 
 // runACP serves the Agent Client Protocol over stdio (v7 柱 P) so any ACP
@@ -5047,6 +5143,11 @@ func runACP(ctx context.Context, o acpOptions) error {
 		askUser:   newACPAskUser(nil, acpAskTimeoutFromEnv(os.Getenv)),
 		askPolicy: o.askPolicy,
 		terminals: o.terminals,
+		skills:    o.skills,
+		// The lane's starting effort (SEEK_ACP_EFFORT already folded into
+		// the agent at startup); every new session begins here.
+		effortDefault: o.ag.Effort(),
+		restorePlan:   o.restorePlan,
 	}
 	srv := acp.NewServer(r, w, b)
 	// Hand the ask lane its transport now that the server exists. Doing it
@@ -5311,7 +5412,13 @@ func buildProvider(provFlag, baseURLFlag, provName string) (
 		if apiKey == "" {
 			return nil, nil, "", "", fmt.Errorf("no DeepSeek API key — set DEEPSEEK_API_KEY or run seek once to use the setup wizard")
 		}
-		return nil, deepseek.New(deepseek.WithAPIKey(apiKey)), "", deepseek.ModelV41Flash, nil
+		opts := []deepseek.Option{deepseek.WithAPIKey(apiKey)}
+		// DEEPSEEK_BASE_URL / providers.deepseek.base_url: a relay in
+		// front of the official API (unset = the compiled default).
+		if u := config.BaseURLFor(cfg, "deepseek"); u != "" {
+			opts = append(opts, deepseek.WithBaseURL(u))
+		}
+		return nil, deepseek.New(opts...), "", deepseek.ModelV41Flash, nil
 
 	case "anthropic":
 		apiKey := config.KeyFor(cfg, "anthropic")

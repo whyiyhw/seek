@@ -269,7 +269,10 @@ type ConfigOption struct {
 	Name string `json:"name"`
 	// Category is UX-only metadata ("model" groups it with model pickers
 	// in client UIs; the zcode bridge uses the same category string).
-	Category     string               `json:"category,omitempty"`
+	Category string `json:"category,omitempty"`
+	// Description is the schema's optional per-option help text. Empty
+	// is omitted, so the model select's bytes are unchanged by it.
+	Description  string               `json:"description,omitempty"`
 	Type         string               `json:"type"` // "select"
 	CurrentValue string               `json:"currentValue"`
 	Options      []ConfigSelectOption `json:"options"`
@@ -279,8 +282,15 @@ type ConfigOption struct {
 // ConfigOption. Value is the wire id echoed back by the client in
 // session/set_config_option; Name is the human label.
 type ConfigSelectOption struct {
-	Value string `json:"value"`
-	Name  string `json:"name"`
+	Value       string `json:"value"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// Meta is the schema's reserved `_meta`. seek sets it on model rows
+	// only to say "this model takes no reasoning effort"
+	// ({"supportsReasoningEffort": false}) — Paseo reads exactly that key
+	// to hide its thinking picker per model (acp-agent.js
+	// ACPModelReasoningSchema). nil is omitted.
+	Meta map[string]any `json:"_meta,omitempty"`
 }
 
 // SetConfigOptionParams is the request the client sends when the user
@@ -735,6 +745,7 @@ func (s *Server) dispatch(ctx context.Context, req request) {
 			return
 		}
 		s.reply(req.ID, res)
+		s.sessionStarted(res.SessionID)
 	case "session/load":
 		// session/load is request/response like session/new, but it also
 		// REPLAYS the transcript through session/update notifications
@@ -770,6 +781,7 @@ func (s *Server) dispatch(ctx context.Context, req request) {
 			return
 		}
 		s.reply(req.ID, res)
+		s.sessionStarted(p.SessionID)
 	case "session/list":
 		// Read-only inventory, inline in the read loop like
 		// session/new: no cancellation, no locks, safe beside a
@@ -862,7 +874,7 @@ func (s *Server) dispatch(ctx context.Context, req request) {
 		// hence sees the post-swap state by construction.
 		busy := s.anyBusy()
 		if busy {
-			s.replyErr(req.ID, -32000, "config change rejected: a prompt is in flight (switch models between turns)")
+			s.replyErr(req.ID, -32000, "config change rejected: a prompt is in flight (switch models / effort between turns)")
 			return
 		}
 		res, err := s.backend.SetConfigOption(p)
@@ -933,6 +945,16 @@ func (s *Server) dispatch(ctx context.Context, req request) {
 		if req.ID != nil {
 			s.replyErr(req.ID, -32601, "method not handled: "+req.Method)
 		}
+	}
+}
+
+// sessionStarted runs the backend's optional post-response hook
+// (SessionStarter) for a session the client now knows. Inline in the read
+// loop, after the response frame: notifications it sends land strictly
+// after the result that introduced the session id.
+func (s *Server) sessionStarted(sessionID string) {
+	if st, ok := s.backend.(SessionStarter); ok && sessionID != "" {
+		st.SessionStarted(sessionID, func(u SessionUpdate) { s.notify("session/update", u) })
 	}
 }
 

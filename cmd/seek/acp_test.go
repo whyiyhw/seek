@@ -741,8 +741,9 @@ func TestACPBackend_NewSessionServesMenu(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.ConfigOptions) != 1 || res.ConfigOptions[0].ID != "model" {
-		t.Fatalf("session/new must carry the model menu (C): %+v", res.ConfigOptions)
+	// Model select first, then (DeepSeek lane) the effort select.
+	if len(res.ConfigOptions) != 2 || res.ConfigOptions[0].ID != "model" || res.ConfigOptions[1].ID != acpEffortConfigID {
+		t.Fatalf("session/new must carry the model menu (C) + effort select: %+v", res.ConfigOptions)
 	}
 	if res.ConfigOptions[0].CurrentValue != "deepseek:deepseek-flash" {
 		t.Fatalf("currentValue = %q, want the startup lane", res.ConfigOptions[0].CurrentValue)

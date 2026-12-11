@@ -257,6 +257,18 @@ func (s *Set) Manifest() string {
 	return b.String()
 }
 
+// UsePrompt is the user-turn text that asks the model to run skill name,
+// optionally on task — the ONE rendering of "/skill use" shared by the
+// TUI verb and the ACP lane's advertised skill commands, so both surfaces
+// put byte-identical text in front of the model (it then calls the Skill
+// tool by name; the manifest already told it how).
+func UsePrompt(name, task string) string {
+	if task == "" {
+		return fmt.Sprintf("Please use the %q skill.", name)
+	}
+	return fmt.Sprintf("Please use the %q skill for the following task:\n\n%s", name, task)
+}
+
 // ErrNotFound is returned by the Skill tool when the requested name
 // isn't in the loaded Set.
 var ErrNotFound = errors.New("skill: not found")
