@@ -3113,8 +3113,8 @@ func TestRunTurnLLM_StartedEmpty_SelfHeals(t *testing.T) {
 }
 
 // TestRunTurnLLM_BudgetExhaustedEmpty_SelfHeals is the card c_lh6tlq
-// regression: the second-tier lanes have NO reasoning channel at all
-// (pkg/llm carries text and tool calls only), so a turn whose whole
+// regression: when a second-tier gateway hides its reasoning (no
+// llm.ReasoningDelta reaches the agent), a turn whose whole
 // completion budget goes into hidden thinking arrives as "zero deltas +
 // finish_reason=length". That means `started` is false, the
 // reasoning-only salvage cannot match, and the guard used to return a

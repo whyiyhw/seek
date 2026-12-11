@@ -177,19 +177,13 @@ func (TextDelta) llmEvent() {}
 
 // ReasoningDelta carries an incremental piece of the assistant's
 // chain-of-thought — the second-tier twin of pkg/deepseek's
-// EventReasoningDelta.
+// EventReasoningDelta. Without it a thinking model behind a compatible
+// gateway streamed its CoT into the void: no reasoning region in the
+// TUI / ACP, and a reasoning-only turn misread as "zero deltas".
 //
-// Why this exists: the second-tier lanes used to parse ONLY text and
-// tool-call deltas, so a V4 thinking-model turn behind a compatible
-// gateway streamed its CoT into the void. The visible consequences were
-// both a UX loss (no thinking region in the TUI / no
-// `agent_thought_chunk` in ACP) and a correctness wart: the empty-
-// response guard saw `started == false` and blamed "budget exhausted
-// by hidden reasoning" when the reasoning had in fact been on the wire
-// all along (docs/pitfalls/, card acp-output-and-thinking).
-//
-// A provider that never emits this stays byte-identical: this is a new
-// EVENT, not a new request field.
+// It is an EVENT, not a request field: Message has no reasoning slot,
+// so no adapter ever sends reasoning back and text-only request bytes
+// are unchanged.
 type ReasoningDelta struct{ Delta string }
 
 func (ReasoningDelta) llmEvent() {}

@@ -1370,10 +1370,10 @@ var errReasoningOnlyEmpty = errors.New("agent: model returned an empty response 
 // (the UI block was never opened) AND the response closed with a
 // non-stop finish reason. In practice that is finish_reason="length"
 // with zero deltas — every completion token went into the provider's
-// hidden reasoning. Since llm.ReasoningDelta (2026-12-03) the second-
-// tier lanes DO see that reasoning when the gateway sends it, so this
-// shape now means the gateway emitted truly nothing (or the docs'
-// "hidden reasoning" case on a lane that still does not expose it).
+// hidden reasoning that the lane cannot see. The openai-compatible
+// adapter now streams reasoning as llm.ReasoningDelta (card c_7caqcj), so
+// there a visible-reasoning turn takes the salvage path instead; the
+// anthropic / gemini adapters still map no reasoning event.
 //
 // Same sentinel TEXT as its siblings on purpose: it is the same user-
 // visible failure. Separate IDENTITY because both the retry decision and
@@ -1763,12 +1763,13 @@ func (a *Agent) runTurnLLM(ctx context.Context, out chan<- Event) (deepseek.Mess
 	for ev := range stream {
 		switch e := ev.(type) {
 		case llm.ReasoningDelta:
-			// Chain-of-thought: same contract as the DeepSeek lane's
-			// EventReasoningDelta — it accumulates on the assistant
-			// message (billed, and replayed under the V4 thinking
-			// contract for tool-call turns) and streams out with
-			// Reasoning=true so the TUI folds it into the reasoning
-			// region and ACP forwards it as agent_thought_chunk.
+			// Chain-of-thought, same shape as the DeepSeek lane's
+			// EventReasoningDelta: it accumulates on the assistant
+			// message (persisted, replayed by ACP session/load) and
+			// streams with Reasoning=true (TUI reasoning region, ACP
+			// agent_thought_chunk). It never reaches this lane's wire:
+			// msgsToLLMWithAttachments has no reasoning slot to copy
+			// it into, so request bytes are unchanged.
 			if !started {
 				out <- MessageStart{Message: assistant}
 				started = true
@@ -1837,23 +1838,20 @@ func (a *Agent) runTurnLLM(ctx context.Context, out chan<- Event) (deepseek.Mess
 	// marker booked as content so Prompt self-heals instead of dying; the
 	// !started + odd-finish shape is errBudgetExhaustedEmpty, which books
 	// budgetExhaustedMarker through the loop's MessageStart path (card
-	// c_lh6tlq — on this lane it WAS the COMMON shape, because pkg/llm
-	// had no reasoning channel at all: hidden thinking burned the budget,
-	// no delta ever arrived, `started` stayed false, and finish was
-	// "length". Since llm.ReasoningDelta landed (2026-12-03) the
-	// reasoning itself is streamed, so this shape is now reserved for a
-	// gateway that genuinely emits nothing.)
+	// c_lh6tlq — hidden thinking burns the budget, no delta arrives,
+	// `started` stays false, finish is "length". Since llm.ReasoningDelta
+	// (card c_7caqcj) a compatible gateway that streams its reasoning
+	// opens the block instead and lands in the salvage branch.)
 	if assistant.Content == "" && len(assistant.ToolCalls) == 0 {
 		if !started && (finish == "" || finish == "stop") {
 			return assistant, deepseek.Usage{}, finish, errEmptyResponse
 		}
 		if started {
-			// Reasoning already streamed (llm.ReasoningDelta): the visible
-			// block is open and the thinking is on screen, so this is the
-			// reasoning-only salvage — NOT a budget-exhausted empty. The
-			// marker does not claim a retry (one never happened) and the
-			// reasoning stays on the message (it was billed and rendered;
-			// the send path strips it per the thinking-mode contract).
+			// Reasoning already streamed (llm.ReasoningDelta): the block
+			// is open and the thinking is on screen, so this is the
+			// reasoning-only salvage, not a budget-exhausted empty. The
+			// reasoning stays on the message (billed and rendered; this
+			// lane never sends it back).
 			assistant.Content = emptyResponseMarker
 			out <- MessageDelta{Delta: emptyResponseMarker}
 			return assistant, deepseek.Usage{}, finish, errReasoningOnlyEmpty

@@ -204,21 +204,40 @@ type streamChoice struct {
 type streamDelta struct {
 	Content   *string        `json:"content"`
 	ToolCalls []tcDeltaChunk `json:"tool_calls,omitempty"`
-	// ReasoningContent and Reasoning are the SAME thing under the two
-	// spellings third-party gateways use. DeepSeek / GLM / most OpenAI
-	// clones say `reasoning_content`; the OpenDesign Cloud gateway says
-	// `reasoning` (verified live 2026-12-03 —
-	// `{"delta":{"reasoning":"We need answer simple"}}`). Both are
-	// parsed; a chunk carrying both (never seen) concatenates in field
-	// order, which is harmless because either spelling alone is
-	// complete for any given gateway.
-	ReasoningContent string `json:"reasoning_content,omitempty"`
-	Reasoning        string `json:"reasoning,omitempty"`
+	// ReasoningContent and Reasoning are one concept under two gateway
+	// spellings: DeepSeek / GLM say `reasoning_content`, the OpenDesign
+	// Cloud gateway says `reasoning` (seen live 2026-12-03). Some
+	// servers send BOTH with the same text during a rename, so the two
+	// are alternatives, never concatenated (see reasoning()). Lenient:
+	// an optional field of an unexpected type must not fail the decode
+	// of a chunk that also carries the answer.
+	ReasoningContent lenientText `json:"reasoning_content,omitempty"`
+	Reasoning        lenientText `json:"reasoning,omitempty"`
 }
 
-// reasoning returns the chunk's chain-of-thought text across both wire
-// spellings.
-func (d streamDelta) reasoning() string { return d.ReasoningContent + d.Reasoning }
+// lenientText decodes a JSON string and silently treats any other JSON
+// value (null, object, number) as empty. Before reasoning was parsed
+// these keys were ignored outright, so a gateway that puts, say, an
+// object under `reasoning` must keep streaming exactly as it did.
+type lenientText string
+
+func (t *lenientText) UnmarshalJSON(b []byte) error {
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		*t = lenientText(s)
+	}
+	return nil
+}
+
+// reasoning returns the chunk's chain-of-thought text: reasoning_content
+// when present, else reasoning — a chunk carrying both must not double
+// the thinking on screen and in the transcript.
+func (d streamDelta) reasoning() string {
+	if d.ReasoningContent != "" {
+		return string(d.ReasoningContent)
+	}
+	return string(d.Reasoning)
+}
 
 type tcDeltaChunk struct {
 	Index    int        `json:"index"`
