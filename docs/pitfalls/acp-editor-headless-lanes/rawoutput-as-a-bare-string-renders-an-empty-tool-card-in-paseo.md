@@ -1,0 +1,6 @@
+### rawOutput as a bare string renders an empty tool card in Paseo
+- **Saw**: bash/git/read/grep/webfetch cards in Paseo showed only the command line (`$ git log`), never the output; `edit` (diff block) and kind=`other` cards rendered fine.
+- **Why**: after text content blocks were banned (3c1c03a2) the detail rode `rawOutput`, sent as a plain string for non-JSON results. Paseo's `mapToolDetail` runs `readRecord(snapshot.rawOutput)` (non-object → null) before its per-kind builders, which then read `["output","text"]` / `["content","text"]` / `["result",…]`. Only `buildDefaultToolDetail` (kind `other`) shows a raw value — the control that worked.
+- **Fix**: `acpToolOutput` (`cmd/seek/main.go`, live + session/load replay) wraps per kind: execute → `{output, exitCode?}` (exit code read off bash's `$ cmd\n(exit=N` header only), read/search → `{content}`, fetch → `{result}`, failure → `{error}`; edit/other keep the old shape. Card c_7caqcj.
+- **Lesson**: "the data is on the wire" is not "the client renders it" — read the client's detail builder (Paseo.app's `app.asar` ships readable JS), and use the kind that still works as the control.
+- **Refs**: `cmd/seek/acp_test.go` `TestACPToolOutput*`; sibling `acp-toolcallcontent-has-no-shape-…`.

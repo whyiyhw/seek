@@ -70,6 +70,73 @@ func findTurnDone(t *testing.T, events []llm.Event) llm.TurnDone {
 	return llm.TurnDone{}
 }
 
+// TestChatStream_ReasoningDelta pins the second-tier chain-of-thought
+// channel: both wire spellings (`reasoning_content` from DeepSeek/GLM and
+// `reasoning` from the OpenDesign gateway) must reach the caller as
+// llm.ReasoningDelta, in stream order, and count as "something was
+// emitted" (so a reasoning-only turn is not misread as an empty body and
+// retried).
+func TestChatStream_ReasoningDelta(t *testing.T) {
+	srv := sseServer(t, []string{
+		`{"choices":[{"delta":{"reasoning_content":"Let me "},"finish_reason":null}]}`,
+		`{"choices":[{"delta":{"reasoning":"think"},"finish_reason":null}]}`,
+		`{"choices":[{"delta":{"content":"42"},"finish_reason":null}]}`,
+		`{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2}}`,
+		`[DONE]`,
+	})
+	defer srv.Close()
+
+	ch, err := NewCompatible("k", srv.URL).ChatStream(context.Background(), llm.ChatRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reasoning, text string
+	for _, e := range drain(ch) {
+		switch v := e.(type) {
+		case llm.ReasoningDelta:
+			reasoning += v.Delta
+		case llm.TextDelta:
+			text += v.Delta
+		}
+	}
+	if reasoning != "Let me think" {
+		t.Errorf("reasoning = %q, want %q (both spellings concatenated)", reasoning, "Let me think")
+	}
+	if text != "42" {
+		t.Errorf("text = %q, want the answer only", text)
+	}
+}
+
+// TestChatStream_ReasoningOnlyIsNotEmpty: a pass that produced ONLY
+// reasoning must not be classified as an empty body — the retry policy
+// would otherwise re-issue the request and duplicate the thinking.
+func TestChatStream_ReasoningOnlyIsNotEmpty(t *testing.T) {
+	srv := sseServer(t, []string{
+		`{"choices":[{"delta":{"reasoning_content":"hmm"},"finish_reason":null}]}`,
+		`{"choices":[{"delta":{},"finish_reason":"length"}]}`,
+		`[DONE]`,
+	})
+	defer srv.Close()
+
+	ch, err := NewCompatible("k", srv.URL).ChatStream(context.Background(), llm.ChatRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := drain(ch)
+	var reasonings int
+	for _, e := range events {
+		if _, ok := e.(llm.ReasoningDelta); ok {
+			reasonings++
+		}
+	}
+	if reasonings != 1 {
+		t.Errorf("ReasoningDelta count = %d, want 1 (a retry would re-run the request)", reasonings)
+	}
+	if done := findTurnDone(t, events); done.FinishReason != "length" {
+		t.Errorf("finish = %q, want the upstream's own length", done.FinishReason)
+	}
+}
+
 // 1. Text-only stream, TurnDone has finish_reason=stop.
 func TestChatStream_TextOnly(t *testing.T) {
 	srv := sseServer(t, []string{

@@ -175,6 +175,19 @@ type TextDelta struct{ Delta string }
 
 func (TextDelta) llmEvent() {}
 
+// ReasoningDelta carries an incremental piece of the assistant's
+// chain-of-thought — the second-tier twin of pkg/deepseek's
+// EventReasoningDelta. Without it a thinking model behind a compatible
+// gateway streamed its CoT into the void: no reasoning region in the
+// TUI / ACP, and a reasoning-only turn misread as "zero deltas".
+//
+// It is an EVENT, not a request field: Message has no reasoning slot,
+// so no adapter ever sends reasoning back and text-only request bytes
+// are unchanged.
+type ReasoningDelta struct{ Delta string }
+
+func (ReasoningDelta) llmEvent() {}
+
 // ToolCallDone is emitted once per tool call when the full call has been
 // assembled (name + arguments complete). Providers that stream argument
 // fragments assemble them internally before emitting this event.

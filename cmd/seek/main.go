@@ -4583,12 +4583,8 @@ func acpUpdate(sessionID, cwd string, ev agent.Event, termID func(callID string)
 				u["_meta"] = acpTerminalMeta(tid, e.Args, cwd)
 			}
 		}
-		out := e.Result
-		if e.Err != nil {
-			out = e.Err.Error()
-		}
-		if out != "" {
-			u["rawOutput"] = acpRawValue(acpTruncate(out, acpRawCap))
+		if out := acpToolOutput(e.Name, e.Result, e.Err); out != nil {
+			u["rawOutput"] = out
 		}
 		return acp.SessionUpdate{SessionID: sessionID, Update: u}, true
 	case agent.ModelMigrated:
@@ -4670,6 +4666,72 @@ func acpRawValue(s string) any {
 		return v
 	}
 	return s
+}
+
+// acpToolOutput shapes a tool result as the object each paseo detail
+// builder reads. Paseo runs rawOutput through readRecord (non-object →
+// null) before its kind builders, so a bare string left every
+// execute/read/search/fetch card with only the command line and an empty
+// body (card c_7caqcj; checked against Paseo.app's bundled acp-agent.ts):
+//
+//	execute (bash/git/monitor) → {"output", "exitCode"?}  readString ["output","text"]
+//	read / search              → {"content"}              readString ["content","text"]
+//	fetch (webfetch)           → {"result"}               readString ["result","text","content"]
+//	failure                    → {"error"}                readErrorMessage ["message","error"]
+//	edit / think / other       → acpRawValue (the diff block or the
+//	                             default builder renders these; it shows
+//	                             a string or a parsed JSON value as-is)
+//
+// rawOutput is schema-unknown, so an object validates exactly like a
+// string — unlike a text content block, it cannot poison the update.
+func acpToolOutput(name, result string, err error) any {
+	if err != nil {
+		return map[string]any{"error": acpTruncate(err.Error(), acpRawCap)}
+	}
+	if result == "" {
+		return nil
+	}
+	text := acpTruncate(result, acpRawCap)
+	switch acpToolKind(name) {
+	case "execute":
+		out := map[string]any{"output": text}
+		if name == "bash" {
+			if code, ok := bashExitCode(result); ok {
+				out["exitCode"] = code
+			}
+		}
+		return out
+	case "read", "search":
+		return map[string]any{"content": text}
+	case "fetch":
+		return map[string]any{"result": text}
+	}
+	return acpRawValue(text)
+}
+
+// bashExitCode reads N off the bash tool's result header
+// ("$ cmd\n(exit=N, elapsed=…"; N is -1 for a killed command). Only the
+// header is trusted — a body that merely contains "(exit=" (git log of
+// a commit message, a denial note) yields no code, never a wrong one.
+func bashExitCode(result string) (int, bool) {
+	if !strings.HasPrefix(result, "$ ") {
+		return 0, false
+	}
+	const marker = "\n(exit="
+	i := strings.Index(result, marker)
+	if i < 0 {
+		return 0, false
+	}
+	rest := result[i+len(marker):]
+	end := strings.IndexAny(rest, ",)")
+	if end <= 0 {
+		return 0, false
+	}
+	n, err := strconv.Atoi(rest[:end])
+	if err != nil {
+		return 0, false
+	}
+	return n, true
 }
 
 // acpToolTitle builds the human title from the tool's args — the one
@@ -4773,9 +4835,10 @@ func acpToolLocations(args, cwd string) []map[string]any {
 // tool_call_update fail validation, so status:"completed" and
 // rawOutput never land and the call spins forever. A bad content item
 // doesn't degrade to "no preview", it poisons the whole update. Result
-// detail rides rawOutput (acpRawValue) for every tool; failures carry
-// their error text there too. Do not reintroduce text blocks without a
-// client that provably parses them.
+// detail rides rawOutput — kind-shaped by acpToolOutput as of
+// 2026-12-03, because a bare string renders an empty body on paseo —
+// for every tool; failures carry their error text there too. Do not
+// reintroduce text blocks without a client that provably parses them.
 func acpToolContent(name, args, result string, err error) []map[string]any {
 	if name != "edit" || err != nil {
 		return nil

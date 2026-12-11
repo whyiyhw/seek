@@ -87,13 +87,15 @@ func TestACPUpdate_Mapping(t *testing.T) {
 		t.Fatalf("bash args carry no path — no locations: %v", ts)
 	}
 
-	// tool call end (success + failure)
+	// Tool-call end, success: rawOutput is a KIND-SHAPED OBJECT, not a
+	// bare string — paseo's detail builders drop a string (readRecord),
+	// leaving an empty card body (card c_7caqcj).
 	teOK := upd(agent.ToolExecEnd{CallID: "c1", Name: "bash", Result: "ok", Args: `{"command":"ls"}`})
 	if teOK["sessionUpdate"] != "tool_call_update" || teOK["status"] != "completed" {
 		t.Fatalf("tool end ok → %v", teOK)
 	}
-	if teOK["rawOutput"] != "ok" {
-		t.Fatalf("tool end rawOutput (plain text stays string) → %v", teOK["rawOutput"])
+	if ro, ok := teOK["rawOutput"].(map[string]any); !ok || ro["output"] != "ok" {
+		t.Fatalf("bash rawOutput must be {output: …} → %T %v", teOK["rawOutput"], teOK["rawOutput"])
 	}
 	if _, has := teOK["content"]; has {
 		t.Fatalf("text content blocks must NOT be sent (they poison the whole update on paseo): %v", teOK)
@@ -102,8 +104,8 @@ func TestACPUpdate_Mapping(t *testing.T) {
 	if teErr["status"] != "failed" {
 		t.Fatalf("tool end err → %v", teErr)
 	}
-	if teErr["rawOutput"] != "boom" {
-		t.Fatalf("tool end err rawOutput → %v", teErr["rawOutput"])
+	if ro, ok := teErr["rawOutput"].(map[string]any); !ok || ro["error"] != "boom" {
+		t.Fatalf("failed rawOutput must be {error: …} → %T %v", teErr["rawOutput"], teErr["rawOutput"])
 	}
 }
 
@@ -157,6 +159,124 @@ func TestACPRawValue(t *testing.T) {
 	}
 	if _, ok := acpRawValue(`{"a":1`).(string); !ok {
 		t.Errorf("truncated JSON degrades to string: %T", acpRawValue(`{"a":1`))
+	}
+}
+
+// TestACPToolOutput pins the kind-shaped rawOutput wrappers. This is the
+// regression test for the "Shell card shows only the command" bug: paseo's
+// per-kind detail builders read rawOutput via readRecord(), which drops any
+// non-object value, so a bare string loses the whole body.
+func TestACPToolOutput(t *testing.T) {
+	body := "$ git log\n(exit=0, elapsed=12ms)\noneline-one\noneline-two\n"
+
+	out, ok := acpToolOutput("bash", body, nil).(map[string]any)
+	if !ok || out["output"] != body {
+		t.Fatalf("bash → {output: text} → %T %v", acpToolOutput("bash", body, nil), acpToolOutput("bash", body, nil))
+	}
+	if code, ok := out["exitCode"].(int); !ok || code != 0 {
+		t.Errorf("bash exitCode = %v, want 0 parsed from the header", out["exitCode"])
+	}
+	// Non-zero code: the failing command's real status rides through.
+	if out, ok := acpToolOutput("bash", "$ false\n(exit=1, elapsed=2ms)\n", nil).(map[string]any); !ok || out["exitCode"] != 1 {
+		t.Fatalf("bash non-zero → %v", acpToolOutput("bash", "$ false\n(exit=1, elapsed=2ms)\n", nil))
+	}
+
+	// git + monitor ride the same execute shape.
+	if out, ok := acpToolOutput("git", "a1b2c3d subject\n", nil).(map[string]any); !ok || out["output"] != "a1b2c3d subject\n" {
+		t.Fatalf("git → %v", acpToolOutput("git", "a1b2c3d subject\n", nil))
+	}
+	if _, has := acpToolOutput("git", "a1b2c3d subject\n", nil).(map[string]any)["exitCode"]; has {
+		t.Errorf("git output has no (exit=…) header — exitCode must be omitted")
+	}
+
+	// read / search carry {content: text}; webfetch carries {result: text}.
+	if out, ok := acpToolOutput("read", "package main\n", nil).(map[string]any); !ok || out["content"] != "package main\n" {
+		t.Fatalf("read → %v", acpToolOutput("read", "package main\n", nil))
+	}
+	if out, ok := acpToolOutput("grep", "a.go:1: hit\n", nil).(map[string]any); !ok || out["content"] != "a.go:1: hit\n" {
+		t.Fatalf("grep → %v", acpToolOutput("grep", "a.go:1: hit\n", nil))
+	}
+	if out, ok := acpToolOutput("webfetch", "page body\n", nil).(map[string]any); !ok || out["result"] != "page body\n" {
+		t.Fatalf("webfetch → %v", acpToolOutput("webfetch", "page body\n", nil))
+	}
+
+	// Failures carry {error: text} — readErrorMessage reads ["message","error"].
+	if out, ok := acpToolOutput("bash", "", errors.New("permission denied")).(map[string]any); !ok || out["error"] != "permission denied" {
+		t.Fatalf("failure → %v", acpToolOutput("bash", "", errors.New("permission denied")))
+	}
+
+	// Empty result with no error carries no rawOutput at all.
+	if out := acpToolOutput("read", "", nil); out != nil {
+		t.Fatalf("empty result → nil, got %v", out)
+	}
+
+	// edit/write keep the OLD acpRawValue shape: an edit card renders its
+	// diff block instead, and any non-wrapped tool must not regress the
+	// "other" JSON fallback.
+	if out := acpToolOutput("edit", "Applied 1 edit to a.go", nil); out != "Applied 1 edit to a.go" {
+		t.Fatalf("edit keeps raw text (diff block carries the change), got %T %v", out, out)
+	}
+	if out, ok := acpToolOutput("memory_observe", `{"ok":true}`, nil).(map[string]any); !ok || out["ok"] != true {
+		t.Fatalf("other tools keep the JSON parse fallback, got %T %v", out, out)
+	}
+
+	// Truncation happens inside the wrapper, rune-safe (acpRawCap).
+	long := strings.Repeat("界", acpRawCap/3+10)
+	out, ok = acpToolOutput("read", long, nil).(map[string]any)
+	if !ok {
+		t.Fatalf("long read → %T", acpToolOutput("read", long, nil))
+	}
+	if s, _ := out["content"].(string); !utf8.ValidString(s) || !strings.HasSuffix(s, "…[truncated]") {
+		t.Fatalf("truncated content is not rune-safe/capped: %q", s[len(s)-20:])
+	}
+}
+
+// TestACPUpdate_ReasoningDelta: a second-tier lane's chain-of-thought
+// reaches the client on the thought channel, exactly like the DeepSeek
+// lane's. (Before llm.ReasoningDelta the compatible adapters dropped it,
+// so OpenDesign/GLM/OpenCode turns showed no thinking at all.)
+func TestACPUpdate_ReasoningDelta(t *testing.T) {
+	u, ok := acpUpdate("s1", "/proj", agent.MessageDelta{Delta: "需要先算一下", Reasoning: true}, nil)
+	if !ok {
+		t.Fatal("a reasoning delta must surface")
+	}
+	m := u.Update.(map[string]any)
+	if m["sessionUpdate"] != "agent_thought_chunk" {
+		t.Fatalf("sessionUpdate = %v, want agent_thought_chunk", m["sessionUpdate"])
+	}
+	if c, _ := m["content"].(map[string]any); c["text"] != "需要先算一下" {
+		t.Fatalf("thought text lost: %v", m)
+	}
+}
+
+// TestBashExitCode pins the header parse (and its fail-soft edges).
+func TestBashExitCode(t *testing.T) {
+	cases := []struct {
+		in   string
+		want int
+		ok   bool
+	}{
+		{"$ ls\n(exit=0, elapsed=3ms)\nfoo\n", 0, true},
+		{"$ false\n(exit=1, elapsed=2ms)\n", 1, true},
+		{"$ gtimeout\n(exit=137, elapsed=10s, TIMED OUT)\n", 137, true},
+		{"$ cd /tmp && ls\n(exit=0)\n", 0, true},
+		{"permission denied: no header here", 0, false},
+		{"", 0, false},
+		{"(exit=abc)", 0, false},
+		// A killed command (client-terminal timeout) reports -1.
+		{"$ sleep 9\n(exit=-1, elapsed=200ms, TIMED OUT)\n", -1, true},
+		// Only the header counts: "(exit=" inside the body or without the
+		// "$ " first line yields nothing, never a wrong code.
+		{"a1b2 fix (exit=3 on retry)\n", 0, false},
+		{"$ echo hi\nhi (exit=9)\n", 0, false},
+		{"$ x\n(exit=, elapsed=1ms)\n", 0, false},
+		{"$ x\n(exit=12", 0, false},
+	}
+	for _, c := range cases {
+		got, ok := bashExitCode(c.in)
+		if ok != c.ok || (ok && got != c.want) {
+			t.Errorf("bashExitCode(%.30q) = %d,%v want %d,%v", c.in, got, ok, c.want, c.ok)
+		}
 	}
 }
 
@@ -769,5 +889,69 @@ func TestACPUpdate_ModelMigrated(t *testing.T) {
 	}
 	if u.SessionID != "s1" {
 		t.Fatalf("sessionId = %q", u.SessionID)
+	}
+}
+
+// TestACPToolOutput_Edges: failure modes of the kind-shaped wrapper that
+// the main table above does not reach.
+func TestACPToolOutput_Edges(t *testing.T) {
+	// An error wins over a non-empty result (the failed card reads
+	// readErrorMessage(rawOutput)), and long errors are capped too.
+	long := strings.Repeat("e", acpRawCap+100)
+	out, ok := acpToolOutput("bash", "$ x\n(exit=1, elapsed=1ms)\n", errors.New(long)).(map[string]any)
+	if !ok || len(out) != 1 {
+		t.Fatalf("error must be the only key, got %v", out)
+	}
+	if s, _ := out["error"].(string); !strings.HasSuffix(s, "…[truncated]") || len(s) > acpRawCap+32 {
+		t.Fatalf("error text not capped: len=%d", len(s))
+	}
+	// Truncated execute output: still {output}, exitCode parsed off the
+	// UNtruncated header.
+	big := "$ cat big\n(exit=0, elapsed=1ms)\n" + strings.Repeat("x", acpRawCap*2)
+	out, _ = acpToolOutput("bash", big, nil).(map[string]any)
+	if s, _ := out["output"].(string); len(s) > acpRawCap+32 || !strings.HasSuffix(s, "…[truncated]") {
+		t.Fatalf("execute output not capped: len=%d", len(s))
+	}
+	if out["exitCode"] != 0 {
+		t.Fatalf("exitCode lost on truncated output: %v", out["exitCode"])
+	}
+	// git output that happens to contain the bash header text must not
+	// grow an exitCode (only bash results carry the header).
+	gitOut := "$ fake\n(exit=7, elapsed=1ms)\n"
+	if _, has := acpToolOutput("git", gitOut, nil).(map[string]any)["exitCode"]; has {
+		t.Fatal("git must never carry a parsed exitCode")
+	}
+	// monitor rides execute; list_dir rides read.
+	if out, _ := acpToolOutput("monitor", "job 1 running", nil).(map[string]any); out["output"] != "job 1 running" {
+		t.Fatalf("monitor → %v", out)
+	}
+	if out, _ := acpToolOutput("list_dir", "a.go\nb.go", nil).(map[string]any); out["content"] != "a.go\nb.go" {
+		t.Fatalf("list_dir → %v", out)
+	}
+	// A JSON-looking read result stays wrapped text (the read builder
+	// reads a STRING under content), not a parsed object.
+	if out, _ := acpToolOutput("read", `{"a":1}`, nil).(map[string]any); out["content"] != `{"a":1}` {
+		t.Fatalf("read of JSON text → %v", out)
+	}
+}
+
+// TestACPUpdate_TerminalBlockKeepsObjectRawOutput: on the client-terminal
+// lane the closing update carries BOTH the terminal block and the
+// kind-shaped rawOutput (the fallback for clients without terminals).
+func TestACPUpdate_TerminalBlockKeepsObjectRawOutput(t *testing.T) {
+	end := agent.ToolExecEnd{CallID: "c1", Name: "bash", Args: `{"command":"false"}`,
+		Result: "$ false\n(exit=1, elapsed=1ms)\n"}
+	got, ok := acpUpdate("s", "/proj", end, func(string) string { return "term-1" })
+	if !ok {
+		t.Fatal("no update")
+	}
+	u := got.Update.(map[string]any)
+	blocks, _ := u["content"].([]map[string]any)
+	if len(blocks) != 1 || blocks[0]["type"] != "terminal" {
+		t.Fatalf("content = %v, want the terminal block", u["content"])
+	}
+	ro, ok := u["rawOutput"].(map[string]any)
+	if !ok || ro["exitCode"] != 1 || ro["output"] != end.Result {
+		t.Fatalf("rawOutput = %T %v, want {output, exitCode:1}", u["rawOutput"], u["rawOutput"])
 	}
 }

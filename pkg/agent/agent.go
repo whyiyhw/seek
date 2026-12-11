@@ -1370,9 +1370,10 @@ var errReasoningOnlyEmpty = errors.New("agent: model returned an empty response 
 // (the UI block was never opened) AND the response closed with a
 // non-stop finish reason. In practice that is finish_reason="length"
 // with zero deltas — every completion token went into the provider's
-// hidden reasoning, which the second-tier lanes cannot see at all
-// (pkg/llm has no reasoning channel, so `started` stays false and the
-// reasoning-only salvage above never matches).
+// hidden reasoning that the lane cannot see. The openai-compatible
+// adapter now streams reasoning as llm.ReasoningDelta (card c_7caqcj), so
+// there a visible-reasoning turn takes the salvage path instead; the
+// anthropic / gemini adapters still map no reasoning event.
 //
 // Same sentinel TEXT as its siblings on purpose: it is the same user-
 // visible failure. Separate IDENTITY because both the retry decision and
@@ -1761,6 +1762,21 @@ func (a *Agent) runTurnLLM(ctx context.Context, out chan<- Event) (deepseek.Mess
 
 	for ev := range stream {
 		switch e := ev.(type) {
+		case llm.ReasoningDelta:
+			// Chain-of-thought, same shape as the DeepSeek lane's
+			// EventReasoningDelta: it accumulates on the assistant
+			// message (persisted, replayed by ACP session/load) and
+			// streams with Reasoning=true (TUI reasoning region, ACP
+			// agent_thought_chunk). It never reaches this lane's wire:
+			// msgsToLLMWithAttachments has no reasoning slot to copy
+			// it into, so request bytes are unchanged.
+			if !started {
+				out <- MessageStart{Message: assistant}
+				started = true
+			}
+			assistant.ReasoningContent += e.Delta
+			out <- MessageDelta{Delta: e.Delta, Reasoning: true}
+
 		case llm.TextDelta:
 			if !started {
 				out <- MessageStart{Message: assistant}
@@ -1822,14 +1838,20 @@ func (a *Agent) runTurnLLM(ctx context.Context, out chan<- Event) (deepseek.Mess
 	// marker booked as content so Prompt self-heals instead of dying; the
 	// !started + odd-finish shape is errBudgetExhaustedEmpty, which books
 	// budgetExhaustedMarker through the loop's MessageStart path (card
-	// c_lh6tlq — on this lane it is the COMMON shape, because pkg/llm has
-	// no reasoning channel at all: hidden thinking burns the budget, no
-	// delta ever arrives, `started` stays false, and finish is "length").
+	// c_lh6tlq — hidden thinking burns the budget, no delta arrives,
+	// `started` stays false, finish is "length". Since llm.ReasoningDelta
+	// (card c_7caqcj) a compatible gateway that streams its reasoning
+	// opens the block instead and lands in the salvage branch.)
 	if assistant.Content == "" && len(assistant.ToolCalls) == 0 {
 		if !started && (finish == "" || finish == "stop") {
 			return assistant, deepseek.Usage{}, finish, errEmptyResponse
 		}
 		if started {
+			// Reasoning already streamed (llm.ReasoningDelta): the block
+			// is open and the thinking is on screen, so this is the
+			// reasoning-only salvage, not a budget-exhausted empty. The
+			// reasoning stays on the message (billed and rendered; this
+			// lane never sends it back).
 			assistant.Content = emptyResponseMarker
 			out <- MessageDelta{Delta: emptyResponseMarker}
 			return assistant, deepseek.Usage{}, finish, errReasoningOnlyEmpty
