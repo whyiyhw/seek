@@ -56,12 +56,7 @@ func parseFileURI(uri, cwd string) (fileTarget, bool) {
 	if err != nil || !strings.EqualFold(u.Scheme, "file") || u.Path == "" {
 		return fileTarget{}, false
 	}
-	p := u.Path
-	// file:///C:/x → "/C:/x" on Windows; drop the leading slash.
-	if runtime.GOOS == "windows" && len(p) > 2 && p[0] == '/' && p[2] == ':' {
-		p = p[1:]
-	}
-	p = filepath.Clean(filepath.FromSlash(p))
+	p := filepath.Clean(filepath.FromSlash(fileURIPath(u, runtime.GOOS)))
 	if cwd != "" {
 		if rel, err := filepath.Rel(cwd, p); err == nil && rel != ".." &&
 			!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
@@ -80,6 +75,31 @@ func parseFileURI(uri, cwd string) (fileTarget, bool) {
 	}
 	return t, true
 }
+
+// fileURIPath is the slash-form OS path a file URI names on goos. On
+// Windows the URI authority is part of the path: file:///C:/x and
+// file:///c%3A/x (VS Code) carry the drive in the path, file://C:/x puts
+// it in the host, and file://server/share/x is the UNC path
+// //server/share/x. Dropping the host would silently re-root the file
+// at the current drive (\share\x). Elsewhere the host is ignored.
+func fileURIPath(u *url.URL, goos string) string {
+	p := u.Path
+	if goos != "windows" {
+		return p
+	}
+	h := u.Host
+	switch {
+	case len(h) == 2 && h[1] == ':' && isASCIILetter(h[0]):
+		return h + p
+	case h != "" && !strings.EqualFold(h, "localhost"):
+		return "//" + h + p
+	case len(p) > 2 && p[0] == '/' && p[2] == ':':
+		return p[1:] // "/C:/x" → "C:/x"
+	}
+	return p
+}
+
+func isASCIILetter(c byte) bool { return 'a' <= c|0x20 && c|0x20 <= 'z' }
 
 // ref is the reference form of a file target: "@path" — the TUI's
 // @-mention token (internal/tui/filepicker.go), which the file router
