@@ -194,7 +194,21 @@ type streamChoice struct {
 type streamDelta struct {
 	Content   *string        `json:"content"`
 	ToolCalls []tcDeltaChunk `json:"tool_calls,omitempty"`
+	// ReasoningContent and Reasoning are the SAME thing under the two
+	// spellings third-party gateways use. DeepSeek / GLM / most OpenAI
+	// clones say `reasoning_content`; the OpenDesign Cloud gateway says
+	// `reasoning` (verified live 2026-12-03 —
+	// `{"delta":{"reasoning":"We need answer simple"}}`). Both are
+	// parsed; a chunk carrying both (never seen) concatenates in field
+	// order, which is harmless because either spelling alone is
+	// complete for any given gateway.
+	ReasoningContent string `json:"reasoning_content,omitempty"`
+	Reasoning        string `json:"reasoning,omitempty"`
 }
+
+// reasoning returns the chunk's chain-of-thought text across both wire
+// spellings.
+func (d streamDelta) reasoning() string { return d.ReasoningContent + d.Reasoning }
 
 type tcDeltaChunk struct {
 	Index    int        `json:"index"`
@@ -627,6 +641,10 @@ func readStreamBody(ctx context.Context, body io.ReadCloser, out chan<- llm.Even
 			res.cachedTokens = chunk.Usage.cachedTokens()
 		}
 		for _, ch := range chunk.Choices {
+			if text := ch.Delta.reasoning(); text != "" {
+				out <- llm.ReasoningDelta{Delta: text}
+				res.emittedAny = true
+			}
 			if ch.Delta.Content != nil && *ch.Delta.Content != "" {
 				out <- llm.TextDelta{Delta: *ch.Delta.Content}
 				res.emittedAny = true

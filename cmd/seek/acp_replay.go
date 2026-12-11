@@ -31,14 +31,15 @@ import (
 //   - user          → user_message_chunk with the text as stored. Marker
 //     blocks ("[image: …", "[file: …") ride along as plain text: the
 //     client's job is to show what was said, not to re-attach bytes.
-//   - assistant     → agent_message_chunk for Content (reasoning_content
-//     is not persisted into history by the agent, so there is nothing to
-//     put on the thought channel), then one tool_call per ToolCall with
-//     status completed — by definition anything in a saved transcript
-//     already ran.
-//   - tool          → tool_call_update for that CallID carrying
-//     rawOutput; the call itself was announced by the preceding
-//     assistant message.
+//   - assistant     → agent_thought_chunk for ReasoningContent (it IS
+//     persisted on the message, and a live turn would have filled the
+//     client's reasoning region — 2026-12-03), then
+//     agent_message_chunk for Content, then one tool_call per ToolCall
+//     with status completed — by definition anything in a saved
+//     transcript already ran.
+//   - tool          → tool_call_update for that CallID carrying the
+//     kind-shaped rawOutput (acpToolOutput); the call itself was
+//     announced by the preceding assistant message.
 //
 // Empty content is skipped rather than emitted as an empty chunk: some
 // clients create a new message bubble per chunk, and an empty one
@@ -69,6 +70,18 @@ func acpReplayUpdates(sessionID string, msgs []deepseek.Message, cwd string) []a
 			})
 
 		case deepseek.RoleAssistant:
+			// reasoning_content IS persisted now (pkg/deepseek.Message
+			// carries it with a json tag, and both lanes fill it), so a
+			// saved turn that thought before it answered replays its
+			// thinking on the thought channel — the same region a live
+			// turn would have filled (2026-12-03, card
+			// acp-output-and-thinking).
+			if m.ReasoningContent != "" {
+				emit(map[string]any{
+					"sessionUpdate": "agent_thought_chunk",
+					"content":       map[string]any{"type": "text", "text": m.ReasoningContent},
+				})
+			}
 			if m.Content != "" {
 				emit(map[string]any{
 					"sessionUpdate": "agent_message_chunk",
@@ -103,8 +116,8 @@ func acpReplayUpdates(sessionID string, msgs []deepseek.Message, cwd string) []a
 			if name := toolNames[m.ToolCallID]; name != "" {
 				u["name"] = name
 			}
-			if m.Content != "" {
-				u["rawOutput"] = acpRawValue(acpTruncate(m.Content, acpRawCap))
+			if out := acpToolOutput(toolNames[m.ToolCallID], m.Content, nil); out != nil {
+				u["rawOutput"] = out
 			}
 			emit(u)
 		}

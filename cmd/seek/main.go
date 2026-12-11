@@ -4420,12 +4420,8 @@ func acpUpdate(sessionID, cwd string, ev agent.Event) (acp.SessionUpdate, bool) 
 		if content := acpToolContent(e.Name, e.Args, e.Result, e.Err); content != nil {
 			u["content"] = content
 		}
-		out := e.Result
-		if e.Err != nil {
-			out = e.Err.Error()
-		}
-		if out != "" {
-			u["rawOutput"] = acpRawValue(acpTruncate(out, acpRawCap))
+		if out := acpToolOutput(e.Name, e.Result, e.Err); out != nil {
+			u["rawOutput"] = out
 		}
 		return acp.SessionUpdate{SessionID: sessionID, Update: u}, true
 	case agent.ModelMigrated:
@@ -4480,6 +4476,83 @@ func acpRawValue(s string) any {
 		return v
 	}
 	return s
+}
+
+// acpToolOutput shapes a tool result for paseo's detail panel.
+//
+// Why this exists (card acp-output-and-thinking): sending the raw text
+// string loses the whole body of every non-edit tool card. Paseo's
+// `mergeToolSnapshot` keeps rawOutput as-is, but its per-kind detail
+// builders all go through `readRecord(rawOutput)` — `isRecord()` is
+// `typeof value === "object" && value !== null`, so a STRING is dropped
+// and `buildShellToolDetail`'s `readString(rawOutput, ["output"])`
+// returns undefined. The card then renders only the command line
+// (`$ git log`) with an empty body — the reported symptom.
+//
+// So: same text, wrapped in the object each kind's builder reads
+// (paseo packages/server/.../acp-agent.ts):
+//
+//	execute (bash/git/monitor) → {"output": text, "exitCode": N?}
+//	read    (read/list_dir/references) → {"content": text}
+//	search  (grep)                     → {"content": text}
+//	fetch   (webfetch)                 → {"result": text}
+//	errors                             → {"error": text} (readErrorMessage
+//	                                     reads ["message","error"])
+//	edit/write and everything else     → the old acpRawValue shape (an
+//	                                     edit card renders its diff block
+//	                                     instead, and "other" only
+//	                                     JSON-renders whatever it gets).
+//
+// rawOutput is `z.unknown()` in the ACP schema, so an object is exactly
+// as legal as a string — and, unlike a text content block (which
+// paseo's client zod rejects, see 3c1c03a2), it cannot poison the
+// update.
+func acpToolOutput(name, result string, err error) any {
+	if err != nil {
+		return map[string]any{"error": acpTruncate(err.Error(), acpRawCap)}
+	}
+	if result == "" {
+		return nil
+	}
+	text := acpTruncate(result, acpRawCap)
+	switch acpToolKind(name) {
+	case "execute":
+		out := map[string]any{"output": text}
+		if code, ok := bashExitCode(result); ok {
+			out["exitCode"] = code
+		}
+		return out
+	case "read", "search":
+		return map[string]any{"content": text}
+	case "fetch":
+		return map[string]any{"result": text}
+	}
+	return acpRawValue(text)
+}
+
+// bashExitCode pulls the exit code out of the bash tool's result header
+// ("$ cmd\n(exit=3, elapsed=…"). Best-effort: a result without the
+// header (a denial message, a monitor note) simply carries no
+// exitCode, and paseo renders the output alone.
+func bashExitCode(result string) (int, bool) {
+	const marker = "(exit="
+	i := strings.Index(result, marker)
+	if i < 0 {
+		return 0, false
+	}
+	rest := result[i+len(marker):]
+	end := 0
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0, false
+	}
+	n, err := strconv.Atoi(rest[:end])
+	if err != nil {
+		return 0, false
+	}
+	return n, true
 }
 
 // acpToolTitle builds the human title from the tool's args — the one
@@ -4583,9 +4656,10 @@ func acpToolLocations(args, cwd string) []map[string]any {
 // tool_call_update fail validation, so status:"completed" and
 // rawOutput never land and the call spins forever. A bad content item
 // doesn't degrade to "no preview", it poisons the whole update. Result
-// detail rides rawOutput (acpRawValue) for every tool; failures carry
-// their error text there too. Do not reintroduce text blocks without a
-// client that provably parses them.
+// detail rides rawOutput — kind-shaped by acpToolOutput as of
+// 2026-12-03, because a bare string renders an empty body on paseo —
+// for every tool; failures carry their error text there too. Do not
+// reintroduce text blocks without a client that provably parses them.
 func acpToolContent(name, args, result string, err error) []map[string]any {
 	if name != "edit" || err != nil {
 		return nil

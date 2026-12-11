@@ -63,8 +63,12 @@ func TestACPReplayUpdates_Mapping(t *testing.T) {
 	if upd["toolCallId"] != "c1" || upd["status"] != "completed" || upd["name"] != "read" {
 		t.Fatalf("tool_call_update = %+v", upd)
 	}
-	if upd["rawOutput"] != "package main" {
-		t.Fatalf("tool_call_update rawOutput = %v", upd["rawOutput"])
+	// rawOutput is the kind-shaped object (read → {content}), NOT a bare
+	// string: paseo's read card needs readRecord(rawOutput) to be an
+	// object or the body renders empty.
+	ro, ok := upd["rawOutput"].(map[string]any)
+	if !ok || ro["content"] != "package main" {
+		t.Fatalf("tool_call_update rawOutput = %T %v, want {content: package main}", upd["rawOutput"], upd["rawOutput"])
 	}
 	// The user chunk keeps the marker text verbatim (the transcript is
 	// self-describing; replay must not re-attach or strip bytes).
@@ -92,6 +96,38 @@ func TestACPReplayUpdates_SystemSkippedAndSessionIDStamped(t *testing.T) {
 	}
 	if strings.Contains(ups[0].Update.(map[string]any)["content"].(map[string]any)["text"].(string), "old prompt") {
 		t.Fatal("system prompt leaked into the replay")
+	}
+}
+
+// TestACPReplayUpdates_ReplaysThinking: a saved assistant turn that
+// thought before it answered replays that thinking on the thought
+// channel, BEFORE the answer chunk — the same order a live turn produced
+// (2026-12-03, card acp-output-and-thinking).
+func TestACPReplayUpdates_ReplaysThinking(t *testing.T) {
+	ups := acpReplayUpdates("s", []deepseek.Message{
+		{Role: deepseek.RoleAssistant, ReasoningContent: "weighing options", Content: "the answer"},
+		{Role: deepseek.RoleAssistant, ReasoningContent: "tool-call CoT", ToolCalls: []deepseek.ToolCall{{
+			ID: "c1", Type: "function",
+			Function: deepseek.ToolCallFunc{Name: "bash", Arguments: `{"command":"ls"}`},
+		}}},
+	}, "/proj")
+	if len(ups) != 4 {
+		t.Fatalf("updates = %d, want 4 (thought+message, then thought+tool_call): %+v", len(ups), ups)
+	}
+	kinds := []string{}
+	for _, u := range ups {
+		kinds = append(kinds, u.Update.(map[string]any)["sessionUpdate"].(string))
+	}
+	if want := []string{"agent_thought_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call"}; !slices.Equal(kinds, want) {
+		t.Fatalf("order = %v, want %v", kinds, want)
+	}
+	if txt := ups[0].Update.(map[string]any)["content"].(map[string]any)["text"]; txt != "weighing options" {
+		t.Fatalf("thought text = %v", txt)
+	}
+	// An assistant turn with tool calls and no text emits its thought then
+	// the call — no empty message chunk in between.
+	if txt := ups[2].Update.(map[string]any)["content"].(map[string]any)["text"]; txt != "tool-call CoT" {
+		t.Fatalf("tool-call thought text = %v", txt)
 	}
 }
 
