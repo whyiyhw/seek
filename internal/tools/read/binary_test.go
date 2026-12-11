@@ -263,18 +263,6 @@ func TestRead_TextOutputUnchanged(t *testing.T) {
 	}
 }
 
-// Malformed WebP headers of every length must not panic the parser.
-func TestWebpDims_NoPanicOnAnyPrefix(t *testing.T) {
-	full := webpHeader("VP8 ", []byte{0, 0, 0, 0x9D, 0x01, 0x2A, 0x80, 0x02, 0xE0, 0x01})
-	for _, chunk := range []string{"VP8X", "VP8 ", "VP8L", "ZZZZ"} {
-		b := append([]byte{}, full...)
-		copy(b[12:16], chunk)
-		for n := 0; n <= len(b); n++ {
-			webpDims(b[:n])
-		}
-	}
-}
-
 // Concurrent reads of the same binary file share nothing mutable.
 func TestRead_BinaryConcurrent(t *testing.T) {
 	tool, dir := testReadTool(t)

@@ -3,7 +3,6 @@ package read
 import (
 	"bufio"
 	"bytes"
-	"encoding/binary"
 	"fmt"
 	"image"
 	"image/gif"
@@ -13,6 +12,8 @@ import (
 	"net/http"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/whyiyhw/seek/internal/imgfit"
 )
 
 // sniffLen is how much of a file binary detection looks at — the first
@@ -89,7 +90,7 @@ func imageFormat(head []byte) string {
 // SOF past headerScanLimit) is ok=false — never an error or a panic.
 func imageDims(format string, head []byte, r io.Reader) (w, h int, ok bool) {
 	if format == "WebP" {
-		return webpDims(head)
+		return imgfit.WebPSize(head)
 	}
 	var (
 		cfg image.Config
@@ -108,41 +109,6 @@ func imageDims(format string, head []byte, r io.Reader) (w, h int, ok bool) {
 		return 0, 0, false
 	}
 	return cfg.Width, cfg.Height, true
-}
-
-// webpDims reads the canvas size from the first chunk of a RIFF/WEBP
-// file (the stdlib has no WebP decoder): VP8X extended, VP8 lossy, or
-// VP8L lossless. Layouts per the WebP container / bitstream specs.
-func webpDims(b []byte) (w, h int, ok bool) {
-	if len(b) < 16 {
-		return 0, 0, false
-	}
-	need := 30
-	if string(b[12:16]) == "VP8L" {
-		need = 25
-	}
-	if len(b) < need {
-		return 0, 0, false
-	}
-	le24 := func(p []byte) int { return int(p[0]) | int(p[1])<<8 | int(p[2])<<16 }
-	switch string(b[12:16]) {
-	case "VP8X": // flags(4) then canvas width-1, height-1 as 24-bit LE
-		return 1 + le24(b[24:27]), 1 + le24(b[27:30]), true
-	case "VP8 ": // frame tag(3), start code 9D 01 2A, then 14-bit LE dims
-		if b[23] != 0x9D || b[24] != 0x01 || b[25] != 0x2A {
-			return 0, 0, false
-		}
-		w = int(binary.LittleEndian.Uint16(b[26:28]) & 0x3FFF)
-		h = int(binary.LittleEndian.Uint16(b[28:30]) & 0x3FFF)
-		return w, h, w > 0 && h > 0
-	case "VP8L": // signature 0x2F, then width-1 and height-1 as 14 bits each
-		if b[20] != 0x2F {
-			return 0, 0, false
-		}
-		bits := binary.LittleEndian.Uint32(b[21:25])
-		return 1 + int(bits&0x3FFF), 1 + int(bits>>14&0x3FFF), true
-	}
-	return 0, 0, false
 }
 
 // validUTF8Head reports whether head is valid UTF-8, tolerating a rune
