@@ -1,6 +1,7 @@
 # 更新日志（CHANGELOG）
 
 ## 已进 main、未部署
+- c_ybvcj5：CI 偶发：macOS 上 TestAskUserLane_PrintModeSaysRephrase/ask_user 的子进程 0.14s 就关了 stdout
 
 ## v0.15.0（2026-12-11）
 

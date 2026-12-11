@@ -82,7 +82,7 @@ const (
 type askLaneChild struct {
 	cmd    *exec.Cmd
 	lines  chan jsonLine
-	stderr strings.Builder
+	stderr *lockedStderr
 	done   chan error
 }
 
@@ -117,12 +117,9 @@ func startAskLaneChild(t *testing.T, backendURL, workDir string) *askLaneChild {
 		"SEEK_NO_WEBSEARCH=1",
 		"SEEK_AUTO_DISTILL=0",
 	)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatalf("stdout pipe: %v", err)
-	}
-	c := &askLaneChild{cmd: cmd, lines: make(chan jsonLine, 64), done: make(chan error, 1)}
-	cmd.Stderr = &c.stderr
+	stdout, closeWriter, abandonReader := stdoutStream(cmd)
+	c := &askLaneChild{cmd: cmd, lines: make(chan jsonLine, 64), stderr: &lockedStderr{}, done: make(chan error, 1)}
+	cmd.Stderr = c.stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -138,9 +135,14 @@ func startAskLaneChild(t *testing.T, backendURL, workDir string) *askLaneChild {
 			c.lines <- l
 		}
 	}()
-	go func() { c.done <- cmd.Wait() }()
+	go func() {
+		err := cmd.Wait()
+		closeWriter() // after Wait: every byte is already in the pipe
+		c.done <- err
+	}()
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
+		abandonReader()
 		select {
 		case <-c.done:
 		case <-time.After(10 * time.Second):
@@ -168,7 +170,12 @@ func TestAskUserLane_PrintModeSaysRephrase(t *testing.T) {
 				select {
 				case l, ok := <-c.lines:
 					if !ok {
-						t.Fatalf("stdout closed before %s finished\nstderr:\n%s", tc.tool, c.stderr.String())
+						// Reap first, then read stderr: printing stderr
+						// before Wait truncated the lines that explain the
+						// exit (c_ybvcj5).
+						err, reaped := reapThenSnapshot(c.done, 10*time.Second)
+						t.Fatalf("stdout closed before %s finished (child %s)\nstderr:\n%s",
+							tc.tool, exitPhrase(err, reaped, 10*time.Second), c.stderr.String())
 					}
 					if l.Type != "tool_end" || l.Name != tc.tool {
 						continue

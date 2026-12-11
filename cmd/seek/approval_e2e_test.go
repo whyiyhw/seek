@@ -73,7 +73,7 @@ type approvalChild struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
 	lines  chan jsonLine // every stdout JSONL line, as it lands
-	stderr strings.Builder
+	stderr *lockedStderr
 	done   chan error
 }
 
@@ -114,12 +114,9 @@ func startApprovalChild(t *testing.T, backendURL, workDir string, extra ...strin
 	if err != nil {
 		t.Fatalf("stdin pipe: %v", err)
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatalf("stdout pipe: %v", err)
-	}
-	c := &approvalChild{cmd: cmd, stdin: stdin, lines: make(chan jsonLine, 64), done: make(chan error, 1)}
-	cmd.Stderr = &c.stderr
+	stdout, closeWriter, abandonReader := stdoutStream(cmd)
+	c := &approvalChild{cmd: cmd, stdin: stdin, lines: make(chan jsonLine, 64), stderr: &lockedStderr{}, done: make(chan error, 1)}
+	cmd.Stderr = c.stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -135,10 +132,15 @@ func startApprovalChild(t *testing.T, backendURL, workDir string, extra ...strin
 			c.lines <- l
 		}
 	}()
-	go func() { c.done <- cmd.Wait() }()
+	go func() {
+		err := cmd.Wait()
+		closeWriter() // after Wait: every byte is already in the pipe
+		c.done <- err
+	}()
 	t.Cleanup(func() {
 		_ = stdin.Close()
 		_ = cmd.Process.Kill()
+		abandonReader()
 		select {
 		case <-c.done:
 		case <-time.After(10 * time.Second):
@@ -156,7 +158,10 @@ func (c *approvalChild) waitLine(t *testing.T, typ string, timeout time.Duration
 		select {
 		case l, ok := <-c.lines:
 			if !ok {
-				t.Fatalf("stdout closed while waiting for %q\nstderr:\n%s", typ, c.stderr.String())
+				// Reap first, then read stderr — the c_ybvcj5 lesson.
+				err, reaped := reapThenSnapshot(c.done, 10*time.Second)
+				t.Fatalf("stdout closed while waiting for %q (child %s)\nstderr:\n%s",
+					typ, exitPhrase(err, reaped, 10*time.Second), c.stderr.String())
 			}
 			if l.Type == typ || typ == l2typAny {
 				return l

@@ -30,7 +30,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -41,28 +40,14 @@ type acpChild struct {
 	stdin  io.WriteCloser
 	frames chan map[string]json.RawMessage // every stdout ndJson line
 
-	stderrMu sync.Mutex
-	stderr   strings.Builder
-	done     chan error
+	stderr *lockedStderr
+	done   chan error
 }
 
-// stderrText snapshots the child's stderr so far (the pump goroutine
-// keeps writing; failure messages read it concurrently).
-func (c *acpChild) stderrText() string {
-	c.stderrMu.Lock()
-	defer c.stderrMu.Unlock()
-	return c.stderr.String()
-}
-
-// stderrWriter serialises writes into c.stderr (exec's pump runs on
-// its own goroutine; strings.Builder is not concurrency-safe).
-type stderrWriter struct{ c *acpChild }
-
-func (w stderrWriter) Write(p []byte) (int, error) {
-	w.c.stderrMu.Lock()
-	defer w.c.stderrMu.Unlock()
-	return w.c.stderr.Write(p)
-}
+// stderrText snapshots the child's stderr so far. lockedStderr serialises
+// with os/exec's pump goroutine, so a failure report may read it while the
+// child is still running.
+func (c *acpChild) stderrText() string { return c.stderr.String() }
 
 // startACPChild runs the compiled binary on the ACP lane against the
 // fake backend. extraEnv is appended after the isolating baseline.
@@ -104,12 +89,9 @@ func startACPChild(t *testing.T, backendURL, workDir string, extraEnv ...string)
 	if err != nil {
 		t.Fatalf("stdin pipe: %v", err)
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatalf("stdout pipe: %v", err)
-	}
-	c := &acpChild{cmd: cmd, stdin: stdin, frames: make(chan map[string]json.RawMessage, 128), done: make(chan error, 1)}
-	cmd.Stderr = stderrWriter{c}
+	stdout, closeWriter, abandonReader := stdoutStream(cmd)
+	c := &acpChild{cmd: cmd, stdin: stdin, frames: make(chan map[string]json.RawMessage, 128), stderr: &lockedStderr{}, done: make(chan error, 1)}
+	cmd.Stderr = c.stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -125,10 +107,15 @@ func startACPChild(t *testing.T, backendURL, workDir string, extraEnv ...string)
 			c.frames <- m
 		}
 	}()
-	go func() { c.done <- cmd.Wait() }()
+	go func() {
+		err := cmd.Wait()
+		closeWriter() // after Wait: every byte is already in the pipe
+		c.done <- err
+	}()
 	t.Cleanup(func() {
 		_ = stdin.Close()
 		_ = cmd.Process.Kill()
+		abandonReader()
 		select {
 		case <-c.done:
 		case <-time.After(10 * time.Second):
@@ -156,7 +143,12 @@ func (c *acpChild) waitWhere(t *testing.T, label string, timeout time.Duration, 
 		select {
 		case m, ok := <-c.frames:
 			if !ok {
-				t.Fatalf("stdout closed while waiting for %s\nstderr:\n%s", label, c.stderrText())
+				// Reap first, then read stderr — the c_ybvcj5 lesson:
+				// reporting stderr before Wait truncated the exit's own
+				// explanation.
+				err, reaped := reapThenSnapshot(c.done, 10*time.Second)
+				t.Fatalf("stdout closed while waiting for %s (child %s)\nstderr:\n%s",
+					label, exitPhrase(err, reaped, 10*time.Second), c.stderrText())
 			}
 			if pred(m) {
 				return m
