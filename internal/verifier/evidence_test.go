@@ -119,10 +119,10 @@ func TestRunTests_ExecSurface(t *testing.T) {
 	dir := t.TempDir()
 	// The interpreter is the bash tool's: /bin/sh, or cmd.exe on Windows,
 	// whose spellings of "print cwd" / "sleep" and command-not-found exit
-	// differ.
+	// differ (cmd /C exits 1, not the batch-internal 9009).
 	pwd, sleep, notFound := "pwd", "sleep 5", 127
 	if runtime.GOOS == "windows" {
-		pwd, sleep, notFound = "cd", "ping -n 6 127.0.0.1 >nul", 9009
+		pwd, sleep, notFound = "cd", "ping -n 6 127.0.0.1 >nul", 1
 	}
 	req := Request{
 		WorkDir: dir,
@@ -151,7 +151,7 @@ func TestRunTests_ExecSurface(t *testing.T) {
 	if runs[1].ExitCode != 3 {
 		t.Fatalf("exit 3 must be recorded, got %+v", runs[1])
 	}
-	// A missing binary is the shell's not-found exit (127; cmd.exe 9009)
+	// A missing binary is the shell's not-found exit (127; cmd.exe /C 1)
 	// — a red run, not a spawn error (the shell handled it).
 	if runs[2].ExitCode != notFound || runs[2].RunErr != "" {
 		t.Fatalf("command-not-found must record exit %d, got %+v", notFound, runs[2])
