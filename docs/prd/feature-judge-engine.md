@@ -1,7 +1,7 @@
 # 判读引擎：结构化判读面（`seek judge`）
 
 **所属版本**：独立 feature（平台化线，与 [`feature-remote-control-plane.md`](feature-remote-control-plane.md)「Frontend 端口」、[`archive/feature-acp.md`](archive/feature-acp.md)「ACP 直连」并列的第三条"外部驱动 seek"路径——这一条驱动的是**推理**，不是交互）
-**前置阅读**：[`feature-inspect-rpc.md`](feature-inspect-rpc.md)（method 命名稳定性纪律 + `jsonLine` 字段集稳定的先例）、[`feature-web-frontend.md`](feature-web-frontend.md) §2.5（`--json` 事件流的契约口径）、[`v8.md`](v8.md) §3（I1 边界 / I2 一次性进程）、`cmd/seek/main.go` 的 `jsonLine` / `applyToolsWhitelist` / `--no-save` 分支、`pkg/deepseek/types.go` 的 `ResponseFormat`
+**前置阅读**：[`archive/feature-inspect-rpc.md`](archive/feature-inspect-rpc.md)（method 命名稳定性纪律 + `jsonLine` 字段集稳定的先例）、[`feature-web-frontend.md`](feature-web-frontend.md) §2.5（`--json` 事件流的契约口径）、[`v8.md`](v8.md) §3（I1 边界 / I2 一次性进程）、`cmd/seek/main.go` 的 `jsonLine` / `applyToolsWhitelist` / `--no-save` 分支、`pkg/deepseek/types.go` 的 `ResponseFormat`
 **状态**：📐 **设计稿**。只出文档不改代码；落地另开卡（§6 是拆卡建议）。前置实验已跑（2026-11-24，§8.1 实测基线 → [`../notes/2026-11-24-judge-format-baseline.md`](../notes/2026-11-24-judge-format-baseline.md)）；§6 已按实测重排。工作项 1–4 已落（§6 表内逐条标注）；工作项 5 的**纯逻辑内核**已落（`internal/judge`，card c_42a7rf，CLI/退出码/并发仍在其后半）。
 
 **一句话**：seek 有完整的 agent loop、多车道定价、精确到三档的价格表、`--tools` 白名单和 JSONL 事件面——但它们是**给人用**的形状（探索、多轮、流式）。把 seek 当**判读引擎**交给外部程序（第一批消费者：信息流产品 winnow），只差四件事：一个结构化输出面、三个隔离开关、把 `--no-save` 与记忆解耦、一处成本硬顶。**~5 天，零新依赖，不碰 `pkg/agent` / `pkg/deepseek` 接口 / `permission`。**
@@ -355,7 +355,7 @@ seek -p "$(cat taste/info-flow.md)
 
 ## 10. 与其它 PRD 的关系
 
-- **[`feature-inspect-rpc.md`](feature-inspect-rpc.md)**：那边是**读数据面**（session/memory/stats 的只读 method 集），这边是**跑推理面**。两者不重叠：需要"seek 帮我判一批"走本 PRD 的子进程；需要"seek 里存了什么"走 `/rpc`。
+- **[`archive/feature-inspect-rpc.md`](archive/feature-inspect-rpc.md)**：那边是**读数据面**（session/memory/stats 的只读 method 集），这边是**跑推理面**。两者不重叠：需要"seek 帮我判一批"走本 PRD 的子进程；需要"seek 里存了什么"走 `/rpc`。
 - **[`feature-remote-control-plane.md`](feature-remote-control-plane.md)**：那边把 seek 变成"随时够得着"（交互驱动）；这边把它变成"可以喂料"（批处理驱动）。共享「零 daemon、直连子进程、核心 agent loop 不动」的哲学。
 - **[`v8.md`](v8.md)**：本 PRD 不改内核边界（I1），不改一次性进程模型（I2）——`judge` 是一个新的**端**，跑完即退，零常驻。
 - **[`archive/feature-paseo-provider.md`](archive/feature-paseo-provider.md)**：那是 ACP 车道（每会话一个进程，双向交互）；这是判读车道（一次批处理，单向）。前者被编辑器驱动，后者被程序驱动。

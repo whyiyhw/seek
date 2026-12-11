@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # mcp-semble-score.sh — offline gold_hit scorer for the
-# mcp-semble-routing case group (docs/prd/feature-mcp-client.md §5.2:
+# mcp-semble-routing case group (docs/prd/archive/feature-mcp-client.md §5.2:
 # gold_hit = the final answer cites the gold file with a line inside
 # the gold window; judged from the final_text column already checked
 # into eval/results/*.jsonl — script-judged, human-spot-checked).

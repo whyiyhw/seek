@@ -51,7 +51,7 @@
 | ID | 事实 | book 位置 | PRD 位置 | 状态 | 权威 | 缩并建议（另处改指针） |
 |---|---|---|---|---|---|---|
 | F-09 | `.stats.jsonl` 单次 `write(2)` + 行 payload < `PIPE_BUF`（4 KiB）保证 append 原子性（具体 3 KiB 守门只出现在 book/code） | `docs/book/chapter-17.md:258-268`、`docs/book/chapter-17.md:451` | `docs/prd/archive/v2.md:297`（验收 #8）、`docs/prd/archive/v2.md:333`（风险表） | 🟢 | 代码 `internal/skillstats/skillstats.go:88`（`len(line) > 3072`） | v2 §7 #8 / §9 风险表补一句「具体守门 = 3072 bytes，见 const」；book 保留 POSIX 原子性的教学解释，但把不变量本身指向 v2，避免两处各讲一遍。 |
-| F-23 | `read` 工具对 ≤32 KiB 文件整体返回 | `docs/book/appendix-b.md:49`（「≤32 KiB 的小文件整体返回、`limit` 默认 200」） | `docs/prd/feature-webfetch.md:31`（对比表 read 列：「≤32 KiB 整体返回 / 64 KiB 结果上限」） | 🟢 | 代码 `internal/tools/read/read.go:56`（`defaultWholeReadBytes = 32 * 1024`）；详细契约 `docs/test-plan-read-tool.md` | `feature-webfetch` 的对比表改为「见 `docs/test-plan-read-tool.md`」——webfetch PRD 不该维护 read 的 cap。book 已经指向该 test plan，保持。 |
+| F-23 | `read` 工具对 ≤32 KiB 文件整体返回 | `docs/book/appendix-b.md:49`（「≤32 KiB 的小文件整体返回、`limit` 默认 200」） | `docs/prd/archive/feature-webfetch.md:31`（对比表 read 列：「≤32 KiB 整体返回 / 64 KiB 结果上限」） | 🟢 | 代码 `internal/tools/read/read.go:56`（`defaultWholeReadBytes = 32 * 1024`）；详细契约 `docs/test-plan-read-tool.md` | `feature-webfetch` 的对比表改为「见 `docs/test-plan-read-tool.md`」——webfetch PRD 不该维护 read 的 cap。book 已经指向该 test plan，保持。 |
 
 ### 2.3 Memory
 

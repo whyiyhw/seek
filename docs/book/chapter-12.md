@@ -287,7 +287,7 @@ for _, def := range defs {
 
 MCP 工具一律默认注册为 `<server>__<tool>`（如 `semble__search`）——`server` 名自带归属与语义，对路由和引导是免费的信号；server 名在 map 里天然唯一，跨 server 撞名从结构上不可能。先例是 Claude Code 的 `mcp__<server>__<tool>` 三段式；seek 没有 `mcp` 顶层域需求，双下划线单前缀就够。
 
-这个策略是后来改的（MCP-D1，`docs/prd/feature-mcp-client.md` §4.1）。最初版本是「只在冲突时前缀」：裸名没撞就用裸名，撞了（比如 server 提供了跟内置 `read` 同名的工具）才前缀成 `<server>__<read>`。它有两个问题：
+这个策略是后来改的（MCP-D1，`docs/prd/archive/feature-mcp-client.md` §4.1）。最初版本是「只在冲突时前缀」：裸名没撞就用裸名，撞了（比如 server 提供了跟内置 `read` 同名的工具）才前缀成 `<server>__<read>`。它有两个问题：
 
 - **名字不自带归属**——`search` 什么都不说，`semble__search` 才能被引导文案稳定引用；
 - **注册顺序影响最终名字**——server A 先注册裸名 `foo`，server B 的 `foo` 就变 `B__foo`，顺序翻转结果翻转。而遍历顺序来自 Go map 迭代（不确定），同一份 mcp.json 启动两次可能给出不同的名单。

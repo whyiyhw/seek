@@ -1,6 +1,6 @@
 # mcp-semble-routing: arm a1 / probe symbol
 
-Three-arm comparison case for MCP tool routing (docs/prd/feature-mcp-client.md §5.1–§5.4, card MCP-D4).
+Three-arm comparison case for MCP tool routing (docs/prd/archive/feature-mcp-client.md §5.1–§5.4, card MCP-D4).
 
 - **Arm a1**: no mcp.json in the scratch SEEK_HOME — MCP never registered (baseline: the grep/read workflow ceiling)
 - **Probe symbol**: exact-symbol locate — the ANTI-OVER-GUIDANCE case (grep should win; PRD §5.4 #3)

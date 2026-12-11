@@ -13,7 +13,7 @@
 | `pkg/mcp/` | client.go, types.go | JSON-RPC 2.0 over stdio，含 initialize / list_tools / call_tool | ✅ `45c71af` |
 | `internal/mcpconfig/` | config.go | 从 `~/.seek/mcp.json` 加载配置，兼容 Claude Code 格式 | ✅ `45c71af` |
 | `internal/tools/mcptool/` | bridge.go | MCP Tool → seek Tool 适配，含冲突时前缀（`server__tool`） | ✅ `398448e` |
-| `internal/acp/` + `cmd/seek/acp_mcp.go` | mcp.go, acp_mcp.go | ACP `session/new`/`session/load` 的 `mcpServers` 透传：复用本表第 1/3 行的客户端栈，工具注册为 `mcp__<server>__<tool>`，随会话回收 | ✅ `c_oyt6ft`（2026-11-21，见 [`guide-zed.md`](../guide-zed.md) §5.5） |
+| `internal/acp/` + `cmd/seek/acp_mcp.go` | mcp.go, acp_mcp.go | ACP `session/new`/`session/load` 的 `mcpServers` 透传：复用本表第 1/3 行的客户端栈，工具注册为 `mcp__<server>__<tool>`，随会话回收 | ✅ `c_oyt6ft`（2026-11-21，见 [`guide-zed.md`](../../guide-zed.md) §5.5） |
 | `cmd/seek/main.go` | L1413–1440 | 启动时调用 LoadServers 注册 MCP 工具到 Registry | ✅ 已集成 |
 | `docs/book/chapter-12.md` | — | 完整的设计文档 | ✅ `b55aede` |
 
@@ -176,7 +176,7 @@ targets faster; otherwise try broader terms or list_dir]
 **Phase 3（grep 结果内 hint）触发 = 引导被证伪**：A3 中 case 1 仍有 >30% 的 run `mcp_calls = 0` **且** 这些 run 的 `gold_hit` 低于 A1。两个条件都要——只前者（模型不用）可能是工具确实不好用，只后者（成功率低）可能是任务本身难。此时才开 hint 卡；否则 Phase 3 永远不做（数据说了算）。
 
 **Phase 1 采集结果（2026-11-18，MCP-D4，三臂 × 3 probe × 5 run）**：
-数据与推导见 [`eval/results/mcp-semble-routing-three-arm-2026-11-18.md`](../../eval/results/mcp-semble-routing-three-arm-2026-11-18.md)。
+数据与推导见 [`eval/results/mcp-semble-routing-three-arm-2026-11-18.md`](../../../eval/results/mcp-semble-routing-three-arm-2026-11-18.md)。
 
 | # | 判定 | 实测 | 结果 |
 |---|------|------|------|

@@ -4,7 +4,7 @@ Designs that **were superseded before / after delivery**, and **delivered PRDs w
 
 These are NOT roadmap items, NOT shipped specifications, and NOT planning surface. They live here so future-us doesn't re-design the same dead branch from scratch.
 
-2026-11-17（v8 D5 归档减法）：已交付的 v0–v6 与 19 个 feature PRD、3 份 notes 批量移入本目录（git mv，全文史保留）；完整清单一行一条见 [`../README.md`](../README.md) 归档区。下表只登记「被取代」型归档：
+2026-11-17（v8 D5 归档减法）：已交付的 v0–v6 与 19 个 feature PRD、3 份 notes 批量移入本目录（git mv，全文史保留）；完整清单一行一条见 [`../README.md`](../README.md) 归档区。2026-12-11（c_istt6p）：已交付的 feature-inspect-rpc / feature-mcp-client / feature-webfetch 续归本目录（inspect-rpc 状态头早标归档、文件未移）。下表只登记「被取代」型归档：
 
 | 文件 | 取代它的 PRD | 归档理由 |
 |---|---|---|

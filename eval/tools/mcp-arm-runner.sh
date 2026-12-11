@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # mcp-arm-runner.sh — three-arm seek invocation engine for the
-# mcp-semble-routing case group (docs/prd/feature-mcp-client.md §5.1).
+# mcp-semble-routing case group (docs/prd/archive/feature-mcp-client.md §5.1).
 #
 # Usage: mcp-arm-runner.sh <a1|a2|a3>
 # Called from a case dir's runner.sh wrapper, under eval/run.sh's env

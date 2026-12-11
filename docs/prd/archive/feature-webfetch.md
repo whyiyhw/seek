@@ -4,7 +4,7 @@
 
 **状态**：🚀 v1 已上线。W1-W6 全部实施完成；详见 §六 阶段交付（每阶段标 ✅ + 实际落地处）。
 
-**触发起因**：2026-05 一次 plan 模式会话中，模型尝试 `curl -sL https://docs.anthropic.com/...` 被 Phase D 的 bash 只读白名单 deny（详见 [`docs/prd/feature-plan-mode.md`](feature-plan-mode.md) §八）。`curl` 不该进白名单（flag 组合太多、`file://` / localhost / 上传文件等都能搞事），但模型在 plan-analyze 里**完全没有合法的外部读取路径**也是事实。本 PRD 是这条缺口的正解。
+**触发起因**：2026-05 一次 plan 模式会话中，模型尝试 `curl -sL https://docs.anthropic.com/...` 被 Phase D 的 bash 只读白名单 deny（详见 [`docs/prd/feature-plan-mode.md`](../feature-plan-mode.md) §八）。`curl` 不该进白名单（flag 组合太多、`file://` / localhost / 上传文件等都能搞事），但模型在 plan-analyze 里**完全没有合法的外部读取路径**也是事实。本 PRD 是这条缺口的正解。
 
 ---
 
@@ -368,8 +368,8 @@ Hostname-level reject 远远不够。攻击向量：
 
 ### 相关
 
-- [`docs/prd/feature-plan-mode.md`](feature-plan-mode.md) — plan-analyze 是主要消费方；§八 bash 白名单解释了为什么 curl 不能直接放
-- [`docs/prd/feature-mcp-client.md`](feature-mcp-client.md) — MCP 是"高级 / 带认证"的网络访问通道；webfetch 是"低级 / 强约束"的通道。两者并存，不互相替代
-- [`internal/tools/bash/readonly.go`](../../internal/tools/bash/readonly.go) — 白名单实现 + 设计哲学注释（保守优先原则）
-- [`internal/tools/git/`](../../internal/tools/git/) — "read-only by construction" 工具范例；webfetch 沿用同款"不引入新 permission.Kind"决策
-- [`internal/tools/read/read.go`](../../internal/tools/read/read.go) — webfetch 是它的远程版本；同款 size cap + LimitReader 模式
+- [`docs/prd/feature-plan-mode.md`](../feature-plan-mode.md) — plan-analyze 是主要消费方；§八 bash 白名单解释了为什么 curl 不能直接放
+- [`docs/prd/archive/feature-mcp-client.md`](feature-mcp-client.md) — MCP 是"高级 / 带认证"的网络访问通道；webfetch 是"低级 / 强约束"的通道。两者并存，不互相替代
+- [`internal/tools/bash/readonly.go`](../../../internal/tools/bash/readonly.go) — 白名单实现 + 设计哲学注释（保守优先原则）
+- [`internal/tools/git/`](../../../internal/tools/git/) — "read-only by construction" 工具范例；webfetch 沿用同款"不引入新 permission.Kind"决策
+- [`internal/tools/read/read.go`](../../../internal/tools/read/read.go) — webfetch 是它的远程版本；同款 size cap + LimitReader 模式

@@ -1,5 +1,5 @@
 // Prompt assembly for the system-prompt MCP section (MCP-D3,
-// docs/prd/feature-mcp-client.md §3.2). PromptSection is a pure
+// docs/prd/archive/feature-mcp-client.md §3.2). PromptSection is a pure
 // function of its input: byte-deterministic for identical inputs, which
 // is what the prefix-cache discipline demands of anything that lands in
 // sysprompt.Header. The caller (session-start wiring, MCP-D2) feeds it

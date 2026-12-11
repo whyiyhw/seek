@@ -1,6 +1,6 @@
 # mcp-semble-routing: arm a2 / probe nl
 
-Three-arm comparison case for MCP tool routing (docs/prd/feature-mcp-client.md §5.1–§5.4, card MCP-D4).
+Three-arm comparison case for MCP tool routing (docs/prd/archive/feature-mcp-client.md §5.1–§5.4, card MCP-D4).
 
 - **Arm a2**: semble registered, guidance OFF (mcp_prompt:false per PRD §5.1)
 - **Probe nl**: natural-language intent locate — the POSITIVE routing case (semantic search should win; PRD §5.4 #1/#2)
