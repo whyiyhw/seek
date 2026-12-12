@@ -14,7 +14,7 @@ func TestACPReplay_SkipsMachineUserMessages(t *testing.T) {
 		{Role: deepseek.RoleUser, Content: "[auto-continue] Continue from where you left off."},
 		{Role: deepseek.RoleUser, Content: "The last 3 tool calls all failed."},
 		{Role: deepseek.RoleUser, Content: "<context>\n[agent: background done sub-sid=x]\n</context>"},
-	}, "/p")
+	}, "/p", nil)
 	var texts []string
 	for _, u := range ups {
 		if m, ok := u.Update.(map[string]any); ok && m["sessionUpdate"] == "user_message_chunk" {

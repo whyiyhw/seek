@@ -195,7 +195,7 @@ func ImageSinkFrom(ctx context.Context) func(ImageCandidate) // nil = 不附图
 |---|---|---|
 | **TUI** | `↳ read(shot.png)` 工具行之下一行暗色 `image attached · 1280x800 · 214 KiB`（或 not-attached 原因） | `update_agent.go` 处理 `ToolImageAttached`；replay 规则（§6） |
 | **`-p` / `--json`（butler）** | 主要受益者。新增一行 `{"type":"tool_image","id":<call>,"name":"read","path":…,"asset":…,"width":…,"height":…,"bytes":…,"attached":true}`（未附时只带 `"reason"`）。`tool_end` 字段集与内容不变；print 模式 stderr 一行 | `jsonLine` 加字段，**只增不改**。本仓 fold（`webfrontend_stream.go` `default: return nil`）已核实丢弃未知 type；**butler 自己的解析器未核实**（不在本仓） |
-| **ACP（Paseo）** | 工具卡照旧：`rawOutput: {"content": <工具结果文本>}`，即描述行 + `[image attached in the next message …]`。**不发** ACP `image` content block | `acpToolContent` 注释（2026-11-19）：Paseo 的 zod 对 content 数组无容错，一个非 diff 项就让整条 `tool_call_update` 校验失败、卡片永远转圈。要发缩略图须先对 Paseo 做专门探针，另开卡 |
+| **ACP（Paseo / Zed）** | 工具卡的 `rawOutput` 照旧是文本。**c_a4k65o 起**另发图：该调用收尾 `tool_call_update` 之后，再发一条只带 `content` 的 `tool_call_update`，项为 `{"type":"content","content":{"type":"image","data":<资产 base64>,"mimeType":…}}`；`session/load` 从标记行 `from <tool> <callID>` 配对重建 | `cmd/seek/acp_toolimage.go`。原"不发"的依据（2026-11-19 Paseo 校验失败）查实是当年发了扁平 `{type:"content",text}`；嵌套形对 Paseo 0.21.1 内置的三代 zod 都合法 |
 | **serve / web** | 子进程是 `seek -p --json`（`internal/controlplane/executor.go`），工具卡显示 `tool_end` 文本；`tool_image` 行被忽略（是否安全忽略需核 `webfrontend_stream.go`）。Web 在 v8 §10 冻结期，**不加缩略图** | 无（冻结期后可用资产面显示缩略图） |
 | **子代理** | 子 agent 用自己的模型判能力（路由可能换车道） | 已补 `ImageLoader` + `ToolImages` + `ToolImageStore`（`subagentRunnerOpts`）。资产库与父会话同项目共享 |
 | **autopilot / goal** | 走同一 agent loop，无特殊处理 | 无 |
@@ -218,7 +218,7 @@ func ImageSinkFrom(ctx context.Context) func(ImageCandidate) // nil = 不附图
 | 取消 / 中断 | 解码中 `ctx` 取消；批执行中 Esc → 历史里要么 tool+image 都在、要么都不在；之后的请求仍合法 |
 | 能力门 | 非视觉模型不装 sink、不追加；`ImageLoader` 为 nil（子代理旧配置）不装 sink；`/model` 切非视觉 → 发送期剥图、标记仍在 |
 | 持久化 | JSONL save/load round-trip；resume 后 `ResolveImages` 找回资产；资产被删 → in-band 降级；`session.Repair` 修半行 |
-| 车道 | `--json` 出 `tool_image` 且 `tool_end` 不变；ACP `tool_call_update` 无 content block、`rawOutput.content` 为文本；replay 规则 `HasPrefix` 钉死 |
+| 车道 | `--json` 出 `tool_image` 且 `tool_end` 不变；ACP 卡片的 image 项（c_a4k65o，`acp_toolimage_e2e_test.go`）、`rawOutput.content` 为文本；replay 规则 `HasPrefix` 钉死 |
 
 **真 API 探针**（key 放 `.env`，`SEEK_HOME=$(mktemp -d)`，绝不碰真 `~/.seek`；先 curl 验线形，再端到端）：
 
@@ -269,7 +269,7 @@ func ImageSinkFrom(ctx context.Context) func(ImageCandidate) // nil = 不附图
 
 - 不改 `modelcap` 能力表（实测已分对）；不做 lane-aware 能力键（那是 `modelcap.go` 已记录的独立问题）。
 - 不往 tool 消息里放图；不做发送期的历史图片下线（"只保最近 K 张"会改旧消息字节，违反前缀缓存约束）——预算在写入期拦。
-- 不给 ACP / web 发缩略图（Paseo 校验风险 / web 冻结期）。
+- 不给 web 发缩略图（web 冻结期）。ACP 卡片的图已由 c_a4k65o 补上（§8）。
 - 不引入 `golang.org/x/image`（WebP 解码、高质量缩放）：stdlib first。
 - 不让其它工具（webfetch 图档、截图工具）产图——sink 机制是通用的，接哪个工具另开卡。
 

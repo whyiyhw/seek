@@ -153,3 +153,42 @@ func IsToolImage(m deepseek.Message) bool {
 	first, _, _ := strings.Cut(m.Content, "\n")
 	return strings.Contains(first, ToolImageMarkerInfix) && strings.Contains(first, ", attached natively")
 }
+
+// ToolImageCallIDs reads the tool call id off each marker line of a
+// read-vision image message, in order — one per entry of m.Images as
+// written ("[image: <path> — from <tool> <callID>, attached natively …]").
+// An unreadable marker yields "" in its slot, so the positions still line
+// up with m.Images.
+// The transcript is the record (no side table): ACP session/load pairs
+// each stored image back to its tool card from this. nil when m is not
+// a tool image message. The infix is searched from the RIGHT so a path
+// that happens to contain it cannot shift the id.
+func ToolImageCallIDs(m deepseek.Message) []string {
+	if !IsToolImage(m) {
+		return nil
+	}
+	var ids []string
+	for _, line := range strings.Split(m.Content, "\n") {
+		if !strings.HasPrefix(line, "[image: ") {
+			continue
+		}
+		ids = append(ids, markerCallID(line))
+	}
+	return ids
+}
+
+func markerCallID(line string) string {
+	i := strings.LastIndex(line, ToolImageMarkerInfix)
+	if i < 0 {
+		return ""
+	}
+	head, _, ok := strings.Cut(line[i+len(ToolImageMarkerInfix):], ", attached natively")
+	if !ok {
+		return ""
+	}
+	_, id, ok := strings.Cut(head, " ")
+	if !ok || strings.ContainsAny(id, " ,") {
+		return ""
+	}
+	return id
+}
