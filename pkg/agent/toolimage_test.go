@@ -265,6 +265,11 @@ func TestToolImages_BatchAttachesInCallOrder(t *testing.T) {
 	if !strings.HasSuffix(img.Images[0].Asset, ".png") || !strings.HasSuffix(img.Images[1].Asset, ".jpg") {
 		t.Errorf("order/assets %+v", img.Images)
 	}
+	// The writer's markers read back to the calls in Images order — the
+	// pairing ACP session/load rebuilds tool-card images from.
+	if ids := ToolImageCallIDs(img); len(ids) != 2 || ids[0] != "c1" || ids[1] != "c3" {
+		t.Errorf("ToolImageCallIDs = %q, want [c1 c3]", ids)
+	}
 	for _, m := range h {
 		if m.Role == deepseek.RoleTool && len(m.Images) > 0 {
 			t.Fatal("a tool message carries images")
@@ -576,6 +581,28 @@ func TestIsToolImageMessage(t *testing.T) {
 	} {
 		if got := IsToolImageMessage(tc.m); got != tc.want {
 			t.Errorf("%q: got %v", tc.m.Content, got)
+		}
+	}
+}
+
+// Marker → call id, one slot per marker line (positions stay aligned with
+// Images even when a marker is unreadable).
+func TestToolImageCallIDs(t *testing.T) {
+	for _, tc := range []struct {
+		content string
+		want    []string
+	}{
+		{"[image: /a.png — from read call_1, attached natively · 1x1 · 3 bytes]", []string{"call_1"}},
+		{"[image: /a.png — from read call_1, attached natively · 1x1 · 3 bytes]\n[image: /b.png — from read toolu_2, attached natively · 2 bytes]\n\n[Mode: yolo]", []string{"call_1", "toolu_2"}},
+		// A path that itself contains the infix cannot shift the id.
+		{"[image: /x — from y/a.png — from read c9, attached natively · 3 bytes]", []string{"c9"}},
+		// Unreadable second marker keeps its (empty) slot.
+		{"[image: /a.png — from read c1, attached natively]\n[image: /b.png — from read, attached natively]", []string{"c1", ""}},
+		{"[image: shot.png — attached natively · 1x1 · 3 bytes]", nil}, // human attachment
+	} {
+		got := ToolImageCallIDs(deepseek.Message{Role: "user", Content: tc.content})
+		if fmt.Sprint(got) != fmt.Sprint(tc.want) || len(got) != len(tc.want) {
+			t.Errorf("%q: got %q, want %q", tc.content, got, tc.want)
 		}
 	}
 }

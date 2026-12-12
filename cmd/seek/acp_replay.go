@@ -8,10 +8,11 @@
 // message chunks plus tool_call / tool_call_update pairs — rather than
 // inventing a summary shape of its own.
 //
-// The function below is pure: messages in, updates out, no I/O. That
-// keeps the interesting part (which role maps to which update, how tool
-// results pair back to their calls) table-testable without a live
-// client or an agent.
+// The function below is pure but for one injected read: messages in,
+// updates out, and stored read-vision images loaded through the loader
+// the caller passes (nil = none). That keeps the interesting part (which
+// role maps to which update, how tool results pair back to their calls)
+// table-testable without a live client or an agent.
 package main
 
 import (
@@ -39,11 +40,14 @@ import (
 //   - tool          → tool_call_update for that CallID carrying the
 //     kind-shaped rawOutput (acpToolOutput); the call itself was
 //     announced by the preceding assistant message.
+//   - read-vision image message (machine-appended user) → no user bubble;
+//     one content-only tool_call_update per call it names, carrying the
+//     image — the same update the live turn sent (acp_toolimage.go).
 //
 // Empty content is skipped rather than emitted as an empty chunk: some
 // clients create a new message bubble per chunk, and an empty one
 // renders as a blank row.
-func acpReplayUpdates(sessionID string, msgs []deepseek.Message, cwd string) []acp.SessionUpdate {
+func acpReplayUpdates(sessionID string, msgs []deepseek.Message, cwd string, loadImage deepseek.ImageLoader) []acp.SessionUpdate {
 	var out []acp.SessionUpdate
 	// toolNames maps a CallID to the tool name, so the closing
 	// tool_call_update carries `name` too — clients that index by name
@@ -63,6 +67,11 @@ func acpReplayUpdates(sessionID string, msgs []deepseek.Message, cwd string) []a
 			// A machine-written user message (read-vision image,
 			// auto-continue, guidance, injected context …) is not the
 			// human: the live ACP turn never showed it as theirs either.
+			// A read-vision image goes back onto its tool card instead.
+			if agent.IsToolImageMessage(m) {
+				out = append(out, acpReplayToolImages(sessionID, m, loadImage)...)
+				continue
+			}
 			if m.Content == "" || agent.IsMachineUserMessage(m) {
 				continue
 			}

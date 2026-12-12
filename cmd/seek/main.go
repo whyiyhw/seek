@@ -2208,6 +2208,7 @@ func run() error {
 			askPolicy: askPolicy,
 			terminals: acpTerminalsLane,
 			skills:    skills,
+			imageLoad: imageAssetsLoader(abs),
 			restorePlan: func(msgs []deepseek.Message) {
 				steps, cur, batch := plantool.ReconstructFromTranscript(msgs)
 				bridge.RestoreApprovalMode(batch)
@@ -3402,6 +3403,12 @@ type acpBackend struct {
 	// used for the session/new + session/load mismatch warning; "" (test
 	// literals) disables it.
 	startDir string
+	// imageLoad reads a stored asset back as a data URL — the SAME loader
+	// the agent re-sends history images with (imageAssetsLoader of the
+	// start dir). Read-vision images reach tool cards through it, live and
+	// on session/load (acp_toolimage.go). nil (test literals) = no image
+	// content on cards.
+	imageLoad deepseek.ImageLoader
 }
 
 // acpSession is one live ACP session's per-session state — everything
@@ -3783,7 +3790,7 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 	// state behind).
 	b.ctxMeter.reset()
 
-	for _, u := range acpReplayUpdates(originalID, loaded.Messages, anchor.Abs) {
+	for _, u := range acpReplayUpdates(originalID, loaded.Messages, anchor.Abs, b.imageLoad) {
 		sendU(u)
 	}
 	// The plan as the transcript folds it (the same fold the plan tool was
@@ -3846,7 +3853,7 @@ func (b *acpBackend) loadDetached(p acp.LoadSessionParams, loaded *session.Sessi
 	}
 	b.sessions[loaded.ID] = st
 	b.mu.Unlock()
-	for _, u := range acpReplayUpdates(loaded.ID, loaded.Messages, abs) {
+	for _, u := range acpReplayUpdates(loaded.ID, loaded.Messages, abs, b.imageLoad) {
 		sendU(u)
 	}
 	// Plan snapshot for viewing: a pure fold of this transcript. The
@@ -4438,6 +4445,10 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 	if b.terminals != nil {
 		termIDFor = b.terminals.terminalIDFor
 	}
+	// cards: per-batch content memory for read-vision's image update
+	// (acp_toolimage.go) — the verdict arrives after the call's closing
+	// update, so the image rides a later update that must re-send it.
+	cards := acpToolCards{}
 	for ev := range b.ag.PromptFiles(ctx, text, images, files) {
 		switch e := ev.(type) {
 		case agent.ErrorEvent:
@@ -4463,8 +4474,15 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 			}
 			continue
 		}
-		if u, ok := acpUpdate(p.SessionID, cwd, ev, termIDFor); ok {
+		u, ok := acpUpdate(p.SessionID, cwd, ev, termIDFor)
+		if ok {
 			sendU(u)
+		}
+		cards.observe(ev, u, ok)
+		if e, isImg := ev.(agent.ToolImageAttached); isImg {
+			if iu, ok := cards.imageUpdate(p.SessionID, e, b.imageLoad); ok {
+				sendU(iu)
+			}
 		}
 		// Terminal release ordering (c_jvz5cu): the closing
 		// tool_call_update above has ALREADY been written (sendU encodes
@@ -5118,6 +5136,9 @@ func acpToolLocations(args, cwd string) []map[string]any {
 // 2026-12-03, because a bare string renders an empty body on paseo —
 // for every tool; failures carry their error text there too. Do not
 // reintroduce text blocks without a client that provably parses them.
+// (Correction, c_a4k65o: that 2026-11 send was the FLAT {type:"content",
+// text}; the nested {type:"content",content:{…}} validates — read-vision
+// images ride it, acp_toolimage.go.)
 func acpToolContent(name, args, result string, err error) []map[string]any {
 	if name != "edit" || err != nil {
 		return nil
@@ -5214,9 +5235,11 @@ type acpOptions struct {
 	// attaches the server to it and Initialize arms it from the client's
 	// capability advertisement.
 	terminals *acpTerminals
-	// skills / restorePlan: see the acpBackend fields of the same names.
+	// skills / restorePlan / imageLoad: see the acpBackend fields of the
+	// same names.
 	skills      *skill.Set
 	restorePlan func([]deepseek.Message)
+	imageLoad   deepseek.ImageLoader
 }
 
 // runACP serves the Agent Client Protocol over stdio (v7 柱 P) so any ACP
@@ -5291,6 +5314,7 @@ func runACP(ctx context.Context, o acpOptions) error {
 		effortDefault: o.ag.Effort(),
 		restorePlan:   o.restorePlan,
 		startDir:      startDir,
+		imageLoad:     o.imageLoad,
 	}
 	srv := acp.NewServer(r, w, b)
 	// Hand the ask lane its transport now that the server exists. Doing it

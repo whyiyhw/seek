@@ -40,3 +40,7 @@ func IsMachineUserMessage(m deepseek.Message) bool { return machineuser.Is(m) }
 // IsToolImageMessage reports whether m is read-vision's appended image
 // message.
 func IsToolImageMessage(m deepseek.Message) bool { return machineuser.IsToolImage(m) }
+
+// ToolImageCallIDs returns the tool call id behind each image of a
+// read-vision image message, in Images order (nil for any other message).
+func ToolImageCallIDs(m deepseek.Message) []string { return machineuser.ToolImageCallIDs(m) }

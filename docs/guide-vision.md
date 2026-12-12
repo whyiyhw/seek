@@ -30,6 +30,7 @@ seek 支持把图片**原样**发给多模态模型：剪贴板截图、本地�
 - **不附图的情形**：模型不支持视觉（能力判定同上）、超限、解码失败——原因写在状态行里，TUI 一行暗色提示，`--json` 一行 `tool_image`（`attached` / `reason`）。
 - **限额（写入期执行）**：长边 > 1568 px 等比缩小；单图 ≤ 2 MiB（PNG 超了退 JPEG）；源文件 ≤ 20 MiB、≤ 40 MP（只读文件头判）；每批最多 4 张（按调用顺序）；整个会话里的图片（含人附的）≤ 20 张且 ≤ 32 MiB，满了请 `/compact` 或开新会话。
 - **快照**：附上的是适配后的字节，存进项目资产库 `~/.seek/projects/<id>/assets/`——**原文件在项目外也一样**（与人附图相同）。之后原文件改了、删了，`-resume` 仍重发同一份字节。
+- **ACP 工具卡**（Zed / Paseo）：附上的图同时显示在该 `read` 调用的卡片上——收尾更新之后再发一条带 `{"type":"content","content":{"type":"image",…}}` 的 `tool_call_update`，字节就是资产库里那份；`session/load` 回放时按标记行重建（资产已删就跳过，stderr 记一行）。没附上的图卡片上只有文字。
 - **关掉**：`~/.seek/config.json` 里 `"read": {"view_images": false}`，`read` 对图片回到只给描述行。
 - **成本**：实测 DeepSeek 直连与 OpenDesign 每张小图约 184 prompt token；真正的代价是每轮重发的上行字节，这正是会话限额存在的原因。
 
