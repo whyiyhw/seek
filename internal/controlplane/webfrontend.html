@@ -250,6 +250,13 @@
            resize: none; font: inherit; line-height: 24px;
            padding: 10px 16px 2px; min-height: 36px; max-height: 200px;
            overflow-y: auto; }
+  /* 占位符走调色板第三级 --seek-fg-dim，不交给浏览器默认色（c_f6jjze）：UA 默认灰对暗色
+     输入底只有 3.74–3.96:1、对亮色 composer 底 4.41:1，破 references/color.md「对比度硬底」
+     正文/UI 文本 4.5:1（阈值含等号）。这些占位符承载的是说明（「/ 看指令」「留空 = 按已配
+     key 自动选」「token 数，≥1000」），不是装饰，按正文文本判。本 token 对 inset / panel /
+     soft 底 5.75–6.68:1（暗）、4.62–5.38:1（亮）。opacity: 1 压掉 Firefox 的默认淡化
+     （只给 color 时它在那边仍会再淡一档）。 */
+  ::placeholder { color: var(--seek-fg-dim); opacity: 1; }
  
   body:not(.dropping) form:has(#input:focus-visible) { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }
   #side-search:focus-visible, #menu .dirfilter:focus-visible, .sess-edit:focus-visible {
