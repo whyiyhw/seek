@@ -216,6 +216,23 @@ type Policy struct {
 	// explicit posture change invalidates fine-grained grants.
 	alwaysAllow map[Kind]bool
 
+	// alwaysDeny is alwaysAllow's mirror: the per-Kind session
+	// denylist behind ACP's "reject_always" answer. Both are a CACHED
+	// ANSWER TO THE ASK, so a denied Kind is refused exactly where
+	// askFn would have been consulted (prefGate's dangerous branch) and
+	// nowhere else: it never widens what is gated (in-cwd reads/writes
+	// and Action.ReadOnly bash never prompted, so they still pass),
+	// workflow still runs first (PlanAnalyze stays terminal), a
+	// preApproved plan-execute step still wins (a workflow-level
+	// ceremony, decided above the pref layer), and PrefYolo is
+	// unaffected (yolo never asks — and reaching yolo goes through
+	// SetPref, which clears this list). Same scope and lifetime as
+	// alwaysAllow: runtime-only, never inherited by Spawn, cleared by
+	// every SetPref / SetWorkflow. A Kind is never in both maps — the
+	// later answer wins (SetAlwaysAllow / SetAlwaysDeny each evict the
+	// other).
+	alwaysDeny map[Kind]bool
+
 	// onDestructive is the v3 checkpoint hook (PRD docs/prd/
 	// feature-checkpoint.md §5). When Check decides a destructive
 	// action (write / edit / mutating bash) will go through, it
@@ -345,6 +362,7 @@ func (p *Policy) SetPref(pref Preference) {
 	defer p.mu.Unlock()
 	p.pref = pref
 	p.alwaysAllow = nil
+	p.alwaysDeny = nil
 }
 
 // Workflow returns the current workflow.
@@ -377,8 +395,9 @@ func (p *Policy) SetWorkflow(w Workflow) {
 	// Per-Kind grants die on every workflow transition too — same
 	// defense-in-depth posture as preApproved. A grant given during
 	// normal usage must not silently carry into (or out of) a plan
-	// ceremony.
+	// ceremony. The per-Kind denials die with them (same scope).
 	p.alwaysAllow = nil
+	p.alwaysDeny = nil
 }
 
 // SetPreApproved toggles the per-step batch-approval flag. Called
@@ -426,6 +445,7 @@ func (p *Policy) SetAlwaysAllow(k Kind) {
 		p.alwaysAllow = make(map[Kind]bool)
 	}
 	p.alwaysAllow[k] = true
+	delete(p.alwaysDeny, k) // the later answer wins
 }
 
 // AlwaysAllowed reports whether k currently holds a session grant —
@@ -475,6 +495,70 @@ func (p *Policy) RestoreAlwaysAllow(kinds []Kind) {
 			p.alwaysAllow = make(map[Kind]bool, len(kinds))
 		}
 		p.alwaysAllow[k] = true
+	}
+}
+
+// SetAlwaysDeny records the per-Kind session denial for k — the ACP
+// approval lane's "reject_always" answer. Until the next SetPref or
+// SetWorkflow, Check refuses k wherever it would otherwise have asked
+// (see the alwaysDeny field doc for exactly where that is), with a
+// model-readable "denied for this session" ErrDenied. Never persisted.
+func (p *Policy) SetAlwaysDeny(k Kind) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.alwaysDeny == nil {
+		p.alwaysDeny = make(map[Kind]bool)
+	}
+	p.alwaysDeny[k] = true
+	delete(p.alwaysAllow, k) // the later answer wins
+}
+
+// AlwaysDenied reports whether k currently holds a session denial —
+// read by tests; production code goes through Check.
+func (p *Policy) AlwaysDenied(k Kind) bool {
+	if p == nil {
+		return false
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.alwaysDeny[k]
+}
+
+// AlwaysDenyKinds snapshots the denied kinds — AlwaysAllowKinds' twin
+// for the ACP multi-session pull-back. Order is unspecified.
+func (p *Policy) AlwaysDenyKinds() []Kind {
+	if p == nil {
+		return nil
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	kinds := make([]Kind, 0, len(p.alwaysDeny))
+	for k := range p.alwaysDeny {
+		kinds = append(kinds, k)
+	}
+	return kinds
+}
+
+// RestoreAlwaysDeny replaces the per-Kind denylist with kinds —
+// RestoreAlwaysAllow's twin, same sole caller (ACP session activation,
+// after the SetWorkflow that clears both lists). A nil/empty slice
+// clears. Restored kinds evict any same-Kind grant (later answer wins).
+func (p *Policy) RestoreAlwaysDeny(kinds []Kind) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.alwaysDeny = nil
+	for _, k := range kinds {
+		if p.alwaysDeny == nil {
+			p.alwaysDeny = make(map[Kind]bool, len(kinds))
+		}
+		p.alwaysDeny[k] = true
+		delete(p.alwaysAllow, k)
 	}
 }
 
@@ -563,9 +647,11 @@ type Restriction struct {
 // must be re-established inside the child's own plan flow. This
 // prevents a parent step's auto-approve window from silently
 // extending into a fresh subagent (docs/prd/archive/feature-subagent.md
-// §3.5). The per-Kind alwaysAllow grants are not inherited either,
-// for the same reason: the user granted them to the PARENT's prompt
-// stream, not to whatever a subagent decides to do.
+// §3.5). The per-Kind alwaysAllow grants (and alwaysDeny denials) are
+// not inherited either, for the same reason: the user answered the
+// PARENT's prompt stream, not whatever a subagent decides to do. (A
+// child's asks route through the parent's askFn wrapper, so the user
+// can still answer them.)
 //
 // askFn / onDestructive are NOT carried over — the orchestrator wires
 // them on the child after construction (typically wrapping the parent
@@ -649,7 +735,9 @@ var ErrDenied = errors.New("permission denied")
 //     prompt allows that Kind without consulting askFn until the
 //     next SetPref / SetWorkflow.
 //  4. Preference gate — Yolo allows all; Deny rejects dangerous;
-//     Ask consults askFn for dangerous and allows safe.
+//     Ask consults askFn for dangerous and allows safe. A Kind on
+//     the session denylist (ACP "reject_always") is refused at the
+//     point askFn would be consulted, without asking.
 func (p *Policy) Check(a Action) error {
 	if p == nil {
 		return fmt.Errorf("%w: no policy configured", ErrDenied)
@@ -665,6 +753,7 @@ func (p *Policy) Check(a Action) error {
 	askFn := p.askFn
 	preApproved := p.exec.preApproved
 	kindGranted := p.alwaysAllow[a.Kind]
+	kindDenied := p.alwaysDeny[a.Kind]
 	onDestructive := p.onDestructive
 	p.mu.RUnlock()
 
@@ -726,7 +815,7 @@ func (p *Policy) Check(a Action) error {
 		} else {
 			// 3. Preference gate. Reached for WorkflowNone, or PlanExecute
 			//    where preApproved didn't short-circuit.
-			decision = prefGate(pref, a, cwd, askFn)
+			decision = prefGate(pref, a, cwd, askFn, kindDenied)
 		}
 	}
 
@@ -808,7 +897,9 @@ func planAnalyzeGate(a Action, cwd string) error {
 
 // prefGate is the preference-driven gate, run AFTER the workflow gate
 // has had its say. It handles the classic Yolo / Ask / Deny semantics.
-func prefGate(pref Preference, a Action, cwd string, askFn func(Action) bool) error {
+// denied is the session denylist hit for a.Kind: it replaces the ask
+// (and the Deny-pref refusal) for dangerous actions only.
+func prefGate(pref Preference, a Action, cwd string, askFn func(Action) bool, denied bool) error {
 	if pref == PrefYolo {
 		return nil
 	}
@@ -857,6 +948,14 @@ func prefGate(pref Preference, a Action, cwd string, askFn func(Action) bool) er
 
 	if !dangerous {
 		return nil
+	}
+
+	// Dangerous and the user already answered "always reject" for this
+	// Kind: refuse without asking. The text names the cause so the model
+	// stops retrying the Kind instead of reading it as a one-off no.
+	if denied {
+		return fmt.Errorf("%w: %s is denied for the rest of this session at the user's request (they chose \"always reject\") — do not retry it; take another approach or ask the user",
+			ErrDenied, a.Kind)
 	}
 
 	// Dangerous: ask if we can, otherwise deny.

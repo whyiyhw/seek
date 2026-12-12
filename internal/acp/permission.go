@@ -31,20 +31,20 @@ import (
 const MethodRequestPermission = "session/request_permission"
 
 // Permission option kinds — the vocabulary both sides speak. seek
-// offers exactly three (allow_once / allow_always / reject_once);
-// reject_always exists in the schema but permission.Policy has no
-// per-Kind deny-list to map it onto, so it is neither offered nor
-// honoured (an echo of it decodes to an unknown optionId → deny).
+// offers all four of the schema's PermissionOptionKind values;
+// reject_always maps onto permission.Policy's per-Kind session denylist
+// (card c_4v62el), the mirror of allow_always's allowlist.
 const (
-	OptionAllowOnce   = "allow_once"
-	OptionAllowAlways = "allow_always"
-	OptionRejectOnce  = "reject_once"
+	OptionAllowOnce    = "allow_once"
+	OptionAllowAlways  = "allow_always"
+	OptionRejectOnce   = "reject_once"
+	OptionRejectAlways = "reject_always"
 )
 
 // RequestPermissionParams is session/request_permission's request
 // params (schema: RequestPermissionRequest). Options must contain at
 // least one entry per the schema; PermissionOptions() builds seek's
-// standard three.
+// standard four.
 type RequestPermissionParams struct {
 	SessionID string             `json:"sessionId"`
 	ToolCall  PermissionToolCall `json:"toolCall"`
@@ -80,12 +80,13 @@ type PermissionOption struct {
 	Kind     string `json:"kind"`
 }
 
-// PermissionOptions is the standard three-way menu seek offers.
+// PermissionOptions is the standard four-way menu seek offers.
 func PermissionOptions() []PermissionOption {
 	return []PermissionOption{
 		{OptionID: OptionAllowOnce, Name: "Allow", Kind: OptionAllowOnce},
 		{OptionID: OptionAllowAlways, Name: "Always allow", Kind: OptionAllowAlways},
 		{OptionID: OptionRejectOnce, Name: "Reject", Kind: OptionRejectOnce},
+		{OptionID: OptionRejectAlways, Name: "Always reject", Kind: OptionRejectAlways},
 	}
 }
 
@@ -100,6 +101,7 @@ const (
 	DecisionAllowAlways
 	DecisionReject
 	DecisionCancelled
+	DecisionRejectAlways
 )
 
 // ParsePermissionOutcome decodes a session/request_permission reply
@@ -109,7 +111,7 @@ const (
 //	{"outcome":{"outcome":"cancelled"}}                          (v1 schema)
 //	{"outcome":"allow_once"}                                     (legacy draft)
 //
-// A selected optionId outside the offered three is a rejection — the
+// A selected optionId outside the offered four is a rejection — the
 // same posture as --approval-stdin ("anything else is a denial"): the
 // client was handed a closed menu, so an exotic echo is a client bug,
 // not a new permission.
@@ -149,6 +151,8 @@ func classifyOptionID(id string) PermissionDecision {
 		return DecisionAllowAlways
 	case OptionRejectOnce:
 		return DecisionReject
+	case OptionRejectAlways:
+		return DecisionRejectAlways
 	default:
 		return DecisionReject // unknown echo: deny (see doc comment)
 	}
@@ -158,7 +162,7 @@ func classifyOptionID(id string) PermissionDecision {
 // the RAW optionId the client echoed, without classifying it.
 //
 // Why this exists alongside ParsePermissionOutcome: the approval lane hands
-// the client a closed menu of three fixed ids, so an exotic echo there is a
+// the client a closed menu of four fixed ids, so an exotic echo there is a
 // client bug and "deny" is the honest reading. The ask_user FALLBACK (card
 // c_7bqiq5) instead hands over the QUESTION's own option ids, so the id is
 // the answer — interpreting it against the approval vocabulary would turn

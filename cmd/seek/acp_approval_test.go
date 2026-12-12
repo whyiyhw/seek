@@ -14,6 +14,7 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,7 +69,7 @@ func newACPApprovalHarness(t *testing.T, timeout time.Duration) *acpApprovalHarn
 	if err != nil {
 		t.Fatalf("permission.New: %v", err)
 	}
-	ask := newACPApproval(srv, pol.SetAlwaysAllow, timeout)
+	ask := newACPApproval(srv, pol.SetAlwaysAllow, pol.SetAlwaysDeny, timeout)
 	pol.SetAskFn(ask.ask)
 	ask.beginTurn(ctx, "sess-1") // tests run "inside" a prompt
 
@@ -217,6 +218,63 @@ func TestACPApproval_GrantScopesToKind(t *testing.T) {
 	h.answerPermission(t, acp.OptionAllowOnce)
 	if err := <-res2; err != nil {
 		t.Fatalf("bash after allow_always(write): %v", err)
+	}
+}
+
+// TestACPApproval_RejectAlwaysDeniesKindWithoutAsking pins the
+// reject_always mapping (card c_4v62el): the answered action is denied,
+// the Kind lands on the session denylist, and the next same-Kind action is
+// refused locally — no second request frame — with the "for this session"
+// reason, while another Kind still asks.
+func TestACPApproval_RejectAlwaysDeniesKindWithoutAsking(t *testing.T) {
+	h := newACPApprovalHarness(t, 5*time.Second)
+	res := h.checkAsync(acpBashAction())
+	h.answerPermission(t, acp.OptionRejectAlways)
+	if err := <-res; !errors.Is(err, permission.ErrDenied) {
+		t.Fatalf("Check after reject_always = %v, want ErrDenied", err)
+	}
+	if !h.pol.AlwaysDenied(permission.KindBash) {
+		t.Fatal("reject_always did not record the session denial")
+	}
+	err := h.pol.Check(permission.Action{Kind: permission.KindBash, Command: "echo again"})
+	if !errors.Is(err, permission.ErrDenied) || !strings.Contains(err.Error(), "for the rest of this session") {
+		t.Fatalf("second bash after reject_always = %v, want the session-deny ErrDenied", err)
+	}
+	select {
+	case m := <-h.frames:
+		t.Fatalf("unexpected second frame after reject_always: %v", m)
+	default:
+	}
+	// Another Kind is still asked.
+	outside := filepath.Join(t.TempDir(), "elsewhere.txt")
+	res2 := h.checkAsync(permission.Action{Kind: permission.KindWrite, Path: outside})
+	h.answerPermission(t, acp.OptionAllowOnce)
+	if err := <-res2; err != nil {
+		t.Fatalf("write after reject_always(bash): %v", err)
+	}
+}
+
+// TestACPApproval_MalformedOutcomeDenies: an unknown optionId, a cancelled
+// outcome, or a body the decoder can't read all deny — once, never as a
+// session denial (only an explicit reject_always records one).
+func TestACPApproval_MalformedOutcomeDenies(t *testing.T) {
+	for _, result := range []any{
+		map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": "reject_forever"}},
+		map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": 42}},
+		map[string]any{"outcome": map[string]any{"outcome": "cancelled"}},
+		map[string]any{"nope": true},
+		"junk",
+	} {
+		h := newACPApprovalHarness(t, 5*time.Second)
+		res := h.checkAsync(acpBashAction())
+		m := h.nextFrame(t)
+		_ = h.enc.Encode(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(m["id"]), "result": result})
+		if err := <-res; !errors.Is(err, permission.ErrDenied) {
+			t.Errorf("result %v: Check = %v, want ErrDenied", result, err)
+		}
+		if h.pol.AlwaysDenied(permission.KindBash) || h.pol.AlwaysAllowed(permission.KindBash) {
+			t.Errorf("result %v: a malformed answer must not record an always-answer", result)
+		}
 	}
 }
 
