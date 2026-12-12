@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -180,20 +181,13 @@ func processOneTrigger(ctx context.Context, path, runsDir string, now time.Time,
 	// re-drop if they want a retry.
 	defer os.Remove(path)
 
-	stdoutPipe, _ := cmd.StdoutPipe()
-	stderrPipe, _ := cmd.StderrPipe()
-	if err := cmd.Start(); err != nil {
-		_ = rr.WriteFailed(-1, 0, "start: "+err.Error())
-		return false
-	}
-	startedAt := now
+	// Writers, not StdoutPipe — see the same block in tick.go (Wait
+	// before the pipe drained loses output).
 	var (
-		streamersWG sync.WaitGroup
-		summaryBuf  strings.Builder
-		summaryMu   sync.Mutex
+		summaryBuf strings.Builder
+		summaryMu  sync.Mutex
 	)
-	streamersWG.Add(2)
-	go drainStream(&streamersWG, stdoutPipe, func(chunk string) {
+	cmd.Stdout = chunkWriter(func(chunk string) {
 		_ = rr.WriteStdout(chunk)
 		summaryMu.Lock()
 		if summaryBuf.Len() < summaryHeadBytes {
@@ -205,12 +199,21 @@ func processOneTrigger(ctx context.Context, path, runsDir string, now time.Time,
 		}
 		summaryMu.Unlock()
 	})
-	go drainStream(&streamersWG, stderrPipe, func(chunk string) {
-		_ = rr.WriteStderr(chunk)
-	})
+	cmd.Stderr = chunkWriter(func(chunk string) { _ = rr.WriteStderr(chunk) })
+	cmd.WaitDelay = outputDrainDelay
+	if err := cmd.Start(); err != nil {
+		_ = rr.WriteFailed(-1, 0, "start: "+err.Error())
+		return false
+	}
+	startedAt := now
 
 	waitErr := cmd.Wait()
-	streamersWG.Wait()
+	if errors.Is(waitErr, exec.ErrWaitDelay) {
+		// The run exited cleanly; only a grandchild still held the
+		// output pipe past outputDrainDelay. That is a completed run
+		// (what the old pipe code reported), not a failure.
+		waitErr = nil
+	}
 	dur := time.Since(startedAt)
 
 	var (
