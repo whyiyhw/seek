@@ -30,7 +30,11 @@ func TestParsePermissionOutcome(t *testing.T) {
 		{"legacy bare string allow_once", `{"outcome":"allow_once"}`, DecisionAllowOnce},
 		{"legacy bare string allow_always", `{"outcome":"allow_always"}`, DecisionAllowAlways},
 		{"legacy bare string reject_once", `{"outcome":"reject_once"}`, DecisionReject},
-		{"unknown optionId echo denies", `{"outcome":{"outcome":"selected","optionId":"reject_always"}}`, DecisionReject},
+		{"selected reject_always (v1 schema)", `{"outcome":{"outcome":"selected","optionId":"reject_always"}}`, DecisionRejectAlways},
+		{"legacy bare string reject_always", `{"outcome":"reject_always"}`, DecisionRejectAlways},
+		{"unknown optionId echo denies (once, never always)", `{"outcome":{"outcome":"selected","optionId":"allow_forever"}}`, DecisionReject},
+		{"empty optionId denies", `{"outcome":{"outcome":"selected","optionId":""}}`, DecisionReject},
+		{"optionId wrong type", `{"outcome":{"outcome":"selected","optionId":7}}`, DecisionCancelled},
 		{"junk json", `not json`, DecisionCancelled},
 		{"empty body", `{}`, DecisionCancelled},
 	}
@@ -133,9 +137,17 @@ func TestCall_AllowRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(frame.Params, &p); err != nil {
 		t.Fatalf("params: %v", err)
 	}
-	if p.SessionID != "s1" || p.ToolCall.Kind != "execute" || len(p.Options) != 3 ||
-		p.Options[0].OptionID != OptionAllowOnce || p.Options[1].OptionID != OptionAllowAlways || p.Options[2].OptionID != OptionRejectOnce {
-		t.Fatalf("params = %+v, want session s1 / execute / the standard three options", p)
+	if p.SessionID != "s1" || p.ToolCall.Kind != "execute" || len(p.Options) != 4 ||
+		p.Options[0].OptionID != OptionAllowOnce || p.Options[1].OptionID != OptionAllowAlways ||
+		p.Options[2].OptionID != OptionRejectOnce || p.Options[3].OptionID != OptionRejectAlways {
+		t.Fatalf("params = %+v, want session s1 / execute / the standard four options", p)
+	}
+	// optionId == kind for every row: the schema's kind is the UI hint the
+	// client renders, so a drift would mislabel the button.
+	for _, o := range p.Options {
+		if o.OptionID != o.Kind || o.Name == "" {
+			t.Errorf("option %+v: want optionId == kind and a name", o)
+		}
 	}
 	// Client answers: selected allow_once.
 	_ = enc.Encode(struct {

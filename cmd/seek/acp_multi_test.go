@@ -194,6 +194,49 @@ func TestACPBackend_SecondNewMintsNewSession(t *testing.T) {
 	}
 }
 
+// The reject_always denylist (card c_4v62el) rides the same per-session
+// permission axis as the grants: pulled back at turn end, cleared on the
+// switch, replayed on re-activation, and dropped by set_mode on a
+// backgrounded session — one session's "always reject bash" must never
+// refuse another session's bash.
+func TestACPBackend_MultiSession_DenialsIsolated(t *testing.T) {
+	b := multiBackend(t, multiSSE(t).URL)
+	dirA, dirB := multiDir(t), multiDir(t)
+	resA, _ := b.NewSession(acp.NewSessionParams{Cwd: dirA})
+	resB, _ := b.NewSession(acp.NewSessionParams{Cwd: dirB})
+	sA, sB := resA.SessionID, resB.SessionID
+
+	runPrompt(t, b, sA, "alpha-one")
+	b.policy.SetAlwaysDeny(permission.KindBash) // the approval lane answers mid-turn
+	runPrompt(t, b, sA, "alpha-two")
+	if got := b.sessions[sA].denials; len(got) != 1 || got[0] != permission.KindBash {
+		t.Fatalf("A's denials = %v, want [bash] (pull-back at turn end)", got)
+	}
+	runPrompt(t, b, sB, "beta-one")
+	if b.policy.AlwaysDenied(permission.KindBash) {
+		t.Fatal("B's turn must not inherit A's reject_always denial")
+	}
+	if got := b.sessions[sB].denials; len(got) != 0 {
+		t.Fatalf("B's denials = %v, want none", got)
+	}
+	runPrompt(t, b, sA, "alpha-three")
+	if !b.policy.AlwaysDenied(permission.KindBash) {
+		t.Fatal("A's denial must restore on re-activation")
+	}
+	// set_mode on backgrounded A: workflow transition → denials die.
+	runPrompt(t, b, sB, "beta-two")
+	if err := b.SetMode(acp.SetModeParams{SessionID: sA, ModeID: acp.ModeDefault}); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.sessions[sA].denials; got != nil {
+		t.Fatalf("A's denials after set_mode = %v, want cleared", got)
+	}
+	runPrompt(t, b, sA, "alpha-four")
+	if b.policy.AlwaysDenied(permission.KindBash) {
+		t.Fatal("a denial cleared by set_mode must not come back")
+	}
+}
+
 // ① the four axes, one story: interleave turns across two sessions and
 // watch each axis follow ITS session.
 func TestACPBackend_MultiSession_FourAxesIndependent(t *testing.T) {

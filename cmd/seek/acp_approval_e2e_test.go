@@ -8,7 +8,7 @@ package main
 // initialize/session/new/session/prompt, then answers the
 // session/request_permission frame seek sends mid-turn.
 //
-// Four lanes:
+// Five lanes:
 //
 //	① allow_once → the gated bash RUNS (tool_call_update carries the
 //	   echoed marker) and the turn ends end_turn.
@@ -18,6 +18,9 @@ package main
 //	   DENY after the deadline; the run completes.
 //	④ SEEK_ACP_YOLO=1 → no permission frame is ever sent (the
 //	   short-circuit's priority); bash just runs. P0-2 ③.
+//	⑤ reject_always (card c_4v62el) → the next bash in the same turn AND
+//	   in the next turn is denied WITHOUT a second permission frame, its
+//	   tool result saying why; an out-of-cwd read is still asked.
 //
 // Sandbox-only: httptest backend + temp SEEK_HOME/HOME, no keys, no
 // network.
@@ -27,9 +30,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -236,8 +243,9 @@ func (c *acpChild) runOneTurn(t *testing.T, sessionID string, handlePerm func(fr
 		if err := json.Unmarshal(frame["params"], &p); err != nil {
 			t.Fatalf("permission params: %v (%s)", err, frame["params"])
 		}
-		if p.SessionID != sessionID || p.ToolCall.Kind != "execute" || len(p.Options) != 3 {
-			t.Fatalf("permission params = %+v, want session %s / execute / 3 options", p, sessionID)
+		if p.SessionID != sessionID || p.ToolCall.Kind != "execute" || len(p.Options) != 4 ||
+			p.Options[3].OptionID != "reject_always" {
+			t.Fatalf("permission params = %+v, want session %s / execute / 4 options ending reject_always", p, sessionID)
 		}
 		handlePerm(frame)
 	}
@@ -358,4 +366,131 @@ func TestACPApprovalE2E_YoloNeverAsks(t *testing.T) {
 		t.Fatalf("stopReason = %q, want end_turn", reason)
 	}
 	c.assertNoPermissionFrameEver(t)
+}
+
+// rejectAlwaysBackend scripts the upstream for lane ⑤ by request count:
+// turn 1 = bash, bash, out-of-cwd read, text; turn 2 = bash, text.
+func newRejectAlwaysBackend(t *testing.T, outsidePath string) *httptest.Server {
+	t.Helper()
+	var (
+		mu sync.Mutex
+		n  int
+	)
+	toolCall := func(w io.Writer, id, name string, args map[string]string) {
+		ab, _ := json.Marshal(args)
+		chunk, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{
+			"delta": map[string]any{"tool_calls": []any{map[string]any{
+				"index": 0, "id": id, "type": "function",
+				"function": map[string]any{"name": name, "arguments": string(ab)},
+			}}},
+			"finish_reason": nil,
+		}}})
+		_, _ = io.WriteString(w, "data: "+string(chunk)+"\n\n")
+		_, _ = io.WriteString(w, "data: "+`{"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":20,"completion_tokens":5}}`+"\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		mu.Lock()
+		n++
+		k := n
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		switch k {
+		case 1:
+			toolCall(w, "c1", "bash", map[string]string{"command": "echo reject-always-1"})
+		case 2:
+			toolCall(w, "c2", "bash", map[string]string{"command": "echo reject-always-2"})
+		case 3:
+			toolCall(w, "c3", "read", map[string]string{"path": outsidePath})
+		case 5:
+			toolCall(w, "c5", "bash", map[string]string{"command": "echo reject-always-3"})
+		default: // 4 and 6: end the turn
+			_, _ = io.WriteString(w, "data: "+`{"choices":[{"delta":{"content":"done."},"finish_reason":null}]}`+"\n\n")
+			_, _ = io.WriteString(w, "data: "+`{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":30,"completion_tokens":3}}`+"\n\n")
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// driveRejectAlwaysTurn consumes frames until the prompt response with
+// respID has landed AND a tool_call_update carrying the session-deny text
+// has been seen. Order-agnostic on purpose: session/update frames ride the
+// agent's event channel (drained by Prompt's loop) while request_permission
+// is written straight from the tool goroutine, so a later tool's permission
+// frame can overtake an earlier tool's updates on the wire. Any permission
+// frame for bash (kind "execute") fails — the denied Kind must never be
+// re-asked; any other permission frame is answered reject_once and its
+// kind returned in asked.
+func (c *acpChild) driveRejectAlwaysTurn(t *testing.T, respID, sessionDeny string) (asked []string, result json.RawMessage) {
+	t.Helper()
+	sawDeny, sawResp := false, false
+	for !(sawDeny && sawResp) {
+		m := c.waitWhere(t, "reject_always turn frames (resp "+respID+")", 60*time.Second, func(map[string]json.RawMessage) bool { return true })
+		switch {
+		case isPermissionRequest(m):
+			var p struct {
+				ToolCall struct {
+					Kind string `json:"kind"`
+				} `json:"toolCall"`
+			}
+			_ = json.Unmarshal(m["params"], &p)
+			if p.ToolCall.Kind == "execute" {
+				t.Fatalf("bash re-asked after reject_always: %s", m["params"])
+			}
+			asked = append(asked, p.ToolCall.Kind)
+			c.answerPermission(t, m, "reject_once")
+		case rawEq(m["id"], respID):
+			sawResp, result = true, m["result"]
+		case rawEq(m["method"], "session/update") &&
+			strings.Contains(string(m["params"]), "tool_call_update") &&
+			strings.Contains(string(m["params"]), sessionDeny):
+			sawDeny = true
+		}
+	}
+	return asked, result
+}
+
+// Lane ⑤: reject_always on bash → later bash calls (same turn and next
+// turn) are denied locally with the session-deny reason, never re-asked;
+// another Kind (an out-of-cwd read) is still asked.
+func TestACPApprovalE2E_RejectAlwaysDeniesKindForSession(t *testing.T) {
+	workDir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := newRejectAlwaysBackend(t, outside)
+	c := startACPChild(t, srv.URL, workDir)
+	sid := c.handshake(t, workDir)
+
+	const sessionDeny = "for the rest of this session"
+	// bash #1: the asked one — answered reject_always.
+	c.runOneTurn(t, sid, func(frame map[string]json.RawMessage) {
+		c.answerPermission(t, frame, "reject_always")
+	})
+	// bash #2 is refused without a frame and says why; the read (another
+	// Kind) is still asked.
+	asked, res := c.driveRejectAlwaysTurn(t, "3", sessionDeny)
+	if len(asked) != 1 || asked[0] != "read" {
+		t.Fatalf("turn 1 permission frames after reject_always = %v, want exactly [read]", asked)
+	}
+	if !strings.Contains(string(res), "end_turn") {
+		t.Fatalf("turn 1 result = %s, want end_turn", res)
+	}
+
+	// Turn 2: the denial outlives the turn (same session, no posture change).
+	c.rpc(t, 4, "session/prompt", map[string]any{
+		"sessionId": sid,
+		"prompt":    []map[string]string{{"type": "text", "text": "再跑一次"}},
+	})
+	asked, res = c.driveRejectAlwaysTurn(t, "4", sessionDeny)
+	if len(asked) != 0 {
+		t.Fatalf("turn 2 permission frames = %v, want none", asked)
+	}
+	if !strings.Contains(string(res), "end_turn") {
+		t.Fatalf("turn 2 result = %s, want end_turn", res)
+	}
 }

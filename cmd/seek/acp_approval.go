@@ -13,6 +13,12 @@ package main
 //	allow_always  → allow + policy.SetAlwaysAllow(kind) — exactly the
 //	                "[a] always: <kind>" / --approval-stdin "a" semantics
 //	reject_once   → deny (the usual ErrDenied tool result)
+//	reject_always → deny + policy.SetAlwaysDeny(kind) (card c_4v62el):
+//	                the same Kind is refused WITHOUT another request
+//	                until the next SetPref/SetWorkflow, with a "denied
+//	                for this session at the user's request" tool result
+//	                so the model stops retrying it. ACP-only for now —
+//	                the TUI and --approval-stdin have no such answer.
 //	cancelled / timeout / disconnect / client error / no active turn
 //	             → deny — the unanswered default is DENY, mirroring
 //	                --approval-stdin's EOF posture. A headless driver
@@ -45,11 +51,12 @@ import (
 	"github.com/whyiyhw/seek/internal/permission"
 )
 
-// acpApproval is the ACP-lane askFn. srv/grant/timeout are wired once
-// in runACP before Serve starts; turn is swapped per prompt.
+// acpApproval is the ACP-lane askFn. srv/grant/deny/timeout are wired
+// once in runACP before Serve starts; turn is swapped per prompt.
 type acpApproval struct {
 	srv     *acp.Server
 	grant   func(permission.Kind) // policy.SetAlwaysAllow
+	deny    func(permission.Kind) // policy.SetAlwaysDeny
 	timeout time.Duration
 
 	mu   sync.Mutex
@@ -63,8 +70,8 @@ type acpTurnScope struct {
 	sessionID string
 }
 
-func newACPApproval(srv *acp.Server, grant func(permission.Kind), timeout time.Duration) *acpApproval {
-	return &acpApproval{srv: srv, grant: grant, timeout: timeout}
+func newACPApproval(srv *acp.Server, grant, deny func(permission.Kind), timeout time.Duration) *acpApproval {
+	return &acpApproval{srv: srv, grant: grant, deny: deny, timeout: timeout}
 }
 
 // beginTurn installs the scope ask() consults; endTurn drops it. Called
@@ -127,7 +134,16 @@ func (ap *acpApproval) ask(a permission.Action) bool {
 			ap.grant(a.Kind)
 		}
 		return true
-	default: // reject / cancelled / unknown echo
+	case acp.DecisionRejectAlways:
+		// Record the session denial, then deny THIS action like a
+		// reject_once (its tool result reads "user declined"); later
+		// same-Kind actions never reach this asker — Check refuses
+		// them first with the session-deny text.
+		if ap.deny != nil {
+			ap.deny(a.Kind)
+		}
+		return false
+	default: // reject_once / cancelled / unknown or malformed echo
 		return false
 	}
 }

@@ -3414,12 +3414,13 @@ type acpSession struct {
 	id   string // ACP sessionId == durable transcript id
 	cwd  string // anchored absolute working directory
 	sess *session.Session
-	// workflow + grants are the session-scoped permission axes the
+	// workflow + grants + denials are the session-scoped permission axes the
 	// shared policy carries while this session is installed (pref,
 	// askFn and the checkpoint hook are process-level services and
 	// deliberately NOT per session).
 	workflow  permission.Workflow
 	grants    []permission.Kind // alwaysAllow snapshot (nil = none)
+	denials   []permission.Kind // alwaysDeny snapshot (reject_always; nil = none)
 	modeLabel string            // agent per-message mode reminder
 	// menuValue is this session's configOptions pick ("<provider>:<model>").
 	menuValue string
@@ -3749,6 +3750,7 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 		sess:      &loadedCopy,
 		workflow:  b.policy.Workflow(),
 		grants:    b.policy.AlwaysAllowKinds(),
+		denials:   b.policy.AlwaysDenyKinds(),
 		modeLabel: "",
 		menuValue: b.menuValue(),
 		effort:    effort,
@@ -4076,9 +4078,10 @@ func (b *acpBackend) SetMode(p acp.SetModeParams) error {
 	default:
 		return fmt.Errorf("unknown mode %q (available: %s, %s)", p.ModeID, acp.ModeDefault, acp.ModePlan)
 	}
-	// Grants die on every workflow transition (the policy's own
-	// invariant, mirrored here for the backgrounded-session case).
+	// Grants and denials die on every workflow transition (the policy's
+	// own invariant, mirrored here for the backgrounded-session case).
 	st.grants = nil
+	st.denials = nil
 	if installed {
 		b.policy.SetWorkflow(st.workflow)
 		b.ag.SetModeLabel(st.modeLabel)
@@ -4585,11 +4588,14 @@ func (b *acpBackend) activate(st *acpSession) error {
 	if _, err := acp.AnchorSession(st.cwd, b.policy); err != nil {
 		return fmt.Errorf("activate session %s: %w", st.id, err)
 	}
-	// SetWorkflow clears grants + exec state — the right reset for a
-	// switch — then this session's grants replay on top.
+	// SetWorkflow clears grants, denials + exec state — the right reset
+	// for a switch — then this session's grants and denials replay on top.
 	b.policy.SetWorkflow(st.workflow)
 	if len(st.grants) > 0 {
 		b.policy.RestoreAlwaysAllow(st.grants)
+	}
+	if len(st.denials) > 0 {
+		b.policy.RestoreAlwaysDeny(st.denials)
 	}
 	b.ag.SetModeLabel(st.modeLabel)
 	b.ag.SetEffort(st.effort)
@@ -4625,8 +4631,9 @@ func (b *acpBackend) activate(st *acpSession) error {
 
 // deactivate pulls the machine's post-turn state back into st's entry:
 // the durable session object (messages/model landed there via saveTurn's
-// slot write) plus the two permission axes a turn can move (the plan
-// tool flips workflow inside a turn; allow_always grows the grants).
+// slot write) plus the permission axes a turn can move (the plan tool
+// flips workflow inside a turn; allow_always / reject_always grow the
+// grants / denials).
 // Runs with the turn gate still held; the slot read is ADDITIONALLY
 // mu-guarded because the gate is no edge at all for the read loop —
 // session/new touches the slot mid-turn without taking the gate.
@@ -4640,6 +4647,7 @@ func (b *acpBackend) deactivate(st *acpSession) {
 	}
 	st.workflow = b.policy.Workflow()
 	st.grants = b.policy.AlwaysAllowKinds()
+	st.denials = b.policy.AlwaysDenyKinds()
 }
 
 // PromptDuringTurn implements acp.TurnInjector (card c_c26s26): the
@@ -5314,7 +5322,7 @@ func runACP(ctx context.Context, o acpOptions) error {
 	// On the yolo lane the askFn stays unset: prefGate never consults
 	// it under PrefYolo and no request can be sent (P0-2 ③).
 	if !o.yolo && o.policy != nil {
-		ask := newACPApproval(srv, o.policy.SetAlwaysAllow, acpPermissionTimeoutFromEnv(os.Getenv))
+		ask := newACPApproval(srv, o.policy.SetAlwaysAllow, o.policy.SetAlwaysDeny, acpPermissionTimeoutFromEnv(os.Getenv))
 		b.ask = ask
 		o.policy.SetAskFn(ask.ask)
 	}
