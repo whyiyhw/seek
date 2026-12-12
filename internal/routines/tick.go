@@ -593,6 +593,9 @@ func (w chunkWriter) Write(p []byte) (int, error) {
 }
 
 // outputDrainDelay bounds how long cmd.Wait keeps draining output after
-// the run process exits — only reached when a grandchild still holds the
-// pipe open; the normal case drains at EOF immediately.
-var outputDrainDelay = 5 * time.Second // var: tests shorten it
+// the run process exits or its context is done — only reached when a
+// grandchild still holds the pipe open (dash's `sh -c 'sleep 10'` forks
+// sleep, so a timeout kill leaves it holding stdout); the normal case
+// drains at EOF immediately. Short on purpose: it adds to a timeout
+// kill, and a lingering grandchild's late output is not the run's.
+var outputDrainDelay = time.Second // var: tests shorten it
