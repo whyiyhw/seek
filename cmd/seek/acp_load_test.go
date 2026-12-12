@@ -29,7 +29,7 @@ func TestACPReplayUpdates_Mapping(t *testing.T) {
 		{Role: deepseek.RoleAssistant, Content: "done"},
 		{Role: deepseek.RoleUser, Content: ""}, // empty → skipped
 	}
-	ups := acpReplayUpdates("sess-1", msgs, "/proj")
+	ups := acpReplayUpdates("sess-1", msgs, "/proj", nil)
 	// six messages → four updates: system and the empty user message are
 	// skipped, and the tool-call assistant message carries no text of its
 	// own.
@@ -87,7 +87,7 @@ func TestACPReplayUpdates_SystemSkippedAndSessionIDStamped(t *testing.T) {
 	ups := acpReplayUpdates("loaded-id", []deepseek.Message{
 		{Role: deepseek.RoleSystem, Content: "old prompt"},
 		{Role: deepseek.RoleUser, Content: "hi"},
-	}, "/proj")
+	}, "/proj", nil)
 	if len(ups) != 1 {
 		t.Fatalf("updates = %d, want 1 (system skipped)", len(ups))
 	}
@@ -110,7 +110,7 @@ func TestACPReplayUpdates_ReplaysThinking(t *testing.T) {
 			ID: "c1", Type: "function",
 			Function: deepseek.ToolCallFunc{Name: "bash", Arguments: `{"command":"ls"}`},
 		}}},
-	}, "/proj")
+	}, "/proj", nil)
 	if len(ups) != 4 {
 		t.Fatalf("updates = %d, want 4 (thought+message, then thought+tool_call): %+v", len(ups), ups)
 	}
@@ -306,7 +306,7 @@ func TestACPReplayUpdates_NoReasoningNoThought(t *testing.T) {
 		}}},
 		{Role: deepseek.RoleTool, ToolCallID: "c1", Content: "$ false\n(exit=1, elapsed=1ms)\n"},
 		{Role: deepseek.RoleTool, ToolCallID: "orphan", Content: "no matching call"},
-	}, "/proj")
+	}, "/proj", nil)
 	for _, u := range ups {
 		if u.Update.(map[string]any)["sessionUpdate"] == "agent_thought_chunk" {
 			t.Fatalf("no reasoning persisted → no thought chunk: %+v", ups)
