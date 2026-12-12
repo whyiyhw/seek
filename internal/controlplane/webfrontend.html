@@ -773,6 +773,24 @@
   .set-row .d { font-size: 12px; line-height: 18px; color: var(--seek-fg-dim); }
   .set-r { flex: none; min-width: 0; max-width: 62%; display: flex;
            justify-content: flex-end; }
+  /* 控件行给右簇一个实际宽度（c_d7mcbr）：.set-r 是 flex:none 的内容定宽，input 的内容
+     宽只有浏览器默认的 20 字符——1440px 下实测 164px，占位符「车道名（留空 = 按已配
+     key 自动选）」要 212px，末段被硬切成「…按已配 ke」。setRow 给控件行（右侧本身就是
+     控件，或 opts.stacked 的堆叠组）多打 .set-r-ctl，其余（纯值列与外观 / yolo /
+     候选项目这类控件组）照旧按内容定宽。≥481px 块里给它 flex: 0 1 16rem——16rem =
+     256px（文字 212 + 内边距 16 + 边框 2 = 230，留 26px 余量），仍在 22rem 上限内；
+     可收缩，所以 481–640px 的窄桌面退回原来的内容宽。规则不许落进基线或 ≤480px 块：
+     列向里 flex-basis 会变成高度。
+
+     堆叠的控件组（自动压缩）：手机宽沿用原来的右对齐（17/31 两张不回退）；宽屏三行靠左
+     成一组——组与行标题同起一行（行内顶对齐），开关不再是独占一行的孤儿。 */
+  .set-stack { align-items: flex-end; }
+  @media (min-width: 481px) {
+    .set-r-ctl { flex: 0 1 16rem; }
+    .set-stack { align-items: flex-start; }
+    .set-stack > .set-inline { width: 100%; justify-content: flex-start; }
+    .set-row-top { align-items: flex-start; }
+  }
   /* 值列不劈词（版本 hash / 路径整段）：nowrap + ellipsis + title（B 口）。 */
   .set-row .v { min-width: 0; font-size: 14px; line-height: 20px;
                 color: var(--seek-fg-soft); text-align: right; white-space: nowrap;
@@ -4303,6 +4321,10 @@ function setRow(k, v, desc, opts) {
     if (v.length > 24) vv.title = v;
     rr.appendChild(vv);
   }
+  // 控件行（右侧本身就是控件，或这一行是堆叠控件组）：给右簇一个实际宽度；纯值列与
+  // 控件组（外观三选一 / yolo 开关 / 候选项目列表）照旧按内容定宽（c_d7mcbr）。
+  if (direct || (opts && opts.stacked)) rr.classList.add('set-r-ctl');
+  if (opts && opts.stacked) { rr.classList.add('set-stack'); row.classList.add('set-row-top'); }
   row.appendChild(rr);
   return row;
 }
@@ -4536,9 +4558,8 @@ async function renderServe() {
 
     {
       const wrap = document.createElement('div');
-      wrap.className = 'set-inline';
+      wrap.className = 'set-inline set-stack';
       wrap.style.flexDirection = 'column';
-      wrap.style.alignItems = 'flex-end';
       const row1 = document.createElement('span');
       row1.className = 'set-inline';
       const lab = document.createElement('label');
@@ -4609,7 +4630,7 @@ async function renderServe() {
       row1.appendChild(mode);
       row1.appendChild(val);
       wrap.appendChild(row1);
-      setBody.appendChild(setRow('自动压缩', wrap, '默认关；比例 (0,1] · token 数 ≥1000', { for: val }));
+      setBody.appendChild(setRow('自动压缩', wrap, '默认关；比例 (0,1] · token 数 ≥1000', { for: val, stacked: true }));
     }
 
     {

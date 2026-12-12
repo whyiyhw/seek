@@ -181,7 +181,7 @@
 #  主会话在主检出重跑 gate 自会落回该值。
 #  本次同时结清 ①+② 而非只抬 ①：合并闸是绝对字节数对 pin，留着 ② 不抬则闸
 #  恒红且无从 --force 之外落地（先例 c_vxh4ro 一次吸收 62 提交漂移，同姿势）。
-32216833
+32220833
 # 2026-12-03 c_tlkp4n 向下棘轮：−106288B（DELTA-added，32140336 → 32034048）。
 # 同路径非 -trimpath 实测（linux/amd64 CGO_ENABLED=0，本 worktree）：
 # 32228037B → 32121749B（−106288B）；-trimpath 交叉核：32150971B → 32048371B
@@ -331,3 +331,10 @@
 # 本卡首次调完整解码器（~46KB，用来缩放和校验坏图，删不掉）和 png/jpeg 编码器
 # （~17KB，缩放后要重新编码）；其余是 pkg/agent toolimage、read sink、各车道接线
 # 和元数据。页面资产零字节。只抬本卡 delta（32080905 → 32216833）。
+# 2026-12-11 c_d7mcbr 设置行宽/对齐（本卡 delta +4000B，DELTA-added）：同路径 stash
+# 往返实测（linux/amd64 CGO_ENABLED=0，非 -trimpath，本 worktree）：32394903B →
+# 32398903B。页面源净 +1729B（webfrontend.html 219774→221503B：≥481px 块里
+# .set-r-ctl 的 16rem 腔体 + .set-stack / .set-row-top 对齐两条 + setRow 的两行类名
+# 接线 + 自动压缩包盒去掉内联 alignItems），无新 Go；构建体 +4000B 是 embed 段的
+# 4KB 台阶（同 c_lf2qrc 记过的量级），不是记账错误。抬 pin 只认本卡 delta
+# （32216833 → 32220833），不吸收既有未棘轮漂移（同 c_lf2qrc 归因口径）。
