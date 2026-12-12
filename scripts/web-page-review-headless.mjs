@@ -331,6 +331,10 @@ async function shot(seqNo, panelKey, label, theme, view) {
   phase = `${seqNo}-${panelKey}-${theme}-${view.name}`;
   const file = `${String(seqNo).padStart(2, '0')}-${panelKey}-${theme}-${view.name}.png`;
   const entry = { seq: seqNo, file, panel: panelKey, theme, width: view.width, height: view.height };
+  if (panelKey === 'chat-rich') {
+    // 工具块折行是 06/20（1440px）与 13/27（390px）两条验收的几何凭据（c_ahwp5c）。
+    try { entry.toolpre = await toolPreProbe(); } catch (e) { entry.toolpre = { ok: null, why: e.message }; }
+  }
   try {
     const r = await call('Page.captureScreenshot',
       { format: 'png', captureBeyondViewport: true });
@@ -343,6 +347,26 @@ async function shot(seqNo, panelKey, label, theme, view) {
   shotMeta.push(entry);
   console.log(`  ${entry.ok ? 'shot' : 'FAIL'}  ${file}`);
   return entry;
+}
+
+// .tpre 折行几何探针（c_ahwp5c：桌面也要折行，只记录不拦，进
+// manifest.shots[].toolpre）：参数/结果块在自己的盒宽内折完即 scrollWidth ≤
+// clientWidth——此前桌面实测 920 vs 744，两行 64 位 hash 各只见前 41/35 位。
+// hashes 数出块里完整 64 位小写 hex 串的条数，折行把整串留在 DOM 里。
+async function toolPreProbe() {
+  return evalJS(`(() => {
+    const pres = [...document.querySelectorAll('#hist .tpre')];
+    if (!pres.length) return { ok: null, why: '无 .tpre（工具行未展开）' };
+    return {
+      ok: pres.every(p => p.scrollWidth <= p.clientWidth + 1),
+      items: pres.map(p => {
+        const cs = getComputedStyle(p);
+        return { ws: cs.whiteSpace, wb: cs.wordBreak,
+                 sw: p.scrollWidth, cw: p.clientWidth,
+                 hashes: (p.textContent.match(/[0-9a-f]{64}/g) || []).length };
+      }),
+    };
+  })()`);
 }
 
 // W6-7 资产面板形状探针（只记录不拦，进 manifest.panel_shape）：点一行看

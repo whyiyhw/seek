@@ -331,3 +331,10 @@
 # 本卡首次调完整解码器（~46KB，用来缩放和校验坏图，删不掉）和 png/jpeg 编码器
 # （~17KB，缩放后要重新编码）；其余是 pkg/agent toolimage、read sink、各车道接线
 # 和元数据。页面资产零字节。只抬本卡 delta（32080905 → 32216833）。
+# 2026-12-12 c_ahwp5c 工具块桌面折行（本卡 delta -48B，不抬 pin）：
+# 页面源 webfrontend.html 219774→219874B（+100B：.msg pre.tpre 折行规则从 ≤480px
+# 断点块挪进基线，同一条规则管所有宽度）。同路径同 worktree stash 往返实测
+# （linux/amd64 CGO_ENABLED=0，非 -trimpath）：旧页 32395031B → 新页 32394983B，
+# 落在 embed 段 ~4KB 台阶之内（页面 +100B 换来构建体 −48B，同 c_lf2qrc 记过的
+# 台阶口径，不是记账错误）。本卡对 pin 零增量，不棘轮；当前 178150B 的余量
+# 差是 main 上他人未棘轮漂移（同 c_lf2qrc 归因口径，谁长谁棘轮）。
