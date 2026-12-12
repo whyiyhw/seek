@@ -1,11 +1,9 @@
 package routines
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -462,35 +460,17 @@ func runOne(parentCtx context.Context, store *Store, runsDir, cronDir string, jo
 	}
 	defer rr.Close()
 
-	// Pipe stdout / stderr through goroutines that write events
-	// to the run record. Buffered reader so each Read returns a
-	// reasonable chunk; the recorder's mu serialises writes.
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = rr.WriteFailed(-1, 0, "stdout pipe: "+err.Error())
-		_ = store.MarkRun(job.Name, runID, StatusFailed, err.Error(), ranAt)
-		return
-	}
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		_ = rr.WriteFailed(-1, 0, "stderr pipe: "+err.Error())
-		_ = store.MarkRun(job.Name, runID, StatusFailed, err.Error(), ranAt)
-		return
-	}
-
-	if err := cmd.Start(); err != nil {
-		_ = rr.WriteFailed(-1, 0, "start: "+err.Error())
-		_ = store.MarkRun(job.Name, runID, StatusFailed, err.Error(), ranAt)
-		return
-	}
-
+	// Stream stdout / stderr into the run record (the recorder's mu
+	// serialises writes). Writers, not StdoutPipe: os/exec then copies
+	// and cmd.Wait returns only after the copy drained — with pipes,
+	// Wait closes the read end at exit and output not yet read is lost
+	// (the run summary came back empty on macOS CI). WaitDelay bounds
+	// the drain when a grandchild keeps the pipe open.
 	var (
-		streamersWG sync.WaitGroup
-		summaryBuf  strings.Builder
-		summaryMu   sync.Mutex
+		summaryBuf strings.Builder
+		summaryMu  sync.Mutex
 	)
-	streamersWG.Add(2)
-	go drainStream(&streamersWG, stdoutPipe, func(chunk string) {
+	cmd.Stdout = chunkWriter(func(chunk string) {
 		_ = rr.WriteStdout(chunk)
 		summaryMu.Lock()
 		if summaryBuf.Len() < summaryHeadBytes {
@@ -502,12 +482,22 @@ func runOne(parentCtx context.Context, store *Store, runsDir, cronDir string, jo
 		}
 		summaryMu.Unlock()
 	})
-	go drainStream(&streamersWG, stderrPipe, func(chunk string) {
-		_ = rr.WriteStderr(chunk)
-	})
+	cmd.Stderr = chunkWriter(func(chunk string) { _ = rr.WriteStderr(chunk) })
+	cmd.WaitDelay = outputDrainDelay
+
+	if err := cmd.Start(); err != nil {
+		_ = rr.WriteFailed(-1, 0, "start: "+err.Error())
+		_ = store.MarkRun(job.Name, runID, StatusFailed, err.Error(), ranAt)
+		return
+	}
 
 	waitErr := cmd.Wait()
-	streamersWG.Wait()
+	if errors.Is(waitErr, exec.ErrWaitDelay) {
+		// The run exited cleanly; only a grandchild still held the
+		// output pipe past outputDrainDelay. That is a completed run
+		// (what the old pipe code reported), not a failure.
+		waitErr = nil
+	}
 	dur := time.Since(startedAt)
 
 	// Classify outcome + dispatch OS notification per
@@ -590,22 +580,22 @@ func runOne(parentCtx context.Context, store *Store, runsDir, cronDir string, jo
 	_ = cronDir // reserved for triggers/ dispatcher (M11.3 follow-up)
 }
 
-// drainStream reads chunks from r until EOF, calling onChunk
-// for each non-empty chunk. Uses bufio so reads are buffered
-// (default 4 KB) — small enough that "live" tailing of the
-// run file shows progress, large enough to avoid syscall
-// overhead per byte.
-func drainStream(wg *sync.WaitGroup, r io.Reader, onChunk func(string)) {
-	defer wg.Done()
-	buf := bufio.NewReader(r)
-	tmp := make([]byte, 4096)
-	for {
-		n, err := buf.Read(tmp)
-		if n > 0 {
-			onChunk(string(tmp[:n]))
-		}
-		if err != nil {
-			return
-		}
+// chunkWriter adapts a per-chunk callback to the io.Writer os/exec
+// copies a child's output into (stdout and stderr each get their own
+// copy goroutine; callbacks guard any shared state themselves).
+type chunkWriter func(string)
+
+func (w chunkWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		w(string(p))
 	}
+	return len(p), nil
 }
+
+// outputDrainDelay bounds how long cmd.Wait keeps draining output after
+// the run process exits or its context is done — only reached when a
+// grandchild still holds the pipe open (dash's `sh -c 'sleep 10'` forks
+// sleep, so a timeout kill leaves it holding stdout); the normal case
+// drains at EOF immediately. Short on purpose: it adds to a timeout
+// kill, and a lingering grandchild's late output is not the run's.
+var outputDrainDelay = time.Second // var: tests shorten it
