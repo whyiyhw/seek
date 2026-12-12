@@ -5,6 +5,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>seek</title>
+<!-- favicon 内联 data-URI（c_ugz7n7 / c_25qyta 补落地，先例 c_uikyo2 大屏同款，
+     不新增路由）：没有 rel=icon 的页面浏览器每轮自动 GET /favicon.ico，审查
+     console.txt 里这条 404 躺了三轮。CSP 的 img-src 'self' data: 已放行。 -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23151517'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23679efe'/%3E%3C/svg%3E">
 
 <script>
 (function () {
@@ -847,11 +851,14 @@
   /* #hk-pause.held 不另加样式（本条注释首版就吞掉了 .hk-row）。 */
   .hk-row { display: flex; gap: 10px; white-space: nowrap; }
   .hk-row .hk-ts { color: var(--seek-fg-dim); flex: none; }
-  .hk-row .hk-hook { color: var(--seek-ok); flex: none; max-width: 180px;
+  .hk-row .hk-hook { color: var(--seek-fg); flex: none; max-width: 180px;
                      overflow: hidden; text-overflow: ellipsis; }
-  .hk-row .hk-ev { color: var(--seek-warn); flex: none; }
+  .hk-row .hk-ev { color: var(--seek-fg-soft); flex: none; }
   .hk-row .hk-rest { color: var(--seek-fg-soft); overflow: hidden; text-overflow: ellipsis; }
-  .hk-row.denied .hk-rest, .hk-row.denied .hk-ev { color: var(--seek-err); }
+  /* 三态色只出现在裁决列（c_ugz7n7 / c_25qyta）：hook 名/事件名走中性墨阶，
+     hook 的绿从不代表成功（被拒的 no-rm-rf 那行名字照样是绿的），真正表达
+     状态的只有这条 denied 红。references/color.md「状态色被当装饰用」。 */
+  .hk-row.denied .hk-rest { color: var(--seek-err); }
   #hk-filter { flex: 0 1 200px; width: 200px; }
 
   @media (max-width: 480px) {
