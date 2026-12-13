@@ -286,6 +286,27 @@ async function navigate(panel) {
       return !!row;
     })()`);
     await until('工具调用展开', `document.querySelectorAll('#hist .tdetail:not([hidden])').length >= 1`);
+    // 滚到底再拍（c_5h5xus）：历史会话在 #hist 里从顶部开场（页面上只有
+    // #list 贴底，#hist 没有任何滚动），不滚就只拍到第一轮——表格/引用块/
+    // 长行/行内码整段与末尾两轮全在画面外（13/27 手机宽只到「梳理如下。」、
+    // 06/20 桌面缺末尾两轮）。顺序不能反：.tdetail 是懒建的，展开会改变
+    // scrollHeight，先滚等于滚到旧底。滚完等两帧让滚动位落定再拍。
+    const scrollPos = await evalJS(`(async () => {
+      const h = document.querySelector('#hist');
+      if (!h) return 'no-#hist';
+      h.scrollTop = h.scrollHeight;   // 赋值天然夹到 max（scrollHeight − clientHeight）
+      await new Promise(r => {
+        let fired = false, t;
+        const fin = () => { if (!fired) { fired = true; clearTimeout(t); r(); } };
+        t = setTimeout(fin, 300);     // 判定不可见时 rAF 不派发——兜底，别把驱动挂死
+        requestAnimationFrame(() => requestAnimationFrame(fin));
+      });
+      return h.scrollHeight <= h.clientHeight
+        || h.scrollTop >= h.scrollHeight - h.clientHeight - 1 ? 'at-bottom' : 'stuck-at-top';
+    })()`);
+    // 滚不动是驱动故障（不是画面缺陷），让它成为 navError 进 manifest，
+    // 别让「32/32」把没滚到底的证据当成有效证据（同 2026-11-27 的教训）。
+    if (scrollPos !== 'at-bottom') throw new Error(`#hist 未滚到底（${scrollPos}）`);
     return {};
   }
   // pane 型：已开则不点（togglePane 是开关，二连点会关掉）。按钮点了但
