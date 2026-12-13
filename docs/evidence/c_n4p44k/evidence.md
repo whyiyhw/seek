@@ -1,6 +1,6 @@
 # c_n4p44k 手测记录：ACP plan-execute（Paseo 真机 + Zed 通道驱动）
 
-日期 2026-12-13。分支 `drive/c_n4p44k`，HEAD `49b817a2`。
+日期 2026-12-13。分支 `drive/c_n4p44k`，开工 HEAD `49b817a2`（本记录随附的提交在其后）。
 本卡 = c_ai7m6p 的收工遗留：plan-execute 只过了 e2e（脚本化后端），要在**真实客户端**上跑一遍。
 
 ## 0. 环境与被测二进制（先说清口径）
@@ -23,7 +23,7 @@
 **原始帧日志**（`SEEK_ACP_LOG`，逐帧、跨进程、带 pid）在 `/tmp/c_n4p44k-paseo/run*.log`（不入库）；
 本目录 `logs/` 是 `scripts/extract-frames.py` 裁剪出的判据帧，可逐条对照下文时间戳。
 
-## 1. Paseo（11 轮，真 clients + 真模型）
+## 1. Paseo（12 轮，真客户端 + 真模型）
 
 每轮都是 Paseo daemon 起的 agent（`paseo run|send`，env 见上），审批由 Paseo 的
 `respondToPermission(selectedActionId=…)` 选真实菜单项（`paseo-drive.mjs`）。
@@ -37,11 +37,17 @@
 | ③ | **取消（cancel 按钮）** | `paseo-3-cancel.log` | answered `cancel` → `plan` entries `[]`（清单清空）+ `current_mode_update(default)` + `[plan: cancelled]`；无文件落盘 | 过 |
 | ④ | **非回答：超时**（`ASK_TIMEOUT=8`） | `paseo-4-nonanswer-timeout.log` | 17:09:23.456 弹 `ask-1`，客户端始终不回 → 17:09:31.456 `current_mode_update(default)` + `[plan: cancelled]`，17:09:32.535 应答 `{"outcome":"cancelled"}` | 过 |
 | ⑤ | **session/load 后从零起步** | `paseo-5-session-load.log` | 新进程（pid 11243 vs 原 9496）`session/load` 17:11:18.856 → 应答 **`RESULT-modes {currentModeId: default}`**；回放 `plan` 清单（step completed）；新回合的 out-of-cwd 写**照弹** `perm-1`（无继承的 always-allow / 预批准）→ `reject_once`；再下一回合 `perm-2` → `cancelled`（120s 权限超时） | 过（c_zovzdr） |
-| ⑤b | **load 不恢复 plan-execute / 步内预批准** | `paseo-8-load-no-preapproval.log` | 上一进程留下 `batch` 已批准 + step1 `in_progress` 的 transcript（回放帧里仍能看到那个 `in_progress`，那只是清单展示）；load（17:19:05.170）后 `RESULT-modes {currentModeId: default}`，第二回合 `plan(start,2)` + out-of-cwd 写（17:19:23）**仍弹 `perm-1`** → `allow_once` → `wrote 10 bytes … AFTER-LOAD` | 过（设计如此：load 不恢复 PlanExecute，`preApproved` 因此不生效——⑩ 也反过来印证：同一轮的 start 在**本进程**里才会上膛） |
+| ⑤b | **load 不恢复 plan-execute / 步内预批准** | `paseo-8-load-no-preapproval.log` | 上一进程留下 `batch` 已批准 + step1 `in_progress` 的 transcript（回放帧里仍能看到那个 `in_progress`，那只是清单展示）；load（17:19:05.170）后 `RESULT-modes {currentModeId: default}`；第二回合 prompt **只要求用 write 写 p2、没有 plan(start)**，17:19:23 的 out-of-cwd 写**仍弹 `perm-1`** → `allow_once` → `wrote 10 bytes … AFTER-LOAD` | 过（设计如此：load 不恢复 PlanExecute，`preApproved` 因此不生效；本回合没有再 start 一个步，是干净的判据） |
 | ⑨ | default 模式直接 propose→批准（D3） | `paseo-9-default-propose-d3.log` | **没有** `set_mode`，也没有任何 `current_mode_update`（wire 一直是 default，D3 要求不推送）；propose→`ask-1`→`approve_batch`；step1 started 后 out-of-cwd 写 `wrote 6 bytes … d3.txt`（`D3-OK`）→ step1 complete | 过（D3：不进 plan 也进 PlanExecute、批量步控生效） |
 | ⑩ | 跨回合：预批准是否残留 | `paseo-10-live-turn-gate.log` | 第二回合 `plan(start,2)`（17:24:55.2）→ out-of-cwd 写**未弹审批**直接 `wrote 2 bytes c2.txt`；`plan` 帧带 `step 1 was still in_progress … reset to pending` 提示 | **判读见 §3 F3**：本轮因 prompt 自带 `plan(start)` 而重新上膛，不能证明/否定"跨回合残留" |
 | ⑦ | 关卡"收回逐步预批准"（标称） | `paseo-7-turn-cancel.log` | 该轮**线上没有任何 `session/cancel` 帧**（15 帧 = initialize / session/new / set_mode / prompt / request_permission ×1 / session/update ×9，且 `_seek_turn_stop` 是 `end_turn`）→ 该轮没真取消，**不构成取证** | **不成立**（标称 ≠ 线上事实，见 §3 F2） |
 | ⑪ | **`session/cancel` 中断步内执行 → 预批准收回** | `paseo-11-session-cancel.log` | step1 started + `bash sleep 90`（terminal/create 走 ACP terminal lane）；17:26:08.313 `session/cancel` → `terminal/kill`→`wait_for_exit` SIGTERM、`terminal/release` → `_seek_turn_stop stopReason=cancelled` + `id:3 result{"stopReason":"cancelled"}`；第三回合的 out-of-cwd bash（`echo CANCEL-REVOKED > …`）**照弹 `perm-1`** → `reject_once` → `permission denied: user declined bash`，文件未生成 | 过（设计 §6 第 4 条） |
+| ⑫ | **审批卡挂起时的 `session/cancel`** | `paseo-12-cancel-during-permission.log` | step1 started → `bash sleep 120` 弹 `perm-1`（19:48:10.445）**等人** → 19:48:28.782 `session/cancel` → 权限请求应答 `{"outcome":"cancelled"}`、工具结果 `permission denied: user declined bash`、`_seek_turn_stop stopReason=cancelled` + `result{"stopReason":"cancelled"}`；`plan` 清单停在 `in_progress` 无后续帧 | 过（卡住解锁不挂死）；措辞"declined"并入 c_ypfwjz |
+
+> ⑫ 的同一份日志里 19:46:29 那一轮是失败的开跑（`paseo run --cwd …` 没带 `--new-workspace`
+> 时 agent cwd 仍是调用方目录，本轮 = 本卡 worktree，见 §F8）——它也被 `paseo stop` 取消，
+> 顺带留下一条"propose 审批挂起时 cancel → `[plan: cancelled]` + `plan entries []`"的帧，
+> 与本表 ③ 同形。
 
 落盘核对（`cat` 实测，均在 `/tmp/c_n4p44k-paseo/`）：
 `ws/result.txt=OK-PASEO`、`out4/a.txt=PER-CALL-OK`、`outside/out.txt=BATCH-OK`、
@@ -97,9 +103,18 @@ currentIdx>=0 → SetPreApproved(true)`）。于是这次写自动放行，既�
 成员，所以修法得在文本/status 映射上取舍（先 `failed`？还是 rawOutput 前缀 + 模型文本追加
 "— cancelled by user"）——交给缺陷卡，不在本卡改产品代码。
 
-**F5（覆盖缺口，非缺陷）** `session/cancel` **发生在权限提问挂起时**（设计 §6 第 4 条的姊妹路径：
-"cancel 也会解锁 in-flight permission"）本轮没跑到。⑪ 是"取消正在执行的 bash"，不是"取消
-正在等人的审批卡"。
+**F5（覆盖缺口 → 本轮已补上）** `session/cancel` **发生在权限提问挂起时**（设计 §6 第 4 条的
+姊妹路径："cancel 也会解锁 in-flight permission"）。⑫ 即此场景：`perm-1` 挂起 18 秒后 cancel，
+线上立刻以 `{"outcome":"cancelled"}` 解锁、工具结果 "permission denied"、回合
+`stopReason=cancelled`，没有挂死。**剩下的缺口**是"取消后下一回合的写是否回到逐次询问"——
+⑪ 已在小节里验过（cancel 后下一回合弹审批），⑫ 与 ⑪ 合起来覆盖整条路径。
+
+**F8（工具事实：`paseo run --cwd` 不改 agent 的 cwd）** 第一发 ⑫ 的 agent 实际跑在本卡
+worktree（日志第三行 `=== seek acp start cwd=/Users/…/drive-c-n4p44k ===`）：`paseo run`
+的 `--cwd` 只影响调用方，agent 的 cwd 跟着 workspace 走，除非同时给
+`--new-workspace local`（该选项才创建/采纳 workspace 并把 agent cwd 指过去）。无人值守脚本里
+按 `--cwd` 以为切了目录是错的——它可能让 agent 在**受管仓库**里跑写操作，是纪律风险不是小毛病。
+复现：`run14.log` 两个 `session/new` 的 `cwd` 一真（worktree）一预期（ws14）。
 
 **F6（机器配置漂移，非仓库缺陷）** `~/.config/zed/settings.json`（2026-05-31）把
 `command` 写成 `/usr/local/bin/seek`——本机没有这个路径（seek 在 `~/.local/bin/seek`）。
@@ -117,16 +132,21 @@ currentIdx>=0 → SetPreApproved(true)`）。于是这次写自动放行，既�
    **同一通道的能力声明替身**，不等于 Zed 二进制验证。
 2. **Paseo GUI 截图**（按钮/卡片外观）：需要有人值守的 GUI 会话。协议帧日志已齐
    （`logs/paseo-*.log`），截图是它缺的那半。
-3. **F5 覆盖**：`session/cancel` 打断挂起中的审批卡（Paseo 的 cancel 按钮点在本轮已经验过：
-   ③ 是 propose 审批的 cancel 选项；⑪ 是执行中断）。
+3. **（已补）** cancel 的两个形态本轮都验过：③ propose 审批选 `cancel`、⑪ 执行中 cancel、
+   ⑫ 审批卡挂起时 cancel。`paseo-drive.mjs` 需要 paseo 的客户端包，本机只能从 app.asar
+   解出的临时目录借用（`/private/tmp/paseo-asar.uEzk/x`），脚本已写明用法。
 
 ## 5. 复现方式
 
 ```
 # Paseo（daemon 已在跑；env 逐轮不同，见各轮 log 首行 pid）
-paseo run --provider seek --cwd /tmp/c_n4p44k-paseo/wsN --mode plan --env SEEK_ACP_YOLO=0 \
-  --env SEEK_ACP_LOG=/tmp/c_n4p44k-paseo/runN.log --env SEEK_ACP_ASK_TIMEOUT=120 "…"
-node docs/evidence/c_n4p44k/scripts/paseo-drive.mjs <agentId前缀> approve_batch 60
+# ⚠️ --cwd 只影响调用方；要 agent 真在那个目录跑，必须加 --new-workspace local（§F8）
+paseo run --no-wait --json --provider seek --new-workspace local --cwd /tmp/c_n4p44k-paseo/wsN \
+  --env SEEK_ACP_YOLO=0 --env SEEK_ACP_LOG=/tmp/c_n4p44k-paseo/runN.log \
+  --env SEEK_ACP_ASK_TIMEOUT=120 --env SEEK_ACP_PERMISSION_TIMEOUT=120 "…"
+# 审批（脚本会轮询 pendingPermissions，直到出现）
+(cd /private/tmp/paseo-asar.uEzk/x && node drive.mjs <agentId前缀> approve_batch 60)
+# 取消：paseo stop <agentId前缀>
 
 # Zed 通道（elicitation）
 node docs/evidence/c_n4p44k/scripts/acp-client-driver.mjs /tmp/c_n4p44k-paseo/wsN approve_batch
