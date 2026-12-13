@@ -396,7 +396,8 @@ func (a *Agent) EmitEvent(e Event) {
 // Plan substates ("plan-analyze" / "plan-execute") are emitted by the
 // plan-mode workflow in PRD docs/prd/archive/feature-plan-mode.md. The TUI
 // flips the label on PlanProposalApproved / PlanProposalAdjustRequested
-// events from the propose tool. The literal "plan" label is preserved
+// events from the propose tool; the ACP lane flips it synchronously from
+// the plan bridge's substate hook (cmd/seek applyPlanSubstate). The literal "plan" label is preserved
 // for back-compat with sessions and tests that pre-date the substate
 // split — it's equivalent to plan-analyze.
 func modeReminder(label string) string {

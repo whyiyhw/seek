@@ -2216,6 +2216,7 @@ func run() error {
 				bridge.RestoreApprovalMode(batch)
 				planTool.Restore(steps, cur)
 			},
+			planHook: bridge.SetSubstateHook,
 		})
 	}
 
@@ -4084,10 +4085,10 @@ func (b *acpBackend) SetMode(p acp.SetModeParams) error {
 	switch p.ModeID {
 	case acp.ModePlan:
 		st.workflow = permission.WorkflowPlanAnalyze
-		st.modeLabel = "plan-analyze"
+		st.modeLabel = acpWorkflowLabel(st.workflow)
 	case acp.ModeDefault:
 		st.workflow = permission.WorkflowNone
-		st.modeLabel = ""
+		st.modeLabel = acpWorkflowLabel(st.workflow)
 	default:
 		return fmt.Errorf("unknown mode %q (available: %s, %s)", p.ModeID, acp.ModeDefault, acp.ModePlan)
 	}
@@ -4107,18 +4108,16 @@ func (b *acpBackend) SetMode(p acp.SetModeParams) error {
 // session/new and session/load — the capability half of the mode
 // channel (ACP·P2). Two modes map onto the Workflow axis: "plan" ==
 // WorkflowPlanAnalyze, "default" == WorkflowNone. WorkflowPlanExecute
-// (propose approved) is a TUI propose-picker substate and deliberately
-// NOT a third wire mode: it is reachable in the TUI lane only, and the
-// client-visible surface stays a two-way toggle. currentModeId is
-// derived from the policy's live workflow, so it stays honest if the
-// process ever starts in a non-None workflow.
+// (propose approved) is deliberately NOT a third wire mode
+// (docs/design/acp-plan-execute.md D1): the protocol has no way to mark
+// a mode unselectable, and picking "execute" with no approved plan means
+// nothing — so it reads as "default" on the wire (its gating equals
+// None's outside a pre-approved step) while the agent keeps the
+// plan-execute reminder. currentModeId is derived from the live
+// workflow, so it stays honest whatever the process starts in.
 func acpSessionModes(w permission.Workflow) *acp.SessionModeState {
-	current := acp.ModeDefault
-	if w != permission.WorkflowNone {
-		current = acp.ModePlan
-	}
 	return &acp.SessionModeState{
-		CurrentModeID: current,
+		CurrentModeID: acpWireMode(w),
 		AvailableModes: []acp.SessionMode{
 			{ID: acp.ModeDefault, Name: "Default",
 				Description: "Normal operation — reads and writes follow the permission preference."},
@@ -4126,6 +4125,62 @@ func acpSessionModes(w permission.Workflow) *acp.SessionModeState {
 				Description: "Read-only analysis: explore, then propose a plan; writes are denied until you switch back."},
 		},
 	}
+}
+
+// acpWireMode is the client-visible mode of a workflow: only the
+// read-only analyze substate is "plan"; None and PlanExecute are
+// "default" (see acpSessionModes).
+func acpWireMode(w permission.Workflow) string {
+	if w == permission.WorkflowPlanAnalyze {
+		return acp.ModePlan
+	}
+	return acp.ModeDefault
+}
+
+// acpWorkflowLabel is the agent mode-reminder label a workflow carries —
+// the same three labels the TUI's SetPlan / SetPlanSubstate install.
+func acpWorkflowLabel(w permission.Workflow) string {
+	switch w {
+	case permission.WorkflowPlanAnalyze:
+		return "plan-analyze"
+	case permission.WorkflowPlanExecute:
+		return "plan-execute"
+	}
+	return ""
+}
+
+// applyPlanSubstate is the ACP lane's planBridge hook: propose's outcome
+// moves the workflow axis exactly as the TUI's SetPlanSubstate does
+// ("execute" → PlanExecute, "analyze" → PlanAnalyze, "" → None), plus
+// the agent's mode reminder. It runs synchronously inside the propose
+// call (tool goroutine, turn gate held, session installed), so the
+// model's next tool call is checked under the new workflow and the
+// agent goroutine reads the new label only after the tool batch joins.
+// The per-session entry picks both up at deactivate; the wire-side
+// current_mode_update is the Prompt loop's job (acpModeAfterPlanEvent).
+func (b *acpBackend) applyPlanSubstate(s string) {
+	w := permission.WorkflowNone
+	switch s {
+	case "execute":
+		w = permission.WorkflowPlanExecute
+	case "analyze":
+		w = permission.WorkflowPlanAnalyze
+	}
+	b.policy.SetWorkflow(w)
+	b.ag.SetModeLabel(acpWorkflowLabel(w))
+}
+
+// acpModeAfterPlanEvent reports the wire mode to announce after a
+// propose outcome event, ok=false when ev is not one or the wire mode
+// did not move (adjust inside plan, approve from default).
+func acpModeAfterPlanEvent(ev agent.Event, w permission.Workflow, wire string) (string, bool) {
+	switch ev.(type) {
+	case agent.PlanProposalApproved, agent.PlanProposalAdjustRequested, agent.PlanProposalCancelled:
+	default:
+		return "", false
+	}
+	m := acpWireMode(w)
+	return m, m != wire
 }
 
 // laneHasCredential is opencodeauth.LaneHasCredential under its old
@@ -4458,7 +4513,15 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 	// (acp_toolimage.go) — the verdict arrives after the call's closing
 	// update, so the image rides a later update that must re-send it.
 	cards := acpToolCards{}
+	// wireMode is the mode the client was last told; a propose outcome
+	// that moves it is announced with current_mode_update (the spec's
+	// agent-initiated mode change — docs/design/acp-plan-execute.md).
+	wireMode := acpWireMode(b.policy.Workflow())
 	for ev := range b.ag.PromptFiles(ctx, text, images, files) {
+		if m, ok := acpModeAfterPlanEvent(ev, b.policy.Workflow(), wireMode); ok {
+			wireMode = m
+			sendU(acp.SessionUpdate{SessionID: p.SessionID, Update: acp.CurrentModeUpdate{SessionUpdate: "current_mode_update", CurrentModeID: m}})
+		}
 		switch e := ev.(type) {
 		case agent.ErrorEvent:
 			if pendingErr == nil {
@@ -4531,6 +4594,12 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 	// to emit AgentEnd too — a real failure with a length finish is not
 	// a thing today, and if it becomes one the honest classification is
 	// still "truncated", not "internal error".
+	// session/cancel mid-step revokes the per-step pre-approval, the
+	// TUI's Esc (RevokePlanPreApproval): a half-finished step must not
+	// leave the gate open for the next prompt.
+	if ctx.Err() != nil {
+		b.policy.SetPreApproved(false)
+	}
 	notice := ""
 	if pendingErr != nil && sawEnd && acp.IsLengthFinish(finish) {
 		notice = pendingErr.Error()
@@ -4661,8 +4730,8 @@ func (b *acpBackend) activate(st *acpSession) error {
 // Runs with the turn gate still held; the slot read is ADDITIONALLY
 // mu-guarded because the gate is no edge at all for the read loop —
 // session/new touches the slot mid-turn without taking the gate.
-// modeLabel needs no pull-back: only SetMode writes it, and SetMode
-// records st directly.
+// modeLabel follows the workflow: a propose outcome moves both inside
+// the turn (applyPlanSubstate), and the label is a pure function of it.
 func (b *acpBackend) deactivate(st *acpSession) {
 	if st.sess != nil && b.sess != nil {
 		b.mu.Lock()
@@ -4670,6 +4739,7 @@ func (b *acpBackend) deactivate(st *acpSession) {
 		b.mu.Unlock()
 	}
 	st.workflow = b.policy.Workflow()
+	st.modeLabel = acpWorkflowLabel(st.workflow)
 	st.grants = b.policy.AlwaysAllowKinds()
 	st.denials = b.policy.AlwaysDenyKinds()
 }
@@ -5254,6 +5324,11 @@ type acpOptions struct {
 	skills      *skill.Set
 	restorePlan func([]deepseek.Message)
 	imageLoad   deepseek.ImageLoader
+	// planHook installs the lane's synchronous propose-outcome hook on
+	// the plan bridge (planBridge.SetSubstateHook): approve → plan-execute,
+	// adjust → plan-analyze, cancel → none. nil in tests that do not
+	// exercise propose. docs/design/acp-plan-execute.md.
+	planHook func(func(string))
 }
 
 // runACP serves the Agent Client Protocol over stdio (v7 柱 P) so any ACP
@@ -5329,6 +5404,9 @@ func runACP(ctx context.Context, o acpOptions) error {
 		restorePlan:   o.restorePlan,
 		startDir:      startDir,
 		imageLoad:     o.imageLoad,
+	}
+	if o.planHook != nil {
+		o.planHook(b.applyPlanSubstate)
 	}
 	srv := acp.NewServer(r, w, b)
 	// Hand the ask lane its transport now that the server exists. Doing it
