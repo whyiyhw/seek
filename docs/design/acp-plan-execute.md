@@ -1,6 +1,6 @@
 # ACP 车道接上 plan 执行子态（propose 批准 → plan-execute）
 
-> 状态：📐 设计稿，待拍板（butler 卡 c_hzq6q4，2026-12-13）。拍板前不实现。
+> 状态：✅ 已实现（2026-12-13 用户拍板 D1–D3 全按推荐；设计 c_hzq6q4，实现 c_ai7m6p）。
 > 放在 `docs/design/` 而不是 `docs/prd/`：`docs/prd` 预算只剩约 2.7KB 余量。
 
 ## 1. 现状：批准了也执行不了（缺陷，不只是缺功能）
@@ -82,12 +82,14 @@ session/cancel → policy.SetPreApproved(false)（对应 TUI 的 Esc，RevokePla
 ## 5. 风险
 
 - **自动批准的客户端**（例如 Paseo 的 bypass 模式）：走 request_permission 兜底时会自动选第一个 allow 选项，也就是 `approve`（逐次确认），不是 `approve_batch`。客户端本来就选择了全部自动接受，结果符合预期，不会额外放开预批准。
+- **非回答等同取消**：`acp_askuser.go` 把超时、关表单、断连、畸形回答都当作 Cancelled，propose 再把 Cancelled 当作「取消并退出 plan」。所以这几种情况都会回到 default 模式，并通知客户端。这和 TUI 的 Esc 语义一致，模型收到的是 `[plan: cancelled] … Do not execute`。修复前 ACP 停在 plan，同时又告诉模型「已退出 /plan」，是另一个方向的不一致。
+- adjust 一律回到 analyze（与 TUI 一致）。所以在 default 模式下 propose 然后选 adjust，会进入 plan 模式，并推送 `plan`。
 - SetWorkflow 会清空 always-allow 和 always-deny。这和 TUI 一致，也是 permission 包既有的不变式（AGENTS.md「Permission model」）。需要在 guide-zed 里写明：批准计划会重置本会话「总是允许/总是拒绝」的选择。
 
 ## 6. 测试（按 AGENTS.md 的失败模式清单）
 
 1. **先写的失败测试**（真实二进制 e2e，复用 `acp_askuser_e2e_test.go` 的脚本化后端）：set_mode plan → 模型调用 propose → 客户端回答 approve → 模型调用 write → 文件写到磁盘上，并且收到 `current_mode_update`。修复前应当失败（写入被拒）。
-2. approve_batch + plan(start)：写调用不弹 request_permission。plan(complete) 之后再写，恢复逐次询问。
+2. approve_batch + plan(start)：写调用不弹 request_permission。plan(complete) 之后再写，恢复逐次询问。（门本身已由 `internal/permission/preapproved_test.go` 覆盖；ACP 这边只需保证批准后确实进了 PlanExecute，由第 1、5 条覆盖。）
 3. cancel：workflow 回到 None，推送模式 default，提醒词清空。adjust：保持 plan，不推送模式更新。
 4. **中断**：步骤执行到一半时 session/cancel → 下一轮的写调用回到逐次询问（预批准已收回）。
 5. **并发 / 多会话**（`-race`）：会话 A 批准计划，不影响会话 B 的 workflow。切回 A 后仍是 PlanExecute。

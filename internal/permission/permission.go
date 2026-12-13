@@ -161,7 +161,8 @@ const (
 	// installs are denied. Reads / git / read-only bash are allowed.
 	WorkflowPlanAnalyze
 	// WorkflowPlanExecute is the post-approval substate of /plan,
-	// set by the TUI on PlanProposalApproved. Workflow constraints
+	// set on a propose approval (TUI: PlanProposalApproved; ACP: the plan
+	// bridge's substate hook). Workflow constraints
 	// drop (pref takes over), but per-step batch pre-approval may
 	// short-circuit individual writes via preApproved.
 	WorkflowPlanExecute

@@ -92,6 +92,32 @@ type planBridge struct {
 	artifactEnabled bool
 	// now is the clock injected for testability. nil → time.Now.
 	now func() time.Time
+	// onSubstate, when set, moves the workflow axis SYNCHRONOUSLY inside
+	// the propose call ("execute" | "analyze" | ""), before the event is
+	// emitted and before the tool result returns — so the model's next
+	// write is checked under the new workflow by construction. Set only
+	// by the ACP lane (acpBackend.applyPlanSubstate); the TUI keeps
+	// flipping on the emitted event (applyAgentEvent → SetPlanSubstate)
+	// and leaves this nil. Written once before Serve starts.
+	onSubstate func(string)
+}
+
+// SetSubstateHook installs onSubstate (see the field). Called once by
+// the ACP lane before any turn can run.
+func (b *planBridge) SetSubstateHook(fn func(string)) {
+	b.mu.Lock()
+	b.onSubstate = fn
+	b.mu.Unlock()
+}
+
+// substate runs the hook, if any, outside the lock.
+func (b *planBridge) substate(s string) {
+	b.mu.Lock()
+	fn := b.onSubstate
+	b.mu.Unlock()
+	if fn != nil {
+		fn(s)
+	}
 }
 
 // RestoreApprovalMode installs the approval mode recovered from the
@@ -181,6 +207,7 @@ func (b *planBridge) Approved(steps []string, batch bool) {
 	if b.planTool != nil {
 		b.planTool.Seed(steps)
 	}
+	b.substate("execute")
 	b.getAgent().EmitEvent(agent.PlanProposalApproved{Steps: steps})
 }
 
@@ -217,6 +244,7 @@ func (b *planBridge) LastArtifactStatus() (string, error) {
 }
 
 func (b *planBridge) AdjustRequested(feedback string) {
+	b.substate("analyze")
 	b.getAgent().EmitEvent(agent.PlanProposalAdjustRequested{Feedback: feedback})
 }
 
@@ -240,6 +268,7 @@ func (b *planBridge) Cancelled() {
 	if b.planTool != nil {
 		b.planTool.Clear()
 	}
+	b.substate("")
 	b.getAgent().EmitEvent(agent.PlanProposalCancelled{})
 }
 

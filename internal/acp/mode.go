@@ -3,7 +3,9 @@ package acp
 // Session modes — the ACP schema's native channel for "what ceremony is
 // this session in" (agentclientprotocol.com/protocol/session-modes).
 // seek maps its plan-mode workflow onto it (ACP·P2, backlog ④):
-// mode "plan" == WorkflowPlanAnalyze, mode "default" == WorkflowNone.
+// mode "plan" == WorkflowPlanAnalyze, mode "default" == WorkflowNone
+// or WorkflowPlanExecute (a propose approval; the agent announces the
+// switch itself — docs/design/acp-plan-execute.md).
 //
 // Wire shape (per the schema, not invented):
 //
