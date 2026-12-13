@@ -15,6 +15,9 @@ import (
 //	a / A          → reply true AND grant this Action's Kind for the
 //	                 session (per-Kind allowlist — NOT session yolo;
 //	                 the full escalation lives only behind /yolo)
+//	d / D          → reply false AND deny this Action's Kind for the
+//	                 session (permission.Policy.SetAlwaysDeny — the
+//	                 mirror of [a], ACP's reject_always)
 //	j / k          → scroll the diff window (when the diff overflows)
 //	Ctrl+C         → reply false then quit (so the agent unblocks)
 //
@@ -26,6 +29,7 @@ func (m Model) handleApprovalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	allow := false
 	always := false
+	never := false
 	answered := true
 
 	switch msg.String() {
@@ -50,6 +54,9 @@ func (m Model) handleApprovalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case "a", "always":
 			allow = true
 			always = true
+		case "d", "never":
+			allow = false
+			never = true
 		case "j", "k":
 			// Scroll the diff window without answering. Clamping
 			// against the diff's real length happens here so the
@@ -78,6 +85,11 @@ func (m Model) handleApprovalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.opts.AlwaysAllowKind != nil {
 			m.opts.AlwaysAllowKind(m.pendingApproval.Action.Kind)
 		}
+	}
+	if never && m.opts.AlwaysDenyKind != nil {
+		// Mirror of [a]: this Kind is refused without asking for the
+		// rest of the session — only where Ask would have prompted.
+		m.opts.AlwaysDenyKind(m.pendingApproval.Action.Kind)
 	}
 	m.pendingApproval = nil
 	m.approvalDiffOffset = 0

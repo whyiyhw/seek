@@ -1053,8 +1053,11 @@ func (m Model) renderApprovalPrompt() string {
 		sb.WriteString(renderDiff(req.Action.Display.Diff, m.approvalDiffOffset))
 	}
 
+	// [a] and [d] share one Kind label, and Esc (= [n]) goes unlisted,
+	// so the line stays under 80 columns even for the longest Kind
+	// (memory_remember: 76) — a wrapped footer grows the live region.
 	sb.WriteString(styleMuted.Render(fmt.Sprintf(
-		"  [y] allow once   [a] always: %s (this session)   [n] deny   [Esc] deny",
+		"  [y] once  [n] deny  [a] always / [d] never: %s (this session)",
 		req.Action.Kind)))
 	sb.WriteString("\n")
 	return sb.String()
