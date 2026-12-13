@@ -31,6 +31,11 @@ func TestAlwaysDeny_WinsOverAsk(t *testing.T) {
 	if msg := err.Error(); !strings.Contains(msg, "for the rest of this session at the user's request") {
 		t.Errorf("denial text = %q, want the session/user-request reason", msg)
 	}
+	// ...and how it lifts, so the model doesn't send the user off to
+	// restart seek (c_f5pcen).
+	if msg := err.Error(); !strings.Contains(msg, "by switching the permission mode; no restart is needed") {
+		t.Errorf("denial text = %q, want how the user lifts it", msg)
+	}
 }
 
 func TestAlwaysDeny_OtherKindsStillAsk(t *testing.T) {

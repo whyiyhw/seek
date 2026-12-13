@@ -952,9 +952,11 @@ func prefGate(pref Preference, a Action, cwd string, askFn func(Action) bool, de
 
 	// Dangerous and the user already answered "always reject" for this
 	// Kind: refuse without asking. The text names the cause so the model
-	// stops retrying the Kind instead of reading it as a one-off no.
+	// stops retrying the Kind instead of reading it as a one-off no. The
+	// tail says how it lifts (SetPref/SetWorkflow clear alwaysDeny) —
+	// without it the model told users to restart seek (c_f5pcen).
 	if denied {
-		return fmt.Errorf("%w: %s is denied for the rest of this session at the user's request (they chose \"always reject\") — do not retry it; take another approach or ask the user",
+		return fmt.Errorf("%w: %s is denied for the rest of this session at the user's request (they chose \"always reject\") — do not retry it; take another approach or ask the user. Only the user can lift it, by switching the permission mode; no restart is needed",
 			ErrDenied, a.Kind)
 	}
 
