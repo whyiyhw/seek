@@ -181,7 +181,7 @@
 #  主会话在主检出重跑 gate 自会落回该值。
 #  本次同时结清 ①+② 而非只抬 ①：合并闸是绝对字节数对 pin，留着 ② 不抬则闸
 #  恒红且无从 --force 之外落地（先例 c_vxh4ro 一次吸收 62 提交漂移，同姿势）。
-32220833
+23193682
 # 2026-12-03 c_tlkp4n 向下棘轮：−106288B（DELTA-added，32140336 → 32034048）。
 # 同路径非 -trimpath 实测（linux/amd64 CGO_ENABLED=0，本 worktree）：
 # 32228037B → 32121749B（−106288B）；-trimpath 交叉核：32150971B → 32048371B
@@ -345,3 +345,10 @@
 # 落在 embed 段 ~4KB 台阶之内（页面 +100B 换来构建体 −48B，同 c_lf2qrc 记过的
 # 台阶口径，不是记账错误）。本卡对 pin 零增量，不棘轮；当前 178150B 的余量
 # 差是 main 上他人未棘轮漂移（同 c_lf2qrc 归因口径，谁长谁棘轮）。
+# 2026-12-13 c_izrhl3 glamour 裁剪 fork（本卡 delta -9027151B，按规则下调 pin）：
+# TUI 的 markdown 栈换成仓内 internal/glamour（上游 v2.0.1 去掉 chroma /
+# text/template / bluemonday）。同一 worktree 切到合并基点 9d6f29e2 与本分支
+# 各构建一次（linux/amd64 CGO_ENABLED=0，非 -trimpath）：32421687B →
+# 23394536B。用户 2026-12-13 选「按规矩下调」，不把省下的体积留作前端余量，
+# 所以 pin 只按本卡 delta 下调（32220833 → 23193682）。既有的约 200KB 未棘轮
+# 漂移照旧保留（谁长谁棘轮，同 c_lf2qrc 的归因口径）。
