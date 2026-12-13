@@ -2289,6 +2289,7 @@ func run() error {
 				}
 				relay = newApprovalRelay(os.Stdin)
 				relay.grant = policy.SetAlwaysAllow
+				relay.deny = policy.SetAlwaysDeny
 				policy.SetAskFn(relay.askFn(ctx))
 			}
 			return runJSON(ctx, ag, tracker, *model, *yolo, *plan, text, imageParts, fileParts, activeSession, store, relay, endCompact{

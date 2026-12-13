@@ -135,6 +135,39 @@ func TestApprovalRelay_AlwaysGrants(t *testing.T) {
 	}
 }
 
+// TestApprovalRelay_AlwaysDenies: "d" denies AND hands the ACTION's
+// kind to the session deny list (SetAlwaysDeny in production) — never
+// to the allow list (c_x56oce).
+func TestApprovalRelay_AlwaysDenies(t *testing.T) {
+	var granted, denied []permission.Kind
+	r, sink := newRelayForTest("", &granted)
+	r.deny = func(k permission.Kind) { denied = append(denied, k) }
+	r.in = &anyIDReader{sink: sink, decision: "d"}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if <-askAsync(r, ctx, permission.Action{Kind: permission.KindBash, Command: "make deploy"}) {
+		t.Fatal("d must deny")
+	}
+	if len(denied) != 1 || denied[0] != permission.KindBash {
+		t.Fatalf("denied = %v, want exactly [bash]", denied)
+	}
+	if len(granted) != 0 {
+		t.Fatalf("d touched the allow list: %v", granted)
+	}
+}
+
+// With no deny hook wired, "d" still answers — as a one-off denial.
+func TestApprovalRelay_AlwaysDenyWithoutHookDeniesOnce(t *testing.T) {
+	r, sink := newRelayForTest("", nil)
+	r.in = &anyIDReader{sink: sink, decision: "d"}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if <-askAsync(r, ctx, permission.Action{Kind: permission.KindEdit, Path: "/tmp/x.go"}) {
+		t.Fatal("d must deny")
+	}
+}
+
 // TestApprovalRelay_Deny: "n" denies, and a nil grant degrades "a" to
 // allow-once (the TUI's nil-AlwaysAllowKind posture).
 func TestApprovalRelay_Deny(t *testing.T) {
