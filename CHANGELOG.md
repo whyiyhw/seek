@@ -1,12 +1,11 @@
 # 更新日志（CHANGELOG）
 
 ## 已进 main、未部署
-- c_d7mcbr：seek·设置·改进：桌面宽下首行输入框占位符被截成「车道名（留空 = 按已配 ke」，自动压缩的开关独占一行、对不上标题（10/24）
 
-## v0.15.1（2026-12-11）
+## v0.15.2（2026-12-13）
 
-发布说明见 [GitHub Release v0.15.1](https://github.com/whyiyhw/seek/releases/tag/v0.15.1)（与 annotated tag `v0.15.1` 同文：`git tag -n99 v0.15.1`；源文件 `docs/release-notes-v0.15.1.tagmsg`）。
+发布说明见 [GitHub Release v0.15.2](https://github.com/whyiyhw/seek/releases/tag/v0.15.2)（与 annotated tag `v0.15.2` 同文：`git tag -n99 v0.15.2`；源文件 `docs/release-notes-v0.15.2.tagmsg`）。
 
-v0.15.0 当天的跟进版：视觉模型能看 `read` 读到的图片（read-vision，默认开，`read.view_images=false` 关）；`read` 遇到二进制文件只回一行说明；修 TUI `/new`、`/reset` 后 hooks 失效、粘贴图片和文档出错；OpenDesign 菜单去掉不可用的 hy4-preview；发版二进制不再带 `+dirty`。减法卡：docs/pitfalls 压缩 24KB。
+二进制瘦身 30%：TUI 换成去掉代码高亮的 glamour 精简分支，本地 release 构建 23.75MB → 16.58MB。TUI、网页、ACP 和 stdin 审批都新增「本会话总是拒绝」。ACP 的 plan 模式：批准 propose 后真正进入执行态，session/load 不再继承别的会话的模式和授权。另有若干修复：会话读取方不再把 seek 自动写入的消息当作用户输入，子代理继承 safety_check，routines 不再丢失 stdout，以及网页的一批修正。减法卡：c_izrhl3（glamour 精简）。
 
 更早的版本见 [GitHub Releases](https://github.com/whyiyhw/seek/releases)——每个 release body 与其 annotated tag 同文。本文件只保留当前版本，历史版本查 git 历史（`git show vX.Y.Z:CHANGELOG.md`）。

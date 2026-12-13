@@ -1,0 +1,32 @@
+v0.15.2 — a 30% smaller binary, "always deny" on every approval lane, and ACP plan mode that can actually execute an approved plan.
+
+Behaviour change: the TUI no longer syntax-highlights code blocks (they render in the theme's code colour; every visible character is unchanged).
+
+Prefix cache: no request prefix changes. Newly written auto-continue turns read "[auto-continue] Continue from where you left off." instead of a bare "continue"; earlier history is never rewritten.
+
+Notable changes:
+
+- **Binary size −30%.** The TUI's Markdown renderer is now a trimmed in-repo fork of glamour (`internal/glamour`) without chroma, text/template or bluemonday. text/template's reflect use had kept every exported method in the binary alive. A local release build went from 23.75 MB to 16.58 MB. A guard test keeps those packages out of `cmd/seek` on linux, darwin and windows. This is the release's subtraction card (c_izrhl3).
+
+- **"Always deny" on every approval lane.** A session-scoped, per-Kind refusal that mirrors "always allow": ACP `reject_always`, the TUI's `[d] never`, and an 总是拒绝 button on web approval cards (`"d"` on `--approval-stdin`). Denied calls return a tool result that tells the model not to retry and that only a permission-mode switch lifts it. Like "always allow", it clears on any mode change.
+
+- **ACP plan mode.**
+  - Approving `propose` now enters plan-execute. Before, the policy stayed read-only, so every write was denied while the model was told to execute, and it looped on duplicate proposals.
+  - The client sees the switch as an agent-initiated `current_mode_update` (plan-execute reads as `default`; no third mode).
+  - Cancel exits plan mode; so does a timed-out, closed or malformed approval form, as Esc does in the TUI.
+  - `session/cancel` revokes a step's pre-approval.
+  - `session/load` no longer inherits the plan mode and always-allow/deny lists of whichever session was installed.
+  - Read-vision images now appear on the `read` call's tool card.
+
+- **Fixes.**
+  - Session readers (memory and skill distill, titles, reply suggestions, export, replays) no longer mistake seek-written user turns for the human's words; session list titles no longer show `<context source=…>`.
+  - Subagents inherit the session's `safety_check`. Before, child requests went out without it.
+  - Cron and trigger routines no longer lose the tail of the child's stdout.
+  - Startup worktree GC is skipped outside a git work tree.
+  - Web: long tokens wrap on narrow screens, tool argument/result blocks wrap on desktop, settings-form layout and placeholder contrast fixes, and approval-card labels are no longer hidden by the sidebar rail rule.
+
+Known limitations:
+- The ACP plan-execute and session/load fixes are verified by real-binary e2e tests, not yet by hand in Zed or Paseo.
+- read-vision is unverified against real Anthropic and Gemini endpoints (adapter tests only).
+- On Windows the tool named `bash` runs `cmd.exe`, so POSIX commands need Git's tools on PATH.
+- The 0600 mode on credential files is not enforced on Windows; protection comes from the profile directory's ACL.
