@@ -237,6 +237,12 @@
           word-break: break-all; max-height: 220px;
           font-family: var(--seek-mono); font-size: 12px; line-height: 19px;
           color: var(--seek-fg-soft); }
+  /* 工具调用「参数/结果」块折行，全宽度一致（c_ahwp5c：此前只在 ≤480px 块里夺回）。
+     .tpre 基线的 pre-wrap 被 .msg pre 的 white-space: pre 压掉（0,1,1 > 0,1,0）——
+     参数 JSON 与 64 位 hash 在桌面被右缘硬切，块虽有 overflow: auto，覆盖式滚动条却
+     不出现，读者以为内容就这么多。.msg pre.tpre（0,1,2）夺回折行并任意处断长串。
+     围栏代码块不是 .tpre，仍走 .msg pre 的横滚。 */
+  .msg pre.tpre { white-space: pre-wrap; word-break: break-all; }
  
   .msg .cut { color: var(--seek-fg-dim); font-size: 13px; padding-top: 2px; }
  
@@ -932,12 +938,6 @@
                      text-overflow: ellipsis; }
    
     .msg.user .bub { max-width: 94%; }
-   
-    /* 手机宽工具调用块折行：.tpre 基线写的是折行（pre-wrap + break-all），但 .msg pre 的
-       white-space: pre 特异性更高（0,1,1 > 0,1,0）盖掉了它——参数/结果的长行被右缘硬切，
-       既无可见滚动条也无滑动提示。这里以 .msg pre.tpre（0,1,2）夺回折行；只在窄屏生效，
-       桌面仍走 .msg pre 的横滚。 */
-    .msg pre.tpre { white-space: pre-wrap; word-break: break-all; }
    
     /* 手机宽表格分列（类名由 mdCols 渲染后打）：基线给每格 overflow-wrap:anywhere，列的最小
        宽度趋近 1 字符，自动布局就把短列压到最小（表头竖排、路径斜杠起行）。短格/表头不折；
