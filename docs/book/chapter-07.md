@@ -65,7 +65,7 @@ Claude Code 能"完美贴底"，正是因为它选了 seek 明确放弃的那条
 
 ## 7.3 OSC 11 探针：在进入 TUI 前完成终端检测
 
-seek 需要根据终端背景色（深色/浅色）选择代码高亮主题（glamour 渲染 Markdown）。标准做法是发一个 OSC 11 查询——一个特殊的 ANSI escape sequence，终端会回复当前背景色的 RGB 值。
+seek 需要根据终端背景色（深色/浅色）选择 Markdown 渲染主题（glamour；2026-12 起改用仓内裁剪版 `internal/glamour`，代码块不再做语法高亮）。标准做法是发一个 OSC 11 查询——一个特殊的 ANSI escape sequence，终端会回复当前背景色的 RGB 值。
 
 这个查询必须在进入 bubbletea 之前完成。
 
