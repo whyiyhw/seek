@@ -3758,14 +3758,15 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 	}
 	loaded.Effort = effort
 	loadedCopy := *loaded // the table entry's private object (slot swaps must not clobber it)
+	workflow, grants, denials := b.loadPermissionAxes(loaded.ID)
 	st := &acpSession{
 		id:        loaded.ID,
 		cwd:       anchor.Abs,
 		sess:      &loadedCopy,
-		workflow:  b.policy.Workflow(),
-		grants:    b.policy.AlwaysAllowKinds(),
-		denials:   b.policy.AlwaysDenyKinds(),
-		modeLabel: "",
+		workflow:  workflow,
+		grants:    grants,
+		denials:   denials,
+		modeLabel: acpWorkflowLabel(workflow),
 		menuValue: b.menuValue(),
 		effort:    effort,
 	}
@@ -3782,6 +3783,17 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 	originalID := loaded.ID
 	b.ag.Reset(loaded.Messages)
 	b.ag.SetEffort(effort)
+	// The loaded session's own permission axes, not whatever the
+	// previously installed session left on the shared policy (activate's
+	// install order: SetWorkflow clears, then this session's lists replay).
+	b.policy.SetWorkflow(st.workflow)
+	if len(st.grants) > 0 {
+		b.policy.RestoreAlwaysAllow(st.grants)
+	}
+	if len(st.denials) > 0 {
+		b.policy.RestoreAlwaysDeny(st.denials)
+	}
+	b.ag.SetModeLabel(st.modeLabel)
 	if b.restorePlan != nil {
 		b.restorePlan(loaded.Messages)
 	}
@@ -3817,7 +3829,26 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 	if w := acp.StartDirMismatch(b.startDir, anchor.Abs); w != "" {
 		fmt.Fprintln(os.Stderr, w)
 	}
-	return acp.LoadSessionResult{ConfigOptions: b.menuFor(st), Modes: acpSessionModes(b.policy.Workflow())}, nil
+	return acp.LoadSessionResult{ConfigOptions: b.menuFor(st), Modes: acpSessionModes(st.workflow)}, nil
+}
+
+// loadPermissionAxes is the permission state a session/load starts from.
+// A conversation this process already holds keeps its own (a re-load of
+// the same id is the same human's choices); any other starts clean —
+// WorkflowNone, no always-allow / always-deny. Never the shared policy's
+// current values: those belong to whichever session was installed, and
+// inheriting them handed one session's plan mode and reject_always /
+// allow_always grants to another (c_zovzdr). Not folded from the
+// transcript: grants are session-scoped runtime choices that die with
+// the process, same as the TUI's -resume.
+func (b *acpBackend) loadPermissionAxes(id string) (permission.Workflow, []permission.Kind, []permission.Kind) {
+	b.mu.Lock()
+	prev := b.sessions[id]
+	b.mu.Unlock()
+	if prev == nil || prev.cwdGone {
+		return permission.WorkflowNone, nil, nil
+	}
+	return prev.workflow, prev.grants, prev.denials
 }
 
 // loadDetached is session/load's degraded path for a transcript whose
@@ -3848,7 +3879,7 @@ func (b *acpBackend) loadDetached(p acp.LoadSessionParams, loaded *session.Sessi
 		id:        loaded.ID,
 		cwd:       abs,
 		sess:      &loadedCopy,
-		workflow:  b.policy.Workflow(),
+		workflow:  permission.WorkflowNone, // never the installed session's (c_zovzdr)
 		menuValue: b.menuValue(),
 		effort:    effort,
 		cwdGone:   true,
