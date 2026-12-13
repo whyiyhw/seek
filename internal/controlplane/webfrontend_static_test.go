@@ -29,7 +29,7 @@ import (
 // updates this pin IN THE SAME COMMIT:
 //
 //	shasum -a 256 internal/controlplane/webfrontend.html
-const webPageSHA256 = "a4a11433833d3d272f6861ceb612ca46eec81aef02b5126a8101fb503af587e9"
+const webPageSHA256 = "7d421487431c45604e15560692ba1970d41b80766080b60a7b36f07f6b16aadb"
 
 func TestWeb_AssetHashPinned(t *testing.T) {
 	sum := sha256.Sum256(webPage)
@@ -141,6 +141,31 @@ func TestWeb_PageHasNoExternalLinks(t *testing.T) {
 		t.Errorf("page contains an external-resource reference %q — CSP 'self' would block the load; keep assets same-origin (or embedded)", m)
 	}
 }
+
+// TestWeb_PageFaviconInline pins c_ugz7n7 / c_25qyta: without a
+// rel="icon" the browser blindly GETs /favicon.ico on every load and
+// the page-review console.txt carries that 404 (three rounds running:
+// 12-06, 12-09, 12-12). The fix is an inline data-URI, NOT a new route
+// — so the assertion is "the page declares its own icon", and the
+// externalLinkRE above stays green because a data: URI is not off-origin.
+func TestWeb_PageFaviconInline(t *testing.T) {
+	m := faviconLinkRE.FindSubmatch(webPage)
+	if m == nil {
+		t.Fatal(`page carries no <link rel="icon" href="data:…"> — the browser would auto-GET /favicon.ico and log a 404 (c_ugz7n7/c_25qyta)`)
+	}
+	uri := string(m[1])
+	if !strings.HasPrefix(uri, "data:image/svg+xml,") {
+		t.Errorf("favicon href = %q, want an inline SVG data-URI (no route, no second asset)", uri)
+	}
+	if !strings.Contains(uri, "%3Csvg") || !strings.Contains(uri, "%3C/svg%3E") {
+		t.Errorf("favicon data-URI does not look like a complete SVG: %q", uri)
+	}
+}
+
+// faviconLinkRE matches the rel=icon declaration and captures its href.
+// Attribute order is pinned by the page's own shape, not by HTML rules —
+// the one declaration this page ships is written in that order.
+var faviconLinkRE = regexp.MustCompile(`<link rel="icon" href="(data:[^"]+)">`)
 
 // rawClient sees the wire as-sent. DisableCompression stops the Go
 // transport from adding its own Accept-Encoding: gzip when the request
@@ -684,5 +709,15 @@ func TestWeb_StructureGuardDetectsSlashComment(t *testing.T) {
 		if probs := cssSlashCommentProblems(around(bad)); len(probs) == 0 {
 			t.Errorf("游离的注释定界符未检出：%s", bad)
 		}
+	}
+}
+
+// TestWeb_MessageProseWrapsLongTokens pins c_qne64h: a token with no
+// break opportunity (identifier, URL, hash) in assistant prose must wrap
+// inside the column instead of running off the right edge at 390px.
+func TestWeb_MessageProseWrapsLongTokens(t *testing.T) {
+	re := regexp.MustCompile(`\.msg p, \.msg li, #ag-last p, #ag-last li \{ overflow-wrap: anywhere; \}`)
+	if !re.Match(webPage) {
+		t.Fatal(".msg / #ag-last paragraphs and list items lost overflow-wrap: anywhere — long tokens overflow on narrow screens (c_qne64h)")
 	}
 }

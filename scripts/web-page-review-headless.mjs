@@ -286,6 +286,27 @@ async function navigate(panel) {
       return !!row;
     })()`);
     await until('工具调用展开', `document.querySelectorAll('#hist .tdetail:not([hidden])').length >= 1`);
+    // 滚到底再拍（c_5h5xus）：历史会话在 #hist 里从顶部开场（页面上只有
+    // #list 贴底，#hist 没有任何滚动），不滚就只拍到第一轮——表格/引用块/
+    // 长行/行内码整段与末尾两轮全在画面外（13/27 手机宽只到「梳理如下。」、
+    // 06/20 桌面缺末尾两轮）。顺序不能反：.tdetail 是懒建的，展开会改变
+    // scrollHeight，先滚等于滚到旧底。滚完等两帧让滚动位落定再拍。
+    const scrollPos = await evalJS(`(async () => {
+      const h = document.querySelector('#hist');
+      if (!h) return 'no-#hist';
+      h.scrollTop = h.scrollHeight;   // 赋值天然夹到 max（scrollHeight − clientHeight）
+      await new Promise(r => {
+        let fired = false, t;
+        const fin = () => { if (!fired) { fired = true; clearTimeout(t); r(); } };
+        t = setTimeout(fin, 300);     // 判定不可见时 rAF 不派发——兜底，别把驱动挂死
+        requestAnimationFrame(() => requestAnimationFrame(fin));
+      });
+      return h.scrollHeight <= h.clientHeight
+        || h.scrollTop >= h.scrollHeight - h.clientHeight - 1 ? 'at-bottom' : 'stuck-at-top';
+    })()`);
+    // 滚不动是驱动故障（不是画面缺陷），让它成为 navError 进 manifest，
+    // 别让「32/32」把没滚到底的证据当成有效证据（同 2026-11-27 的教训）。
+    if (scrollPos !== 'at-bottom') throw new Error(`#hist 未滚到底（${scrollPos}）`);
     return {};
   }
   // pane 型：已开则不点（togglePane 是开关，二连点会关掉）。按钮点了但
@@ -331,6 +352,10 @@ async function shot(seqNo, panelKey, label, theme, view) {
   phase = `${seqNo}-${panelKey}-${theme}-${view.name}`;
   const file = `${String(seqNo).padStart(2, '0')}-${panelKey}-${theme}-${view.name}.png`;
   const entry = { seq: seqNo, file, panel: panelKey, theme, width: view.width, height: view.height };
+  if (panelKey === 'chat-rich') {
+    // 工具块折行是 06/20（1440px）与 13/27（390px）两条验收的几何凭据（c_ahwp5c）。
+    try { entry.toolpre = await toolPreProbe(); } catch (e) { entry.toolpre = { ok: null, why: e.message }; }
+  }
   try {
     const r = await call('Page.captureScreenshot',
       { format: 'png', captureBeyondViewport: true });
@@ -343,6 +368,26 @@ async function shot(seqNo, panelKey, label, theme, view) {
   shotMeta.push(entry);
   console.log(`  ${entry.ok ? 'shot' : 'FAIL'}  ${file}`);
   return entry;
+}
+
+// .tpre 折行几何探针（c_ahwp5c：桌面也要折行，只记录不拦，进
+// manifest.shots[].toolpre）：参数/结果块在自己的盒宽内折完即 scrollWidth ≤
+// clientWidth——此前桌面实测 920 vs 744，两行 64 位 hash 各只见前 41/35 位。
+// hashes 数出块里完整 64 位小写 hex 串的条数，折行把整串留在 DOM 里。
+async function toolPreProbe() {
+  return evalJS(`(() => {
+    const pres = [...document.querySelectorAll('#hist .tpre')];
+    if (!pres.length) return { ok: null, why: '无 .tpre（工具行未展开）' };
+    return {
+      ok: pres.every(p => p.scrollWidth <= p.clientWidth + 1),
+      items: pres.map(p => {
+        const cs = getComputedStyle(p);
+        return { ws: cs.whiteSpace, wb: cs.wordBreak,
+                 sw: p.scrollWidth, cw: p.clientWidth,
+                 hashes: (p.textContent.match(/[0-9a-f]{64}/g) || []).length };
+      }),
+    };
+  })()`);
 }
 
 // W6-7 资产面板形状探针（只记录不拦，进 manifest.panel_shape）：点一行看

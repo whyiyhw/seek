@@ -5,6 +5,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>seek</title>
+<!-- favicon 内联 data-URI（c_ugz7n7 / c_25qyta 补落地，先例 c_uikyo2 大屏同款，
+     不新增路由）：没有 rel=icon 的页面浏览器每轮自动 GET /favicon.ico，审查
+     console.txt 里这条 404 躺了三轮。CSP 的 img-src 'self' data: 已放行。 -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23151517'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23679efe'/%3E%3C/svg%3E">
 
 <script>
 (function () {
@@ -176,6 +180,10 @@
   .mono { font-family: var(--seek-mono); font-variant-numeric: tabular-nums; }
  
   .msg p, #ag-last p, #mem-content p { margin: 6px 0; }
+  /* 正文里没有换行机会的长串（标识符、URL、hash）只在放不下时任意处断（c_qne64h）：
+     此前 .msg 段落没有任何折行规则，390px 下「长行折行检查」那行冲出右缘被切；
+     anywhere 而非 break-word，是为了让它也计入 min-content，flex 列才压得下。 */
+  .msg p, .msg li, #ag-last p, #ag-last li { overflow-wrap: anywhere; }
   .msg p:first-child, #ag-last p:first-child, #mem-content p:first-child,
   .msg p:last-child, #ag-last p:last-child, #mem-content p:last-child { margin: 0; }
   .msg blockquote, #ag-last blockquote, #mem-content blockquote {
@@ -237,6 +245,12 @@
           word-break: break-all; max-height: 220px;
           font-family: var(--seek-mono); font-size: 12px; line-height: 19px;
           color: var(--seek-fg-soft); }
+  /* 工具调用「参数/结果」块折行，全宽度一致（c_ahwp5c：此前只在 ≤480px 块里夺回）。
+     .tpre 基线的 pre-wrap 被 .msg pre 的 white-space: pre 压掉（0,1,1 > 0,1,0）——
+     参数 JSON 与 64 位 hash 在桌面被右缘硬切，块虽有 overflow: auto，覆盖式滚动条却
+     不出现，读者以为内容就这么多。.msg pre.tpre（0,1,2）夺回折行并任意处断长串。
+     围栏代码块不是 .tpre，仍走 .msg pre 的横滚。 */
+  .msg pre.tpre { white-space: pre-wrap; word-break: break-all; }
  
   .msg .cut { color: var(--seek-fg-dim); font-size: 13px; padding-top: 2px; }
  
@@ -250,6 +264,13 @@
            resize: none; font: inherit; line-height: 24px;
            padding: 10px 16px 2px; min-height: 36px; max-height: 200px;
            overflow-y: auto; }
+  /* 占位符走调色板第三级 --seek-fg-dim，不交给浏览器默认色（c_f6jjze）：UA 默认灰对暗色
+     输入底只有 3.74–3.96:1、对亮色 composer 底 4.41:1，破 references/color.md「对比度硬底」
+     正文/UI 文本 4.5:1（阈值含等号）。这些占位符承载的是说明（「/ 看指令」「留空 = 按已配
+     key 自动选」「token 数，≥1000」），不是装饰，按正文文本判。本 token 对 inset / panel /
+     soft 底 5.75–6.68:1（暗）、4.62–5.38:1（亮）。opacity: 1 压掉 Firefox 的默认淡化
+     （只给 color 时它在那边仍会再淡一档）。 */
+  ::placeholder { color: var(--seek-fg-dim); opacity: 1; }
  
   body:not(.dropping) form:has(#input:focus-visible) { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }
   #side-search:focus-visible, #menu .dirfilter:focus-visible, .sess-edit:focus-visible {
@@ -865,11 +886,14 @@
   /* #hk-pause.held 不另加样式（本条注释首版就吞掉了 .hk-row）。 */
   .hk-row { display: flex; gap: 10px; white-space: nowrap; }
   .hk-row .hk-ts { color: var(--seek-fg-dim); flex: none; }
-  .hk-row .hk-hook { color: var(--seek-ok); flex: none; max-width: 180px;
+  .hk-row .hk-hook { color: var(--seek-fg); flex: none; max-width: 180px;
                      overflow: hidden; text-overflow: ellipsis; }
-  .hk-row .hk-ev { color: var(--seek-warn); flex: none; }
+  .hk-row .hk-ev { color: var(--seek-fg-soft); flex: none; }
   .hk-row .hk-rest { color: var(--seek-fg-soft); overflow: hidden; text-overflow: ellipsis; }
-  .hk-row.denied .hk-rest, .hk-row.denied .hk-ev { color: var(--seek-err); }
+  /* 三态色只出现在裁决列（c_ugz7n7 / c_25qyta）：hook 名/事件名走中性墨阶，
+     hook 的绿从不代表成功（被拒的 no-rm-rf 那行名字照样是绿的），真正表达
+     状态的只有这条 denied 红。references/color.md「状态色被当装饰用」。 */
+  .hk-row.denied .hk-rest { color: var(--seek-err); }
   #hk-filter { flex: 0 1 200px; width: 200px; }
 
   @media (max-width: 480px) {
@@ -932,12 +956,6 @@
                      text-overflow: ellipsis; }
    
     .msg.user .bub { max-width: 94%; }
-   
-    /* 手机宽工具调用块折行：.tpre 基线写的是折行（pre-wrap + break-all），但 .msg pre 的
-       white-space: pre 特异性更高（0,1,1 > 0,1,0）盖掉了它——参数/结果的长行被右缘硬切，
-       既无可见滚动条也无滑动提示。这里以 .msg pre.tpre（0,1,2）夺回折行；只在窄屏生效，
-       桌面仍走 .msg pre 的横滚。 */
-    .msg pre.tpre { white-space: pre-wrap; word-break: break-all; }
    
     /* 手机宽表格分列（类名由 mdCols 渲染后打）：基线给每格 overflow-wrap:anywhere，列的最小
        宽度趋近 1 字符，自动布局就把短列压到最小（表头竖排、路径斜杠起行）。短格/表头不折；

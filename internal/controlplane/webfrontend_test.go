@@ -1065,7 +1065,7 @@ func TestWeb_PageHooksAuditRowMobile(t *testing.T) {
 	// scopes the fix to the narrow breakpoint ("桌面形态不动").
 	for _, base := range []string{
 		".hk-row { display: flex; gap: 10px; white-space: nowrap; }",
-		".hk-row .hk-ev { color: var(--seek-warn); flex: none; }",
+		".hk-row .hk-ev { color: var(--seek-fg-soft); flex: none; }",
 		".hk-row .hk-rest { color: var(--seek-fg-soft); overflow: hidden; text-overflow: ellipsis; }",
 	} {
 		i := strings.Index(page, base)
@@ -1082,6 +1082,44 @@ func TestWeb_PageHooksAuditRowMobile(t *testing.T) {
 	base := cssRuleAt(page, ".hk-row {")
 	if strings.Contains(base, "flex-wrap") {
 		t.Errorf("base .hk-row gained flex-wrap — desktop audit rows changed (c_lf2qrc): %q", base)
+	}
+}
+
+// TestWeb_PageHooksAuditColorRoles pins c_ugz7n7 / c_25qyta (re-cut of
+// the 2026-11-30 approval that never landed): the audit row used to paint
+// .hk-hook green (--seek-ok) and .hk-ev amber (--seek-warn) unconditionally,
+// so the hook NAME read as "success" on rows that were denied — a status
+// colour spent as decoration (references/color.md 四层调色板 / 语义层配额).
+// The three status colours belong to the verdict column only.
+func TestWeb_PageHooksAuditColorRoles(t *testing.T) {
+	page := string(webPage)
+	// ① neutral ink tiers for the decorative columns: hook name on --seek-fg,
+	// event name on --seek-fg-soft (a tier below the verdict text).
+	for _, need := range []string{
+		".hk-row .hk-hook { color: var(--seek-fg);",
+		".hk-row .hk-ev { color: var(--seek-fg-soft);",
+		".hk-row .hk-rest { color: var(--seek-fg-soft);",
+	} {
+		if !strings.Contains(page, need) {
+			t.Errorf("audit row lost the neutral-ink rule %q — status colours leaked back into the decorative columns", need)
+		}
+	}
+	// ② the decorative columns must NOT carry a status colour anywhere —
+	// the whole rule, not just its colour line (a later `color:` override
+	// inside the same rule would slip past a substring check).
+	for _, sel := range []string{".hk-row .hk-hook {", ".hk-row .hk-ev {"} {
+		if r := cssRuleAt(page, sel); strings.Contains(r, "seek-ok") || strings.Contains(r, "seek-warn") || strings.Contains(r, "seek-err") {
+			t.Errorf("decorative audit column %q carries a status colour: %q", sel, r)
+		}
+	}
+	// ③ exactly one status colour on the row: the denied verdict. Not the
+	// event name (a denial is about the verdict, not the event kind).
+	denied := cssRuleAt(page, ".hk-row.denied")
+	if !strings.Contains(denied, "color: var(--seek-err)") {
+		t.Errorf("denied row lost its --seek-err verdict: %q", denied)
+	}
+	if strings.Contains(denied, ".hk-ev") {
+		t.Errorf("denied row still repaints the event name — the verdict column is the only status carrier (c_ugz7n7): %q", denied)
 	}
 }
 
