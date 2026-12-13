@@ -47,7 +47,7 @@ func approvalModel(a permission.Action) (Model, chan bool) {
 func TestRenderApprovalPrompt_FooterIsPerKindNotYolo(t *testing.T) {
 	m, _ := approvalModel(permission.Action{Kind: permission.KindEdit, Path: "/tmp/x.go"})
 	out := stripANSI(m.renderApprovalPrompt())
-	if !strings.Contains(out, "[a] always: edit (this session)") {
+	if !strings.Contains(out, "[a] always / [d] never: edit (this session)") {
 		t.Errorf("footer missing per-Kind always label: %q", out)
 	}
 	if strings.Contains(out, "yolo") {
@@ -57,7 +57,7 @@ func TestRenderApprovalPrompt_FooterIsPerKindNotYolo(t *testing.T) {
 	// The label names the Kind being granted — a bash prompt must say
 	// bash, not edit.
 	mb, _ := approvalModel(permission.Action{Kind: permission.KindBash, Command: "make deploy"})
-	if out := stripANSI(mb.renderApprovalPrompt()); !strings.Contains(out, "[a] always: bash (this session)") {
+	if out := stripANSI(mb.renderApprovalPrompt()); !strings.Contains(out, "[a] always / [d] never: bash (this session)") {
 		t.Errorf("footer not Kind-specific: %q", out)
 	}
 }
@@ -157,6 +157,82 @@ func TestHandleApprovalKey_AlwaysGrantsKindNotYolo(t *testing.T) {
 	}
 	if m.pendingApproval != nil {
 		t.Error("pendingApproval not cleared after answer")
+	}
+}
+
+// [d] is [a]'s mirror: deny now and hand the prompted Kind to the
+// session deny list — never the allow list, never yolo.
+func TestHandleApprovalKey_NeverDeniesKind(t *testing.T) {
+	m, reply := approvalModel(permission.Action{Kind: permission.KindBash, Command: "make deploy"})
+
+	var denied []permission.Kind
+	granted, yoloCalls := 0, 0
+	m.opts.AlwaysDenyKind = func(k permission.Kind) { denied = append(denied, k) }
+	m.opts.AlwaysAllowKind = func(permission.Kind) { granted++ }
+	m.opts.SetYolo = func(bool) { yoloCalls++ }
+
+	updated, _ := m.handleApprovalKey(tea.KeyPressMsg{Text: "d"})
+	m = updated.(Model)
+
+	select {
+	case allow := <-reply:
+		if allow {
+			t.Error("[d] must reply allow=false")
+		}
+	default:
+		t.Fatal("[d] sent no reply — agent goroutine would hang")
+	}
+	if len(denied) != 1 || denied[0] != permission.KindBash {
+		t.Errorf("denied kinds = %v, want [bash]", denied)
+	}
+	if granted != 0 || yoloCalls != 0 {
+		t.Errorf("[d] touched the allow side: AlwaysAllowKind=%d SetYolo=%d", granted, yoloCalls)
+	}
+	if m.pendingApproval != nil {
+		t.Error("pendingApproval not cleared after answer")
+	}
+}
+
+// With no AlwaysDenyKind wired, [d] still answers (deny once) rather
+// than leaving the prompt — and the agent goroutine — hanging.
+func TestHandleApprovalKey_NeverWithoutHookDeniesOnce(t *testing.T) {
+	m, reply := approvalModel(permission.Action{Kind: permission.KindEdit, Path: "/tmp/x.go"})
+	if updated, _ := m.handleApprovalKey(tea.KeyPressMsg{Text: "D"}); updated.(Model).pendingApproval != nil {
+		t.Error("pendingApproval not cleared")
+	}
+	if allow := <-reply; allow {
+		t.Error("[d] must reply allow=false")
+	}
+}
+
+// [n] denies once — the session deny list stays untouched.
+func TestHandleApprovalKey_DenyOnceDoesNotDenyKind(t *testing.T) {
+	m, reply := approvalModel(permission.Action{Kind: permission.KindBash, Command: "ls"})
+	denied := 0
+	m.opts.AlwaysDenyKind = func(permission.Kind) { denied++ }
+	m.handleApprovalKey(tea.KeyPressMsg{Text: "n"})
+	if allow := <-reply; allow {
+		t.Error("[n] must reply allow=false")
+	}
+	if denied != 0 {
+		t.Errorf("[n] must not add to the deny list; AlwaysDenyKind called %d times", denied)
+	}
+}
+
+// The footer must fit an 80-column terminal for every Kind the policy
+// can prompt about: a wrapped line grows the inline live region.
+func TestRenderApprovalPrompt_FooterFits80Cols(t *testing.T) {
+	for _, k := range []permission.Kind{
+		permission.KindBash, permission.KindWrite, permission.KindEdit, permission.KindRead,
+		permission.KindMemoryRemember, permission.KindSkillInstall,
+	} {
+		m, _ := approvalModel(permission.Action{Kind: k, Command: "x", Path: "/tmp/x"})
+		out := stripANSI(m.renderApprovalPrompt())
+		lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+		footer := lines[len(lines)-1]
+		if w := len([]rune(footer)); w >= 80 {
+			t.Errorf("kind %s: footer is %d cols (want < 80): %q", k, w, footer)
+		}
 	}
 }
 

@@ -2597,6 +2597,9 @@ func run() error {
 		// session grant, NOT a yolo escalation. SetPref/SetWorkflow clear
 		// it (see permission.Policy.alwaysAllow).
 		AlwaysAllowKind: policy.SetAlwaysAllow,
+		// "[d] never: <kind>" — the mirror: deny now, refuse this Kind
+		// without asking for the rest of the session (ACP reject_always).
+		AlwaysDenyKind: policy.SetAlwaysDeny,
 		SetPlan: func(p bool) {
 			// /plan toggles the Workflow axis (not Pref). Entering
 			// /plan starts in the analyze substate (plan mode v2;

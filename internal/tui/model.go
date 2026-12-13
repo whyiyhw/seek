@@ -335,7 +335,12 @@ type Options struct {
 	// narrower than SetYolo: approving one edit must not unlock bash.
 	// nil = the [a] answer degrades to allow-once.
 	AlwaysAllowKind func(permission.Kind)
-	SetPlan         func(bool)
+	// AlwaysDenyKind is [d]'s mirror of AlwaysAllowKind: deny now and
+	// refuse this Kind without asking for the rest of the session
+	// (wired to permission.Policy.SetAlwaysDeny). nil = [d] degrades
+	// to deny-once.
+	AlwaysDenyKind func(permission.Kind)
+	SetPlan        func(bool)
 	// SetPlanSubstate notifies the host about plan-mode substate
 	// transitions triggered by the propose tool (PRD §2.5):
 	//
