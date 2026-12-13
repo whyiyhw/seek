@@ -43,7 +43,9 @@ plan 模式（wire: plan，PlanAnalyze）
        │     ├─ 【同步】ACP 钩子：policy.SetWorkflow(PlanExecute) + ag.SetModeLabel("plan-execute")
        │     ├─ plan.Seed → PlanStepUpdated → 推送 `plan` update（已有）
        │     └─ 发出 PlanProposalApproved → 事件循环推送 current_mode_update（wire 模式按 D1 取值）
-       ├─ adjust → 保持 PlanAnalyze，不推送模式更新
+       ├─ adjust → 钩子同步置 PlanAnalyze；wire 已是 plan（plan 内进入）
+       │            时不推送，从 default 进来时 wire 变为 plan，推送
+       │            （acpModeAfterPlanEvent 对 AdjustRequested 同样生效）
        └─ cancel → bridge.Cancelled
              ├─ 【同步】ACP 钩子：SetWorkflow(None) + SetModeLabel("")
              └─ 发出 PlanProposalCancelled → 推送 current_mode_update(default)
@@ -94,7 +96,7 @@ session/cancel → policy.SetPreApproved(false)（对应 TUI 的 Esc，RevokePla
 4. **中断**：步骤执行到一半时 session/cancel → 下一轮的写调用回到逐次询问（预批准已收回）。
 5. **并发 / 多会话**（`-race`）：会话 A 批准计划，不影响会话 B 的 workflow。切回 A 后仍是 PlanExecute。
 6. **兜底通道**：没有 elicitation 能力的客户端，经 request_permission 批准，结果同第 1 条。
-7. **畸形输入**：表单返回未知选项 id 或空回答时，按取消处理，不切换 workflow。
+7. **畸形输入**：表单返回未知选项 id 或空回答等非回答，按取消处理并退出 plan（workflow → None，wire 推 default）——与 §5 的超时/断连/畸形语义同一条路径（e2e `MalformedAnswerIsCancel`）。
 8. load：`acpSessionModes(PlanExecute)` 返回 D1 选定的模式（单元测试）。
 
 ## 7. 要同步的文档
@@ -103,4 +105,19 @@ session/cancel → policy.SetPreApproved(false)（对应 TUI 的 Esc，RevokePla
 
 ## 8. 顺带发现（不在本卡范围，请决定要不要开卡）
 
-`LoadSession` 新建会话条目时（`main.go:3764`），workflow、grants 和 denials 取的是进程当前 policy 的值。也就是说，加载会话 B 时会继承当时已装载的会话 A 的 plan 模式，以及 A 的「总是允许/总是拒绝」。在单会话时代这是「load 不改语义」的有意选择。多会话之后，这等于把一个会话的授权漏给了另一个会话。修法可以是：load 一律从 None 和空列表开始，再推送正确的 `modes`。
+`LoadSession` 新建会话条目时（`main.go:3764`），workflow、grants 和 denials 取的是进程当前 policy 的值。也就是说，加载会话 B 时会继承当时已装载的会话 A 的 plan 模式，以及 A 的「总是允许/总是拒绝」。在单会话时代这是「load 不改语义」的有意选择。多会话之后，这等于把一个会话的授权漏给了另一个会话。修法可以是：load 一律从 None 和空列表开始，再推送正确的 `modes`。（已由 c_zovzdr 修复，857d147a：load 一律从 None + 空列表起步；本进程已持有的会话保留它自己的轴。）
+
+## 9. 评审复核记录（2026-12-13，c_c3g5np）
+
+网页 Gemini（Neon）对本稿做了红队评审（4 P0 / 3 P1 / 2 P2）。逐条对照实现核实后，三条被证伪；两条属实但属文档而非代码问题，已在本次修正。Open 问题一个：非回答的 fail-open（退 default，现状，c_ai7m6p 有意选择、与 TUI Esc 一致）vs fail-closed（停 PlanAnalyze）是真正的设计讨论，改与否待拍板。
+
+**复核后排除**（评审主张 → 代码事实）：
+
+| 评审主张 | 代码事实 |
+|---|---|
+| P0#1 default→propose→adjust 没接钩子、不推送、无测试 | `AdjustRequested` 同样同步调 `substate("analyze")`（planbridge.go:247）；事件循环与 Approved/Cancelled 同 case 处理（main.go:4209），`acpModeAfterPlanEvent` 对 adjust 同样计算并推送；e2e `AdjustFromDefaultAnnouncesPlan` 钉死 |
+| P0#2 残留：preApproved 跨会话泄漏 | activate 的 `SetWorkflow` 清 exec state（main.go:4715「grants, denials + exec state」）；load 继承问题已由 c_zovzdr 修复（857d147a） |
+| P1#7 自动批准客户端可能误选 `approve_batch`（若映射为 allow_always） | 审批选项全部 `OptionAllowOnce`（acp_askuser.go:335），不存在 allow_always 优先匹配 |
+| 「有进无出」：PlanExecute 无法退出 | `set_mode default` 无条件置 `WorkflowNone`（main.go ModeDefault case），SetWorkflow 连带清 preApproved；e2e `SetModeDefaultRevokesStepPreApproval` 钉死 |
+
+**记录在案的评审观点（未采纳为缺陷）**：P1#5 cancel 时已入队模式更新可能被排空吞掉——e2e `CancelWhilePendingAnnouncesDefault` 以实证检验；P1#6 SetWorkflow 对同值调用仍清 grants（幂等保护建议——与 TUI 现状一致，保留）；P2#8 onSubstate 字符串钩子/双轨时序的迁移成本——将来迁 Session Config Options 时一并处理。
