@@ -180,6 +180,10 @@
   .mono { font-family: var(--seek-mono); font-variant-numeric: tabular-nums; }
  
   .msg p, #ag-last p, #mem-content p { margin: 6px 0; }
+  /* 正文里没有换行机会的长串（标识符、URL、hash）只在放不下时任意处断（c_qne64h）：
+     此前 .msg 段落没有任何折行规则，390px 下「长行折行检查」那行冲出右缘被切；
+     anywhere 而非 break-word，是为了让它也计入 min-content，flex 列才压得下。 */
+  .msg p, .msg li, #ag-last p, #ag-last li { overflow-wrap: anywhere; }
   .msg p:first-child, #ag-last p:first-child, #mem-content p:first-child,
   .msg p:last-child, #ag-last p:last-child, #mem-content p:last-child { margin: 0; }
   .msg blockquote, #ag-last blockquote, #mem-content blockquote {

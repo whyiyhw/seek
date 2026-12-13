@@ -29,7 +29,7 @@ import (
 // updates this pin IN THE SAME COMMIT:
 //
 //	shasum -a 256 internal/controlplane/webfrontend.html
-const webPageSHA256 = "cac5e3674b61178c54996f8981de7e722a5c30a0f21028f5bdfd12f67d9bf02e"
+const webPageSHA256 = "7d421487431c45604e15560692ba1970d41b80766080b60a7b36f07f6b16aadb"
 
 func TestWeb_AssetHashPinned(t *testing.T) {
 	sum := sha256.Sum256(webPage)
@@ -709,5 +709,15 @@ func TestWeb_StructureGuardDetectsSlashComment(t *testing.T) {
 		if probs := cssSlashCommentProblems(around(bad)); len(probs) == 0 {
 			t.Errorf("游离的注释定界符未检出：%s", bad)
 		}
+	}
+}
+
+// TestWeb_MessageProseWrapsLongTokens pins c_qne64h: a token with no
+// break opportunity (identifier, URL, hash) in assistant prose must wrap
+// inside the column instead of running off the right edge at 390px.
+func TestWeb_MessageProseWrapsLongTokens(t *testing.T) {
+	re := regexp.MustCompile(`\.msg p, \.msg li, #ag-last p, #ag-last li \{ overflow-wrap: anywhere; \}`)
+	if !re.Match(webPage) {
+		t.Fatal(".msg / #ag-last paragraphs and list items lost overflow-wrap: anywhere — long tokens overflow on narrow screens (c_qne64h)")
 	}
 }
