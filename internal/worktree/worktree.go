@@ -572,6 +572,19 @@ func isPrefix(path, root string) bool {
 	return rel == "." || (!strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel))
 }
 
+// InRepo reports whether the project root sits inside a git working
+// tree and git itself runs. Startup GC asks first so a non-git
+// directory (or a host without git) starts silently instead of
+// printing "fatal: not a git repository" twice (c_f4qtz3); the
+// explicit `seek worktree gc` path still surfaces git's error.
+func (m *Manager) InRepo(ctx context.Context) bool {
+	if m == nil {
+		return false
+	}
+	out, _, err := m.runGit(ctx, m.root, "rev-parse", "--is-inside-work-tree")
+	return err == nil && strings.TrimSpace(out) == "true"
+}
+
 // PruneDiscarded removes refs/seek/discarded/<ts> refs older than
 // olderThan. Called from seek startup (best-effort, errors
 // logged) and the `seek worktree gc` CLI. Returns the count

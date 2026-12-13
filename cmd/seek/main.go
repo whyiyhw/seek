@@ -1155,11 +1155,13 @@ func run() error {
 	// exit_worktree — without it the ref/worktree lives forever
 	// (2026-11-14: six June zombies). Failure of either doesn't
 	// block startup — the worst case is leftover refs the next
-	// `seek worktree gc` reaps.
+	// `seek worktree gc` reaps. Outside a git working tree there is
+	// nothing to collect, so skip both rather than print git's
+	// "not a git repository" on every launch (c_f4qtz3).
 	wtMgr, wtErr := worktree.NewManager(abs)
 	if wtErr != nil {
 		fmt.Fprintln(os.Stderr, "worktree:", wtErr)
-	} else {
+	} else if wtMgr.InRepo(ctx) {
 		if _, perr := wtMgr.PruneDiscarded(ctx, 48*time.Hour); perr != nil {
 			fmt.Fprintln(os.Stderr, "worktree: prune discarded:", perr)
 		}
