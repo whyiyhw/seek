@@ -73,14 +73,13 @@ func checkToolsWhitelistPreMCP(flagVal string, reg *tools.Registry, mcpCfg mcpco
 	if len(names) == 0 {
 		return nil
 	}
-	// The zero-tool sentinel is a valid -tools value but not a tool name,
-	// and it lives on its own branch (c_lh6tlq, not yet merged): `none`
-	// alone means "empty registry", anything mixed with names is a usage
-	// error there, not an unknown name. Both decisions belong to
-	// applyToolsWhitelist, so this check must not form its own opinion —
-	// deferring the WHOLE value keeps the sentinel's exit 2 and message
-	// where its card asserts them, in either merge order. The cost is
-	// nil: `--tools none` is a program lane, not the CI typo path this
+	// The zero-tool sentinel is a valid -tools value but not a tool name:
+	// `none` alone means "empty registry", anything mixed with names is a
+	// usage error there, not an unknown name (card c_lh6tlq, merged). Both
+	// decisions belong to applyToolsWhitelist, so this check must not
+	// form its own opinion — deferring the WHOLE value keeps the sentinel's
+	// exit 2 and message where its card asserts them. The cost is nil:
+	// `--tools none` is a program lane, not the CI typo path this
 	// optimisation targets.
 	if slices.Contains(names, "none") {
 		return nil

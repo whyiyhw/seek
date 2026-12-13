@@ -14,11 +14,16 @@
 // `seek judge positional --rubric y` exits 2 instead of silently
 // swallowing the flag.
 //
-// --isolated (§6 item 6) is still a later card: passing it is an UNKNOWN
-// FLAG → exit 2. --max-cost IS wired here (§6 item 7, card c_qjuags): once
-// accumulated USD cost reaches the cap the feeder stops dispatching,
-// in-flight entries finish, the file is closed with rows + _meta, and the
-// lane exits 3 ("collect what you have; the next batch resumes").
+// --isolated (§6 item 6, card c_zjvbvt) is accepted for the command shape
+// PRD §3.1 publishes. It is the honest no-op it should be: this lane is
+// ALREADY environment-free — it never loads skills, MCP servers, project
+// AGENTS.md or memory, so the prompt is the fixed preamble + the caller's
+// rubric on every machine. The flag declares that promise so an
+// integration can pass it unconditionally; it changes no request byte.
+// --max-cost IS wired here (§6 item 7, card c_qjuags): once accumulated
+// USD cost reaches the cap the feeder stops dispatching, in-flight entries
+// finish, the file is closed with rows + _meta, and the lane exits 3
+// ("collect what you have; the next batch resumes").
 //
 // I/O contract (PRD §3.1): --in and --out default to "-", i.e. stdin /
 // stdout. Input is read line by line (never buffered whole), judged by
@@ -101,17 +106,19 @@ type judgeOptions struct {
 	providerName string
 	parallel     int
 	maxCost      float64 // 0 = no cap (the c_jdo7rp behaviour)
+	isolated     bool    // accepted; declares the guarantee this lane already keeps
 }
 
 // judgeUsage is the lane's own help text. Kept short and honest: every
-// flag listed here exists; --isolated (a later card) is called out so a
-// caller reading the PRD does not discover its absence through an exit code.
+// flag listed here exists — including --isolated (PRD §3.1, card
+// c_zjvbvt), which is documented as the declaration it is rather than
+// sold as a switch that changes behaviour.
 const judgeUsage = `seek judge — judge a JSONL batch against a caller-owned rubric
 
 Usage:
   seek judge --rubric <file> [--in <file|->] [--out <file|->]
              [--provider <p>] [--model <id>] [--parallel N]
-             [--max-cost <USD>]
+             [--max-cost <USD>] [--isolated]
 
 Reading:
   --rubric <file>   REQUIRED. The rubric file the caller owns; its
@@ -135,6 +142,13 @@ Budget:
   --max-cost <USD>  Stop dispatching new entries once accumulated cost
                     reaches this cap (in-flight entries still finish).
                     Omit for no cap. <=0 / non-numeric is a usage error.
+
+Isolation:
+  --isolated        Accepted, and a no-op BY CONSTRUCTION: the judge lane
+                    never loads skills, MCP servers, project AGENTS.md or
+                    memory, so its request bytes are already identical on
+                    every machine. Pass it to state the guarantee (PRD
+                    §4 D2); it changes nothing on the wire.
 
 Exit codes (PRD §3.4):
   0  every entry judged
@@ -273,6 +287,14 @@ func parseJudgeFlags(args []string, stderr io.Writer) (judgeOptions, error) {
 	// "invalid value". Absent/empty means no cap (the c_jdo7rp default).
 	var maxCostRaw string
 	fs.StringVar(&maxCostRaw, "max-cost", "", "USD cap (>0); stop dispatching once reached (absent = no cap)")
+	// --isolated (PRD §3.1 / §4 D2, card c_zjvbvt): ACCEPTED, and a no-op
+	// by construction. This lane shares no startup code with run() — no
+	// skill.Load, no mcptool.LoadServers, no projectmd.Load, no memory
+	// LoadOrCreate — so there is nothing for --isolated to switch off.
+	// Declaring it keeps the published command shape parseable and lets an
+	// integration pass the same flag unconditionally; a silent unknown-flag
+	// exit 2 is the one answer that would be wrong.
+	fs.BoolVar(&opts.isolated, "isolated", false, "accepted; the judge lane is already environment-free (no-op)")
 	if err := fs.Parse(args); err != nil {
 		// The flag package already printed "flag provided but not
 		// defined: -x" and the usage text. Wrap it as the usage

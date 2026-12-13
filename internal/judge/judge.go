@@ -16,10 +16,12 @@
 //     100% format compliance without it. Wiring it "while we're here"
 //     would change the wire bytes every batch pays for.
 //
-// No CLI, no budget cap, no `--isolated`, no concurrency: those are the
-// later halves of item 5/6/7. Batch is deliberately sequential so "rows
-// come out in input order" is a tested invariant rather than a promise
-// the scheduler has to keep.
+// CLI and concurrency live in cmd/seek/judge.go: the flag surface, the
+// streaming JSONL I/O, the bounded worker pool (rows come out in input
+// order — the ordered emitter is the only writer), the --max-cost gate
+// and the 0/1/2/3 exit codes. `--isolated` is accepted there and is a
+// no-op by construction, because this lane never loads the environment
+// state the switch exists to suppress.
 package judge
 
 import (

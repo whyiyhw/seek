@@ -2,7 +2,7 @@
 
 **所属版本**：独立 feature（平台化线，与 [`feature-remote-control-plane.md`](feature-remote-control-plane.md)「Frontend 端口」、[`archive/feature-acp.md`](archive/feature-acp.md)「ACP 直连」并列的第三条"外部驱动 seek"路径——这一条驱动的是**推理**，不是交互）
 **前置阅读**：[`archive/feature-inspect-rpc.md`](archive/feature-inspect-rpc.md)（method 命名稳定性纪律 + `jsonLine` 字段集稳定的先例）、[`feature-web-frontend.md`](feature-web-frontend.md) §2.5（`--json` 事件流的契约口径）、[`v8.md`](v8.md) §3（I1 边界 / I2 一次性进程）、`cmd/seek/main.go` 的 `jsonLine` / `applyToolsWhitelist` / `--no-save` 分支、`pkg/deepseek/types.go` 的 `ResponseFormat`
-**状态**：📐 **设计稿**。只出文档不改代码；落地另开卡（§6 是拆卡建议）。前置实验已跑（2026-11-24，§8.1 实测基线 → [`../notes/2026-11-24-judge-format-baseline.md`](../notes/2026-11-24-judge-format-baseline.md)）；§6 已按实测重排。工作项 1–4 已落（§6 表内逐条标注）；工作项 5 的**纯逻辑内核**已落（`internal/judge`，card c_42a7rf，CLI/退出码/并发仍在其后半）。
+**状态**：🚀 已交付（v0.16.0 收口，card c_zjvbvt）。只出文档不改代码；落地另开卡（§6 是拆卡建议）。前置实验已跑（2026-11-24，§8.1 实测基线 → [`../notes/2026-11-24-judge-format-baseline.md`](../notes/2026-11-24-judge-format-baseline.md)）；§6 已按实测重排。工作项 1–7 全部落地（§6 表内逐条标注卡片号）；可选项 `ResponseFormat` 按 §8.1-1 保持未接线。
 
 **一句话**：seek 有完整的 agent loop、多车道定价、精确到三档的价格表、`--tools` 白名单和 JSONL 事件面——但它们是**给人用**的形状（探索、多轮、流式）。把 seek 当**判读引擎**交给外部程序（第一批消费者：信息流产品 winnow），只差四件事：一个结构化输出面、三个隔离开关、把 `--no-save` 与记忆解耦、一处成本硬顶。**~5 天，零新依赖，不碰 `pkg/agent` / `pkg/deepseek` 接口 / `permission`。**
 
@@ -274,11 +274,11 @@ L2 零新机制——`applyToolsWhitelist` 现成。
 | 序 | 项 | 落点 | 工作量 | 依据 |
 |---|---|---|---|---|
 | 1 | `--effort` / `--temperature` 旗标 | **已落地**（c_trrsn7）：`cmd/seek/main.go` 加两个旗标 + `flag.Visit` 区分「没传 / `--effort off`」；`pkg/agent.Config.Temperature *float64` 下到两条车道；三个二线适配器（openai / anthropic / gemini）的线格式各带一个指针字段 | 0.5 天 | 实测 §8.1-3：成本 3.2× |
-| 2 | 空返回的机器可判定信号 | `--json` 事件流加 `finish_reason` 或 error 事件（`pkg/agent/agent.go` 的 `placeholderTurn` 自愈闸 / `emptyResponseMarker`、`budgetExhaustedMarker` 两个常量——按符号找，行号会漂） | 0.5 天 | 实测 §8.1-2：静默空返回 exit 0 |
-| 3 | `--tools=none` 哨兵 | `applyToolsWhitelist` 分支（不改空串契约） | 0.5 天 | 实测 §8.1-5：安全边界 |
-| 4 | 参数校验先于 MCP fork | `cmd/seek/main.go` 启动段（内建名预校验；「MCP 名校验依赖加载完成」的冲突显式解决） | 1 天 | 实测 §8.1-5：缺口③加重 |
-| 5 | `seek judge` 骨架（JSONL in/out、有界并发、退出码、`_meta`） | 新文件 `cmd/seek/judge.go` + `internal/judge/`（纯逻辑，可表驱动测试）。**前半已落地**（c_42a7rf）：`internal/judge` = 输入行解析（`{id,text,meta}`，meta 原样回填）、单条判读（一次 `deepseek.Chat`，system=固定前导+rubric、user=条目 DATA，请求不带 tools / 不带 response_format）、verdict 三值解析与正则容错、按行失败隔离、`_meta` 聚合（model/rubric_sha256/items/kept/dropped/gray/tokens/cost/temperature/effort）+ `JSONL()` 渲染（`_meta` 恒最后一行）。**未落**：`cmd/seek/judge.go` 的旗标/JSONL 文件 I/O/退出码/有界并发——它们依赖工作项 6/7 | 2-3 天 | — |
-| 6 | `--isolated` + 拆 `--no-save` × `--memory` | `cmd/seek/main.go` 启动段 | 1 天 | 缺口② |
+| 2 | 空返回的机器可判定信号 | **已落地**（c_jxwsfz）：`pkg/agent/events.go` 的 `FinishEmptyResponse="empty_response"`，placeholder turn 的 `TurnEnd.Finish` 带它、`AgentEnd.Finish` 仍保留上游词汇；`--json` 的 `turn_end.finish_reason` 直接暴露（`cmd/seek/json_empty_test.go` 钉死；`docs/guide-commands.md` §3 有消费方视角的说明）。调用方因此不必再匹配 `[empty:` 中文 marker | 0.5 天 | 实测 §8.1-2：静默空返回 exit 0 |
+| 3 | `--tools=none` 哨兵 | **已落地**（c_lh6tlq）：`applyToolsWhitelist` 的 `toolsNoneSentinel` 分支——整值生效（`none` 单独 → `reg.Clear()`，wire 不带 `tools` 字段），`none,read` 混用 exit 2 并说明 sentinel 身份；`-tools ""` / 缺省仍逐字节等同全量注册表（原 E2E 回归不变） | 0.5 天 | 实测 §8.1-5：安全边界 |
+| 4 | 参数校验先于 MCP fork | **已落地**（c_xujwvq）：`checkToolsWhitelistPreMCP`（`cmd/seek/tools_precheck.go`）三分判定——已成立放行 / 可证明不可能当场 exit 2 / 前缀可判定就前置拒、不可判定的显式推迟到加载后；E2E 用子进程 pid 文件证明「拒绝时零 fork」 | 1 天 | 实测 §8.1-5：缺口③加重 |
+| 5 | `seek judge` 骨架（JSONL in/out、有界并发、退出码、`_meta`） | **已落地**（前半 c_42a7rf / 后半 c_jdo7rp）：`internal/judge` = 输入行解析（`{id,text,meta}`，meta 原样回填）、单条判读（一次 `deepseek.Chat`，system=固定前导+rubric、user=条目 DATA、不带 tools / 不带 response_format）、verdict 三值解析与正则容错、按行失败隔离、`_meta` 聚合 + `JSONL()` 渲染；`cmd/seek/judge.go` = 旗标（`--rubric/--in/--out/--provider/--model/--base-url/--parallel/--max-cost/--isolated`）、流式 JSONL I/O、0/1/2/3 退出码、有界并发（默认 4 / 上限 16，有序 emitter 是唯一写入点，行序与输入一致且被测试钉死） | 2-3 天 | — |
+| 6 | `--isolated` + 拆 `--no-save` × `--memory` | **已落地**（c_4rp2py）：`--memory=off\|ro\|rw`（默认 rw，正交于 `--no-save`）与 `--isolated`（skills/MCP/project-md/memory 一把关、隐含 `--memory=off`，与 `--memory=ro\|rw` 冲突 exit 2）。`seek judge` 另加 `--isolated`（**按构造即无操作**：该车道本就不加载这四类环境状态，flag 只把保证声明出来；c_zjvbvt） | 1 天 | 缺口② |
 | 7 | 成本硬顶 `--max-cost` | **已落地**（c_qjuags）：`cmd/seek/judge.go` 加 `--max-cost <USD>`（≤0/非数值 exit 2）；`judge.Folder.Cost()` 累加真实成本（含 cache-hit 折价，与 `_meta.cost_usd` 同一数字），有序 emitter 是唯一判定点——累计触顶即关闸，feeder 不再派新条、在飞条收尾后落完整文件（行 + `_meta`）并 exit 3；无 cap 时与工作项 5 后半行为等价（回归测试钉死）。`internal/pricing` 三档现成 | 0.5 天 | — |
 | —（可选） | `ResponseFormat` 接线 + 固定信封校验 | `pkg/deepseek` 接已有字段；校验在 `internal/judge` | 1 天 | 实测 §8.1-1 降级：输出变复杂后再上 |
 
@@ -293,6 +293,8 @@ L2 零新机制——`applyToolsWhitelist` 现成。
 - 并发：`-race` 下 N 条并发，输出行序与输入一致（或明确不保证，取其一并测死）
 - 预算：`--max-cost` 触发时退出码 3 且已产出的行**完整**
 - 持久化：零状态——跑完 `~/.seek/` 除 `--memory=rw` 外无任何新增文件
+
+**逐条测试落点**（全部在 `cmd/seek/judge_test.go` 与 `internal/judge/judge_test.go`）：取消 → `TestJudgeStream_InterruptedMidFlightKeepsEveryLineLegal`（飞行中切断，每行仍是合法 JSON）+ `TestBatch_MidBatchCancellation`；malformed → `TestJudgeE2E_MalformedInputLineIsolated` / `TestJudgeE2E_PartialFailureExitsOne` / `TestBatch_ReplyIDNeverOverridesCallerID`；并发 → `TestJudgeE2E_ParallelBoundedWholeLines`（行序 = 输入序，`-race`）+ `TestJudge_ConcurrentBatches`；预算 → `TestJudgeE2E_MaxCostStopsEarlyExitsThree` / `TestJudgeE2E_MaxCostDrainsInFlight`；持久化 → `TestJudgeE2E_LeavesSeekHomeUntouched`（**种子的** SEEK_HOME，零新增/零改写）+ `TestNoStateImports`（AST 导入白名单）。这张表的行序语义是**保证**（不是「明确不保证」）：有序 emitter 是唯一写入点，`TestJudgeE2E_ParallelBoundedWholeLines` 逐行断言 id 顺序。
 
 ---
 
