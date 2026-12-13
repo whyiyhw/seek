@@ -11,10 +11,12 @@ package main
 //
 // and blocks reading stdin decision lines
 //
-//	{"type":"approval_decision","req_id":"…","decision":"y|n|a"}
+//	{"type":"approval_decision","req_id":"…","decision":"y|n|a|d"}
 //
 // "a" means allow + a per-Kind session grant (the TUI's
-// "[a] always: <kind>" answer, permission.Policy.SetAlwaysAllow).
+// "[a] always: <kind>" answer, permission.Policy.SetAlwaysAllow); "d"
+// is its mirror — deny + a per-Kind session deny (the TUI's "[d] never",
+// ACP's reject_always, permission.Policy.SetAlwaysDeny; c_x56oce).
 // Anything else — "n", a malformed line, EOF — is a denial, which the
 // tool layer already renders as the ErrDenied tool result (§6
 // verified ②), so the fallback experience is unchanged. A request
@@ -64,6 +66,9 @@ type approvalRelay struct {
 	// permission.Policy.SetAlwaysAllow by main. nil degrades "a" to
 	// allow-once (same as the TUI's nil-AlwaysAllowKind posture).
 	grant func(permission.Kind)
+	// deny is the "d" answer's effect — wired to
+	// permission.Policy.SetAlwaysDeny. nil degrades "d" to deny-once.
+	deny func(permission.Kind)
 
 	seq atomic.Int64 // req_id suffix; the pid keeps ids unique across runs
 
@@ -167,6 +172,11 @@ func (r *approvalRelay) ask(ctx context.Context, a permission.Action) bool {
 					r.grant(a.Kind)
 				}
 				return true
+			case "d":
+				if r.deny != nil {
+					r.deny(a.Kind)
+				}
+				return false
 			default:
 				return false
 			}

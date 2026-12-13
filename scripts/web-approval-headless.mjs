@@ -178,9 +178,9 @@ try {
   if ((await send('审批')) !== 202) throw new Error('POST 非 202');
   const s = await until('卡片弹出', s => s.cards.length === 1, 10000);
   const card = s.cards[0];
-  ck('① 卡片：描述+命令摘要+三按钮',
+  ck('① 卡片：描述+命令摘要+四按钮（含 c_x56oce 总是拒绝）',
     card.txt.includes('在桩项目里跑一次全量测试')
-      && card.cmd === 'go test ./... -count=1' && card.nbtn === 3,
+      && card.cmd === 'go test ./... -count=1' && card.nbtn === 4,
     JSON.stringify(card));
   ck('① 角标：待审批 1 常显', s.badgeHidden === false && s.badgeText.includes('待审批') && s.badgeText.includes('1'), JSON.stringify(s));
   ck('① 卡片 id 进 dataset（幂等键）', /^ap-e2e-/.test(card.id), card.id);
@@ -215,6 +215,20 @@ try {
   const fin = await until('回执撤卡', s => s.cards.length === 0 && s.badgeHidden === true, 8000);
   ck('② 回执撤卡：卡片消失+角标隐没', fin.cards.length === 0 && fin.badgeHidden === true, '');
 } catch (e) { ck('② 幂等场景', false, e.message); await dump(); }
+
+// ④ 总是拒绝（c_x56oce）：点第四个按钮 → 撤卡，且落账的决定是 d——
+// 用同 id 再 decide 一次 y 读回（决定一经落账即终局，replay 回显原决定）。
+trace('④ 总是拒绝');
+try {
+  if ((await send('审批')) !== 202) throw new Error('POST 非 202');
+  const s = await until('第三张卡弹出', s => s.cards.length === 1, 10000);
+  const id = s.cards[0].id;
+  ck('④ 点击「总是拒绝」（按钮真在）', (await clickBtn('总是拒绝')) === true, '');
+  const fin = await until('撤卡', s => s.cards.length === 0 && s.badgeHidden === true, 8000);
+  ck('④ 撤卡：卡片消失+角标隐没', fin.cards.length === 0 && fin.badgeHidden === true, '');
+  const back = await evalJS(`rpc('approval/decide', { id: ${JSON.stringify(id)}, decision: 'y' })`);
+  ck('④ 落账决定是 d（replay 读回）', back.applied === false && back.decision === 'd', JSON.stringify(back));
+} catch (e) { ck('④ 总是拒绝场景', false, e.message); await dump(); }
 
 console.log(fails.length ? `\n${fails.length} 项断言失败` : '\n全部断言通过（W5 c_n37tnr 无头验收）');
 process.exit(fails.length ? 1 : 0);

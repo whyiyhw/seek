@@ -386,7 +386,7 @@
                 white-space: pre-wrap; word-break: break-all;
                 max-height: 120px; }
   .apcard .apb { display: flex; gap: 8px; margin-top: 8px; }
-  .apcard .apb button { flex: 1; padding: 5px 8px; font-size: 13px; }
+  .apcard .apb button { flex: 1; padding: 5px 8px; font-size: 13px; white-space: nowrap; }
   #ap-badge { flex: none; align-self: center; background: var(--seek-rec); color: var(--seek-rec-fg);
               border-radius: 999px; padding: 2px 10px; font-size: 12px;
               white-space: nowrap; }
@@ -472,11 +472,14 @@
  
   .brand-name, #side-ver, #side-title, #side-search, #sess-list, #side-err, .lbl,
   #side-new, #side-sec, #side-foot { transition: opacity .15s; }
-  body.side-fading :is(.brand-name, #side-ver, #side-title, #side-search, #sess-list, #side-err, .lbl) { opacity: 0; }
+  body.side-fading :is(.brand-name, #side-ver, #side-title, #side-search, #sess-list, #side-err, #side .lbl) { opacity: 0; }
   body.side-fading.side-collapsed :is(#side-new, #side-sec, #side-foot) { opacity: 0; }
  
   .side-rail #side > * { width: 56px; min-width: 0; }
-  .side-rail :is(.brand-name, #side-ver, #side-title, #side-search, #sess-list, #side-err, .lbl, #side-arch) { display: none; }
+  /* .lbl 限定在 #side 里（c_x56oce）：setBtn 的文字标签也用在审批卡、设置主题钮、
+     目录「上一级」上，裸 .lbl 会让侧栏一收成图标轨，这些按钮全都只剩图标——
+     审批卡的「允许 / 总是允许」只差一个勾。 */
+  .side-rail :is(.brand-name, #side-ver, #side-title, #side-search, #sess-list, #side-err, #side .lbl, #side-arch) { display: none; }
   .side-rail #side-head { display: grid; grid-template-columns: 40px; justify-content: center;
                           padding: 16px 0 0; border-bottom: 0; }
   .side-rail #side-head .brand-mark { grid-area: 1 / 1; width: 18px; height: 18px;
@@ -897,6 +900,9 @@
   #hk-filter { flex: 0 1 200px; width: 200px; }
 
   @media (max-width: 480px) {
+    /* 审批卡四个按钮在手机宽排成 2×2（c_x56oce）：一行四个每个只有约 78px，
+       「总是允许 / 总是拒绝」会被拆成两行；上排是本次，下排是本会话一律。 */
+    .apcard .apb { display: grid; grid-template-columns: 1fr 1fr; }
    
     #usage { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     #ctx-m { display: none; }
@@ -1008,6 +1014,7 @@
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
     <symbol id="i-check-check" viewBox="0 0 24 24"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></symbol>
     <symbol id="i-file-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
     <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></symbol>
@@ -1974,6 +1981,7 @@ function apAdd(v) {
     ['y', 'check', '允许', '允许这一次', 'btn-primary'],
     ['n', 'x', '拒绝', '拒绝；拒绝仍是工具结果，不是致命错', ''],
     ['a', 'check-check', '总是允许', '本次会话内同类操作不再询问（always-allow）', ''],
+    ['d', 'ban', '总是拒绝', '本次会话内同类操作直接拒绝、不再询问（always-deny）', ''],
   ]) {
     const b = document.createElement('button');
     b.type = 'button';

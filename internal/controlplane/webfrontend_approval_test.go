@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -169,6 +170,26 @@ func TestWeb_ApprovalDecideIdempotent(t *testing.T) {
 	}
 }
 
+// TestWeb_ApprovalDecideAlwaysDeny: "d" (always deny, c_x56oce) is a
+// first-class decision — accepted, recorded, and delivered verbatim to
+// the run's decide callback (the child's stdin writer in production).
+func TestWeb_ApprovalDecideAlwaysDeny(t *testing.T) {
+	fe, srv, tok := newApprovalWeb(t)
+	var got []string
+	id := fe.RequestApproval(webConvID(), ApprovalPayload{Kind: "bash", Summary: "make deploy"},
+		func(d string) { got = append(got, d) })
+	env, _ := callApproval(t, srv, tok, "approval/decide", `{"id":"`+id+`","decision":"d"}`)
+	if e := env["error"]; e != nil {
+		t.Fatalf("decide d errored: %s", e)
+	}
+	if s := string(env["result"]); !strings.Contains(s, `"applied":true`) || !strings.Contains(s, `"decision":"d"`) {
+		t.Errorf("decide d result = %s, want applied:true decision:d", s)
+	}
+	if len(got) != 1 || got[0] != "d" {
+		t.Errorf("decide callback got %v, want [d]", got)
+	}
+}
+
 // TestWeb_ApprovalDecideValidation pins the -32602 tier: unknown id,
 // decisions outside {y,n,a}, missing id.
 func TestWeb_ApprovalDecideValidation(t *testing.T) {
@@ -176,6 +197,7 @@ func TestWeb_ApprovalDecideValidation(t *testing.T) {
 	for _, tc := range []struct{ name, params string }{
 		{"unknown id", `{"id":"nope","decision":"y"}`},
 		{"bad decision", `{"id":"x","decision":"maybe"}`},
+		{"upper-case d", `{"id":"x","decision":"D"}`},
 		{"missing id", `{"decision":"y"}`},
 	} {
 		env, _ := callApproval(t, srv, tok, "approval/decide", tc.params)
@@ -320,4 +342,56 @@ func countPending(t *testing.T, srv *httptest.Server, tok, params string) int {
 		t.Fatalf("decode approval/list result %s: %v", env["result"], err)
 	}
 	return len(res.Approvals)
+}
+
+// TestWeb_PageApprovalAlwaysDenyButton pins the card's fourth button
+// (c_x56oce): it sends "d", uses an icon the sprite defines, and every
+// decision the page can send is one approval/decide accepts.
+func TestWeb_PageApprovalAlwaysDenyButton(t *testing.T) {
+	page := string(webPage)
+	if !strings.Contains(page, `['d', 'ban', '总是拒绝',`) {
+		t.Error("approval card lost its always-deny button (['d', 'ban', '总是拒绝', …])")
+	}
+	if !strings.Contains(page, `<symbol id="i-ban"`) {
+		t.Error("sprite lacks i-ban — the always-deny button would render iconless")
+	}
+	// Four labelled buttons don't fit one row at phone width (~78px
+	// each split 「总是允许」 over two lines): ≤480px lays them 2×2.
+	for _, rule := range []string{
+		".apcard .apb button { flex: 1; padding: 5px 8px; font-size: 13px; white-space: nowrap; }",
+		".apcard .apb { display: grid; grid-template-columns: 1fr 1fr; }",
+	} {
+		if !strings.Contains(page, rule) {
+			t.Errorf("approval button layout rule missing: %q", rule)
+		}
+	}
+	for _, dec := range []string{"y", "n", "a", "d"} {
+		if !strings.Contains(page, "['"+dec+"', ") {
+			t.Errorf("page has no button sending %q", dec)
+		}
+		if !approvalDecisions[dec] {
+			t.Errorf("page sends %q but approval/decide rejects it", dec)
+		}
+	}
+}
+
+// TestWeb_PageRailHidesOnlySidebarLabels pins the c_x56oce fix: the
+// icon rail (body.side-rail) and the collapse fade hide .lbl only inside
+// #side. A bare .lbl also blanked every setBtn label elsewhere — on a
+// phone (rail by default) the approval card's allow / always-allow /
+// always-deny buttons were bare icons.
+func TestWeb_PageRailHidesOnlySidebarLabels(t *testing.T) {
+	page := string(webPage)
+	for _, rule := range []string{
+		"body.side-fading :is(.brand-name, #side-ver, #side-title, #side-search, #sess-list, #side-err, #side .lbl) { opacity: 0; }",
+		".side-rail :is(.brand-name, #side-ver, #side-title, #side-search, #sess-list, #side-err, #side .lbl, #side-arch) { display: none; }",
+	} {
+		if !strings.Contains(page, rule) {
+			t.Errorf("sidebar label rule lost its #side scope: want %q", rule)
+		}
+	}
+	bare := regexp.MustCompile(`(?:side-rail|side-fading)[^{]*[(,]\s*\.lbl\b`)
+	if m := bare.FindString(page); m != "" {
+		t.Errorf("a rail/fade rule hides bare .lbl again (%q) — approval buttons lose their text on phones", m)
+	}
 }

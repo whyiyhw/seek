@@ -43,10 +43,12 @@ const (
 	approvalStateCancelled = "cancelled"
 )
 
-// approvalDecisions is the closed decision set — the y/N/a of the
-// card's three buttons, spelled exactly as the future child contract
-// spells them.
-var approvalDecisions = map[string]bool{"y": true, "n": true, "a": true}
+// approvalDecisions is the closed decision set — the card's four
+// buttons (allow / deny / always allow / always deny), spelled exactly
+// as the child's --approval-stdin contract spells them. "d" (c_x56oce)
+// mirrors "a": deny now, refuse the Kind for the rest of the run's
+// session without asking.
+var approvalDecisions = map[string]bool{"y": true, "n": true, "a": true, "d": true}
 
 // Payload caps (SSE frame discipline — the card is a glanceable
 // prompt, not a transcript): summary one line, command a few, diff a
@@ -87,7 +89,7 @@ type webApproval struct {
 	conv     ConvID
 	payload  ApprovalPayload
 	state    string // pending | resolved | cancelled
-	decision string // y | n | a once resolved; "" otherwise
+	decision string // y | n | a | d once resolved; "" otherwise
 	decide   func(decision string)
 }
 
@@ -131,7 +133,7 @@ func approvalTruncate(s string, n int) string {
 
 // RequestApproval files one pending approval on conv and broadcasts
 // the card. decide (optional) fires exactly once, with the first
-// decision that lands ("y"/"n"/"a"), OUTSIDE the hub lock. A request
+// decision that lands ("y"/"n"/"a"/"d"), OUTSIDE the hub lock. A request
 // whose producer id is already known — pending OR terminal — returns
 // the existing id untouched: producer retries are idempotent and can
 // never resurrect a resolved card.
@@ -176,7 +178,7 @@ func (f *WebFrontend) RequestApproval(conv ConvID, p ApprovalPayload, decide fun
 func (f *WebFrontend) decideApproval(id, decision string) (approvalView, bool, error) {
 	if !approvalDecisions[decision] {
 		return approvalView{}, false, rpc.Errorf(rpc.CodeInvalidParams,
-			"decision must be one of y|n|a, got %q", decision)
+			"decision must be one of y|n|a|d, got %q", decision)
 	}
 	f.mu.Lock()
 	e, ok := f.approvals[id]
@@ -338,7 +340,7 @@ func (f *WebFrontend) deliverFor(reqID string) func(string) {
 // methods live here rather than in internal/rpc/methods).
 //
 //	approval/list   {"conv":"<browser conv id>"} → {approvals:[pending…]}
-//	approval/decide {"id":"…","decision":"y|n|a"}
+//	approval/decide {"id":"…","decision":"y|n|a|d"}
 //	                → {id, state, decision, applied} (applied=false = replay)
 func (f *WebFrontend) RegisterApprovalMethods(reg *rpc.Registry) {
 	reg.Register("approval/list", func(_ context.Context, params json.RawMessage) (any, error) {
