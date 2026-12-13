@@ -1,6 +1,7 @@
 # 更新日志（CHANGELOG）
 
 ## 已进 main、未部署
+- c_n4p44k：ACP plan-execute Zed/Paseo 真机手测（c_ai7m6p 遗留）
 
 ## v0.15.2（2026-12-13）
 

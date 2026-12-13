@@ -1,0 +1,15 @@
+[stderr] Loaded 4 skills (4 from builtin)
+[stderr] mcp: loaded 9 tool(s)
+[stderr] acp: ask_user lane enabled (client advertises elicitation.form)
+[init] agent=undefined caps={"loadSession":true,"sessionCapabilities":{"list":{}},"promptCapabilities":{"image":true,"embeddedContext":true},"mcpCapabilities":{"http":true}}
+[stderr] acp: session anchored cwd=/tmp/c_n4p44k-paseo/ws17 project=8eb423230ff10bcb id=20261213-173233-24335a391c3d3c39
+[session] 20261213-173233-24335a391c3d3c39 modes={"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Normal operation — reads and writes follow the permission preference."},{"id":"plan","name":"Plan","description":"Read-only analysis: explore, then propose a plan; writes are denied until you switch back."}]}
+[mode] -> plan
+[stderr] acp: mode set plan
+[form] fields=q1,q1_other
+[form] answered: q1=no-such-option (unoffered id)
+[plan] 
+[mode] -> default
+[tool] [plan: cancelled]
+[turn] stopReason=end_turn
+VERDICT {"modeUpdates":["plan","default"],"forms":1,"permissionPrompts":[],"approved":[],"cancelled":["[plan: cancelled]"],"finalTextsTail":[" next"," instruction","."]}
