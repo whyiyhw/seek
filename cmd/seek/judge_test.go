@@ -265,15 +265,8 @@ var budgetUsage = &deepseek.Usage{
 	TotalTokens:      1_100_000,
 }
 
-// writeSSEJSON emits the minimal OpenAI-compatible stream: one content
-// delta, a finish chunk carrying usage, then [DONE].
-func writeSSEJSON(t *testing.T, w http.ResponseWriter, content string) {
-	t.Helper()
-	writeSSEJSONUsage(t, w, content, nil)
-}
-
-// writeSSEJSONUsage is writeSSEJSON with an optional usage block. A nil
-// override keeps the tiny default (10/2/12) every non-budget test relies on.
+// writeSSEJSONUsage emits the minimal OpenAI-compatible stream: one
+// content delta, a finish chunk carrying usage, then [DONE].
 func writeSSEJSONUsage(t *testing.T, w http.ResponseWriter, content string, u *deepseek.Usage) {
 	t.Helper()
 	quoted, err := json.Marshal(content)
