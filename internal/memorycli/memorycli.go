@@ -83,6 +83,18 @@ func loadCurrentProject() (*memory.Project, error) {
 // loadReadOnlyProject is like loadCurrentProject but uses LoadReadOnly
 // so it does NOT create a project directory or write a manifest on first
 // visit. Use this for read-only verbs (list, show, search, archive).
+//
+// A (nil, nil) return means "this directory has no project memory yet" —
+// LoadReadOnly's documented first-visit state, not an error. Callers
+// MUST treat it as an empty project instead of dereferencing:
+//
+//	seek memory list   → "no memory entries"
+//	seek memory search → "no entries matching …"
+//	seek memory show   → "entry … not found"
+//
+// Before this was spelled out, every read-only verb segfaulted on the
+// nil dereference for any directory that had never stored memory
+// (a brand-new checkout is exactly that directory — docs/pitfalls).
 func loadReadOnlyProject() (*memory.Project, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -107,7 +119,17 @@ func cmdList(args []string, stdout, stderr io.Writer) error {
 	}
 
 	if *archived {
+		if p == nil {
+			// No project on disk yet — there is nothing archived either.
+			fmt.Fprintln(stdout, "no archived entries")
+			return nil
+		}
 		return ListArchived(stdout, p)
+	}
+
+	if p == nil {
+		fmt.Fprintln(stdout, "no memory entries")
+		return nil
 	}
 
 	entries := p.Entries()
@@ -171,6 +193,11 @@ func cmdShow(args []string, stdout, stderr io.Writer) error {
 		return nil
 	}
 
+	if p == nil {
+		fmt.Fprintf(stderr, "memory: entry %q not found\n", name)
+		return nil
+	}
+
 	e, ok := p.Get(name)
 	if !ok {
 		fmt.Fprintf(stderr, "memory: entry %q not found\n", name)
@@ -219,6 +246,11 @@ func cmdSearch(args []string, stdout, stderr io.Writer) error {
 	p, err := loadReadOnlyProject()
 	if err != nil {
 		fmt.Fprintln(stderr, "memory:", err)
+		return nil
+	}
+
+	if p == nil {
+		fmt.Fprintf(stdout, "no entries matching %q\n", query)
 		return nil
 	}
 
@@ -287,6 +319,11 @@ func doArchive(stdout, stderr io.Writer, name, reason string) error {
 	p, err := loadReadOnlyProject()
 	if err != nil {
 		fmt.Fprintln(stderr, "memory:", err)
+		return nil
+	}
+
+	if p == nil {
+		fmt.Fprintf(stderr, "memory: entry %q not found\n", name)
 		return nil
 	}
 
