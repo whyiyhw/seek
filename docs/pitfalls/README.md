@@ -56,6 +56,18 @@ title: `grep -rl '<entry title>' docs/pitfalls/`.
   the normal shape of a live pitfall; only design-level supersession marks.
 - **Live pitfall = any `### ` heading without the `[已吸收]` prefix, outside
   `absorbed/`.** `scripts/pitfall-to-eval.sh` scaffolds only from live entries.
+- **Same-root consolidation** (first pass 2026-12-14, 11 entries → 3): when N entries
+  share ONE root cause and each records a different symptom of it, write one entry that
+  lists the symptoms and the single mechanism, and move the originals to `absorbed/`
+  with a `- **已吸收**: 同根合并进 …` pointer. This is a **weighing** move, not a
+  judgement about which entries are "worse": nothing in the ledger may lose a distinct
+  *mechanism*, only a restatement of one. Heuristics used for that pass, reusable —
+  (a) several entries whose `Why` is the same environment property (a checkout mode, a
+  BSD-vs-GNU userland, a driver that judges its own output); (b) an entry that only
+  restates another entry's `Why` with a different symptom; (c) same section + same
+  subsystem + the newest is a superset. Condition to run it: the byte budget is under
+  ~1% headroom (it was 17 B). If two survivors still disagree about the mechanism, they
+  are not a family — stop.
 - **Archive pass**: marked entries stay in their section until a periodic pass moves
   them verbatim into `absorbed/` (2026-11-19 created `docs/pitfalls-archive.md` — 15
   entries, 26 031 B — and 2026-11-20 folded it into `absorbed/`; `git log -- docs/pitfalls-archive.md` keeps the pass header).
