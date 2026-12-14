@@ -49,6 +49,14 @@ const (
 	// because that's the irreversible filesystem mutation that puts
 	// model-influenced content on the user's machine.
 	KindSkillInstall Kind = "skill_install"
+	// KindMCP guards calls to MCP tools on a server that opted into
+	// gating (mcp.json "guard": true). ReadOnly is set from the tool's
+	// MCP annotation readOnlyHint: such a call is treated like a
+	// read-only inspector (no ask, allowed in plan-analyze). Everything
+	// else is dangerous — Ask prompts, PrefDeny/plan-analyze deny —
+	// because a third-party MCP server can drive the desktop (dsh_cua's
+	// cua_run_code) or any other external side effect.
+	KindMCP Kind = "mcp"
 )
 
 // Action describes one attempt to perform a guarded operation. The
@@ -62,12 +70,13 @@ type Action struct {
 
 	// ReadOnly is set by the bash tool when the command matches the
 	// read-only inspector whitelist (go vet / go list / npm ls / …)
-	// and contains no shell metacharacters. The plan-analyze workflow
-	// gate honours this flag: a ReadOnly bash call is allowed even in
-	// the otherwise-read-only workflow so the model can answer "does
-	// this still compile?" / "what's in the module graph?" without
-	// leaving the substate. Other workflows / prefs ignore the flag
-	// — PlanExecute and Ask route bash through the askFn callback;
+	// and contains no shell metacharacters, and by mcptool.Bridge when
+	// the MCP tool definition declares readOnlyHint: true. The
+	// plan-analyze workflow gate honours this flag: a ReadOnly call is
+	// allowed even in the otherwise-read-only workflow so the model can
+	// answer "does this still compile?" / "what's in the module graph?"
+	// without leaving the substate. Other workflows / prefs ignore the
+	// flag — PlanExecute and Ask route bash through the askFn callback;
 	// Yolo allows everything; Deny denies everything. See
 	// internal/tools/bash/readonly.go for the whitelist and metachar
 	// lockout.
@@ -114,6 +123,12 @@ type Display struct {
 	SkillName   string
 	SkillSource string
 	SkillTarget string
+
+	// MCPServer / MCPTool are populated by mcptool.Bridge for KindMCP
+	// actions: which configured server and which registered tool name
+	// (e.g. dsh_cua / dsh_cua__cua_run_code) the model is asking to run.
+	MCPServer string
+	MCPTool   string
 }
 
 // ApprovalRequest is what the TUI consumes when Preference == PrefAsk
@@ -841,6 +856,8 @@ func isDestructiveAction(a Action) bool {
 		return true
 	case KindBash:
 		return !a.ReadOnly
+	case KindMCP:
+		return !a.ReadOnly
 	}
 	return false
 }
@@ -891,6 +908,12 @@ func planAnalyzeGate(a Action, cwd string) error {
 	case KindSkillInstall:
 		return fmt.Errorf("%w: plan mode: skill_install is not allowed — plan mode is read-only",
 			ErrDenied)
+	case KindMCP:
+		if a.ReadOnly {
+			return nil
+		}
+		return fmt.Errorf("%w: plan mode: MCP tool %q on server %q is not allowed — plan mode is read-only",
+			ErrDenied, a.Display.MCPTool, a.Display.MCPServer)
 	default:
 		return fmt.Errorf("%w: plan mode: unknown action kind %q", ErrDenied, a.Kind)
 	}
@@ -943,6 +966,14 @@ func prefGate(pref Preference, a Action, cwd string, askFn func(Action) bool, de
 			return fmt.Errorf("%w: skill_install requires a skill name", ErrDenied)
 		}
 		dangerous = true
+	case KindMCP:
+		if a.Display.MCPTool == "" {
+			return fmt.Errorf("%w: mcp action requires a tool name", ErrDenied)
+		}
+		// readOnlyHint-declared MCP tools are safe (like a read); all
+		// others may drive external state (the desktop, for CUA) and
+		// are dangerous under every pref.
+		dangerous = !a.ReadOnly
 	default:
 		return fmt.Errorf("%w: unknown action kind %q", ErrDenied, a.Kind)
 	}
@@ -979,6 +1010,9 @@ func prefGate(pref Preference, a Action, cwd string, askFn func(Action) bool, de
 	case KindSkillInstall:
 		return fmt.Errorf("%w: skill_install %q from %q is gated; re-run seek with --yolo, or install the skill yourself with `seek skill install %s`",
 			ErrDenied, a.Display.SkillName, a.Display.SkillSource, a.Display.SkillSource)
+	case KindMCP:
+		return fmt.Errorf("%w: MCP tool %q on server %q is gated; re-run seek with --yolo, or approve it interactively",
+			ErrDenied, a.Display.MCPTool, a.Display.MCPServer)
 	default:
 		return fmt.Errorf("%w: %s on %q is outside the working directory %q — re-run with --yolo to allow",
 			ErrDenied, a.Kind, a.Path, cwd)

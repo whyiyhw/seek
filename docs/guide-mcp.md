@@ -40,6 +40,15 @@ Remote servers use Claude Code's Streamable HTTP shape instead of `command` (a `
 - **`url`** — the MCP endpoint, used verbatim. **`headers`** — sent on every request; values are literal (no `${VAR}` expansion) and never logged.
 - `"type": "sse"` (the deprecated HTTP+SSE transport) is not supported and is skipped with a stderr note.
 
+Optional seek-specific fields:
+
+- **`guard`** (bool, default false) — put this server's tool calls through seek's permission gate (`permission.KindMCP`). A tool whose MCP annotations declare `readOnlyHint: true` is treated as read-only (no prompt; allowed in plan-analyze); every other tool asks in Ask mode, is denied under `--deny` / plan-analyze, and is allowed under `--yolo`. Servers without `guard` keep the historical ungated behaviour, so existing rosters are unchanged.
+- **`hint`** (string) — replaces seek's built-in guidance for this server in the system-prompt MCP section (see [Prompt integration](#prompt-integration)).
+
+## Images from MCP tools
+
+MCP `image` content blocks (base64 `data` + `mimeType`) returned by a tool are passed through the same read-vision pipeline as `read` on an image file: the image is fitted (long edge 1568 px, ≤ 2 MiB), stored as an asset, and attached to the model on the next user message with an `[image: mcp:<server>/<tool> — from <tool> <callID>, …]` marker. Non-vision models get an `[image not attached: …]` status line instead. Text-only results are byte-identical to before. The read-vision session budget applies (20 images / 32 MiB; `/compact` re-folds it).
+
 ## Name collisions
 
 MCP tools register as `<server>__<tool>` (e.g. `semble__search`), so they cannot collide with built-in tools or with each other. Servers load in server-name order, so the same `mcp.json` yields the same names on every start. `"prefix": false` on a server keeps its bare tool names where they are free; a taken name falls back to the prefixed form.
@@ -80,6 +89,40 @@ If you pass `--tools`, seek checks the listed names **before** starting any serv
 ```
 
 Once configured, the filesystem server's tools (e.g. `read_file`, `list_directory`) appear alongside seek's built-in tools.
+
+## Example: Computer Use (dsh_cua)
+
+DeepSeek Harness ships its Computer Use provider as an MCP stdio server (`dsh --profile cua-mcp`, three tools: `cua_get_api_reference`, `cua_run_code`, `cua_reset`). It needs the dsh CLI (`npm install -g @deepseek-ai/dsh`; Node `^24.22.3 || >=26.13.1`), and on macOS the Accessibility + Screen Recording permissions granted via `dsh web` (macOS 14+ / Windows 11 x64; WSL unsupported; keep the desktop unlocked).
+
+The shortest path is the helper CLI:
+
+```
+seek cua setup     # write the guarded dsh_cua entry (dsh found in PATH; --dsh PATH overrides) and self-check
+seek cua status    # read-only diagnosis: dsh, mcp.json entry, permissions, desktop lock (--json for scripts)
+seek cua remove    # delete the dsh_cua entry again
+```
+
+`status` starts `dsh --profile cua-mcp` briefly, lists its tools, and prints `cua.getCapabilities()` — it reports exactly which of Accessibility / Screen Recording / desktop-lock / guard / DSH_CUA_CONSENT is missing and the next step. To write the entry by hand instead, use the absolute path from `which dsh`:
+
+```json
+{
+  "mcpServers": {
+    "dsh_cua": {
+      "command": "/absolute/path/to/dsh",
+      "args": ["--profile", "cua-mcp"],
+      "env": { "DSH_CUA_CONSENT": "allow" },
+      "guard": true,
+      "hint": "Desktop computer use. Call cua_get_api_reference before the first cua_run_code of a conversation. cua_run_code runs TypeScript against the global cua object; screenshots it inspects come back as images."
+    }
+  }
+}
+```
+
+Notes:
+
+- `DSH_CUA_CONSENT=allow` is required because seek's MCP client does not implement MCP elicitation (dsh's default `elicit` refuses to prompt without it). The per-call approval seek would otherwise lose is provided by `"guard": true`: `cua_run_code` asks y/N in Ask mode and is denied in plan-analyze / `--deny`, while the `readOnlyHint` reference tool runs without prompting. `[a] always: mcp` grants the whole Kind for the session.
+- Screenshots count against the read-vision session budget (20 images / 32 MiB) and are re-sent every turn; long GUI tasks need `/compact` or a fresh session. `imgfit` downscales long edges over 1568 px and the status line records `downscaled from WxH` — CUA programs receive coordinates in the screenshot's own pixel space, so verify coordinate-driven tasks if a screenshot was downscaled.
+- The server starts with every seek session that loads `mcp.json` (its tools enter the prefix). Keep it out of `mcp.json` if you do not want CUA available globally.
 
 ## Debugging
 

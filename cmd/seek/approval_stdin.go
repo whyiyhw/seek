@@ -236,6 +236,8 @@ func approvalSummary(a permission.Action) string {
 		return "save memory " + a.Display.MemoryName
 	case permission.KindSkillInstall:
 		return "install skill " + a.Display.SkillName
+	case permission.KindMCP:
+		return "run MCP tool " + a.Display.MCPTool + " on " + a.Display.MCPServer
 	default:
 		return string(a.Kind)
 	}

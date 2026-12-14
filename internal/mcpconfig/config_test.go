@@ -113,6 +113,30 @@ func TestLoadFrom_PrefixField(t *testing.T) {
 
 func boolPtr(b bool) *bool { return &b }
 
+func TestLoadFrom_GuardField(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mcp.json")
+	content := `{
+		"mcpServers": {
+			"cua": {"command": "dsh", "args": ["--profile", "cua-mcp"], "guard": true},
+			"plain": {"command": "x"}
+		}
+	}`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if !cfg.MCPServers["cua"].Guard {
+		t.Error(`"guard": true did not parse`)
+	}
+	if cfg.MCPServers["plain"].Guard {
+		t.Error("absent guard must default false (existing rosters unchanged)")
+	}
+}
+
 func TestLoadFrom_HintField(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "mcp.json")

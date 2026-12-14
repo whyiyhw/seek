@@ -1029,6 +1029,9 @@ func (m Model) renderApprovalPrompt() string {
 			req.Action.Display.SkillName,
 			truncateOneLine(req.Action.Display.SkillSource, 80),
 			req.Action.Display.SkillTarget)
+	case permission.KindMCP:
+		subject = fmt.Sprintf("MCP tool %s on server %s",
+			req.Action.Display.MCPTool, req.Action.Display.MCPServer)
 	default:
 		subject = fmt.Sprintf("%s %q (outside CWD)", req.Action.Kind, req.Action.Path)
 	}

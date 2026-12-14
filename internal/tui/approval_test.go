@@ -219,12 +219,31 @@ func TestHandleApprovalKey_DenyOnceDoesNotDenyKind(t *testing.T) {
 	}
 }
 
+// A guarded MCP tool prompt names the tool and its server instead of
+// falling into the generic "outside CWD" branch (which has no path).
+func TestRenderApprovalPrompt_MCPSubject(t *testing.T) {
+	m, _ := approvalModel(permission.Action{
+		Kind:    permission.KindMCP,
+		Display: permission.Display{MCPServer: "dsh_cua", MCPTool: "dsh_cua__cua_run_code"},
+	})
+	out := stripANSI(m.renderApprovalPrompt())
+	if !strings.Contains(out, "approve MCP tool dsh_cua__cua_run_code on server dsh_cua?") {
+		t.Errorf("MCP subject missing: %q", out)
+	}
+	if strings.Contains(out, "outside CWD") {
+		t.Errorf("MCP prompt fell into the path default: %q", out)
+	}
+	if !strings.Contains(out, "[a] always / [d] never: mcp (this session)") {
+		t.Errorf("MCP footer wrong: %q", out)
+	}
+}
+
 // The footer must fit an 80-column terminal for every Kind the policy
 // can prompt about: a wrapped line grows the inline live region.
 func TestRenderApprovalPrompt_FooterFits80Cols(t *testing.T) {
 	for _, k := range []permission.Kind{
 		permission.KindBash, permission.KindWrite, permission.KindEdit, permission.KindRead,
-		permission.KindMemoryRemember, permission.KindSkillInstall,
+		permission.KindMemoryRemember, permission.KindSkillInstall, permission.KindMCP,
 	} {
 		m, _ := approvalModel(permission.Action{Kind: k, Command: "x", Path: "/tmp/x"})
 		out := stripANSI(m.renderApprovalPrompt())
