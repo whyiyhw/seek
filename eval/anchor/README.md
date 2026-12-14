@@ -33,3 +33,19 @@
   「多轮 × 多题」的解出率差读，且与 seek 侧同轮数的行对照。
 - seek 侧基线在 `eval/results/`（`--lane anchor` 的行）；对方侧在本目录。
   两侧的 check.sh 是同一份——判分不可作弊面。
+
+## 自动 nightly（2026-12-14 起）
+
+`ci.yml` 的 `eval-anchor-nightly` 每天跑一次（schedule-only，observe-only）：
+
+- seek 侧：`eval/run.sh --lane anchor --rounds 1`，行落
+  `~/eval-anchor-results`（actions cache，**永不**进 `eval/results/`）；
+- 对方侧：同一 job 里跑 `eval/tools/anchor-crossharness.sh`。runner 上没有
+  对方 CLI 时脚本按第三节打印手工协议并 exit 0（缺不是失败，静默跳过才是
+  ——同 `anchor-runner.sh` 的既有口径）；
+- 唯一失败策略沿用 `eval-trend.sh` 的 `streak_failures >= 3`，且
+  `grep -Fx` 只认 `eval/lane-anchor.txt` 里的名字——core 车道的红历史影响
+  不到本 job。
+
+也就是说：**「行为追平」不再是手动协议，而是每天一次、可读
+streak 的观测**。想加赛道或改轮数，改的是 ci.yml 里那一个 step，不是本目录。
