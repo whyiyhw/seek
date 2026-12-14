@@ -1,0 +1,42 @@
+v0.16.0 — Computer Use over MCP, a first run that survives a blank machine, and a pitfalls ledger that stopped weighing its own index.
+
+Behaviour change: none for existing configs. An MCP server keeps its ungated behaviour unless `mcp.json` opts in with `"guard": true`; rosters already in use (semble, butler, editor-supplied ones over ACP) are byte-for-byte unaffected.
+
+Prefix cache: no request prefix changes. A guarded server's tools enter the tool list exactly as before, and a text-only MCP result is byte-identical to its pre-image shape. Only a tool that returns images adds the one machine-written user message read-vision already appends after a tool batch.
+
+Notable changes:
+
+- **Computer Use (CUA) as an optional MCP plugin.** DeepSeek-V4.1-Flash-1214's CUA ships as the `dsh --profile cua-mcp` MCP stdio server, and seek now consumes it end to end:
+  - MCP `image` content blocks (base64 screenshots) ride the read-vision pipeline — fitted (long edge 1568 px, ≤ 2 MiB), stored as an asset, and attached on the next user message as `[image: mcp:<server>/<tool> — from <tool> <callID>, …]`. A non-vision model gets an `[image not attached: …]` status line instead. Text-only results are unchanged.
+  - `seek cua status | setup | remove` writes the guarded `mcp.json` entry (absolute `dsh` path, `--profile cua-mcp`, `DSH_CUA_CONSENT=allow`, `guard: true`) and then self-checks: dsh version, the configured entry, the live tool list, `cua.getCapabilities()`, Accessibility / Screen Recording permissions and the desktop lock — with `--json` for scripts. Setup is idempotent, refuses to overwrite a different entry without `--force`, and preserves every other server and unknown top-level field.
+  - Requires the dsh CLI (`npm install -g @deepseek-ai/dsh`, Node ^24.22.3 || >=26.13.1). On macOS grant Accessibility + Screen Recording to the `DSH Computer Use` helper via `dsh web` → Plugins → Computer use. Details: `docs/guide-mcp.md`.
+
+- **MCP tools can be gated.** New `permission.KindMCP` behind an opt-in `"guard": true` per server:
+  - A tool whose MCP annotations declare `readOnlyHint: true` runs without prompting and is allowed in plan-analyze (the same posture as the read-only bash inspector whitelist).
+  - Every other tool asks in Ask mode, is denied under `--deny` / `--yolo`-less print mode and in plan-analyze, and counts as destructive for the checkpoint hook. `[a] always: mcp` grants the Kind for the session, `[d] never` refuses it.
+  - The prompt names the tool and its server on all three approval lanes (TUI, `--approval-stdin`, ACP `session/request_permission`).
+  - Unguarded servers behave exactly as before — the gate is opt-in because a third-party roster's blast radius is the user's call, not this release's.
+
+- **First run on a blank machine.**
+  - Four read-only verbs (`seek memory list|show|search|archive`) returned `(nil, nil)` for "no memory yet" and then dereferenced it: any directory that had never stored a memory SIGSEGV'd on first contact. `seek worktree list` relayed git's `fatal: not a git repository` as exit 1 instead of answering "no worktrees here".
+  - The no-key error pointed at "run seek once to use the setup wizard", which only ever appears on a TUI launch with no lane configured — useless to cron, CI and every headless lane that reads it. It now names two paths that actually work: the lane's env var, and `seek auth <lane>`.
+  - `cmd/seek/freshhome_e2e_test.go` drives the real binary under a scrubbed `HOME`/`SEEK_HOME`: 14 read-only verbs must exit 0 with human output and leave no trace under `~/.seek`.
+
+- **Subtraction: the pitfalls ledger stopped taxing its own index.** At 533,500 B the ledger could not accept a new entry without deleting an old one. Two cuts, both by user decision (c_2s6plb, 2026-12-14):
+  - The per-entry `- **Refs**` line left the weighing scope — it is a locator (path / symbol / command / doc section), i.e. the ledger's index, and weighing it taxed exactly the thing that keeps the ledger greppable. The exemption is bounded by `pitfalls-count.sh --check` ⑦ (>500 B or >12 backtick tokens is red).
+  - Same-root consolidation, 11 entries → 3: entries that recorded different symptoms of one mechanism became one entry listing the symptoms, originals moved verbatim to `absorbed/`. `--check` ⑧ (one entry per file) landed at the same time and immediately caught two files that had been hiding a second entry each.
+  - Net at that commit: weighed size 532,888 B → 472,233 B, budget ratcheted **down** 533,500 → 519,500 B.
+
+- **eval-anchor-nightly.** The anchor lane — the only mechanism answering "what does this harness add over another one on the same model and task set" — was documented as a manual protocol nobody remembered to run. It now runs on a nightly schedule, observe-only, writing to its own results directory so anchor rows can never masquerade as regressions elsewhere. The cross-harness control half degrades loudly (manual protocol, exit 0) on a runner without the competitor CLI, and starts producing rows the day one is installed.
+
+- **ACP plan-execute, pinned.** Three e2e tests lock the edges a red-team report claimed were broken (adjust-from-default announces plan on the wire; `set_mode default` leaves plan-execute; `session/cancel` during a pending propose form still delivers the queued mode update). Code verification had already falsified those claims — the tests keep them falsified.
+
+Known limitations:
+
+- CUA is verified by real-binary runs against the real `dsh_cua` server on macOS: tool listing, the approval gate (deny → `permission denied`, `[a]` → one prompt for the session), a real window screenshot reaching the model request as `image_url`, and the downscale path (`downscaled from 2000x1000`). Coordinate-driven clicking and typing were **not** exercised end to end; neither was the Windows provider.
+- Screenshots count against the read-vision session budget (20 images / 32 MiB) and are re-sent every turn, so long GUI tasks need `/compact` or a fresh session. Long edges over 1568 px are downscaled — verify coordinate-driven tasks when the status line says `downscaled from WxH`.
+- `DSH_CUA_CONSENT=allow` is required because seek's MCP client does not implement MCP elicitation; dsh's default `elicit` refuses to prompt without it. The per-call approval it would have provided comes from `"guard": true` instead.
+- Only the `mcp.json` path is gated. The ACP `mcpServers` passthrough roster keeps its existing ungated contract.
+- read-vision remains unverified against real Anthropic and Gemini endpoints (adapter tests only).
+- On Windows the tool named `bash` runs `cmd.exe`, so POSIX commands need Git's tools on PATH; the 0600 mode on credential files is not enforced there (protection comes from the profile directory's ACL).
+- Binary size: the local darwin/arm64 release build is 15.02 MB, +49 KB over v0.15.2's 14.97 MB. The web-size pin ratcheted by this change's own delta only (+71,203 B), leaving main's pre-existing drift untouched.
