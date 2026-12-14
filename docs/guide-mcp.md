@@ -124,6 +124,23 @@ Notes:
 - Screenshots count against the read-vision session budget (20 images / 32 MiB) and are re-sent every turn; long GUI tasks need `/compact` or a fresh session. `imgfit` downscales long edges over 1568 px and the status line records `downscaled from WxH` — CUA programs receive coordinates in the screenshot's own pixel space, so verify coordinate-driven tasks if a screenshot was downscaled.
 - The server starts with every seek session that loads `mcp.json` (its tools enter the prefix). Keep it out of `mcp.json` if you do not want CUA available globally.
 
+### Writing `cua_run_code` programs
+
+Measured against `dsh` 0.3.0-rc.2 (2026-12-14) — two shapes that look obvious and fail:
+
+- **The program body is neither ESM nor CommonJS.** Top-level `await` works, and so does a **dynamic** import. A static `import { writeFile } from "node:fs/promises"` fails with `SyntaxError: 'import' and 'export' may appear only with 'sourceType: module'`, and `require` fails with `ReferenceError: require is not defined`. Use the dynamic form:
+
+  ```js
+  const fs = await import("node:fs/promises");
+  await fs.writeFile("shot-notes.txt", "...");   // relative to the workspace below
+  ```
+
+  The workspace cwd is `$DSH_CUA_WORKSPACE`, default `~/.dsh/cua-mcp/workspace/`.
+
+- **`cua.reset()` is not callable from the program.** The in-program `cua` object exposes only `findApps`, `getApp`, `getCapabilities`, `getState`, `listApps`; `cua.reset` is `undefined` and a call throws `TypeError: cua.reset is not a function`. Resetting the environment (variables, imports, app/window handles) is the **separate `cua_reset` tool** — one extra tool call that goes through the same `guard` prompt.
+
+- The other half of that pair is `cua_get_api_reference`, which is `readOnlyHint: true` and therefore runs without an approval prompt. Its output is the authoritative signature list for the version actually installed — prefer it over prose when a call fails on an unknown member.
+
 ## Debugging
 
 Run seek with a prompt to see what loaded:
