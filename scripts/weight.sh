@@ -76,11 +76,42 @@ doc_files() {
   esac 2>/dev/null | sort
 }
 
+# file_bytes <area> <file> -> bytes to weigh.
+#
+# docs/pitfalls: the `- **Refs**` line is NOT weighed (c_2s6plb, user 2026-12-14).
+# A Refs line is a LOCATOR (path / symbol / command / doc section), not prose —
+# it is the ledger's index, and the index is what makes a terse entry
+# findable. Weighing it taxed exactly the thing that keeps the ledger usable:
+# 56KB of 449 entries' Refs lines (12.5% of the area) sat in the same budget
+# line as the prose, so a card that added one more symptom had to delete
+# another symptom. Same shape as absorbed/ (frozen archive, unweighed by
+# user decision): what is not prose is not weighed. The bound lives
+# elsewhere — `pitfalls-count.sh --check` rejects an over-long Refs line,
+# so this exemption cannot become a prose dump.
+#
+# LINES stays the physical line count (the Refs line is still a line on
+# disk); only BYTES is scoped. The budget is byte-based, so the columns can
+# diverge without consequence — lines are informational.
+file_bytes() {
+  if [ "$1" = "docs/pitfalls" ]; then
+    # Subtract the Refs line's own bytes rather than filtering the file:
+    # `grep -v | wc -c` appends a newline to a final line that lacks one,
+    # which inflated the fixture reading by 2B (caught by weight-check-test).
+    # The Refs line always ends with '\n', so sed's output is exactly the
+    # bytes to drop (0 when there is no Refs line).
+    total=$(wc -c < "$2" | tr -d ' ')
+    refs=$(sed -n '/^- \*\*Refs\*\*/p' "$2" | wc -c | tr -d ' ')
+    echo $((total - refs))
+  else
+    wc -c < "$2" | tr -d ' '
+  fi
+}
+
 # doc_size <area> -> BYTES, LINES (0/0 when nothing matches)
 doc_size() {
   BYTES=0; LINES=0
   while IFS= read -r f; do
-    b=$(wc -c < "$f" | tr -d ' ')
+    b=$(file_bytes "$1" "$f")
     l=$(wc -l < "$f" | tr -d ' ')
     BYTES=$((BYTES + b)); LINES=$((LINES + l))
   done < <(doc_files "$1")

@@ -36,6 +36,16 @@ Keep entries **terse**: a paragraph usually hides the lesson. The file starts wi
   don't spawn `tui-2/`.
 - **Slugs** come from the title (lowercase, non-`[a-z0-9]`/CJK folded to `-`); CJK is
   kept so Chinese titles stay greppable. A collision gets a `-2` suffix.
+- **One entry per file, enforced**: `--check` ⑧ rejects a file carrying more than one
+  `### ` heading, because the count, the Refs bound and `grep -rl '<title>'` all assume
+  one entry per path. Two files shipped with two entries each until 2026-12-14; they
+  were split then, not grandfathered.
+- **The `Refs` line is not bytes**: it is a LOCATOR (path / symbol / command / doc
+  section) and the ledger's index, so `scripts/weight.sh` does not weigh it (same
+  reasoning as `absorbed/`: what is not prose is not weighed). The exemption is bounded
+  by `--check` ⑦ — a Refs line over **500B or 12 backtick tokens** is red (measured max
+  in-tree: 424B / 11). Prose that wants room belongs in `Why` / `Lesson`, where the
+  budget can see it. `c_2s6plb`, user decision 2026-12-14.
 - Appends only. Editing an old entry is fine when it fixes a fact; moving it to
   `absorbed/` is an archive pass's job, not a feature branch's.
 
@@ -65,9 +75,10 @@ title: `grep -rl '<entry title>' docs/pitfalls/`.
   (a) several entries whose `Why` is the same environment property (a checkout mode, a
   BSD-vs-GNU userland, a driver that judges its own output); (b) an entry that only
   restates another entry's `Why` with a different symptom; (c) same section + same
-  subsystem + the newest is a superset. Condition to run it: the byte budget is under
-  ~1% headroom (it was 17 B). If two survivors still disagree about the mechanism, they
-  are not a family — stop.
+  subsystem + the newest is a superset. Run it when headroom drops below ~1% (that
+  pass ran at 17 B, i.e. effectively zero); under the Refs exemption the signal is the
+  *prose* headroom, not the raw file bytes. If two survivors still disagree about the
+  mechanism, they are not a family — stop.
 - **Archive pass**: marked entries stay in their section until a periodic pass moves
   them verbatim into `absorbed/` (2026-11-19 created `docs/pitfalls-archive.md` — 15
   entries, 26 031 B — and 2026-11-20 folded it into `absorbed/`; `git log -- docs/pitfalls-archive.md` keeps the pass header).

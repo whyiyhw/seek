@@ -33,7 +33,10 @@
 #   ④ absorbed/ 文件缺 `- **已吸收**` 指针行；
 #   ⑤ docs/pitfalls.md 桩里混进了 `### ` 条目（该跑 pitfalls-split.sh）；
 #   ⑥ 条目文件里出现 `## ` 段落头——一条目一文件的正文只有 `### ` 标题 + 字段
-#      bullet，`## ` 是拆分时漏下的残件（2026-11-26 扫出 5 处，c_bohzri）。
+#      bullet，`## ` 是拆分时漏下的残件（2026-11-26 扫出 5 处，c_bohzri）；
+#   ⑦ Refs 行超过 500B 或 12 个 backtick token——Refs 不称重（scripts/weight.sh
+#      的 file_bytes，c_2s6plb 2026-12-14 人已拍板），所以豁免必须自带上限，
+#      否则它就是塞散文的后门。上限按实测取整：全仓最长 424B / 11 token。
 #
 # 旧机制的「同前缀段」检查（TUI / terminal + TUI / session stats）随段结构
 # 一起退役：目录化后新段是显式决定，不再从散文里长回来。
@@ -159,6 +162,28 @@ cmd_check() { # cmd_check <dir>
       errln "${f}：正文出现 \`## \` 段落头（拆分残件，删掉这一行）：${hit}"
       rc=1
     done < <(grep -n '^## ' "$f" || true)
+    # ⑦ Refs 行是定位器，不称重（scripts/weight.sh 的 file_bytes，c_2s6plb
+    # 人已拍板 2026-12-14）——所以这条豁免必须自带上限，否则 Refs 会变成
+    # 塞散文的后门。上限按实测取整：全仓最长 Refs 424B / 11 个 token，
+    # 故 500B + 12 token；超了就是「把 Why 搬进 Refs」。
+    # 逐行扫而不是只取第一行：一个文件里塞两条 `### ` 条目时（下面的 ⑧），
+    # 第二条的 Refs 同样不称重，只查首行等于给后门留了一半。
+    while IFS= read -r refs_line; do
+      refs_bytes=$(printf '%s' "$refs_line" | wc -c | tr -d ' ')
+      refs_tokens=$(( $(printf '%s' "$refs_line" | grep -o '`' | wc -l | tr -d ' ') / 2 ))
+      if [ "$refs_bytes" -gt 500 ] || [ "$refs_tokens" -gt 12 ]; then
+        errln "${f}：Refs 行超限（${refs_bytes}B / ${refs_tokens} token，上限 500B / 12）——Refs 不称重，只能是定位器，散文放 Why/Lesson"
+        rc=1
+      fi
+    done < <(grep '^- \*\*Refs\*\*' "$f" || true)
+    # ⑧ 一条目一文件：正文里除首行外不该再出现 `### `（拆分前的老格式一文件
+    # 多条目）。--check 原先只查 `## `，于是这种文件一直是绿的：计数把它算
+    # 一条、Refs 守卫只查首条、grep 找标题会在同一路径命中两个条目。
+    entry_heads=$(grep -c '^### ' "$f" || true)
+    if [ "${entry_heads:-0}" -gt 1 ]; then
+      errln "${f}：一文件 ${entry_heads} 个 \`### \` 条目——一条目一文件；拆成 ${entry_heads} 个文件（slug 各自独立）"
+      rc=1
+    fi
     case $f in
       */absorbed/*)
         grep -q '^- \*\*已吸收\*\*' "$f" \
@@ -281,9 +306,29 @@ cmd_selftest() {
     || { echo "✗ 自测10：报错应指名文件与段落头"; sed 's/^/      /' "$d/o10"; rc=1; }
   rm "$dir/tooling/leaked.md"
 
+  # 11) Refs 超限 → 红（Refs 不称重，所以上限必须真能拦住散文搬运）。
+  { printf '### Refs too long\n- **Saw**: s\n- **Why**: w\n- **Fix**: f\n'
+    printf -- '- **Lesson**: l\n- **Refs**: %s\n' "$(printf 'x%.0s' $(seq 1 600))"
+  } >"$dir/tooling/refs-long.md"
+  bash "$0" --check "$dir" >"$d/o11" 2>&1 \
+    && { echo "✗ 自测11：超长 Refs 应红"; rc=1; }
+  grep -qF 'refs-long.md' "$d/o11" && grep -q 'Refs 行超限' "$d/o11" \
+    || { echo "✗ 自测11：报错应指名文件与超限"; sed 's/^/      /' "$d/o11"; rc=1; }
+  rm "$dir/tooling/refs-long.md"
+
+  # 11b) 同一文件把同样的字节放进 Why → 绿（证明守卫只看 Refs 行本身，
+  # 不是按文件总长误伤；散文本来就该长在 Why/Lesson 里）。
+  { printf '### Long Why is fine\n- **Saw**: s\n'
+    printf -- '- **Why**: %s\n' "$(printf 'y%.0s' $(seq 1 600))"
+    printf -- '- **Fix**: f\n- **Lesson**: l\n- **Refs**: `x.go`\n'
+  } >"$dir/tooling/why-long.md"
+  bash "$0" --check "$dir" >"$d/o11b" 2>&1 \
+    || { echo "✗ 自测11b：长 Why 应绿（守卫只盯 Refs）"; sed 's/^/      /' "$d/o11b"; rc=1; }
+  rm "$dir/tooling/why-long.md"
+
   rm -rf "$d"
   if [ "$rc" -eq 0 ]; then
-    echo "pitfalls-count selftest: PASS（报表/绿/缺字段/重复slug/坏目录名/无标题/absorbed指针/桩内条目/变体标签/段落头残件）"
+    echo "pitfalls-count selftest: PASS（报表/绿/缺字段/重复slug/坏目录名/无标题/absorbed指针/桩内条目/变体标签/段落头残件/Refs上限）"
   else
     echo "pitfalls-count selftest: FAIL" >&2
   fi
