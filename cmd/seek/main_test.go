@@ -968,6 +968,7 @@ func TestPrintUsage_ListsCommands(t *testing.T) {
 		"serve",
 		"--frontend=web",
 		"autopilot",
+		"cua",
 		"Flags:",
 	} {
 		if !strings.Contains(out, want) {

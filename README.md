@@ -134,6 +134,7 @@ seek worktree   list / gc
 seek session    export <sid>               # transcript → markdown (-o <file> to save)
 seek checkpoint list / clean               # + seek undo / seek redo
 seek hooks      list / check / trust / audit
+seek cua        status / setup / remove    # Computer Use via the dsh_cua MCP server
 ```
 
 Every subcommand is also `/<name>` in the TUI. TUI-only: `/plan` `/goal` `/steer` `/agents` `/worktrees` `/distill` `/code-review`. Full list: `/help`.

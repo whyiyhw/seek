@@ -38,6 +38,7 @@ import (
 	"github.com/whyiyhw/seek/internal/clipimage"
 	"github.com/whyiyhw/seek/internal/config"
 	"github.com/whyiyhw/seek/internal/controlplane"
+	"github.com/whyiyhw/seek/internal/cuacli"
 	"github.com/whyiyhw/seek/internal/filerefs"
 	"github.com/whyiyhw/seek/internal/fileroute"
 	"github.com/whyiyhw/seek/internal/fsobserve"
@@ -240,6 +241,7 @@ Commands:
   agents       typed-agent definitions (list / check / create / remove)
   hooks        shell hooks (list / check / trust / audit)
   worktree     seek-owned git worktrees (list / gc)
+  cua          Computer Use via the dsh_cua MCP server (status / setup / remove)
   task         tasks that outlive seek (run / ps / attach / kill)
   ps           list task processes (alias of "seek task ps")
   session      export a transcript to markdown (export)
@@ -336,6 +338,14 @@ func run() error {
 	// feature-subagent.md §3.8 + §9 v0.6.x dot.
 	if len(os.Args) >= 2 && os.Args[1] == "worktree" {
 		return worktreecli.Run(os.Args[2:], os.Stdout, os.Stderr)
+	}
+	// `seek cua ...` — Computer Use helper: dsh_cua MCP config wizard
+	// (setup/remove) and permission/lock self-check (status). Same
+	// rationale as hooks/worktree: no API keys, no session, no agent
+	// runtime — it reads mcp.json and, for status, probes the configured
+	// dsh_cua server's cua.getCapabilities().
+	if len(os.Args) >= 2 && os.Args[1] == "cua" {
+		return cuacli.Run(os.Args[2:], os.Stdout, os.Stderr)
 	}
 	// `seek cron ...` — create / list / delete / run / tick. Same
 	// rationale: cron registry mutations + the OS-scheduler-fired
@@ -1383,7 +1393,7 @@ func run() error {
 		return err
 	}
 	if len(mcpCfg.MCPServers) > 0 {
-		servers := mcpServerConfigs(mcpCfg)
+		servers := mcpServerConfigs(mcpCfg, policy)
 		existing := make(map[string]bool, len(reg.Names()))
 		for _, n := range reg.Names() {
 			existing[n] = true

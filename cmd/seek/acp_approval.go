@@ -179,6 +179,8 @@ func acpPermToolContent(a permission.Action) []acp.ToolCallContentWrap {
 			return []acp.ToolCallContentWrap{wrap(a.Path), wrap(a.Display.Diff)}
 		}
 		return []acp.ToolCallContentWrap{wrap(a.Path)}
+	case permission.KindMCP:
+		return []acp.ToolCallContentWrap{wrap("mcp:" + a.Display.MCPServer + "/" + a.Display.MCPTool)}
 	default:
 		return nil
 	}

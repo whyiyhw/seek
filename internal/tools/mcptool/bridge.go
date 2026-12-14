@@ -5,6 +5,7 @@ package mcptool
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/whyiyhw/seek/internal/imgfit"
+	"github.com/whyiyhw/seek/internal/permission"
+	"github.com/whyiyhw/seek/internal/tools"
 	"github.com/whyiyhw/seek/pkg/mcp"
 )
 
@@ -21,6 +25,13 @@ type Bridge struct {
 	serverName string
 	effectName string // may be prefixed to avoid registry conflicts
 	def        mcp.ToolDef
+	// guard is non-nil only when the server's config opted in with
+	// "guard": true (mcp.json). Every Execute then goes through
+	// permission.Policy as KindMCP before CallTool: readOnlyHint tools
+	// pass without asking, everything else asks (PrefAsk) or is denied
+	// (plan-analyze / PrefDeny). Unguarded servers keep their historical
+	// ungated behaviour.
+	guard *permission.Policy
 }
 
 // New wraps one MCP tool definition. effectName is the name under which
@@ -53,6 +64,18 @@ func (b *Bridge) Execute(ctx context.Context, raw json.RawMessage) (string, erro
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return "", fmt.Errorf("mcptool %s: bad arguments: %v", b.effectName, err)
 	}
+	if b.guard != nil {
+		if err := b.guard.Check(permission.Action{
+			Kind:     permission.KindMCP,
+			ReadOnly: b.def.ReadOnlyHint(),
+			Display: permission.Display{
+				MCPServer: b.serverName,
+				MCPTool:   b.effectName,
+			},
+		}); err != nil {
+			return "", err
+		}
+	}
 	result, err := b.client.CallTool(ctx, b.def.Name, args)
 	if err != nil {
 		return "", fmt.Errorf("mcptool %s: %w", b.effectName, err)
@@ -61,10 +84,86 @@ func (b *Bridge) Execute(ctx context.Context, raw json.RawMessage) (string, erro
 	if result.IsError {
 		return "", fmt.Errorf("mcptool %s: tool error: %s", b.effectName, text)
 	}
+	b.offerImages(ctx, result)
 	if text == "" {
 		return fmt.Sprintf("mcptool %s: (empty response)", b.effectName), nil
 	}
 	return text, nil
+}
+
+// offerImages hands MCP image content blocks to the read-vision sink
+// the agent installs per tool call (tools.ImageSinkFrom). Text-only
+// results are untouched — no sink, no image blocks, same bytes as before.
+// A declined sink (non-vision model, exhausted budget) records the
+// reason without decoding; a bad block becomes a not-attached status
+// line the model can read. The candidate Path "mcp:<server>/<tool>" is
+// the marker's display name — it contains no " — from " and no newline,
+// so IsToolImageMessage / ToolImageCallIDs parse the agent-written
+// marker unchanged.
+func (b *Bridge) offerImages(ctx context.Context, result *mcp.CallToolResult) {
+	sink := tools.ImageSinkFrom(ctx)
+	if sink == nil {
+		return
+	}
+	for _, block := range result.Content {
+		if block.Type != "image" {
+			continue
+		}
+		c := tools.ImageCandidate{Path: mcpImagePath(b.serverName, b.def.Name)}
+		put := func() { sink.Put(c) }
+		switch {
+		case sink.Decline != "":
+			c.Reason = sink.Decline
+			put()
+			continue
+		case block.Data == "":
+			c.Reason = "image block carried no data"
+			put()
+			continue
+		case base64.StdEncoding.DecodedLen(len(block.Data)) > int(imgfit.Default.MaxFileBytes):
+			c.Reason = fmt.Sprintf("image over %d MiB", imgfit.Default.MaxFileBytes>>20)
+			put()
+			continue
+		}
+		raw, err := base64.StdEncoding.DecodeString(block.Data)
+		if err != nil {
+			c.Reason = "image could not be decoded: " + err.Error()
+			put()
+			continue
+		}
+		img, err := imgfit.Fit(ctx, raw, imgfit.Default)
+		if err != nil {
+			var fe *imgfit.Error
+			switch {
+			case errors.As(err, &fe):
+				c.Reason = fe.Reason
+			case ctx.Err() != nil:
+				c.Reason = "cancelled"
+			default:
+				c.Reason = err.Error()
+			}
+			put()
+			continue
+		}
+		c.Data, c.Ext = img.Data, img.Ext
+		c.Width, c.Height, c.OrigW, c.OrigH = img.Width, img.Height, img.OrigW, img.OrigH
+		put()
+	}
+}
+
+// mcpImagePath is the display path an MCP image carries in the history
+// marker. Control characters are folded to '_' so one block can never
+// inject a newline into the single-line "[image: …]" wire format.
+func mcpImagePath(server, tool string) string {
+	clean := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if r < 0x20 || r == 0x7f {
+				return '_'
+			}
+			return r
+		}, s)
+	}
+	return "mcp:" + clean(server) + "/" + clean(tool)
 }
 
 // ServerConfig is the per-server configuration passed to LoadServers.
@@ -96,6 +195,13 @@ type ServerConfig struct {
 	// distinguishable from the user's mcp.json roster in the tools
 	// array. Ignored when NoPrefix keeps a bare, uncontested name.
 	NamePrefix string
+	// Guard opts this server into seek's permission gate: every tool
+	// call is checked as permission.KindMCP before it reaches the
+	// server (mcp.json "guard": true). Default false = historical
+	// ungated behaviour. Policy is the session policy; Guard without a
+	// Policy is treated as unguarded (tests only — production wires both).
+	Guard  bool
+	Policy *permission.Policy
 }
 
 // LoadResult holds the Bridges, per-server Errors and the live clients
@@ -241,7 +347,11 @@ func loadOne(ctx context.Context, serverName string, cfg ServerConfig, existing 
 		if cfg.NoPrefix && !existing[def.Name] {
 			effectName = def.Name
 		}
-		bridges = append(bridges, New(client, serverName, def, effectName))
+		bridge := New(client, serverName, def, effectName)
+		if cfg.Guard && cfg.Policy != nil {
+			bridge.guard = cfg.Policy
+		}
+		bridges = append(bridges, bridge)
 	}
 	return bridges, client, nil
 }

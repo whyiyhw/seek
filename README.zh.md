@@ -131,6 +131,7 @@ seek cron       create / list / run / delete / tick   # --autopilot / --goal
 seek worktree   list / gc
 seek checkpoint list / clean               # + seek undo / seek redo
 seek hooks      list / check / trust / audit
+seek cua        status / setup / remove    # 经 dsh_cua MCP server 使用 Computer Use
 ```
 
 每个子命令在 TUI 内也以 `/<name>` 形式可用。TUI 独有：`/plan` `/goal` `/steer` `/agents` `/worktrees` `/distill` `/code-review`。完整列表：`/help`。

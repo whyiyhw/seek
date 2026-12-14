@@ -82,6 +82,28 @@ type ToolDef struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"inputSchema"`
+	// Annotations are the MCP spec's optional behaviour hints. Pointer
+	// fields keep "absent" distinct from an explicit false (the spec gives
+	// destructiveHint/openWorldHint a default of true when omitted).
+	Annotations *ToolAnnotations `json:"annotations,omitempty"`
+}
+
+// ToolAnnotations mirrors MCP's ToolAnnotations object (2024-11-05
+// schema). seek consumes readOnlyHint: a tool that declares itself
+// read-only is exempt from the permission ask and allowed in
+// plan-analyze, like bash's read-only inspector whitelist.
+type ToolAnnotations struct {
+	Title           string `json:"title,omitempty"`
+	ReadOnlyHint    *bool  `json:"readOnlyHint,omitempty"`
+	DestructiveHint *bool  `json:"destructiveHint,omitempty"`
+	IdempotentHint  *bool  `json:"idempotentHint,omitempty"`
+	OpenWorldHint   *bool  `json:"openWorldHint,omitempty"`
+}
+
+// ReadOnlyHint reports whether the server explicitly declared the tool
+// read-only. Absent or false both yield false (conservative).
+func (t ToolDef) ReadOnlyHint() bool {
+	return t.Annotations != nil && t.Annotations.ReadOnlyHint != nil && *t.Annotations.ReadOnlyHint
 }
 
 // ---------- MCP tools/call ----------
@@ -98,7 +120,12 @@ type CallToolResult struct {
 }
 
 // ContentBlock is one piece of tool output. Type is "text", "image", etc.
+// Image blocks carry base64 Data plus MimeType (MCP image content shape);
+// TextContent still joins text blocks only, so callers that ignore images
+// keep their pre-image behaviour byte-for-byte.
 type ContentBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Data     string `json:"data,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
 }

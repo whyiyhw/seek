@@ -42,6 +42,12 @@ type ServerEntry struct {
 	// section verbatim — the user knows their server better than seek
 	// does (docs/prd/archive/feature-mcp-client.md §3.2, tier 1 of 3).
 	Hint string `json:"hint,omitempty"`
+	// Guard opts this server's tools into seek's permission gate
+	// (permission.KindMCP): readOnlyHint tools pass, everything else
+	// asks under PrefAsk and is denied under PrefDeny / plan-analyze.
+	// Absent/false keeps the historical ungated behaviour, so existing
+	// rosters (butler, semble, …) are unchanged.
+	Guard bool `json:"guard,omitempty"`
 }
 
 // UsePrefix reports whether this server's tools should register under
