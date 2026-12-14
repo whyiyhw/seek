@@ -181,7 +181,7 @@
 #  主会话在主检出重跑 gate 自会落回该值。
 #  本次同时结清 ①+② 而非只抬 ①：合并闸是绝对字节数对 pin，留着 ② 不抬则闸
 #  恒红且无从 --force 之外落地（先例 c_vxh4ro 一次吸收 62 提交漂移，同姿势）。
-23193682
+23264885
 # 2026-12-03 c_tlkp4n 向下棘轮：−106288B（DELTA-added，32140336 → 32034048）。
 # 同路径非 -trimpath 实测（linux/amd64 CGO_ENABLED=0，本 worktree）：
 # 32228037B → 32121749B（−106288B）；-trimpath 交叉核：32150971B → 32048371B
@@ -352,3 +352,15 @@
 # 23394536B。用户 2026-12-13 选「按规矩下调」，不把省下的体积留作前端余量，
 # 所以 pin 只按本卡 delta 下调（32220833 → 23193682）。既有的约 200KB 未棘轮
 # 漂移照旧保留（谁长谁棘轮，同 c_lf2qrc 的归因口径）。
+# 2026-12-14 feat(cua) dsh_cua MCP 接入（本卡 delta +71,203B，只按 delta 抬 pin）：
+# pkg/mcp 解析 image 内容块与 tool annotations、mcptool 图片→tools.ImageSink 透传
+# + MCP 权限门（permission.KindMCP）、`seek cua status|setup|remove` 向导与自检。
+# 口径：同一短路径 worktree 内分别 checkout main 与本分支各构建一次
+# （linux/amd64 CGO_ENABLED=0，非 -trimpath）：23387768B → 23458971B = +71,203B；
+# CI 同口径读数是 main 23386736B / 本分支 23457811B = +71,075B，两者一致（差
+# 128B）。取较大的 71203 抬 pin（23193682 → 23264885）：CI 上本分支 over
+# 264,129 → 192,926B，回到预算内（204,800B），与 main 今日的 193,054B 同水位。
+# 本次不吸收 main 侧既有未棘轮漂移（同 c_lf2qrc / c_izrhl3 归因口径：谁长谁棘轮）。
+# 长路径 worktree 会量出 ~+23KB 的路径 skew（本 worktree 实测 23480931B），属既有
+# 已知现象（docs/pitfalls/web-frontend-asset-plane/「size 基线钉在哪个工具链量的」），
+# 判据以 CI 的短路径读数为准。

@@ -71,6 +71,18 @@ func TestHelpListsVerbs(t *testing.T) {
 	}
 }
 
+// absPath is what setup writes for a dsh path: filepath.Abs of the
+// lookup result, so the expectation must be platform-shaped too
+// (Windows: /fake/bin/dsh → D:\fake\bin\dsh).
+func absPath(t *testing.T, p string) string {
+	t.Helper()
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return abs
+}
+
 func TestSetupWritesStandardEntryThenStatusReady(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("SEEK_HOME", home)
@@ -92,7 +104,7 @@ func TestSetupWritesStandardEntryThenStatusReady(t *testing.T) {
 	if !ok {
 		t.Fatal("dsh_cua entry missing")
 	}
-	if entry.Command != "/fake/bin/dsh" || len(entry.Args) != 2 || entry.Args[0] != "--profile" || entry.Args[1] != "cua-mcp" ||
+	if want := absPath(t, "/fake/bin/dsh"); entry.Command != want || len(entry.Args) != 2 || entry.Args[0] != "--profile" || entry.Args[1] != "cua-mcp" ||
 		entry.Env["DSH_CUA_CONSENT"] != "allow" || !entry.Guard || entry.Hint == "" {
 		t.Fatalf("entry = %+v", entry)
 	}
@@ -183,7 +195,7 @@ func TestSetupRefusesDifferentEntryUnlessForce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.MCPServers["dsh_cua"]; got.Command != "/fake/bin/dsh" || !got.Guard {
+	if got := cfg.MCPServers["dsh_cua"]; got.Command != absPath(t, "/fake/bin/dsh") || !got.Guard {
 		t.Fatalf("entry after --force = %+v", got)
 	}
 }
