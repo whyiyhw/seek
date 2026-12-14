@@ -1,5 +1,7 @@
-### go:embed serves the WORKING-TREE bytes — a Windows autocrlf checkout drifts a hash-pinned embedded asset
+<!-- pitfalls-absorbed: original-section: web-frontend-asset-plane -->
+### [已吸收] go:embed serves the WORKING-TREE bytes — a Windows autocrlf checkout drifts a hash-pinned embedded asset
 - **Saw**: 2026-11-17/18 nightlies, Windows lane only: `TestWeb_AssetHashPinned` reported `got: f3415179… want: b4323190…` with no code change anywhere near the page.
 - **Why**: `go:embed` bakes the bytes as they sit on disk; GitHub's windows runner defaults `core.autocrlf=true`, so checkout rewrites the LF-committed `webfrontend.html` to CRLF locally, and the embedded page plus its sha256 pin drift. Locally the LF bytes hash to the pin and the CRLF bytes to exactly CI's `got` — nothing in git was ever wrong.
 - **Fix**: `.gitattributes` pins `internal/controlplane/webfrontend.html text eol=lf` (same rationale as the existing `*.sh` rule); card c_45npoi.
 - **Lesson**: every `go:embed`-ed asset whose bytes are asserted (hash pins, CSP inline hashes, byte-compare) must be eol-pinned in `.gitattributes` — otherwise "the test asserts the artifact" silently becomes "the test asserts the checkout configuration". A hash pin failing on ONE OS with a clean working tree is the autocrlf signature.
+- **已吸收**: 同根合并进 `core-autocrlf-breaks-every-byte-exact-consumer-and-each-failure-looks-unrelated.md`（2026-12-14 编纂性减法；本条为该根因下的一个症状，逐条细节保留在此） → `docs/pitfalls/ci-gates/core-autocrlf-breaks-every-byte-exact-consumer-and-each-failure-looks-unrelated.md`

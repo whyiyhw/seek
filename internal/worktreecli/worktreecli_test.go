@@ -2,6 +2,7 @@ package worktreecli
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 )
@@ -62,3 +63,36 @@ func TestGC_BadDurationArg(t *testing.T) {
 // reaching into worktree's private GitRunner injection (already
 // exposed but redundant). Keep the CLI tests focused on what
 // they actually own: arg parsing, dispatch, and help output.
+
+// TestList_NonGitDirAnswersNone pins the fix for the fresh-install
+// behaviour: `seek worktree list` in a directory that is not a git
+// working tree must answer "none" (exit 0), not relay git's
+// `fatal: not a git repository` as an error. `gc` deliberately keeps
+// surfacing git's error — that verb mutates.
+//
+// Uses the real git binary on an empty temp dir: the assertion is about
+// the InRepo probe's answer, and a fake runner would be testing the fake.
+func TestList_NonGitDirAnswersNone(t *testing.T) {
+	t.Setenv("SEEK_HOME", t.TempDir())
+	dir := t.TempDir()
+
+	gwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(gwd) }()
+
+	var out, errBuf bytes.Buffer
+	if err := Run([]string{"list"}, &out, &errBuf); err != nil {
+		t.Fatalf("worktree list in a non-git dir returned an error: %v\nstderr:\n%s", err, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "no seek-managed worktrees") {
+		t.Errorf("expected a 'none' answer, got:\n%s", out.String())
+	}
+	if strings.Contains(errBuf.String(), "not a git repository") {
+		t.Errorf("git's error leaked to stderr:\n%s", errBuf.String())
+	}
+}

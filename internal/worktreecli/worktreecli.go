@@ -95,6 +95,18 @@ func cmdList(args []string, stdout, stderr io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	// A directory that isn't a git working tree has no seek-managed
+	// worktrees by definition, so this verb answers "none" instead of
+	// relaying git's `fatal: not a git repository` (exit 1). Same
+	// posture as startup GC (Manager.InRepo, c_f4qtz3) and the
+	// prefix-cache-minded reason it exists: a listing verb is asked in
+	// brand-new directories all the time, and "empty" is the true
+	// answer there — not an error. `gc` keeps surfacing git's error
+	// because there the caller asked to MUTATE.
+	if !mgr.InRepo(ctx) {
+		fmt.Fprintln(stdout, "no seek-managed worktrees in this project (not a git working tree)")
+		return nil
+	}
 	wts, err := mgr.ListFromDisk(ctx)
 	if err != nil {
 		return fmt.Errorf("worktree list: %w", err)

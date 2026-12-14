@@ -387,3 +387,72 @@ func TestMemoryCLI_ListArchived(t *testing.T) {
 		t.Errorf("list --archived should show old-news, got:\n%s", stdout)
 	}
 }
+
+// TestMemoryCLI_NoProjectOnDisk is the regression for the nil-dereference
+// that made every read-only verb a SIGSEGV in a directory that had never
+// stored memory (docs/pitfalls/go: "a (nil, nil) return means nothing yet").
+//
+// The distinguishing detail is what the fixture does NOT do: no
+// memory.LoadOrCreate(cwd) call anywhere, so LoadReadOnly takes its
+// documented "no project on disk — return (nil, nil)" branch. Every other
+// list/show/search/archive test in this file loads the project first, which
+// is exactly why none of them ever reached the nil handle.
+func TestMemoryCLI_NoProjectOnDisk(t *testing.T) {
+	cwd := withTempProject(t) // SEEK_HOME pinned; no LoadOrCreate on purpose
+
+	cases := []struct {
+		name string
+		args []string
+		want string // in stdout
+	}{
+		{"list", []string{"list"}, "no memory entries"},
+		{"list --all", []string{"list", "--all"}, "no memory entries"},
+		{"list --archived", []string{"list", "--archived"}, "no archived entries"},
+		{"search", []string{"search", "anything"}, "no entries matching"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			stdout, stderr := runCLI(t, cwd, c.args...)
+			if strings.Contains(stderr, "nil pointer") || strings.Contains(stderr, "panic") {
+				t.Fatalf("%s dereferenced the nil project handle:\n%s", c.name, stderr)
+			}
+			if !strings.Contains(stdout, c.want) {
+				t.Errorf("%s = %q, want it to contain %q", c.name, stdout, c.want)
+			}
+		})
+	}
+
+	// show / archive answer "not found" through stderr and exit 0 — the
+	// same sentence they produce for a real but absent name, so a caller
+	// cannot tell "no project" from "no such entry" (which is correct:
+	// both mean the entry is not there).
+	for _, args := range [][]string{{"show", "nope"}, {"archive", "nope"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			_, stderr := runCLI(t, cwd, args...)
+			if strings.Contains(stderr, "nil pointer") || strings.Contains(stderr, "panic") {
+				t.Fatalf("%v dereferenced the nil project handle:\n%s", args, stderr)
+			}
+			if !strings.Contains(stderr, "not found") {
+				t.Errorf("%v stderr = %q, want 'not found'", args, stderr)
+			}
+		})
+	}
+}
+
+// TestMemoryCLI_NoProjectOnDisk_WritesNothing is the read-only half of the
+// same contract: LoadReadOnly exists so a listing verb leaves no trace on a
+// first visit. The panic fix must not be "just call LoadOrCreate instead".
+func TestMemoryCLI_NoProjectOnDisk_WritesNothing(t *testing.T) {
+	cwd := withTempProject(t)
+	if _, stderr := runCLI(t, cwd, "list"); strings.Contains(stderr, "panic") {
+		t.Fatalf("panic: %s", stderr)
+	}
+	seekHome := os.Getenv("SEEK_HOME")
+	entries, err := os.ReadDir(seekHome)
+	if err != nil {
+		t.Fatalf("read SEEK_HOME: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("a read-only verb created %d entries under SEEK_HOME (%v) — LoadReadOnly must not create the project", len(entries), entries)
+	}
+}

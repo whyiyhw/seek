@@ -2,6 +2,7 @@
 
 ## 已进 main、未部署
 - c_n4p44k：ACP plan-execute Zed/Paseo 真机手测（c_ai7m6p 遗留）
+- c_2s6plb：台账字节口径：book↔pitfall 重叠与 Refs 是否计入称重
 
 ## v0.15.2（2026-12-13）
 

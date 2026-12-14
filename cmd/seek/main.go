@@ -5682,7 +5682,7 @@ func buildProvider(provFlag, baseURLFlag, provName string) (
 	case "deepseek":
 		apiKey := config.KeyFor(cfg, "deepseek")
 		if apiKey == "" {
-			return nil, nil, "", "", fmt.Errorf("no DeepSeek API key — set DEEPSEEK_API_KEY or run seek once to use the setup wizard")
+			return nil, nil, "", "", noKeyError("DeepSeek", "deepseek", "DEEPSEEK_API_KEY")
 		}
 		opts := []deepseek.Option{deepseek.WithAPIKey(apiKey)}
 		// DEEPSEEK_BASE_URL / providers.deepseek.base_url: a relay in
@@ -5695,21 +5695,21 @@ func buildProvider(provFlag, baseURLFlag, provName string) (
 	case "anthropic":
 		apiKey := config.KeyFor(cfg, "anthropic")
 		if apiKey == "" {
-			return nil, nil, "", "", fmt.Errorf("no Anthropic API key — set ANTHROPIC_API_KEY or save one via the setup wizard")
+			return nil, nil, "", "", noKeyError("Anthropic", "anthropic", "ANTHROPIC_API_KEY")
 		}
 		return anthropicprov.New(apiKey), nil, "Anthropic", "claude-sonnet-4-20250514", nil
 
 	case "openai":
 		apiKey := config.KeyFor(cfg, "openai")
 		if apiKey == "" {
-			return nil, nil, "", "", fmt.Errorf("no OpenAI API key — set OPENAI_API_KEY or save one via the setup wizard")
+			return nil, nil, "", "", noKeyError("OpenAI", "openai", "OPENAI_API_KEY")
 		}
 		return openaiprov.New(apiKey), nil, "OpenAI", "gpt-4o", nil
 
 	case "gemini":
 		apiKey := config.KeyFor(cfg, "gemini")
 		if apiKey == "" {
-			return nil, nil, "", "", fmt.Errorf("no Gemini API key — set GEMINI_API_KEY or save one via the setup wizard")
+			return nil, nil, "", "", noKeyError("Gemini", "gemini", "GEMINI_API_KEY")
 		}
 		return geminiprov.New(apiKey), nil, "Gemini", "gemini-2.0-flash", nil
 

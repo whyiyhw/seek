@@ -205,3 +205,105 @@ jobs:
             trend-report.json
           retention-days: 30
           if-no-files-found: error
+
+  # The anchor lane is the one measurement of "is this harness as good as
+  # the harness it competes with": eval/cases/anchor-* are Terminal-Bench-
+  # lite tasks graded by a check.sh that runs OUTSIDE the agent's world,
+  # and eval/anchor/ holds the cross-harness control (same tasks, same
+  # model, same lane, only the harness differs).
+  #
+  # Why a SEPARATE job with its own cache dir: anchor rows must never mix
+  # with eval/results (they would fabricate trend regressions in
+  # eval-trend.sh) and the anchor lane is ~5x the cost of core, so it
+  # needs its own timeout and its own streak history. Same observe-only
+  # posture as eval-nightly: red rounds are data, and the streak gate is
+  # the only failure policy. #2575 still holds — nothing here is published.
+  eval-anchor-nightly:
+    name: eval-anchor-nightly (anchor lane, observe-only, private)
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.3'
+          cache: true
+      - run: go build -o seek ./cmd/seek
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/eval-anchor-results
+          key: eval-anchor-results-${{ github.run_id }}
+          restore-keys: eval-anchor-results-
+
+      - name: preflight (key presence)
+        id: keycheck
+        env:
+          SEEK_EVAL_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          if [ -z "$SEEK_EVAL_API_KEY" ]; then
+            echo "::warning::OPENCODE_API_KEY secret not set — skipping tonight's anchor observation."
+            echo "have_key=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "have_key=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: eval anchor lane (1 round)
+        if: steps.keycheck.outputs.have_key == 'true'
+        env:
+          SEEK_EVAL_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          mkdir -p "$HOME/eval-anchor-results"
+          set +e
+          # One round: the anchor set is the costliest lane; a single
+          # nightly pass is enough to move a streak, and the gate needs
+          # one red row per night to count consecutively.
+          SEEK_EVAL_RESULTS_DIR="$HOME/eval-anchor-results" \
+            eval/run.sh --lane anchor --rounds 1 '' "$PWD/seek"
+          rc=$?
+          set -e
+          echo "eval-anchor-nightly: run.sh exit $rc"
+          [ "$rc" -le 1 ] || exit "$rc"
+
+      # The control half. anchor-crossharness.sh degrades loudly when the
+      # other harness is absent (prints the manual protocol, exit 0), so
+      # this step is safe on a runner without it — and the day someone
+      # installs a competitor CLI, the same job starts producing rows.
+      - name: cross-harness control (degrades to manual protocol)
+        if: steps.keycheck.outputs.have_key == 'true'
+        env:
+          SEEK_EVAL_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          set +e
+          eval/tools/anchor-crossharness.sh
+          rc=$?
+          set -e
+          # exit 2 = arg/config error (a real bug); anything else is a
+          # data step, including the documented "harness absent" path.
+          [ "$rc" -le 1 ] || { echo "::error::anchor-crossharness exited $rc"; exit "$rc"; }
+
+      - name: streak gate (anchor lane only, >= 3)
+        if: steps.keycheck.outputs.have_key == 'true'
+        run: |
+          TREND_RESULTS="$HOME/eval-anchor-results" scripts/eval-trend.sh
+          sed -e 's/#.*$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' \
+            eval/lane-anchor.txt > anchor-cases.txt
+          jq -r '.cases[] | select((.streak_failures // 0) >= 3) | .case' \
+            "$HOME/eval-anchor-results/trend-report.json" > streak-red.txt || true
+          if grep -Fx -f anchor-cases.txt streak-red.txt > streak-hits.txt; then
+            echo "::error::anchor cases at streak >= 3 (eval-trend.sh): $(paste -sd, - < streak-hits.txt)"
+            exit 1
+          fi
+          echo "eval-anchor-nightly: no anchor case at streak >= 3"
+
+      - name: upload anchor artifacts
+        if: always() && steps.keycheck.outputs.have_key == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-anchor-nightly
+          path: |
+            eval/anchor/*.md
+            eval/anchor/*.jsonl
+          retention-days: 30
+          if-no-files-found: warn

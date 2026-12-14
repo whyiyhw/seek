@@ -175,6 +175,27 @@ func keyLaneIDs() []string {
 	return ids
 }
 
+// noKeyError is the missing-credential error buildProvider returns for a
+// key lane. Every lane shares ONE wording so the guidance can't drift
+// lane to lane, and so it is honest on every launch shape:
+//
+//   - `seek auth <id>` needs a terminal, but the user can run it once in
+//     one and every later script launch picks up the saved key — that is
+//     the durable fix, and it is what the old wording ("run seek once to
+//     use the setup wizard") was trying to say.
+//   - The first-run wizard only fires on a TUI launch with NO key for ANY
+//     lane (shouldTriggerWizard). A `-p` / `--json` / `acp` / `goal` /
+//     `autopilot` launch never does, so pointing a script at "the wizard"
+//     sent it to a prompt that will not appear (docs/pitfalls).
+//   - The env var stays first because it always wins over the config
+//     file (config.KeyFor's documented precedence) and needs no terminal.
+//
+// The leading "no <name> API key" phrase is wire format: tests and
+// users' own scripts substring-match it.
+func noKeyError(name, lane, envVar string) error {
+	return fmt.Errorf("no %s API key — set %s, or run `seek auth %s` once in a terminal to save one", name, envVar, lane)
+}
+
 // missingKeyProvider returns the lane whose key the startup should prompt
 // for, or "" when no in-place prompt applies.
 //
