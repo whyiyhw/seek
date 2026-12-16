@@ -1184,8 +1184,10 @@ func cssBlockAt(page, open string) (string, error) {
 //  4. the design-scale tokens are converged: font sizes come from the
 //     14/13/12 + 21/19/18 title ladder (16px is the documented iOS
 //     input-zoom guard inside the ≤640px block), weights from
-//     400/500/600/700, radii from 8/12/22/999. (16px additionally carries
-//     the W6-2 brand row — still inside the allowed set.)
+//     400/500/600/700, radii from 4/8/12/22/999. (16px additionally carries
+//     the W6-2 brand row — still inside the allowed set.) 4px is the
+//     small-control tier c_npkfa5 added so the switch checkbox can stop
+//     drawing a circle (a lone circle reads as a radio, not a toggle).
 //
 // Raw-hex discipline is pinned by TestWeb_PageThemeSettings; this test
 // only guards the places W6-1 rewrote, so a later card cannot quietly
@@ -1268,9 +1270,9 @@ func TestWeb_PageVisualBase(t *testing.T) {
 	}
 	for _, m := range reBorderRadius.FindAllStringSubmatch(stripped, -1) {
 		switch m[1] {
-		case "8", "12", "22", "24", "999":
+		case "4", "8", "12", "22", "24", "999":
 		default:
-			t.Errorf("border-radius %spx is outside the 8/12/22/24/999 scale", m[1])
+			t.Errorf("border-radius %spx is outside the 4/8/12/22/24/999 scale (4px = the small-control tier: the switch checkbox, c_npkfa5)", m[1])
 		}
 	}
 
