@@ -154,3 +154,9 @@ Docs: [`docs/`](docs/) · contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md) / [
 ## Open source
 
 [MIT](LICENSE). No region lock, no signup, no mandatory telemetry — builders anywhere are welcome. Inspired by [`earendil-works/pi`](https://github.com/earendil-works/pi) (MIT); attribution in [`NOTICE`](NOTICE).
+
+---
+
+## The author
+
+Ask the author's **AI card** directly about his stack, projects, or collaboration: [ask.whyiyhw.com](https://ask.whyiyhw.com) · for programmatic access, its [Agent Card](https://ask.whyiyhw.com/.well-known/agent-card.json) is A2A-compatible. Blog: [blog.whyiyhw.com](https://blog.whyiyhw.com).
