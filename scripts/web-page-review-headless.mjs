@@ -355,6 +355,8 @@ async function shot(seqNo, panelKey, label, theme, view) {
   if (panelKey === 'chat-rich') {
     // 工具块折行是 06/20（1440px）与 13/27（390px）两条验收的几何凭据（c_ahwp5c）。
     try { entry.toolpre = await toolPreProbe(); } catch (e) { entry.toolpre = { ok: null, why: e.message }; }
+    // 表格横滚几何同理（c_tpeyqk：13/27 手机宽的 hash 列被右缘齐边切断又没有提示）。
+    try { entry.mdtable = await mdTableProbe(); } catch (e) { entry.mdtable = { ok: null, why: e.message }; }
   }
   try {
     const r = await call('Page.captureScreenshot',
@@ -385,6 +387,29 @@ async function toolPreProbe() {
         return { ws: cs.whiteSpace, wb: cs.wordBreak,
                  sw: p.scrollWidth, cw: p.clientWidth,
                  hashes: (p.textContent.match(/[0-9a-f]{64}/g) || []).length };
+      }),
+    };
+  })()`);
+}
+
+// 表格横滚几何探针（c_tpeyqk：手机宽表格收尾的 hash 列被右缘硬切、又不出任何
+// 滚动提示，只记录不拦，进 manifest.shots[].mdtable）：.md-tbl 是横滚容器，
+// scrollWidth ≤ clientWidth 即「表在容器宽内排完、没有任何东西被切」；超出时
+// 表格可横滚，但 macOS 的覆盖式滚动条不常显——这一对读数就是 13/27 的几何凭据。
+// hashes 数出表里完整 64 位小写 hex 串的条数（折行只在视觉上断，整串仍在 DOM 里）。
+async function mdTableProbe() {
+  return evalJS(`(() => {
+    const wraps = [...document.querySelectorAll('#hist .md-tbl')];
+    if (!wraps.length) return { ok: null, why: '无 .md-tbl（表格未进 DOM）' };
+    return {
+      ok: wraps.every(w => w.scrollWidth <= w.clientWidth + 1),
+      items: wraps.map(w => {
+        const cs = getComputedStyle(w);
+        return { sw: w.scrollWidth, cw: w.clientWidth,
+                 bar: w.offsetHeight - w.clientHeight,      // >0 = 经典滚动条画出来了
+                 cls: w.className,
+                 fade: cs.maskImage !== 'none' || cs.webkitMaskImage !== 'none',
+                 hashes: (w.textContent.match(/[0-9a-f]{64}/g) || []).length };
       }),
     };
   })()`);

@@ -194,6 +194,24 @@
   .md-tbl th, .md-tbl td { padding: 4px 10px; text-align: left; vertical-align: top;
     border-bottom: 1px solid var(--seek-line); white-space: normal; overflow-wrap: anywhere; }
   .md-tbl th { border-bottom-color: var(--seek-line-focus); color: var(--seek-fg-soft); font-weight: 600; }
+  /* 横滚提示（c_tpeyqk）：.md-tbl 的横滚本身是 c_wmiifc 拍过的，缺的是「右边还有」的
+     线索——macOS 的覆盖式滚动条只在滚动时出现，右缘齐边切掉的 64 位 hash 看起来就是
+     完整的一列（同 .tpre 那条，c_mrdc7c / c_ahwp5c 家族）。这里不走折行口径：收尾列是
+     hash，折行把一行表格撕成四五行；补两条常显线索。① 细滚动条：自绘 ::-webkit-scrollbar
+     在 Chrome 上就是常显的经典条，不溢出的表根本不画条——桌面 06/20 表格零变化（凭据是
+     page-review manifest 的 shots[].mdtable：sw 768 = cw 768）。② 两端渐隐：mdHint 按几何
+     打 md-scroll-r / md-scroll-l，滚到哪边摘哪边。*/
+  .md-tbl { scrollbar-width: thin; scrollbar-color: var(--seek-line-focus) transparent; }
+  .md-tbl::-webkit-scrollbar { height: 8px; }
+  .md-tbl::-webkit-scrollbar-thumb { background: var(--seek-line-focus); border-radius: 999px; }
+  .md-tbl::-webkit-scrollbar-track { background: transparent; }
+  .md-tbl.md-scroll-r { -webkit-mask-image: linear-gradient(to right, rgba(0,0,0,1) calc(100% - 20px), transparent);
+                         mask-image: linear-gradient(to right, rgba(0,0,0,1) calc(100% - 20px), transparent); }
+  .md-tbl.md-scroll-l { -webkit-mask-image: linear-gradient(to right, transparent, rgba(0,0,0,1) 20px);
+                        mask-image: linear-gradient(to right, transparent, rgba(0,0,0,1) 20px); }
+  .md-tbl.md-scroll-l.md-scroll-r {
+    -webkit-mask-image: linear-gradient(to right, transparent, rgba(0,0,0,1) 20px, rgba(0,0,0,1) calc(100% - 20px), transparent);
+    mask-image: linear-gradient(to right, transparent, rgba(0,0,0,1) 20px, rgba(0,0,0,1) calc(100% - 20px), transparent); }
  
   .msg h1, #ag-last h1, #mem-content h1 {
     font-size: 21px; line-height: 30px; font-weight: 700; margin: 10px 0 4px; }
@@ -1422,8 +1440,29 @@ function mdCols(host) {
       c.classList.add(isText(c) ? 'md-wrap'
         : wide(c.textContent) > 24 && (prose || c.nextElementSibling) ? 'md-brk' : 'md-tok');
     }
+    if (!w.mdHinted) {
+      w.mdHinted = true;
+      w.addEventListener('scroll', () => mdHint(w), { passive: true });
+      // 渲染发生在挂载之前（renderBody 先建 DOM、调用方才 append），那时 clientWidth 与
+      // scrollWidth 都是 0——首算必然判「不溢出」。ResizeObserver 在拿到真实宽度的那一下
+      // 重算，也顺带管视口缩放与侧栏抽屉开合（这次 observation 不反馈，渐隐只改 mask）。
+      if (window.ResizeObserver) new ResizeObserver(() => mdHint(w)).observe(w);
+    }
+    mdHint(w);
   }
 }
+// 横滚提示（c_tpeyqk）：常显细滚动条由 CSS 画（不溢出就没有条），两端渐隐按几何打类——
+// 右边还有内容给 md-scroll-r，左边滚过去了给 md-scroll-l，到哪边摘哪边（读者看得见
+// 「到头了」/「还能往回滚」）。类名在基线 CSS，桌面同样生效：桌面的表通常不溢出，这两个
+// 类根本不出现（06/20 零变化）。窗口缩放会改 cw，所以叠一次全局 resize 重算。
+function mdHint(w) {
+  w.classList.toggle('md-scroll-r', w.scrollWidth - w.clientWidth - w.scrollLeft > 1);
+  w.classList.toggle('md-scroll-l', w.scrollLeft > 1);
+}
+function mdHintAll() {
+  for (const w of document.querySelectorAll('.md-tbl')) mdHint(w);
+}
+window.addEventListener('resize', mdHintAll);
 function renderBody(el, text) {
   if (window.seekMD) { seekMD.render(el, text); mdCols(el); }
   else el.textContent = text;

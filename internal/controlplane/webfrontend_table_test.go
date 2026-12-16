@@ -13,7 +13,7 @@ package controlplane
 // mdCols（页面脚本）渲染后按内容给 th/td 打 md-tok / md-wrap / md-brk，≤480px 块里的
 // 三条规则只对类生效，桌面不命中任何新规则。
 //
-// 断言分三组，缺一组另两组就成了死规则或无类名的空转：
+// 断言分四组，缺一组另三组就成了死规则或无类名的空转：
 //
 //	A 窄屏规则在场，且在断点块内；
 //	B 桌面基线不动：.md-tbl 横滚容器与单元格基线规则（含 overflow-wrap:anywhere）留在
@@ -21,9 +21,13 @@ package controlplane
 //	  除下限外不得被改写——让位的长串仍靠基线的 anywhere 折行；也不许出现绕过类别的
 //	  th/td 一刀切规则；
 //	C 打标器在场且接线：类名在 CSS 与 JS 两侧一一对应，renderBody 渲染后调 mdCols。
+//	D 横滚提示在场且接线（c_tpeyqk）：横滚容器拍过了，但手机上溢出时没有任何「右边还有」
+//	  的线索——覆盖式滚动条不出现，齐边切掉的 hash 看起来就是完整的一列。常显细滚动条与
+//	  右缘渐隐都在基线（不在断点块），mdHint 按几何打 md-scroll / md-scroll-l。
 //
 // 静态断言管不到分类阈值与真实折行，那部分由 scripts/web-page-review.sh 的镜头 13/27
-// （390px）与 06/20（1440px 零变化）人眼过目。
+// （390px）与 06/20（1440px 零变化）人眼过目；表格的横滚几何读数进 manifest 的
+// shots[].mdtable（sw / cw，手机宽还能量到「能滚到末列」）。
 
 import (
 	"bytes"
@@ -47,8 +51,21 @@ var tableBaseRules = []string{
 		"    border-bottom: 1px solid var(--seek-line); white-space: normal; overflow-wrap: anywhere; }",
 }
 
-// mdCellClasses：mdCols 打的三个类（md-tbl 是渲染器自己的横滚容器，不算）。
+// mdCellClasses：mdCols 打的三个分列类（md-tbl 是渲染器自己的横滚容器，不算）。
 var mdCellClasses = []string{"md-tok", "md-wrap", "md-brk"}
+
+// mdHintClasses：横滚提示的两个状态类（c_tpeyqk）。刻意不进窄屏块——「右边还有内容」
+// 这件事与宽度无关：桌面上溢出的表同样需要线索，桌面常态的表不溢出、类根本不出现。
+var mdHintClasses = []string{"md-scroll-r", "md-scroll-l"}
+
+// tableHintRules：横滚提示的基线规则（常显细滚动条 + 两端渐隐），原文即页面里的整条。
+var tableHintRules = []string{
+	".md-tbl { scrollbar-width: thin; scrollbar-color: var(--seek-line-focus) transparent; }",
+	".md-tbl::-webkit-scrollbar { height: 8px; }",
+	".md-tbl::-webkit-scrollbar-thumb { background: var(--seek-line-focus); border-radius: 999px; }",
+	".md-tbl.md-scroll-r { -webkit-mask-image: linear-gradient(to right, rgba(0,0,0,1) calc(100% - 20px), transparent);\n" +
+		"                         mask-image: linear-gradient(to right, rgba(0,0,0,1) calc(100% - 20px), transparent); }",
+}
 
 var (
 	// 一条规则：selector { body }，selector 点名 .md-brk。
@@ -195,6 +212,46 @@ func chatTableNarrowProblems(page []byte) []string {
 			probs = append(probs, fmt.Sprintf("mdCols 仍打 .%s 但 ≤480px 块没有它的规则——这一类退回基线的 anywhere（c_wmiifc）", cls))
 		}
 	}
+
+	// D 横滚提示在场且接线（c_tpeyqk）：手机宽收尾的长串列仍靠横滚，横滚本身拍过，
+	// 缺的是「右边还有内容」的线索——覆盖式滚动条不常显，齐边切掉的 64 位 hash 看起来
+	// 就是完整的一列。两条线索缺一不可：常显细滚动条（CSS 自绘）+ 右缘渐隐（按几何打类，
+	// 滚到尽头摘掉）。规则在基线不在断点块：桌面上溢出的表同样需要线索，桌面常态的表不
+	// 溢出、两条都不出现。
+	for _, cls := range mdHintClasses {
+		known[cls] = true
+		// 两个类常常叠在同一条选择器上（.md-tbl.md-scroll.md-scroll-l），所以按类名
+		// 后接 { 的尾巴认领，而不是拼整条 ".md-tbl."+cls。
+		if !strings.Contains(code, "."+cls+" {") {
+			probs = append(probs, fmt.Sprintf("基线丢了横滚提示类 .%s 的规则——手机宽表格右缘又被齐边切断、没有任何「右边还有」的线索（c_tpeyqk）", cls))
+		}
+		if !strings.Contains(js, "'"+cls+"'") {
+			probs = append(probs, fmt.Sprintf("主脚本不再打横滚提示类 '.%s'——渐隐规则永远不命中，收尾列继续被硬切（c_tpeyqk）", cls))
+		}
+	}
+	for _, rule := range tableHintRules {
+		if !strings.Contains(code, rule) {
+			probs = append(probs, fmt.Sprintf("横滚提示基线规则漂了 %q——常显滚动条或右缘渐隐没了，窄屏读者又以为内容就这么多（c_tpeyqk）", rule))
+		}
+	}
+	for _, mb := range mediaBlocks(page) { // 已剥注释
+		for _, rule := range tableHintRules {
+			if strings.Contains(mb, rule) {
+				probs = append(probs, fmt.Sprintf("横滚提示规则 %q 跑进了 @media 块——提示只对窄屏生效，桌面上溢出的表重新没有线索（c_tpeyqk）", rule))
+			}
+		}
+	}
+	if !strings.Contains(js, "function mdHint(") {
+		probs = append(probs, "主脚本丢了 function mdHint——渐隐按几何打类全靠它，没有它类永远不打、右缘没有任何提示（c_tpeyqk）")
+	}
+	// 接线两处都要（mdCols 渲染后初见即算一次，window resize 经 mdHintAll 重算一次）：
+	// 只认 "mdHint(w)" 在场不够，mdHintAll 自己就带着它。
+	if !strings.Contains(js, "mdHint(w);") || strings.Count(js, "mdHint(w);") < 2 {
+		probs = append(probs, "mdCols 渲染后没有调 mdHint(w)（或 resize 的 mdHintAll 没接线）——mdHint 在场但不接线，表格横滚状态类永远不打（c_tpeyqk）")
+	}
+	if !strings.Contains(js, "addEventListener('scroll', () => mdHint(w)") {
+		probs = append(probs, "表格容器没挂 scroll 监听——滚动到尽头后右缘渐隐不会摘掉，读者看不到「到头了」（c_tpeyqk）")
+	}
 	for _, m := range mdClassRE.FindAllString(narrow, -1) {
 		if !known[strings.TrimPrefix(m, ".")] {
 			probs = append(probs, fmt.Sprintf("≤480px 块出现未知表格类 %q——不在 mdCellClasses 里，要么是笔误要么漏了断言（c_wmiifc）", m))
@@ -301,6 +358,34 @@ func TestWeb_ChatTableNarrowGuardDetects(t *testing.T) {
 			from: "'md-brk'", to: "'md-yield'",
 			want: ".md-yield",
 		},
+		{
+			// c_tpeyqk 的形状：横滚还在，但「右边还有内容」的线索被收走。
+			name: "常显滚动条规则被删",
+			from: ".md-tbl::-webkit-scrollbar { height: 8px; }\n", to: "",
+			want: ".md-tbl::-webkit-scrollbar { height: 8px; }",
+		},
+		{
+			name: "右缘渐隐规则被删",
+			from: tableHintRules[3],
+			to:   "",
+			want: "横滚提示基线规则漂了",
+		},
+		{
+			name: "渐隐不打类",
+			from: "function mdHint(", to: "function mdHintX(",
+			want: "function mdHint",
+		},
+		{
+			name: "渐隐不接线",
+			from: "    mdHint(w);\n", to: "",
+			want: "没有调 mdHint(w)",
+		},
+		{
+			name: "常显滚动条基线规则被删",
+			from: tableHintRules[0] + "\n",
+			to:   "",
+			want: "横滚提示基线规则漂了",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			corrupt := strings.Replace(page, tc.from, tc.to, 1)
@@ -339,6 +424,26 @@ func TestWeb_ChatTableNarrowGuardDetects(t *testing.T) {
 			if !strings.Contains(joined, r.rule) {
 				t.Errorf("失败信息应点名 %q，得：%s", r.rule, joined)
 			}
+		}
+	})
+
+	// 横滚提示整条搬进 ≤480px 块：规则在页面上还在，只是只对窄屏生效——桌面上溢出的表
+	// 重新没有线索。同「规则搬到桌面」的形状，位置单独断。
+	t.Run("横滚提示搬进窄屏块", func(t *testing.T) {
+		moved := page
+		var rules []string
+		for _, rule := range tableHintRules {
+			next := strings.Replace(moved, rule+"\n", "", 1)
+			if next == moved {
+				t.Fatalf("锚点漂了：%q 在页面上不存在", rule)
+			}
+			moved, rules = next, append(rules, rule)
+		}
+		moved = strings.Replace(moved, "@media (max-width: 480px) {",
+			"@media (max-width: 480px) {\n"+strings.Join(rules, "\n"), 1)
+		joined := strings.Join(chatTableNarrowProblems([]byte(moved)), "\n")
+		if !strings.Contains(joined, "跑进了 @media 块") {
+			t.Errorf("横滚提示搬进窄屏块应报「跑进了 @media 块」，得：%s", joined)
 		}
 	})
 }
