@@ -22,8 +22,9 @@ package controlplane
 //	  th/td 一刀切规则；
 //	C 打标器在场且接线：类名在 CSS 与 JS 两侧一一对应，renderBody 渲染后调 mdCols。
 //	D 横滚提示在场且接线（c_tpeyqk）：横滚容器拍过了，但手机上溢出时没有任何「右边还有」
-//	  的线索——覆盖式滚动条不出现，齐边切掉的 hash 看起来就是完整的一列。常显细滚动条与
-//	  右缘渐隐都在基线（不在断点块），mdHint 按几何打 md-scroll / md-scroll-l。
+//	  的线索——覆盖式滚动条不出现，齐边切掉的 hash 看起来就是完整的一列。承重的是右缘
+//	  渐隐，细滚动条是第二道线索；两条都在基线（不在断点块），mdHint 按几何打
+//	  md-scroll-r / md-scroll-l，滚到尽头摘掉。
 //
 // 静态断言管不到分类阈值与真实折行，那部分由 scripts/web-page-review.sh 的镜头 13/27
 // （390px）与 06/20（1440px 零变化）人眼过目；表格的横滚几何读数进 manifest 的
@@ -58,14 +59,21 @@ var mdCellClasses = []string{"md-tok", "md-wrap", "md-brk"}
 // 这件事与宽度无关：桌面上溢出的表同样需要线索，桌面常态的表不溢出、类根本不出现。
 var mdHintClasses = []string{"md-scroll-r", "md-scroll-l"}
 
-// tableHintRules：横滚提示的基线规则（常显细滚动条 + 两端渐隐），原文即页面里的整条。
+// tableHintRules：横滚提示的基线规则（细滚动条 + 右缘渐隐），原文即页面里的整条。
 var tableHintRules = []string{
-	".md-tbl { scrollbar-width: thin; scrollbar-color: var(--seek-line-focus) transparent; }",
 	".md-tbl::-webkit-scrollbar { height: 8px; }",
 	".md-tbl::-webkit-scrollbar-thumb { background: var(--seek-line-focus); border-radius: 999px; }",
-	".md-tbl.md-scroll-r { -webkit-mask-image: linear-gradient(to right, rgba(0,0,0,1) calc(100% - 20px), transparent);\n" +
-		"                         mask-image: linear-gradient(to right, rgba(0,0,0,1) calc(100% - 20px), transparent); }",
+	".md-tbl.md-scroll-r { -webkit-mask-image: linear-gradient(to right, rgba(0,0,0,1) calc(100% - 28px), transparent);\n" +
+		"                         mask-image: linear-gradient(to right, rgba(0,0,0,1) calc(100% - 28px), transparent); }",
+	".md-tbl.md-scroll-l { -webkit-mask-image: linear-gradient(to right, transparent, rgba(0,0,0,1) 28px);\n" +
+		"                        mask-image: linear-gradient(to right, transparent, rgba(0,0,0,1) 28px); }",
 }
+
+// overlayTrapRE 认「.md-tbl 的规则体里写了 scrollbar-width / scrollbar-color」。
+// 这是能把整套提示一次废掉的写法（c_tpeyqk 返工轮实测）：两条并存时 Chrome 按标准属性
+// 走 overlay 条——自绘 ::-webkit-scrollbar 整条被忽略，macOS 上不滚不出现，无头截图里
+// 连一格像素都没有。想画经典条只能二选一。
+var overlayTrapRE = regexp.MustCompile(`\.md-tbl[^{}]*\{[^}]*scrollbar-(?:width|color)`)
 
 var (
 	// 一条规则：selector { body }，selector 点名 .md-brk。
@@ -215,9 +223,8 @@ func chatTableNarrowProblems(page []byte) []string {
 
 	// D 横滚提示在场且接线（c_tpeyqk）：手机宽收尾的长串列仍靠横滚，横滚本身拍过，
 	// 缺的是「右边还有内容」的线索——覆盖式滚动条不常显，齐边切掉的 64 位 hash 看起来
-	// 就是完整的一列。两条线索缺一不可：常显细滚动条（CSS 自绘）+ 右缘渐隐（按几何打类，
-	// 滚到尽头摘掉）。规则在基线不在断点块：桌面上溢出的表同样需要线索，桌面常态的表不
-	// 溢出、两条都不出现。
+	// 就是完整的一列。承重的是右缘渐隐（按几何打类，滚到尽头摘掉），细滚动条是第二道线索。
+	// 规则在基线不在断点块：桌面上溢出的表同样需要线索，桌面常态的表不溢出、两条都不出现。
 	for _, cls := range mdHintClasses {
 		known[cls] = true
 		// 两个类常常叠在同一条选择器上（.md-tbl.md-scroll.md-scroll-l），所以按类名
@@ -231,7 +238,7 @@ func chatTableNarrowProblems(page []byte) []string {
 	}
 	for _, rule := range tableHintRules {
 		if !strings.Contains(code, rule) {
-			probs = append(probs, fmt.Sprintf("横滚提示基线规则漂了 %q——常显滚动条或右缘渐隐没了，窄屏读者又以为内容就这么多（c_tpeyqk）", rule))
+			probs = append(probs, fmt.Sprintf("横滚提示基线规则漂了 %q——细滚动条或右缘渐隐没了，窄屏读者又以为内容就这么多（c_tpeyqk）", rule))
 		}
 	}
 	for _, mb := range mediaBlocks(page) { // 已剥注释
@@ -240,6 +247,11 @@ func chatTableNarrowProblems(page []byte) []string {
 				probs = append(probs, fmt.Sprintf("横滚提示规则 %q 跑进了 @media 块——提示只对窄屏生效，桌面上溢出的表重新没有线索（c_tpeyqk）", rule))
 			}
 		}
+	}
+	// 标准滚动条属性会静默废掉自绘条（c_tpeyqk 返工轮：写了 scrollbar-width/color 之后
+	// ::-webkit-scrollbar 整条被忽略，overlay 条在无头截图里一格像素都不画）。
+	if m := overlayTrapRE.FindString(code); m != "" {
+		probs = append(probs, fmt.Sprintf(".md-tbl 的规则体里写了标准滚动条属性 %q——与 ::-webkit-scrollbar 自绘并存时 Chrome 整条忽略自绘规则，退回不滚不出现的 overlay 条（c_tpeyqk）", m))
 	}
 	if !strings.Contains(js, "function mdHint(") {
 		probs = append(probs, "主脚本丢了 function mdHint——渐隐按几何打类全靠它，没有它类永远不打、右缘没有任何提示（c_tpeyqk）")
@@ -360,15 +372,23 @@ func TestWeb_ChatTableNarrowGuardDetects(t *testing.T) {
 		},
 		{
 			// c_tpeyqk 的形状：横滚还在，但「右边还有内容」的线索被收走。
-			name: "常显滚动条规则被删",
+			name: "细滚动条规则被删",
 			from: ".md-tbl::-webkit-scrollbar { height: 8px; }\n", to: "",
 			want: ".md-tbl::-webkit-scrollbar { height: 8px; }",
 		},
 		{
 			name: "右缘渐隐规则被删",
-			from: tableHintRules[3],
+			from: tableHintRules[2],
 			to:   "",
 			want: "横滚提示基线规则漂了",
+		},
+		{
+			// 返工轮实测的静默失效形状：加一条标准属性就把自绘条整条废掉。
+			name: "标准滚动条属性废掉自绘条",
+			from: ".md-tbl::-webkit-scrollbar { height: 8px; }",
+			to: ".md-tbl { scrollbar-width: thin; }\n" +
+				"  .md-tbl::-webkit-scrollbar { height: 8px; }",
+			want: "标准滚动条属性",
 		},
 		{
 			name: "渐隐不打类",
@@ -381,7 +401,7 @@ func TestWeb_ChatTableNarrowGuardDetects(t *testing.T) {
 			want: "没有调 mdHint(w)",
 		},
 		{
-			name: "常显滚动条基线规则被删",
+			name: "细滚动条基线规则被删",
 			from: tableHintRules[0] + "\n",
 			to:   "",
 			want: "横滚提示基线规则漂了",
