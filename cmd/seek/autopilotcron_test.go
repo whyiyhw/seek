@@ -265,6 +265,42 @@ func TestLlmChatClient_EmptySessionIDIsNotFabricated(t *testing.T) {
 	}
 }
 
+// Temperature must ride through VERBATIM: nil stays nil (no key on the
+// wire, the prefix-cache-identical shape), and the judge lane's explicit
+// 0 arrives as a real zero. Dropping it was the original bug — the pin
+// then only existed in _meta on every second-tier provider.
+func TestLlmChatClient_TemperatureRidesThrough(t *testing.T) {
+	zero := 0.0
+	for _, tc := range []struct {
+		name string
+		req  *deepseek.ChatRequest
+		want *float64
+	}{
+		{"absent stays absent", &deepseek.ChatRequest{Model: "m"}, nil},
+		{"explicit zero survives", &deepseek.ChatRequest{Model: "m", Temperature: &zero}, &zero},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &stubProvider{events: []llm.Event{
+				llm.TextDelta{Delta: "ok"},
+				llm.TurnDone{FinishReason: "stop", InputTokens: 3, OutputTokens: 1},
+			}}
+			c := llmChatClient{p: p}
+			if _, err := c.Chat(context.Background(), tc.req); err != nil {
+				t.Fatalf("Chat: %v", err)
+			}
+			got := p.reqs[0].Temperature
+			switch {
+			case tc.want == nil && got != nil:
+				t.Fatalf("absent temperature became %v on the downstream request", *got)
+			case tc.want != nil && got == nil:
+				t.Fatalf("explicit temperature %v was dropped on the way to the provider", *tc.want)
+			case tc.want != nil && got != nil && *got != *tc.want:
+				t.Fatalf("temperature = %v, want %v", *got, *tc.want)
+			}
+		})
+	}
+}
+
 func TestLlmChatClient_StreamErrorPropagates(t *testing.T) {
 	p := &stubProvider{events: []llm.Event{
 		llm.TextDelta{Delta: "par"},

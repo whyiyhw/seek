@@ -169,10 +169,12 @@ seek judge help                     # the full contract
 
 - **`--rubric` is required**; its sha256 is echoed in the trailing `_meta` line so a consumer can prove which rubric produced a file.
 - **Input** is one `{"id","text","meta"}` per line; **output** is a row per input line in input order, then `_meta`. `--in` / `--out` default to `-` (stdin / stdout) and input is read line by line, never buffered whole.
-- **`--parallel N`** bounds entries in flight (default 4, max 16). Row order is an implementation convenience, not a contract — join on `id`.
+- **`--parallel N`** bounds entries in flight (default 4, max 16). Output rows keep INPUT order (the ordered emitter is the only writer — pinned by a `-race` test), but the caller contract is still `id`: join on `id`, not on position.
 - **Exit codes** are the machine contract: `0` every entry judged · `1` the file is complete but at least one row carries `"error"` · `2` usage/configuration error (fix the command, do not retry) · `3` `--max-cost` reached (the output file is still complete — collect it and resume next batch).
 - **`--max-cost <USD>`** stops dispatching new entries once accumulated cost reaches the cap; in-flight entries finish. `<=0` or non-numeric is a usage error, never a silent "no cap".
-- The lane owns its own FlagSet and rejects leftovers, so `seek judge positional --rubric x` exits 2 instead of silently swallowing the flag. `--isolated` is **not** accepted yet (unknown flag → exit 2).
+- **Zero state**: a run writes no file under `~/.seek` at all (no session, no memory, no stats) — the seam this lane shares with nothing else, pinned by an e2e test against a seeded home.
+- **`--isolated`** is accepted and is a **no-op by construction**: the judge lane never loads skills, MCP servers, project AGENTS.md or memory in the first place, so its request bytes are already identical on every machine. Pass it to declare the guarantee (PRD §4 D2); it changes nothing on the wire.
+- The lane owns its own FlagSet and rejects leftovers, so `seek judge positional --rubric x` exits 2 instead of silently swallowing the flag.
 
 ---
 

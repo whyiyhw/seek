@@ -84,12 +84,12 @@ func TestCheckToolsWhitelistPreMCP_Table(t *testing.T) {
 		{"bare name is unknown when every server prefixes", "echo", prefixed, true,
 			[]string{"unknown tool(s): echo"}},
 
-		// --- zero-tool sentinel (in flight on card c_lh6tlq) ----------
+		// --- zero-tool sentinel (card c_lh6tlq, merged) ----------------
 		// `none` is not a tool name. Deferring it (rather than rejecting)
-		// is what keeps this branch merge-safe in EITHER order: today it
-		// reaches applyToolsWhitelist and exits 2 there; once the sentinel
-		// card lands, the same deferral lets it through to a cleared
-		// registry instead of failing at flag-parse time.
+		// is what keeps this precheck out of the sentinel's business: the
+		// sentinel lands in applyToolsWhitelist, which either clears the
+		// registry ("none" alone) or exits 2 with its own wording
+		// ("none,read") — this branch must not pre-empt either decision.
 		{"zero-tool sentinel is deferred", "none", prefixed, false, nil},
 		// The sentinel card decides what `none,read` means (a usage error
 		// there, not an unknown name), so this check defers the whole
