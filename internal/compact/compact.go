@@ -4,13 +4,16 @@
 // in-memory history with the two-message bootstrap pair carrying the
 // summary, then write the child.
 //
-// Two lanes drive it:
+// Three lanes drive it:
 //
 //   - the TUI, at an explicit /compact or at a turn end that crossed the
 //     configured trigger (internal/tui handleCompactDone / maybeAutoCompact);
 //   - the print/json lane, once at process end (cmd/seek's
 //     maybeCompactAtProcessEnd), which is also how `seek serve`'s per-message
-//     `seek -p … --json` child gets auto-compact at all.
+//     `seek -p … --json` child gets auto-compact at all;
+//   - the ACP lane, at a completed turn's end (cmd/seek's
+//     acpBackend.maybeAutoCompact) — through InPlace, not ForkSnapshot,
+//     because there the session id belongs to the client.
 //
 // Why one package instead of a copy per lane: two things here are
 // load-bearing and drift silently when duplicated —
@@ -24,17 +27,40 @@
 //
 // What stays with the caller: the summariser call itself (the TUI runs it in
 // a tea.Cmd with the PreCompact hook around it; the print lane runs it
-// inline under a 60s ceiling) and the lane-owned header fields (Turns /
-// ToolCalls / Usage / Model / Yolo / Plan — passed in through Fill, because
-// only the caller knows where its counters live).
+// inline under a 60s ceiling; the ACP lane runs it synchronously inside the
+// turn, under the same ceiling, before the termination frame) and the
+// lane-owned header fields (Turns / ToolCalls / Usage / Model / Yolo / Plan
+// — passed in through Fill, because only the caller knows where its
+// counters live; InPlace takes none, the ACP slot already carries them).
+// What stays here: refusing a blank summary (Usable) before any write.
 package compact
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/whyiyhw/seek/internal/session"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
+
+// ErrEmptySummary is returned when the summariser answered successfully but
+// with no text (an upstream 200 whose content is blank). Resetting onto it
+// would replace the whole conversation with an empty bootstrap turn — the
+// archive/snapshot would still hold the history, but the running context
+// would be silently gone. Every compaction path refuses it before writing.
+var ErrEmptySummary = errors.New("compact: summariser returned an empty summary")
+
+// Usable reports whether summary can be compacted onto: nil, or
+// ErrEmptySummary for a blank one. Lanes that reset the agent themselves
+// (the TUI under --no-save) call it directly; ForkSnapshot and InPlace call
+// it first thing.
+func Usable(summary string) error {
+	if strings.TrimSpace(summary) == "" {
+		return ErrEmptySummary
+	}
+	return nil
+}
 
 // History is the slice of the agent this mechanism needs. Both
 // *agent.Agent and the TUI's AgentClient satisfy it structurally.
@@ -87,7 +113,8 @@ type Fill func(*session.Session)
 // parent is untouched in memory and intact on disk, so `--resume <parent.ID>`
 // still reaches every message ever exchanged.
 //
-// Error posture: a failed parent Save ABORTS (nil, err) — without the
+// Error posture: a blank summary is refused up front (nil, ErrEmptySummary),
+// before any write. A failed parent Save ABORTS (nil, err) — without the
 // snapshot the reset would destroy the only copy of the history. A failed
 // child Save returns (child, err): the child already holds the summary pair
 // in memory, so the run can finish; only its disk copy is stale, and both
@@ -108,6 +135,9 @@ func withoutLeadingSystem(history []deepseek.Message) []deepseek.Message {
 func ForkSnapshot(parent *session.Session, store *session.Store, ag History, summary string, fill Fill, afterFork func(*session.Session)) (*session.Session, error) {
 	if parent == nil || store == nil || ag == nil {
 		return nil, fmt.Errorf("compact: fork-snapshot needs a session, a store and an agent")
+	}
+	if err := Usable(summary); err != nil {
+		return nil, err
 	}
 
 	parent.Messages = ag.Messages()
@@ -141,4 +171,61 @@ func ForkSnapshot(parent *session.Session, store *session.Store, ag History, sum
 		return child, fmt.Errorf("compact: save child %s: %w", child.ID, err)
 	}
 	return child, nil
+}
+
+// InPlace is ForkSnapshot with the ids swapped, for a lane whose session id
+// is held by a client that cannot be told to switch (ACP: the sessionId the
+// editor keeps sending IS the transcript id). The conversation stays on
+// live.ID; the full history moves to a fresh archive id:
+//
+//  1. live.Messages ← agent history; archive = live.Archive(); Save(archive)
+//  2. pin live.Title if it was only ever derived (see below)
+//  3. agent.Reset(Bootstrap(summary))
+//  4. live.Messages ← agent history; live.ParentID ← archive.ID;
+//     counters zeroed; Save(live)
+//
+// On disk the result has the same shape as a ForkSnapshot child — a
+// two-message bootstrap head whose ParentID names the session holding
+// every message ever exchanged — so transcript readers that recognise a
+// compaction child keep working. The archive inherits live's old ParentID,
+// so a branch lineage stays a chain: live → archive → live's old parent.
+//
+// Title: an untitled session is labelled by its first human message
+// (session.FirstUserTitle), and after the reset that message is gone — the
+// bootstrap turn is machine-written and skipped, so the label would jump to
+// whatever the user types next. The derived title is therefore written into
+// the header before the reset; a header title already set is left alone.
+//
+// Error posture mirrors ForkSnapshot: a failed archive Save ABORTS
+// (nil, err) before the agent is touched; a failed live Save returns
+// (archive, err) — the agent already continues on the summary, and the
+// lane's next per-turn save rewrites the live file anyway. A blank summary
+// (an upstream that answered 200 with no content) is refused up front:
+// resetting onto it would silently empty the conversation's context.
+func InPlace(live *session.Session, store *session.Store, ag History, summary string) (*session.Session, error) {
+	if live == nil || store == nil || ag == nil {
+		return nil, fmt.Errorf("compact: in-place compaction needs a session, a store and an agent")
+	}
+	if err := Usable(summary); err != nil {
+		return nil, err
+	}
+
+	live.Messages = ag.Messages()
+	archive := live.Archive()
+	if err := store.Save(archive); err != nil {
+		return nil, fmt.Errorf("compact: save archive %s: %w", archive.ID, err)
+	}
+
+	if live.Title == "" {
+		live.Title = session.FirstUserTitle(store.Dir(), archive.ID)
+	}
+
+	ag.Reset(Bootstrap(summary))
+	live.Messages = withoutLeadingSystem(ag.Messages())
+	live.ParentID = archive.ID
+	live.Turns, live.ToolCalls, live.Usage = 0, 0, deepseek.Usage{}
+	if err := store.Save(live); err != nil {
+		return archive, fmt.Errorf("compact: save compacted %s: %w", live.ID, err)
+	}
+	return archive, nil
 }

@@ -51,7 +51,7 @@ API 密钥的查找优先级从高到低：
 | `push_webhooks` | array | 推送通知 webhook 配置（见 [guide-webhooks.md](guide-webhooks.md)）| 只读 |
 | `session_notify_seconds` | int | 交互回合持续超过此秒数时触发推送通知。缺省 = 60s，设为 0 禁用 | 只读 |
 | `safety_check` | string | DeepSeek 模型安全校验（只认 `"high"` 一档；缺省/空 = 关）。命中拒答时回合内记 `[safety: 拒答（safety_check 命中）]`。**会话启动读一次**，不支持对话中切换（见下文「模型安全校验」）| 只读 |
-| `auto_compact` | object | 自动压缩触发点（`at_tokens` 绝对 token 数 / `at_fraction` 占模型窗口的比例；缺省 = 关）。见 [guide-budget.md](guide-budget.md) §2.5 | 只读（`at_tokens` / `at_fraction` 两子键可写 · live） |
+| `auto_compact` | object | 自动压缩触发点（`at_tokens` 绝对 token 数 / `at_fraction` 占模型窗口的比例；缺省 = 关）。见 [guide-budget.md](guide-budget.md) §2.5 | 只读（`at_tokens` / `at_fraction` 两子键可写 · live；已在跑的 `seek acp` 需重启才生效） |
 | `agents` | object | 子代理类型的默认路由覆写（见下节；键 = 类型名，值 = 仅路由旋钮）| 只读 |
 | `serve` | object | `seek serve` 的常驻姿态（下列四个子键）。段缺省 = 全默认。**进程启动读一次** | 只读 |
 | `serve.max_concurrency` | int | 全局并发子进程上限，1..16；0/缺省 = 执行器默认（4）。**写后需重启 `seek serve`** | 可写 · restart |
@@ -295,7 +295,7 @@ seek --provider=opendesign                 # 交互式终端里等价：缺 key 
  "serve.yolo": true, "serve.projects": ["/path/to/project"]}
 ```
 
-- **响应带生效面**：`{applied, live, restart}`。`live` = 下一条消息即生效（`default_provider` / `model` / `temperature` / `auto_compact` —— 服务端每条消息派生的 `seek -p` 子进程启动时重读 config.json）；`restart` = 需重启 `seek serve`（`serve.max_concurrency` / `serve.yolo` / `serve.web_addr` / `serve.projects`）。
+- **响应带生效面**：`{applied, live, restart}`。`live` = 下一条消息即生效（`default_provider` / `model` / `temperature` / `auto_compact` —— 服务端每条消息派生的 `seek -p` 子进程启动时重读 config.json；长驻的 `seek acp` 只在启动时读，`auto_compact` 对它要重启才生效）；`restart` = 需重启 `seek serve`（`serve.max_concurrency` / `serve.yolo` / `serve.web_addr` / `serve.projects`）。
 - **白名单外的键一律 `-32602` 拒绝并点名**，不静默忽略；同一个调用里混入未知键则整次拒写。
 - **校验**：provider 必须是现有车道名；`temperature ∈ [0,2]` 或 `null`（null = 文件里去掉该键，请求体不发 `temperature`，前缀缓存口径）；`serve.max_concurrency` 为 `1..16` 或 `0`（= 执行器默认）；`serve.web_addr` 走与监听同一个 loopback/tailnet 校验闸；`auto_compact` 阈值 ≥ 1000 tokens 或 `(0,1]` 比例；`serve.projects` 必须是**存在的绝对路径**。被拒的调用**不落盘**（文件字节不变）。
 - **未知键零损失**：写口按 `map[string]json.RawMessage` 读原文件、只改白名单键、再写回 —— 本版本不认识的顶层键与 `serve` 子键原样保留（不走 `Load→Save`，那条路会把它们抹掉）。原子写与 0600 复用 `config.Save` 的 tmp+rename 形制。

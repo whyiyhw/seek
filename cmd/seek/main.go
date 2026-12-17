@@ -2242,6 +2242,11 @@ func run() error {
 				}
 				return out, true
 			},
+			// auto_compact: the same resolver (and $SEEK_AUTO_COMPACT
+			// override) the TUI and print lanes read, loaded once at lane
+			// start like every other standing posture (acp_compact.go).
+			autoCompactAt: acpAutoCompactAt(),
+			hooks:         hooksReg,
 		})
 	}
 
@@ -3449,6 +3454,13 @@ type acpBackend struct {
 	// on session/load (acp_toolimage.go). nil (test literals) = no image
 	// content on cards.
 	imageLoad deepseek.ImageLoader
+	// autoCompactAt resolves the auto_compact trigger for a model (0 = off)
+	// — the same config.AutoCompactThreshold resolver the TUI and print
+	// lanes read (acp_compact.go). nil (test literals) = never compacts.
+	autoCompactAt func(model string) int
+	// hooks fires PreCompact before the summariser, like the other lanes.
+	// nil skips it.
+	hooks *hooks.Registry
 }
 
 // acpSession is one live ACP session's per-session state — everything
@@ -4563,6 +4575,7 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 		pendingErr error
 		finish     string // AgentEnd.Finish — the final turn's upstream finish reason
 		sawEnd     bool
+		lastUsage  deepseek.Usage // the last TurnEnd's usage — the auto-compact reading
 	)
 	// termIDFor is the terminal lookup acpUpdate uses to attach the
 	// protocol's terminal content block to a bash card. nil when the lane
@@ -4648,6 +4661,7 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 			for _, u := range b.ctxMeter.update(p.SessionID, b.ag.Model(), e.Usage) {
 				sendU(u)
 			}
+			lastUsage = e.Usage
 			b.saveTurn()
 		}
 	}
@@ -4681,6 +4695,12 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 		pendingErr = nil
 	}
 	b.saveTurn()
+	// Auto-compact (acp_compact.go): only a turn that completed — a fatal
+	// error or a cancel never rewrites history — and before the title /
+	// termination frames, so the frame stays last ahead of the response.
+	if pendingErr == nil && ctx.Err() == nil {
+		b.maybeAutoCompact(ctx, p.SessionID, lastUsage, sendU)
+	}
 	// Session title once it is derivable (after the first saved turn).
 	// Wire-only, and sent BEFORE the termination frame so that frame stays
 	// the last thing ahead of the response.
@@ -5420,6 +5440,9 @@ type acpOptions struct {
 	// step and answer the snapshot. nil in tests that do not exercise the
 	// plan tool.
 	planReset func() ([]agent.PlanStep, bool)
+	// autoCompactAt / hooks: see the acpBackend fields of the same names.
+	autoCompactAt func(model string) int
+	hooks         *hooks.Registry
 }
 
 // runACP serves the Agent Client Protocol over stdio (v7 柱 P) so any ACP
@@ -5496,6 +5519,8 @@ func runACP(ctx context.Context, o acpOptions) error {
 		planReset:     o.planReset,
 		startDir:      startDir,
 		imageLoad:     o.imageLoad,
+		autoCompactAt: o.autoCompactAt,
+		hooks:         o.hooks,
 	}
 	if o.planHook != nil {
 		o.planHook(b.applyPlanSubstate)

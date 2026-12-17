@@ -70,7 +70,8 @@ func (m *acpCtxMeter) update(sessionID, model string, u deepseek.Usage) []acp.Se
 }
 
 // reset forgets the crossing memory — called when session/load swaps a
-// different conversation into the process, so the resumed session's first
+// different conversation into the process (and after an auto-compact
+// replaces the history, acp_compact.go), so the resumed session's first
 // over-threshold turn fires its own alert instead of being compared
 // against a stranger's severity.
 func (m *acpCtxMeter) reset() { m.last = "" }
