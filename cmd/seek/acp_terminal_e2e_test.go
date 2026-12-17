@@ -135,13 +135,6 @@ func (c *terminalE2EClient) setClientEnv(kv ...string) {
 	c.clientEnv = append(c.clientEnv, kv...)
 }
 
-// terminalCalls is the terminal/* method sequence in arrival order.
-func (c *terminalE2EClient) terminalCalls() []string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return append([]string(nil), c.calls...)
-}
-
 // awaitRelease waits until this client has released a terminal.
 func (c *terminalE2EClient) awaitRelease(t *testing.T) {
 	t.Helper()

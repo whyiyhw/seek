@@ -178,7 +178,7 @@ try {
   ck('面板收起后输入卡片回来', g.shown.form, JSON.stringify(g.shown));
   if (g.hasHist) {
     // ③ 看历史（W6-5 起）：历史渲进 #hist，会话头回文档流、composer 仍贴底可用
-    const rowSel = `#sess-list .sess-row[data-sid="${sid}"]`;
+    const rowSel = `#sess-list .sess-row[data-sid="${sid}"] .sess-open`;
     await evalJS(`(() => { const r = document.querySelector(${JSON.stringify(rowSel)}); if (r) r.click(); return !!r; })()`);
     await until('历史视图开', () => evalJS(`document.body.classList.contains('viewing') && document.querySelectorAll('#hist .msg').length >= 1`), 8000);
     g = await geo();

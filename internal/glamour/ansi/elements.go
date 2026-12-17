@@ -221,7 +221,7 @@ func (tr *ANSIRenderer) NewElement(node ast.Node, source []byte) Element {
 	// Links
 	case ast.KindLink:
 		n := node.(*ast.Link)
-		isFooterLinks := !ctx.options.InlineTableLinks && isInsideTable(node)
+		isFooterLinks := isInsideTable(node)
 
 		var children []ElementRenderer
 		content, err := nodeContent(node, source)
@@ -246,7 +246,6 @@ func (tr *ANSIRenderer) NewElement(node ast.Node, source []byte) Element {
 
 		return Element{
 			Renderer: &LinkElement{
-				BaseURL:  ctx.options.BaseURL,
 				URL:      string(n.Destination),
 				Children: children,
 				SkipHref: isFooterLinks,
@@ -255,7 +254,7 @@ func (tr *ANSIRenderer) NewElement(node ast.Node, source []byte) Element {
 	case ast.KindAutoLink:
 		n := node.(*ast.AutoLink)
 		u := string(n.URL(source))
-		isFooterLinks := !ctx.options.InlineTableLinks && isInsideTable(node)
+		isFooterLinks := isInsideTable(node)
 
 		var children []ElementRenderer
 		nn := n.FirstChild()
@@ -305,7 +304,7 @@ func (tr *ANSIRenderer) NewElement(node ast.Node, source []byte) Element {
 	case ast.KindImage:
 		n := node.(*ast.Image)
 		text := string(n.Text(source)) //nolint: staticcheck
-		isFooterLinks := !ctx.options.InlineTableLinks && isInsideTable(node)
+		isFooterLinks := isInsideTable(node)
 
 		if isFooterLinks {
 			if text == "" {
@@ -323,7 +322,6 @@ func (tr *ANSIRenderer) NewElement(node ast.Node, source []byte) Element {
 		return Element{
 			Renderer: &ImageElement{
 				Text:     text,
-				BaseURL:  ctx.options.BaseURL,
 				URL:      string(n.Destination),
 				TextOnly: isFooterLinks,
 			},

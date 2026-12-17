@@ -15,12 +15,8 @@ import (
 
 // Options is used to configure an ANSIRenderer.
 type Options struct {
-	BaseURL          string
-	WordWrap         int
-	TableWrap        *bool
-	InlineTableLinks bool
-	PreserveNewLines bool
-	Styles           StyleConfig
+	WordWrap int
+	Styles   StyleConfig
 }
 
 // ANSIRenderer renders markdown content as ANSI escaped sequences.
@@ -147,7 +143,12 @@ func isChild(node ast.Node) bool {
 	return false
 }
 
-func resolveRelativeURL(baseURL string, rel string) string {
+// resolveRelativeURL returns the text printed for a link or image href.
+// Nothing sets a base any more, but the resolution stays: against the empty
+// base it is not the identity — a document-relative reference comes out
+// root-absolute ("docs/x.md" → "/docs/x.md") and re-encoded — and that is
+// the text the TUI prints today (c_ahdsc6).
+func resolveRelativeURL(rel string) string {
 	u, err := url.Parse(rel)
 	if err != nil {
 		return rel
@@ -156,10 +157,5 @@ func resolveRelativeURL(baseURL string, rel string) string {
 		return rel
 	}
 	u.Path = strings.TrimPrefix(u.Path, "/")
-
-	base, err := url.Parse(baseURL)
-	if err != nil {
-		return rel
-	}
-	return base.ResolveReference(u).String()
+	return (&url.URL{}).ResolveReference(u).String()
 }

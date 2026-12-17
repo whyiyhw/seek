@@ -350,3 +350,56 @@ func TestName(t *testing.T) {
 		t.Fatalf("Name() = %q, want plan", got)
 	}
 }
+
+// TestAbandonInProgress_ResetsTheRunningStep pins the cancel-time reset
+// (c_ypfwjz): a step the cancelled turn was running goes back to pending,
+// the active marker clears, and a settled plan reports changed=false so
+// the ACP lane owes the client no frame.
+func TestAbandonInProgress_ResetsTheRunningStep(t *testing.T) {
+	t.Parallel()
+	tool := New(nil)
+	tool.Seed([]string{"one", "two"})
+	if _, err := tool.Execute(context.Background(), mustRaw(t, "start", 1)); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	steps, changed := tool.AbandonInProgress()
+	if !changed {
+		t.Fatal("changed = false, want true (a step was in_progress)")
+	}
+	if len(steps) != 2 || steps[0].Status != StatusPending || steps[1].Status != StatusPending {
+		t.Fatalf("steps after abandon = %+v, want both pending", steps)
+	}
+	if _, cur := tool.Snapshot(); cur != -1 {
+		t.Fatalf("currentIdx = %d, want -1", cur)
+	}
+
+	// Second call: nothing is running, nothing changed — no frame owed.
+	if _, changed := tool.AbandonInProgress(); changed {
+		t.Fatal("changed = true on a settled plan; the ACP lane would send a no-op plan frame")
+	}
+}
+
+// TestAbandonInProgress_KeepsCompletedWork: only the RUNNING step is
+// abandoned. A completed step stays completed, so the client's list keeps
+// showing what the cancelled turn did manage to finish.
+func TestAbandonInProgress_KeepsCompletedWork(t *testing.T) {
+	t.Parallel()
+	tool := New(nil)
+	tool.Seed([]string{"one", "two"})
+	if _, err := tool.Execute(context.Background(), mustRaw(t, "start", 1)); err != nil {
+		t.Fatalf("start 1: %v", err)
+	}
+	if _, err := tool.Execute(context.Background(), mustRaw(t, "complete", 1)); err != nil {
+		t.Fatalf("complete 1: %v", err)
+	}
+	if _, err := tool.Execute(context.Background(), mustRaw(t, "start", 2)); err != nil {
+		t.Fatalf("start 2: %v", err)
+	}
+	steps, changed := tool.AbandonInProgress()
+	if !changed {
+		t.Fatal("changed = false, want true")
+	}
+	if steps[0].Status != StatusCompleted || steps[1].Status != StatusPending {
+		t.Fatalf("steps = %+v, want completed + pending", steps)
+	}
+}

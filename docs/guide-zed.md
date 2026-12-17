@@ -498,7 +498,7 @@ acp: mcp closed 1 server(s)
 // → {"output":"…","truncated":false,"exitStatus":{"exitCode":0}}
 ```
 
-超时档位（`internal/acp/terminal.go`）：create 30s、output 5s、kill 5s、release 5s；`wait_for_exit` 用**该命令自己的 timeout**（bash 已夹到 100ms–10m，且不低于 1s）。命令超时 → `terminal/kill`，结果照本地路径的形态报 `TIMED OUT` + `exit=-1`；回合被取消（Esc / `session/cancel`）→ 同样 `terminal/kill`（客户端的进程不许活过回合），但**不**报 `TIMED OUT`。两条路径的方法序都是 `create → wait_for_exit → kill → output → release`。`release` 只在**最后一次 `tool_call_update` 写出之后**发（Paseo 的 `extractTerminalContent(content, terminals)` 按 terminalId 查它自己的活表，release 早了卡片就空）。
+超时档位（`internal/acp/terminal.go`）：create 30s、output 5s、kill 5s、release 5s；`wait_for_exit` 用**该命令自己的 timeout**（bash 已夹到 100ms–10m，且不低于 1s）。命令超时 → `terminal/kill`，结果照本地路径的形态报 `TIMED OUT` + `exit=-1`；回合被取消（Esc / `session/cancel`）→ 同样 `terminal/kill`（客户端的进程不许活过回合），但**不**报 `TIMED OUT`——报 `, CANCELLED — the user cancelled the turn; this command did not finish`，且收尾的 `tool_call_update` status 是 `failed` 而不是 `completed`（c_ypfwjz：ACP v1 的 status 枚举没有 cancelled 成员，两半合起来才既诚实又可区分）。两条路径的方法序都是 `create → wait_for_exit → kill → output → release`。`release` 只在**最后一次 `tool_call_update` 写出之后**发（Paseo 的 `extractTerminalContent(content, terminals)` 按 terminalId 查它自己的活表，release 早了卡片就空）。
 
 **卡片**：bash 的收尾 `tool_call_update` 追加 `content:[{"type":"terminal","terminalId":"…"}]` **与** `_meta:{"seek":{"terminal":{"terminalId":"…","command":"…","cwd":"…"}}}`（终端的真实 argv 是下面的 `env -i …` 包装，所以用户可见的命令/cwd 在这里给一份结构化的；命名空间 `seek` 与 `usage_update` 的 `_meta.seek.ctx` 同例——update 级 `_meta` 是共享命名空间，Zed 就从里面直读自己的 `terminal_output` / `terminal_exit`）。`rawOutput` 仍在（模型侧文本兜底，也是没有终端通道的客户端的唯一来源）。`buildShellToolDetail` 优先读 terminal 的 output/exitCode，其次回落 rawOutput，两级共存。
 

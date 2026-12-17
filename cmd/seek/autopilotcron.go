@@ -185,6 +185,13 @@ func (c llmChatClient) Chat(ctx context.Context, req *deepseek.ChatRequest) (*de
 		Model:     req.Model,
 		Messages:  msgs,
 		MaxTokens: req.MaxTokens,
+		// Temperature rides through verbatim: nil stays "no key on the
+		// wire" (byte-identical to the pre-knob request), and the judge
+		// lane's explicit 0 arrives as a real, different request. Dropping
+		// it here would silently un-pin the judge lane's determinism knob
+		// on every second-tier provider — the pin would look applied (it
+		// is in _meta) while the wire never carried it.
+		Temperature: req.Temperature,
 		// The OpenCode Go lane's client contract: without this the
 		// real endpoint 400s (MissingSessionID) before any token is
 		// produced — see the field comment. Stable across the run's

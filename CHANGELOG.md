@@ -2,6 +2,13 @@
 
 ## 已进 main、未部署
 - c_4e6y7k：seek·统计·改进：趋势图「缓存」折线拿 warn 琥珀当系列色，同屏命中率条却是 ok 绿（08/15/22/29）
+- c_3tlzt6：叙事稿提炼：seek
+- c_l3xhi3：v0.16.0 减法卡（第 7 刀）：glamour fork 收缩 + 2026-12 死码裁决
+- c_zjvbvt：v0.16.0 功能卡：judge-engine 剩余工作项 2/3/4/5后半/6（winnow 前置）
+- c_ahdsc6：glamour ansi.Options 半截清理：BaseURL/TableWrap/PreserveNewLines 三字段已无写入方，读分支仍在
+- c_ypfwjz：ACP：被 session/cancel 打断的工具调用在线上报 completed，且 plan 步停在 in_progress
+- c_3ygovq：seek·改进：会话行与工作区头是 div[role=button]，里面还嵌着真按钮（嵌套交互控件）
+- c_tpeyqk：seek·手机宽：Markdown 表格收尾 hash 列横滚硬切、无任何滚动提示（13/27）
 
 ## v0.16.0（2026-12-14）
 

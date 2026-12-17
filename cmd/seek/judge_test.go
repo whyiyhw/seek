@@ -106,11 +106,23 @@ func TestParseJudgeFlags_Table(t *testing.T) {
 			errHint: "between 1 and",
 		},
 		{
-			// The flag this card deliberately does NOT wire (later card
-			// §6-6): it must die as an unknown flag, exit 2, not silently
-			// convert the run into one with no isolation.
-			name:    "unknown flag isolated",
-			args:    []string{"--rubric", "r", "--isolated"},
+			// --isolated is ACCEPTED (PRD §3.1 / §6-6, card c_zjvbvt): it
+			// declares the guarantee this lane already keeps, so it must
+			// parse and change nothing. The "unknown flag" shape is
+			// covered by the next case with a genuinely undefined name.
+			name: "isolated accepted",
+			args: []string{"--rubric", "r", "--isolated"},
+			check: func(t *testing.T, o judgeOptions) {
+				if !o.isolated {
+					t.Fatalf("isolated = false after --isolated")
+				}
+			},
+		},
+		{
+			// A name nobody defines stays a usage error (exit 2) — the
+			// flag set is closed, it just grew the one published flag.
+			name:    "unknown flag",
+			args:    []string{"--rubric", "r", "--nosuchflag"},
 			wantErr: true,
 			errHint: "not defined",
 		},
@@ -176,7 +188,7 @@ func TestJudgeHelp_DocumentsExitCodes(t *testing.T) {
 		t.Fatalf("judge help: %v\n%s", err, errBuf.String())
 	}
 	text := out.String()
-	for _, want := range []string{"seek judge", "--rubric", "--parallel", "--max-cost", "Exit codes", "1  the file is complete", "2  usage", "3  --max-cost reached"} {
+	for _, want := range []string{"seek judge", "--rubric", "--parallel", "--max-cost", "--isolated", "Exit codes", "1  the file is complete", "2  usage", "3  --max-cost reached"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("help is missing %q:\n%s", want, text)
 		}
@@ -265,15 +277,8 @@ var budgetUsage = &deepseek.Usage{
 	TotalTokens:      1_100_000,
 }
 
-// writeSSEJSON emits the minimal OpenAI-compatible stream: one content
-// delta, a finish chunk carrying usage, then [DONE].
-func writeSSEJSON(t *testing.T, w http.ResponseWriter, content string) {
-	t.Helper()
-	writeSSEJSONUsage(t, w, content, nil)
-}
-
-// writeSSEJSONUsage is writeSSEJSON with an optional usage block. A nil
-// override keeps the tiny default (10/2/12) every non-budget test relies on.
+// writeSSEJSONUsage emits the minimal OpenAI-compatible stream: one
+// content delta, a finish chunk carrying usage, then [DONE].
 func writeSSEJSONUsage(t *testing.T, w http.ResponseWriter, content string, u *deepseek.Usage) {
 	t.Helper()
 	quoted, err := json.Marshal(content)
@@ -595,7 +600,7 @@ func TestJudgeE2E_UsageErrorsExitTwo(t *testing.T) {
 		{"rubric gone", []string{"--rubric", filepath.Join(workDir, "nope.md")}, "rubric"},
 		{"parallel too high", []string{"--rubric", rubric, "--parallel", "17"}, "between 1 and"},
 		{"parallel zero", []string{"--rubric", rubric, "--parallel", "0"}, "between 1 and"},
-		{"unknown flag", []string{"--rubric", rubric, "--isolated"}, "not defined"},
+		{"unknown flag", []string{"--rubric", rubric, "--nosuchflag"}, "not defined"},
 		{"positional mixed in", []string{rubric, "--rubric", rubric}, "unexpected positional"},
 	}
 	for _, tc := range cases {
@@ -946,6 +951,82 @@ func TestJudgeE2E_FileInFileOut(t *testing.T) {
 	}
 }
 
+// ---- persistence: the judge lane leaves no trace ---------------------
+
+// treeSnapshot records every file (path + size) under root, so a run's
+// footprint can be diffed without hashing 11k files (the real ~/.seek on
+// this machine is large; Size + path is enough to spot a NEW file, and a
+// new file is the thing acceptance ④ forbids).
+func treeSnapshot(t *testing.T, root string) map[string]int64 {
+	t.Helper()
+	snap := make(map[string]int64)
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			if os.IsPermission(err) {
+				return nil // a session this user can't read is not our footprint
+			}
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			return nil
+		}
+		snap[path] = info.Size()
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", root, err)
+	}
+	return snap
+}
+
+// diffSnapshots returns the files present in after but not before (a
+// changed size counts too — a run that overwrote state also left a trace).
+func diffSnapshots(before, after map[string]int64) []string {
+	var out []string
+	for p, size := range after {
+		if b, ok := before[p]; !ok || b != size {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// TestJudgeE2E_LeavesSeekHomeUntouched is acceptance ④ (PRD §6 test bar:
+// 零状态 — "跑完 ~/.seek 除 --memory=rw 外无任何新增文件") against a
+// SEEDED home rather than an empty one. An empty SEEK_HOME proves
+// nothing: the lane could create ~/.seek/sessions/ and still show a
+// single entry. Here the home already holds the machine-local state a
+// seeded user has (soul.md, a skill, mcp.json, AGENTS.md, a project
+// memory dir), and the judge run must add nothing and overwrite nothing.
+func TestJudgeE2E_LeavesSeekHomeUntouched(t *testing.T) {
+	workDir := t.TempDir()
+	seedMemoryFixture(t, workDir) // soul.md + skills/ + mcp.json + AGENTS.md
+	seedProjectMemory(t, "", workDir)
+	rubric := writeRubric(t, workDir)
+	b := newJudgeBackend(t, 0)
+
+	before := treeSnapshot(t, workDir)
+	in := strings.Join([]string{
+		`{"id":"a1","text":"ITEM1-KEEP"}`,
+		`{"id":"a2","text":"ITEM2-DROP"}`,
+	}, "\n") + "\n"
+	stdout, stderr, code := runJudgeE2E(t, b.srv.URL, workDir, in, "--rubric", rubric)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	readVerdictLines(t, stdout) // the run really happened
+
+	after := treeSnapshot(t, workDir)
+	if added := diffSnapshots(before, after); len(added) > 0 {
+		t.Fatalf("the judge run wrote %d file(s) under SEEK_HOME (zero-state contract, PRD §6):\n%v",
+			len(added), added)
+	}
+}
+
 // TestJudgeE2E_EmptyInputStillEmitsMeta: an empty batch is still a
 // valid file — one _meta line, exit 0. A caller reading cost/audit
 // fields must not have to special-case "no items".
@@ -978,6 +1059,69 @@ type chatterFunc func(context.Context, *deepseek.ChatRequest) (*deepseek.ChatRes
 
 func (f chatterFunc) Chat(ctx context.Context, req *deepseek.ChatRequest) (*deepseek.ChatResponse, error) {
 	return f(ctx, req)
+}
+
+// TestJudgeStream_InterruptedMidFlightKeepsEveryLineLegal is the PRD §6
+// test bar's cancellation clause at the CLI layer: the ctx dies WHILE a
+// call is in flight (the Esc/Ctrl-C shape), and the file that lands on
+// disk must still be a complete, parseable JSONL — one row per input line
+// (in-flight rows become "not judged"), then `_meta`.
+//
+// Unlike the pre-cancelled test below this one exercises the real path: a
+// worker is mid-call when the ctx fires. That is exactly where a half
+// line could be written (a partial emit), and where an in-flight row
+// could silently vanish from the file.
+func TestJudgeStream_InterruptedMidFlightKeepsEveryLineLegal(t *testing.T) {
+	started := make(chan struct{})
+	var once sync.Once
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	chat := chatterFunc(func(c context.Context, _ *deepseek.ChatRequest) (*deepseek.ChatResponse, error) {
+		// Entry 1 blocks until the ctx dies — the Ctrl-C-during-a-call
+		// shape. It returns ctx.Err(), exactly like a real client whose
+		// in-flight request was cut.
+		once.Do(func() { close(started) })
+		<-c.Done()
+		return nil, c.Err()
+	})
+	j, err := judge.New(chat, "m", "rubric")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	in := strings.NewReader(`{"id":"a1","text":"slow"}` + "\n" + `{"id":"a2","text":"never"}` + "\n")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-started
+		cancel()
+	}()
+	if _, _, err := judgeStream(ctx, j, in, &out, 2, 0); err != nil {
+		t.Fatalf("judgeStream: %v", err)
+	}
+	<-done
+
+	lines := readVerdictLines(t, out.String()) // fails on any half line
+	if len(lines) != 3 {
+		t.Fatalf("got %d lines, want 2 rows + _meta (no input lost to the cut):\n%s", len(lines), out.String())
+	}
+	for i, want := range []string{"a1", "a2"} {
+		if got := fieldStr(t, lines[i], "id"); got != want {
+			t.Errorf("row %d id = %q, want %q", i, got, want)
+		}
+		if e := fieldStr(t, lines[i], "error"); e == "" {
+			t.Errorf("row %d = %v, want an error row (the call was cut)", i, lines[i])
+		}
+	}
+	if v := fieldStr(t, lines[0], "verdict"); v != "" {
+		t.Errorf("in-flight row resolved a verdict %q despite the cancel", v)
+	}
+	m := metaOf(t, lines)
+	if got := fieldInt(t, m, "items"); got != 2 {
+		t.Errorf("_meta.items = %d, want 2 (both input lines are accounted for)", got)
+	}
 }
 
 // TestJudgeStream_CancelledContextEmitsARowForEveryEntry keeps the "no

@@ -60,3 +60,30 @@ func TestSanitizeHTML_StrictTextOnly(t *testing.T) {
 		}
 	}
 }
+
+// resolveRelativeURL lost its base parameter (c_ahdsc6: nothing ever set
+// it), but the empty-base resolution is not the identity — a document-
+// relative href comes out root-absolute and re-encoded — and that rewrite
+// is the text the TUI prints. Expected values were produced by the
+// pre-change two-argument form with an empty base.
+func TestResolveRelativeURL_EmptyBaseIsNotIdentity(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"docs/foo.md", "/docs/foo.md"},
+		{"./docs/foo.md", "/docs/foo.md"},
+		{"../x", "/x"},
+		{"a/../b", "/b"},
+		{"/etc/x", "/etc/x"},
+		{"a?x=1", "/a?x=1"},
+		{"a%20b", "/a%20b"},
+		{"é/ü", "/%C3%A9/%C3%BC"},
+		{"#frag", "#frag"},
+		{"https://e.com/a?b=c#d", "https://e.com/a?b=c#d"},
+		{"mailto:a@b.c", "mailto:a@b.c"},
+		{"%zz", "%zz"}, // unparsable: printed as written
+	}
+	for _, c := range cases {
+		if got := resolveRelativeURL(c.in); got != c.want {
+			t.Errorf("resolveRelativeURL(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
