@@ -246,7 +246,6 @@ func (tr *ANSIRenderer) NewElement(node ast.Node, source []byte) Element {
 
 		return Element{
 			Renderer: &LinkElement{
-				BaseURL:  ctx.options.BaseURL,
 				URL:      string(n.Destination),
 				Children: children,
 				SkipHref: isFooterLinks,
@@ -323,7 +322,6 @@ func (tr *ANSIRenderer) NewElement(node ast.Node, source []byte) Element {
 		return Element{
 			Renderer: &ImageElement{
 				Text:     text,
-				BaseURL:  ctx.options.BaseURL,
 				URL:      string(n.Destination),
 				TextOnly: isFooterLinks,
 			},
