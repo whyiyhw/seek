@@ -355,6 +355,8 @@ async function shot(seqNo, panelKey, label, theme, view) {
   if (panelKey === 'chat-rich') {
     // 工具块折行是 06/20（1440px）与 13/27（390px）两条验收的几何凭据（c_ahwp5c）。
     try { entry.toolpre = await toolPreProbe(); } catch (e) { entry.toolpre = { ok: null, why: e.message }; }
+    // 表格横滚几何同理（c_tpeyqk：13/27 手机宽的 hash 列被右缘齐边切断又没有提示）。
+    try { entry.mdtable = await mdTableProbe(); } catch (e) { entry.mdtable = { ok: null, why: e.message }; }
   }
   try {
     const r = await call('Page.captureScreenshot',
@@ -387,6 +389,53 @@ async function toolPreProbe() {
                  hashes: (p.textContent.match(/[0-9a-f]{64}/g) || []).length };
       }),
     };
+  })()`);
+}
+
+// 表格横滚几何探针（c_tpeyqk：手机宽表格收尾的 hash 列被右缘硬切、又不出任何
+// 滚动提示，只记录不拦，进 manifest.shots[].mdtable）。判据按卡面验收①：
+// 「要么完整可见，要么右缘有可见的横滚提示」——每张表要么 sw ≤ cw（没东西被切），
+// 要么三件事同时成立：溢出的那段真能滚到（last = 浏览器 clamp 到的末位 = max）、
+// 滚到末位时最后一个单元格的右缘正落在容器右缘（endRight，末列不再是「被切一半」）、
+// 静止态真的画着右缘渐隐（fade 读 computed mask）。只溢出不给提示 = 本卡的原始
+// 缺陷形状，ok 报 false。
+// 注意口径：探针比的是「内容末梢 vs 容器右缘」，不是「末列整格塞进视口」——末列是
+// 64 位 hash + nowrap，格子本身 496px 就比 287px 的视口宽，整格塞进视口永远不可能
+// （首轮返工就在这儿把 ok 判错）。末位状态下格左缘可以为负（还能往回滚），
+// 关键是不再有东西留在右缘之外。
+// 探针真滚一次再复位：末尾复位到原 scrollLeft 并同步派发 scroll 事件，让 mdHint
+// 把状态类算回去——13/27 的镜头不受影响。
+async function mdTableProbe() {
+  return evalJS(`(() => {
+    const wraps = [...document.querySelectorAll('#hist .md-tbl')];
+    if (!wraps.length) return { ok: null, why: '无 .md-tbl（表格未进 DOM）' };
+    const items = wraps.map(w => {
+      const cs = getComputedStyle(w);
+      const overflow = w.scrollWidth - w.clientWidth;
+      const it = {
+        sw: w.scrollWidth, cw: w.clientWidth, max: Math.max(0, overflow),
+        bar: w.offsetHeight - w.clientHeight,   // 布局里给滚动条留的带（无头不画 overlay 条）
+        cls: w.className,
+        fade: cs.maskImage !== 'none' || cs.webkitMaskImage !== 'none',
+        hashes: (w.textContent.match(/[0-9a-f]{64}/g) || []).length,
+      };
+      const keep = w.scrollLeft;
+      w.scrollLeft = w.scrollWidth;            // 浏览器 clamp 到真实末位
+      it.last = Math.round(w.scrollLeft);
+      const box = w.getBoundingClientRect();
+      const right = box.left + w.clientWidth;
+      const cells = w.querySelectorAll('tr > *:last-child');
+      it.endRight = [...cells].every(c => c.getBoundingClientRect().right <= right + 1);
+      // 滚到尽头渐隐要摘掉：scroll 事件是异步的，探针里同步派发一次让 mdHint 重算。
+      w.dispatchEvent(new Event('scroll'));
+      it.endHint = !w.classList.contains('md-scroll-r');
+      w.scrollLeft = keep;
+      w.dispatchEvent(new Event('scroll'));
+      return it;
+    });
+    const good = it => it.max <= 1
+      || (it.fade && it.last >= it.max - 1 && it.endRight && it.endHint);
+    return { ok: items.every(good), items };
   })()`);
 }
 

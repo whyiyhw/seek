@@ -194,6 +194,28 @@
   .md-tbl th, .md-tbl td { padding: 4px 10px; text-align: left; vertical-align: top;
     border-bottom: 1px solid var(--seek-line); white-space: normal; overflow-wrap: anywhere; }
   .md-tbl th { border-bottom-color: var(--seek-line-focus); color: var(--seek-fg-soft); font-weight: 600; }
+  /* 横滚提示（c_tpeyqk）：.md-tbl 的横滚是 c_wmiifc 拍过的，缺的是「右边还有内容」的
+     线索——macOS 的覆盖式滚动条只在滚动时出现，右缘齐边切掉的 64 位 hash 看起来就是
+     完整的一列（同 .tpre 那条，c_mrdc7c / c_ahwp5c 家族；SKILL 口径「溢出/截断且无可见
+     线索」）。收尾列是 hash，不走折行口径（折行把一行表格撕成四五行），保留横滚 + 补提示：
+     ① 右缘渐隐（承重的那条）：mdHint 按几何打 md-scroll-r / md-scroll-l，滚到尽头摘掉——
+        溢出的最后 28px 由实心渐变到透明，读者一眼看出「右边还有」。渐隐放基线不放断点块：
+        桌面上溢出的表同样需要线索，桌面常态的表不溢出、两个类根本不出现（06/20 零变化，
+        凭据是 manifest.shots[].mdtable：sw 768 = cw 768）。
+     ② 细滚动条（辅助线索，只管真机）：::-webkit-scrollbar 自绘 = 经典条；刻意不写
+        scrollbar-width / scrollbar-color——两条并存时 Chrome 按标准属性走 overlay 条，
+        自绘规则整条被忽略（实测布局带 11px → 8px）。无头截图这条路画不出条（见 pitfalls
+        「自绘滚动条在无头截图里是空白带」），所以验收与回归只认 ① 的渐隐。 */
+  .md-tbl::-webkit-scrollbar { height: 8px; }
+  .md-tbl::-webkit-scrollbar-thumb { background: var(--seek-line-focus); border-radius: 999px; }
+  .md-tbl::-webkit-scrollbar-track { background: transparent; }
+  .md-tbl.md-scroll-r { -webkit-mask-image: linear-gradient(to right, rgba(0,0,0,1) calc(100% - 28px), transparent);
+                         mask-image: linear-gradient(to right, rgba(0,0,0,1) calc(100% - 28px), transparent); }
+  .md-tbl.md-scroll-l { -webkit-mask-image: linear-gradient(to right, transparent, rgba(0,0,0,1) 28px);
+                        mask-image: linear-gradient(to right, transparent, rgba(0,0,0,1) 28px); }
+  .md-tbl.md-scroll-l.md-scroll-r {
+    -webkit-mask-image: linear-gradient(to right, transparent, rgba(0,0,0,1) 28px, rgba(0,0,0,1) calc(100% - 28px), transparent);
+    mask-image: linear-gradient(to right, transparent, rgba(0,0,0,1) 28px, rgba(0,0,0,1) calc(100% - 28px), transparent); }
  
   .msg h1, #ag-last h1, #mem-content h1 {
     font-size: 21px; line-height: 30px; font-weight: 700; margin: 10px 0 4px; }
@@ -857,15 +879,18 @@
      --seek-line-ctl，勾形用两层斜向渐变画在 16×16 的内区里——不用伪元素（Safari 不给
      input 渲染伪元素），不用 data: SVG（勾色要跟 --seek-cta-fg 换主题）。两层的盒子都以
      x=6 的竖线收口：竖切线过两臂中心线的交点，拼出来的恰是斜接的拐角。这里不写 width：
-     定宽归上面两条规则；圆角取刻度上最近的 8px。 */
+     定宽归上面两条规则；圆角取刻度上最小的一档 4px（c_npkfa5）：18px 的盒子配 8px 圆角
+     就成了圆环，单个圆形是 radio 的惯例——可开可关的开关在这里给错了类型提示，圆角方形
+     才读得出「勾选」而不是「单选」；勾形几何中心随之回落（原先为上 3.25 / 下 4.25 的偏置，
+     现上下各 3.75，居中）。 */
   .set-switch input[type="checkbox"] { appearance: none; -webkit-appearance: none; margin: 0; padding: 0;
-             border: 1px solid var(--seek-line-ctl); border-radius: 8px; background: var(--seek-inset); }
+             border: 1px solid var(--seek-line-ctl); border-radius: 4px; background: var(--seek-inset); }
   .set-switch input[type="checkbox"]:checked { border-color: var(--seek-cta); background-color: var(--seek-cta);
              background-image:
                linear-gradient(45deg, transparent 31%, var(--seek-cta-fg) 31%, var(--seek-cta-fg) 69%, transparent 69%),
                linear-gradient(-45deg, transparent 41%, var(--seek-cta-fg) 41%, var(--seek-cta-fg) 59%, transparent 59%);
              background-size: 3px 4.5px, 7px 8.5px;
-             background-position: 3px 7.25px, 6px 3.25px;
+             background-position: 3px 7.75px, 6px 3.75px;
              background-repeat: no-repeat; }
   /* 强制色模式（Windows 高对比）下系统接管填充与框线，渐变勾会消失——交还原生画法。 */
   @media (forced-colors: active) { .set-switch input[type="checkbox"] { appearance: auto; -webkit-appearance: auto; } }
@@ -1430,8 +1455,29 @@ function mdCols(host) {
       c.classList.add(isText(c) ? 'md-wrap'
         : wide(c.textContent) > 24 && (prose || c.nextElementSibling) ? 'md-brk' : 'md-tok');
     }
+    if (!w.mdHinted) {
+      w.mdHinted = true;
+      w.addEventListener('scroll', () => mdHint(w), { passive: true });
+      // 渲染发生在挂载之前（renderBody 先建 DOM、调用方才 append），那时 clientWidth 与
+      // scrollWidth 都是 0——首算必然判「不溢出」。ResizeObserver 在拿到真实宽度的那一下
+      // 重算，也顺带管视口缩放与侧栏抽屉开合（这次 observation 不反馈，渐隐只改 mask）。
+      if (window.ResizeObserver) new ResizeObserver(() => mdHint(w)).observe(w);
+    }
+    mdHint(w);
   }
 }
+// 横滚提示（c_tpeyqk）：右缘渐隐按几何打类——右边还有内容给 md-scroll-r，左边滚过去了给
+// md-scroll-l，滚到哪边摘哪边（读者看得见「到头了」/「还能往回滚」）。类名在基线 CSS，
+// 桌面同样生效：桌面的表通常不溢出，这两个类根本不出现（06/20 零变化）。细滚动条只是
+// 第二道线索（CSS 画，真机上不溢出就没有条）。窗口缩放会改 cw，所以叠一次全局 resize 重算。
+function mdHint(w) {
+  w.classList.toggle('md-scroll-r', w.scrollWidth - w.clientWidth - w.scrollLeft > 1);
+  w.classList.toggle('md-scroll-l', w.scrollLeft > 1);
+}
+function mdHintAll() {
+  for (const w of document.querySelectorAll('.md-tbl')) mdHint(w);
+}
+window.addEventListener('resize', mdHintAll);
 function renderBody(el, text) {
   if (window.seekMD) { seekMD.render(el, text); mdCols(el); }
   else el.textContent = text;
