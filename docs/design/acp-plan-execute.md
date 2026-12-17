@@ -98,6 +98,10 @@ session/cancel → policy.SetPreApproved(false)（对应 TUI 的 Esc，RevokePla
 6. **兜底通道**：没有 elicitation 能力的客户端，经 request_permission 批准，结果同第 1 条。
 7. **畸形输入**：表单返回未知选项 id 或空回答等非回答，按取消处理并退出 plan（workflow → None，wire 推 default）——与 §5 的超时/断连/畸形语义同一条路径（e2e `MalformedAnswerIsCancel`）。
 8. load：`acpSessionModes(PlanExecute)` 返回 D1 选定的模式（单元测试）。
+9. **取消时「进行中的工具调用」与「进行中的步骤」各有一帧**（c_ypfwjz，实机取证 c_n4p44k run13 的 §F4）：
+   - 收尾的 `tool_call_update` **不得报 `completed`**。ACP v1 的 `ToolCallStatus` 没有 `cancelled` 成员，所以 status 取 `failed`（诚实的字面是「没跑完」），并在模型可见的 `rawOutput.output` 里带 `, CANCELLED — the user cancelled the turn; this command did not finish`（`bash.CancelledAnnotation`，常量、可解析，同 `[plan: approved]` 的先例）。**两半都要**：只有 failed 等于说「它坏了」，只有文本等于给一个没跑完的命令发成功卡。超时（`TIMED OUT`）走另一条路，绝不写成 cancelled——截止时间是命令的判决，取消是人的动作。
+   - 取消之后必须再发一个 `plan` 帧，把 `in_progress` 那步标回 `pending`（`planTool.AbandonInProgress()` 直接由 Prompt 收尾处发帧：那时 agent 的事件通道已经关掉，`EmitEvent` 不再可用）。否则客户端的任务行一直转圈，直到下一回合的 `plan(start)` 顺手 reset——那是 bug 的巧合掩盖，不是契约。
+   - e2e：`TestACPPlanExecE2E_CancelMarksToolCallAndReleasesPlanStep`（真二进制 + 脚本化后端，approve_batch → plan(start,1) → bash `sleep 60` → 执行中 `session/cancel`），单元侧 `TestBash_CancelledResult` / `TestACPUpdate_Mapping`（cancelled 与 TIMED OUT 两个方向）/ `TestAbandonInProgress_*`。
 
 ## 7. 要同步的文档
 

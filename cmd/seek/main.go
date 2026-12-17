@@ -2227,6 +2227,21 @@ func run() error {
 				planTool.Restore(steps, cur)
 			},
 			planHook: bridge.SetSubstateHook,
+			// The cancel-time plan reset (c_ypfwjz): abandon the step the
+			// cancelled turn was running. The policy gate is closed by the
+			// Prompt path itself (SetPreApproved(false)); this hook owns
+			// only the list state the client renders.
+			planReset: func() ([]agent.PlanStep, bool) {
+				steps, changed := planTool.AbandonInProgress()
+				if !changed {
+					return nil, false
+				}
+				out := make([]agent.PlanStep, len(steps))
+				for i, st := range steps {
+					out[i] = agent.PlanStep{Text: st.Text, Status: string(st.Status)}
+				}
+				return out, true
+			},
 		})
 	}
 
@@ -3369,6 +3384,14 @@ type acpBackend struct {
 	// session/load and on a session switch so plan(start|complete) acts on
 	// THIS session's approved plan. nil in tests that don't exercise it.
 	restorePlan func([]deepseek.Message)
+	// planReset is the turn-cancel hook (c_ypfwjz): it abandons whatever
+	// step was in_progress when the turn died and answers the plan
+	// snapshot + "did anything change". Prompt calls it directly (the
+	// agent's event channel is gone by then) and sends the `plan` frame
+	// itself, so the client's task list never keeps spinning on an
+	// in_progress row after session/cancel. nil in tests that don't
+	// exercise the plan tool.
+	planReset func() ([]agent.PlanStep, bool)
 
 	// --- multi-session state (ACP·P1-2, backlog ③) -------------------
 	//
@@ -4640,6 +4663,17 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 	// leave the gate open for the next prompt.
 	if ctx.Err() != nil {
 		b.policy.SetPreApproved(false)
+		// …and the plan list must not be left pointing at a step nobody is
+		// running (c_ypfwjz). The model's plan(complete) never arrived, the
+		// agent's event channel is gone, so this is the only place a
+		// cancelled step can be taken back to pending. Sent as a normal
+		// `plan` frame ahead of the termination frame, in the same order
+		// every other plan update of the turn took.
+		if b.planReset != nil {
+			if steps, changed := b.planReset(); changed {
+				sendU(acp.SessionUpdate{SessionID: p.SessionID, Update: acpPlanUpdate(steps)})
+			}
+		}
 	}
 	notice := ""
 	if pendingErr != nil && sawEnd && acp.IsLengthFinish(finish) {
@@ -4970,6 +5004,17 @@ func acpUpdate(sessionID, cwd string, ev agent.Event, termID func(callID string)
 	case agent.ToolExecEnd:
 		status := "completed"
 		if e.Err != nil {
+			status = "failed"
+		}
+		// A cancelled tool call is not a success either (c_ypfwjz). ACP v1's
+		// ToolCallStatus has no "cancelled" member, so the closing frame says
+		// "failed" — the honest word for "did not finish" — and the tool's
+		// own result text (rawOutput below) carries the ", CANCELLED — the
+		// user cancelled the turn" annotation that keeps an interruption
+		// distinguishable from a real failure. Without this, a `sleep 90`
+		// killed by session/cancel reported status:"completed" and the card
+		// read as "the command ran" (evidence c_n4p44k §F4).
+		if e.Err == nil && bash.CancelledResult(e.Result) {
 			status = "failed"
 		}
 		u := map[string]any{
@@ -5370,6 +5415,11 @@ type acpOptions struct {
 	// adjust → plan-analyze, cancel → none. nil in tests that do not
 	// exercise propose. docs/design/acp-plan-execute.md.
 	planHook func(func(string))
+	// planReset is the turn-cancel hook the lane's Prompt calls after a
+	// cancelled turn (see acpBackend.planReset): abandon the in_progress
+	// step and answer the snapshot. nil in tests that do not exercise the
+	// plan tool.
+	planReset func() ([]agent.PlanStep, bool)
 }
 
 // runACP serves the Agent Client Protocol over stdio (v7 柱 P) so any ACP
@@ -5443,6 +5493,7 @@ func runACP(ctx context.Context, o acpOptions) error {
 		// the agent at startup); every new session begins here.
 		effortDefault: o.ag.Effort(),
 		restorePlan:   o.restorePlan,
+		planReset:     o.planReset,
 		startDir:      startDir,
 		imageLoad:     o.imageLoad,
 	}

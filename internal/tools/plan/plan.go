@@ -185,6 +185,39 @@ func (t *Tool) Restore(steps []Step, currentIdx int) {
 	}
 }
 
+// AbandonInProgress is the turn-cancel hook (c_ypfwjz): a step that was
+// in_progress when the turn died (Esc / session/cancel) never got its
+// plan(complete), so it is reset to pending and the active marker cleared
+// — otherwise the client's task list spins on an in_progress row until the
+// model happens to call plan(start) again on a later turn.
+//
+// Deliberately does NOT notify the sink: the caller runs at the very end
+// of a cancelled turn, when the agent's event channel is closed (or about
+// to be), and an EmitEvent into it is a no-op at best and a blocked send
+// at worst. The ACP lane sends the `plan` frame itself from the returned
+// snapshot; the per-step gate is closed by the same cancellation path
+// (SetPreApproved(false)).
+//
+// Reporting (snapshot, changed=false) means there was no in_progress step
+// — no frame is owed, because nothing the client shows has changed.
+func (t *Tool) AbandonInProgress() ([]Step, bool) {
+	t.mu.Lock()
+	changed := false
+	for i, s := range t.steps {
+		if s.Status == StatusInProgress {
+			t.steps[i].Status = StatusPending
+			changed = true
+		}
+	}
+	if t.currentIdx != -1 {
+		t.currentIdx = -1
+		changed = true
+	}
+	snap := snapshot(t.steps)
+	t.mu.Unlock()
+	return snap, changed
+}
+
 type args struct {
 	Action string `json:"action"`
 	Index  int    `json:"index"`
