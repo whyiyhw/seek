@@ -473,3 +473,58 @@ func TestBash_ContextCancel_KillsProcess(t *testing.T) {
 		t.Fatal("context cancellation did NOT kill the bash process within 10s")
 	}
 }
+
+// TestBash_ContextCancel_SaysSo is the sibling of the test above, about
+// the MODEL-VISIBLE words instead of the kill (c_ypfwjz): a command the
+// turn's cancellation killed must read as cancelled, not as a command
+// that ran and failed. The timeout path keeps its own marker, and the two
+// must never be confused — a deadline is the command's verdict, a cancel
+// is the human's.
+func TestBash_ContextCancel_SaysSo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX-only test")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan string, 1)
+	go func() {
+		raw, _ := json.Marshal(Args{Command: "sleep 600", TimeoutMS: 600000})
+		out, _ := yolo(t).Execute(ctx, raw)
+		done <- out
+	}()
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+
+	select {
+	case out := <-done:
+		if !strings.Contains(out, CancelledAnnotation) {
+			t.Fatalf("a cancelled command's result must say so: %q", out)
+		}
+		if !CancelledResult(out) {
+			t.Fatalf("CancelledResult missed its own annotation: %q", out)
+		}
+		if strings.Contains(out, "TIMED OUT") {
+			t.Fatalf("a cancelled command is not a timeout: %q", out)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("cancelled bash never returned")
+	}
+}
+
+// TestBash_CancelledResult pins the header parse: only the header counts
+// (a command whose OUTPUT mentions the annotation is not a cancellation),
+// and a deadline must never read as a cancel.
+func TestBash_CancelledResult(t *testing.T) {
+	cancelled := "$ sleep 600\n(exit=-1, elapsed=1ms" + CancelledAnnotation + ")\n"
+	if !CancelledResult(cancelled) {
+		t.Fatalf("CancelledResult(%q) = false", cancelled)
+	}
+	if CancelledResult("$ sleep 9\n(exit=-1, elapsed=200ms, TIMED OUT)\n") {
+		t.Fatal("a timed-out command must not read as cancelled")
+	}
+	if CancelledResult("$ echo hi\n" + CancelledAnnotation + "\n") {
+		t.Fatal("the annotation in the command's OUTPUT must not count as a cancellation")
+	}
+	if CancelledResult("") || CancelledResult("permission denied: …") {
+		t.Fatal("a result without the bash header cannot be a cancellation")
+	}
+}
