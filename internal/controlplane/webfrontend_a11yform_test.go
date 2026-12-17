@@ -56,6 +56,9 @@ const (
 	setStaticMarkupEnd = `<script src="static/markdown.js"></script>`
 	// setCbRuleSel：开关 checkbox 的自绘规则。
 	setCbRuleSel = `.set-switch input[type="checkbox"] {`
+	// setCbRadius：开关的新小控件圆角档（c_npkfa5）。18px 的盒子配 8px 就是圆环，单个
+	// 圆形读成 radio——可开可关的开关丢了类型辨识；4px 让外形读回「勾选」。
+	setCbRadius = "border-radius: 4px;"
 	// setForcedColorsRule：自绘在强制色模式下的回退。
 	setForcedColorsRule = `@media (forced-colors: active) { .set-switch input[type="checkbox"] { appearance: auto;`
 )
@@ -703,9 +706,9 @@ func ctlBorderProblems(page []byte) []string {
 		probs = append(probs, fmt.Sprintf(".set-ctl 的框线不走 var(%s)——文本框 / 下拉退回分隔线那档（亮色约 1.3:1），边界又看不出来（c_uolixi）", setInputBorderTok))
 	}
 	cb := cssRuleAt(code, setCbRuleSel)
-	for _, need := range []string{"appearance: none;", "border: 1px solid var(" + setInputBorderTok + ");"} {
+	for _, need := range []string{"appearance: none;", "border: 1px solid var(" + setInputBorderTok + ");", setCbRadius} {
 		if !strings.Contains(cb, need) {
-			probs = append(probs, fmt.Sprintf("开关 checkbox 规则少了 %s——原生框线的颜色作者管不到（亮约 1.9:1、暗约 2.73:1），压不到 3:1（c_uolixi）", need))
+			probs = append(probs, fmt.Sprintf("开关 checkbox 规则少了 %s——原生框线的颜色作者管不到（亮约 1.9:1、暗约 2.73:1），压不到 3:1（c_uolixi）；4px 圆角是外形辨识的一半（18px 盒配 8px 圆角就成了圆环，读成单选，c_npkfa5）", need))
 		}
 	}
 	if !strings.Contains(code, setForcedColorsRule) {
@@ -752,7 +755,8 @@ func TestWeb_CtlBorderGuardDetects(t *testing.T) {
 		{name: "暗色 token 被删", from: "    --seek-line-ctl:#6d7686;", to: "", want: "缺 --seek-line-ctl"},
 		{name: "文本框框线退回分隔线档", from: "background: var(--seek-inset); border: 1px solid var(--seek-line-ctl);\n             border-radius: 8px; padding: 5px 8px;", to: "background: var(--seek-inset); border: 1px solid var(--seek-line);\n             border-radius: 8px; padding: 5px 8px;", want: ".set-ctl 的框线不走"},
 		{name: "checkbox 交回原生画法", from: "{ appearance: none; -webkit-appearance: none; margin: 0; padding: 0;", to: "{ margin: 0; padding: 0;", want: "appearance: none;"},
-		{name: "checkbox 框线退回分隔线档", from: "border: 1px solid var(--seek-line-ctl); border-radius: 8px; background: var(--seek-inset); }", to: "border: 1px solid var(--seek-line); border-radius: 8px; background: var(--seek-inset); }", want: "拿分隔线 token"},
+		{name: "checkbox 框线退回分隔线档", from: "border: 1px solid var(--seek-line-ctl); border-radius: 4px; background: var(--seek-inset); }", to: "border: 1px solid var(--seek-line); border-radius: 4px; background: var(--seek-inset); }", want: "拿分隔线 token"},
+		{name: "开关圆角退回大圆角档", from: "border-radius: 4px; background: var(--seek-inset); }", to: "border-radius: 8px; background: var(--seek-inset); }", want: "4px 圆角"},
 		{name: "焦点环退回石板灰", from: ".set-ctl:focus-visible { outline: 2px solid var(--seek-fg); outline-offset: 1px; }", to: ".set-ctl:focus-visible { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }", want: "焦点环"},
 		{name: "勾选态填充被调淡", from: "--seek-cta:   #3565d2;", to: "--seek-cta:   #9dbcff;", want: "勾选态填充"},
 		{name: "勾色与填充靠拢", from: "--seek-cta-fg:#ffffff;", to: "--seek-cta-fg:#9dbcff;", want: "勾色"},

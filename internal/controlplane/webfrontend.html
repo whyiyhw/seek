@@ -879,15 +879,18 @@
      --seek-line-ctl，勾形用两层斜向渐变画在 16×16 的内区里——不用伪元素（Safari 不给
      input 渲染伪元素），不用 data: SVG（勾色要跟 --seek-cta-fg 换主题）。两层的盒子都以
      x=6 的竖线收口：竖切线过两臂中心线的交点，拼出来的恰是斜接的拐角。这里不写 width：
-     定宽归上面两条规则；圆角取刻度上最近的 8px。 */
+     定宽归上面两条规则；圆角取刻度上最小的一档 4px（c_npkfa5）：18px 的盒子配 8px 圆角
+     就成了圆环，单个圆形是 radio 的惯例——可开可关的开关在这里给错了类型提示，圆角方形
+     才读得出「勾选」而不是「单选」；勾形几何中心随之回落（原先为上 3.25 / 下 4.25 的偏置，
+     现上下各 3.75，居中）。 */
   .set-switch input[type="checkbox"] { appearance: none; -webkit-appearance: none; margin: 0; padding: 0;
-             border: 1px solid var(--seek-line-ctl); border-radius: 8px; background: var(--seek-inset); }
+             border: 1px solid var(--seek-line-ctl); border-radius: 4px; background: var(--seek-inset); }
   .set-switch input[type="checkbox"]:checked { border-color: var(--seek-cta); background-color: var(--seek-cta);
              background-image:
                linear-gradient(45deg, transparent 31%, var(--seek-cta-fg) 31%, var(--seek-cta-fg) 69%, transparent 69%),
                linear-gradient(-45deg, transparent 41%, var(--seek-cta-fg) 41%, var(--seek-cta-fg) 59%, transparent 59%);
              background-size: 3px 4.5px, 7px 8.5px;
-             background-position: 3px 7.25px, 6px 3.25px;
+             background-position: 3px 7.75px, 6px 3.75px;
              background-repeat: no-repeat; }
   /* 强制色模式（Windows 高对比）下系统接管填充与框线，渐变勾会消失——交还原生画法。 */
   @media (forced-colors: active) { .set-switch input[type="checkbox"] { appearance: auto; -webkit-appearance: auto; } }
