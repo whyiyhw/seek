@@ -26,6 +26,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/net/html"
 )
 
 // newTestWeb builds a WebFrontend wired to temp paths and a known
@@ -1926,7 +1928,9 @@ func TestWeb_PageMemoryPickerNarrow(t *testing.T) {
 //	   (1.3.1 / 3.3.2), and it disappears on the first keystroke;
 //	② .sess-row / .ws-head were div[tabindex=0] with Enter/Space already
 //	   wired but no role — the CSS comment said role=button while AT saw
-//	   a bare div; the .cur row had no aria-current either;
+//	   a bare div; the .cur row had no aria-current either. c_jkyu7a then
+//	   added role=button to the containers, which hosted real buttons; c_3ygovq
+//	   inverted that shape (native main button + bare container, see group ②);
 //	③ the only <main> was #list, which display:none's in five of the six
 //	   views — those views had no landmark at all;
 //	④ the input classes swapped a 1px border colour on :focus with no
@@ -1960,40 +1964,75 @@ func a11yBaselineProblems(page string) []string {
 		return probs
 	}
 
-	// ② role + selected state on the two div-borne rows. Both are built in
-	// JS (div, because a row hosts buttons and a rename input), so this
-	// asserts the setAttribute at its only site — a rename here silently
-	// regresses AT to the bare-div shape.
-	for _, need := range []string{
-		`head.setAttribute('role', 'button');`,
+	// ② native controls beat div[role=button] (references/accessibility-baseline.md
+	// 「键盘可达与语义结构 → 原生控件优先」). Through c_jkyu7a the two tree rows were
+	// div[tabindex=0][role=button] that ALSO hosted real buttons (the workspace
+	// caret and ＋, the row's rename / archive): a button role with interactive
+	// descendants is the nested-control shape AT need not announce at all, and it
+	// is the one thing a static CSS/AT check cannot see. c_3ygovq inverted it —
+	// the container is a bare layout div, the main action a real <button>
+	// (.sess-open / .ws-name-btn), the action groups its SIBLINGS. This group
+	// asserts the whole shape (③ nesting guard below is the DOM-level half):
+	//   · the role / tabindex / keydown trio is gone from both containers, and
+	//     Enter/Space now ride the native button's own click (no hand-written
+	//     keydown, so no re-entry hazard against inner buttons);
+	//   · the two main actions ARE createElement('button') at their one site;
+	//   · .sess-acts / .ws-acts are appended to the CONTAINER, never into the
+	//     main button — a rename button inside the row button is the regression
+	//     this group exists for.
+	probs = append(probs, nestedInteractiveProblems(page)...)
+	for _, gone := range []string{
 		`row.setAttribute('role', 'button');`,
-		// Enter/Space paths stay wired right beside the role (they were the
-		// half that already worked).
+		`head.setAttribute('role', 'button');`,
+		`row.tabIndex = 0;`,
+		`head.tabIndex = 0;`,
+		// The hand-written Enter/Space guards (c_jkyu7a). A native button gets
+		// them from the browser; keeping the handler would re-enter on the
+		// inner buttons' own Enter.
 		`if (ev.target !== row || (ev.key !== 'Enter' && ev.key !== ' ')) return;`,
 		`if (ev.target !== head || (ev.key !== 'Enter' && ev.key !== ' ')) return;`,
-		// role=button names the head from its content, and the first child is
-		// the caret button's aria-label — the head then reads as
-		// 「收起这个工作区 proj 3」(Chrome AX tree, measured) while its action
-		// is "go to this workspace". An explicit label ends name-from-content.
-		`head.setAttribute('aria-label', (g.noBind ? '工作区 ' : '切换到工作区 ') + g.name`,
-		// Same reason on the session row: focusing it shows the rename /
-		// archive buttons (:focus-within), and a content-derived name then
-		// reads「标题 6天 重命名会话 归档会话」. The label is title + relative
-		// time, stable across idle and focused (measured both).
-		`row.setAttribute('aria-label', (s.archived ? '已归档，' : '') + (s.title || '（无标题）')`,
+		// Action groups nested inside the main button = the retired shape again.
+		`open.appendChild(acts)`,
+		`nameBtn.appendChild(acts)`,
 	} {
-		if !strings.Contains(page, need) {
-			bad("embedded page lost the a11y row piece %q (c_jkyu7a)", need)
+		if strings.Contains(page, gone) {
+			bad("embedded page still carries %q — the tree rows are native buttons now, the container is a bare layout div (c_3ygovq)", gone)
 		}
 	}
-	// .cur and aria-current have ONE writer. Session rows, workspace heads,
-	// memory rows and agent rows (native buttons carrying the same .cur)
-	// all change selection through setCur, so the AT state cannot drift
-	// behind the visual one. A bare classList write on 'cur' anywhere else
-	// is that drift starting — count them.
+	for _, need := range []string{
+		`const open = document.createElement('button');`,
+		`open.className = 'sess-open';`,
+		`row.appendChild(open);`,
+		`const acts = document.createElement('span');`,
+		`row.appendChild(acts);`,
+		`const nameBtn = document.createElement('button');`,
+		`nameBtn.className = 'ws-name-btn';`,
+		`head.appendChild(nameBtn);`,
+		`head.appendChild(acts);`,
+		// Accessible names stay explicit: the head's content now starts at the
+		// folder icon (the caret is a SIBLING), but a content-derived name would
+		// still read「proj 3」without the verb, and the row's name would pick up
+		// the hovered action buttons. Same reading as c_jkyu7a measured, one
+		// element further in.
+		`nameBtn.setAttribute('aria-label', (g.noBind ? '工作区 ' : '切换到工作区 ') + g.name`,
+		`open.setAttribute('aria-label', (s.archived ? '已归档，' : '') + (s.title || '（无标题）')`,
+	} {
+		if !strings.Contains(page, need) {
+			bad("embedded page lost the native-row piece %q (c_3ygovq)", need)
+		}
+	}
+	// .cur and aria-current have ONE writer. The box carries .cur (the CSS and
+	// the headless scripts read the container), the button carries aria-current;
+	// both writes live in setCur, so the AT state cannot drift behind the visual
+	// one. A bare classList write on 'cur' anywhere else is that drift starting.
 	if !strings.Contains(page, "function setCur(el, on) {") ||
+		!strings.Contains(page, "const box = el.closest('.sess-row, .ws-head') || el;") ||
+		!strings.Contains(page, "box.classList.toggle('cur', !!on);") ||
 		!strings.Contains(page, "if (on) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');") {
-		bad("setCur — the single writer of .cur + aria-current — is gone or no longer mirrors the state (c_jkyu7a)")
+		bad("setCur — the single writer of .cur + aria-current — is gone or no longer mirrors the state (c_jkyu7a / c_3ygovq)")
+	} else if !strings.Contains(page, "sessList.querySelectorAll('.sess-open')") ||
+		!strings.Contains(page, "sessList.querySelectorAll('.ws-name-btn')") {
+		bad("markCur no longer walks the native main buttons — aria-current would land on nothing (c_3ygovq)")
 	}
 	for _, w := range []struct {
 		literal string
@@ -2082,7 +2121,9 @@ func a11yBaselineProblems(page string) []string {
 	for _, need := range []string{
 		`body:not(.dropping) form:has(#input:focus-visible) { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }`,
 		`#side-search:focus-visible, #menu .dirfilter:focus-visible, .sess-edit:focus-visible {`,
-		`.sess-row:focus-visible { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }`,
+		// The tree rows' main actions are native buttons now, so they take this
+		// page-wide rule — no per-selector rule is needed (and none is written:
+		// a second ring rule for the same elements would be a second writer).
 		`button:focus-visible { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }`,
 		// The drag-drop cue the composer ring must yield to (see below).
 		`body.dropping form { outline: 2px dashed var(--seek-line-focus); outline-offset: -4px; }`,
@@ -2249,6 +2290,163 @@ func a11yBaselineProblems(page string) []string {
 	return probs
 }
 
+// nestedInteractiveProblems is the structural half of group ② (c_3ygovq): an
+// element that carries button semantics must not host interactive descendants.
+//
+// Why a DOM walk and not a string test: the retired shape was
+// div[role=button] wrapping the row's rename / archive buttons and the head's
+// caret / ＋. Reading that off the source text needs the tree, and reading it
+// off the rendered page needs a browser — neither `grep role=button` nor a
+// CSS rule can see containment.
+//
+// Two scopes, because the two rows are built at runtime:
+//   - static markup: the page is parsed and every element with role="button"
+//     (or a native-but-shrunk role set later) is checked for a button / a /
+//     input / select / textarea descendant;
+//   - JS-built tree: the row and head exist only after mount, so a static
+//     parse can never see them. What it CAN see is whether any code injects
+//     role="button" at all — that is the single way the container shape
+//     returns (both sites were setAttribute('role', 'button')). Zero is the
+//     invariant.
+func nestedInteractiveProblems(page string) []string {
+	var probs []string
+	bad := func(format string, args ...any) { probs = append(probs, fmt.Sprintf(format, args...)) }
+
+	doc, err := html.Parse(strings.NewReader(page))
+	if err != nil {
+		bad("page does not parse as HTML (%v) — the nested-control guard cannot run", err)
+		return probs
+	}
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && attrOf(n, "role") == "button" {
+			if d := interactiveDescendant(n); d != "" {
+				bad(`markup element <%s%s> carries role="button" and hosts a <%s> descendant — button semantics must not wrap interactive controls; give the container no role and put the action on a real <button> (原生控件优先, c_3ygovq)`,
+					n.Data, attrID(n), d)
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+
+	if n := len(jsRoleButtonRE.FindAllStringIndex(page, -1)); n > 0 {
+		bad(`page injects role="button" from JS %d× — the tree rows are built at runtime, so this is exactly the shape the static walk cannot see; the container is a bare layout div and the main action is a real <button> (c_3ygovq)`, n)
+	}
+
+	// The runtime half, read off the two builders: the main action is a real
+	// <button>, appended to the container, and the action group is appended
+	// to the container as its SIBLING. Anything appended into the main button
+	// is the retired nesting again.
+	//
+	// `order` pins the DOM order of the container's appends, because DOM order
+	// IS the tab order here — the two rows carry no CSS `order` (that would
+	// reorder Tab against the visual sequence), and the retired div-with-
+	// keydown could be re-entered from any inner button. caret → workspace
+	// main button → ＋ is the head; main button → rename → archive is the row
+	// (c_3ygovq acceptance ③). A builder that reaches for insertBefore /
+	// prepend reorders without tripping the literals below, so those are
+	// refused outright, and so is a hand-written keydown (acceptance ④:
+	// Enter / Space ride the native button's own click).
+	for _, b := range []struct {
+		sig, main, mainAppend, container, acts, what string
+		order                                        []string
+		inner                                        []string
+	}{
+		{"function buildSessRow(s) {", "open.className = 'sess-open'", "row.appendChild(open)", "row", "row.appendChild(acts)", ".sess-row",
+			[]string{"row.appendChild(open)", "row.appendChild(acts)"},
+			[]string{"open.appendChild(ren)", "open.appendChild(arc)", "open.appendChild(acts)"}},
+		{"function buildWsHead(g) {", "nameBtn.className = 'ws-name-btn'", "head.appendChild(nameBtn)", "head", "head.appendChild(acts)", ".ws-head",
+			[]string{"head.appendChild(caret)", "head.appendChild(nameBtn)", "head.appendChild(acts)"},
+			[]string{"nameBtn.appendChild(addBtn)", "nameBtn.appendChild(caret)", "nameBtn.appendChild(acts)"}},
+	} {
+		body, ok := funcBodyOf(page, b.sig)
+		if !ok {
+			bad("%s builder not found — the nested-control guard cannot run on %s (c_3ygovq)", b.sig, b.what)
+			continue
+		}
+		if got := strings.Count(body, b.main); got != 1 {
+			bad("%s builder creates the main button %d× (%q), want exactly 1 — every %s row/head needs one native main action (c_3ygovq)", b.what, got, b.main, b.what)
+		}
+		for _, need := range []string{`createElement('button')`, b.main + ";", b.mainAppend + ";", b.acts + ";"} {
+			if !strings.Contains(body, need) {
+				bad("%s builder lost %q — the row's action group must be the main button's sibling, not its descendant (c_3ygovq)", b.what, need)
+			}
+		}
+		for _, inner := range b.inner {
+			if strings.Contains(body, inner) {
+				bad("%s builder nests %q — an interactive control inside the main button is the retired shape (c_3ygovq)", b.what, inner)
+			}
+		}
+		for i := 1; i < len(b.order); i++ {
+			prev, cur := strings.Index(body, b.order[i-1]), strings.Index(body, b.order[i])
+			if prev < 0 || cur < 0 || cur < prev {
+				bad("%s builder appends %q before %q — DOM order is the tab order, and it must stay (c_3ygovq ③); got %d/%d",
+					b.what, b.order[i], b.order[i-1], cur, prev)
+			}
+		}
+		for _, reorder := range []string{b.container + ".insertBefore", b.container + ".prepend"} {
+			if strings.Contains(body, reorder) {
+				bad("%s builder reorders children with %q — that moves a control out of the tab order the source literals promise, without changing them (c_3ygovq ③)", b.what, reorder)
+			}
+		}
+		if strings.Contains(body, "addEventListener('keydown'") {
+			bad("%s builder hand-writes a keydown — Enter / Space come from the native <button>; a hand-written handler fires again on an inner button's own Enter (c_3ygovq ④)", b.what)
+		}
+	}
+	return probs
+}
+
+var jsRoleButtonRE = regexp.MustCompile(`setAttribute\('role', 'button'\)`)
+
+func attrOf(n *html.Node, key string) string {
+	for _, a := range n.Attr {
+		if a.Key == key {
+			return a.Val
+		}
+	}
+	return ""
+}
+
+func attrID(n *html.Node) string {
+	if id := attrOf(n, "id"); id != "" {
+		return "#" + id
+	}
+	return ""
+}
+
+// interactiveDescendant names the first button / a / input / select / textarea
+// below n (depth-first), or "" when n hosts none.
+func interactiveDescendant(n *html.Node) string {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.ElementNode {
+			switch c.Data {
+			case "button", "a", "input", "select", "textarea":
+				return c.Data
+			}
+		}
+		if got := interactiveDescendant(c); got != "" {
+			return got
+		}
+	}
+	return ""
+}
+
+// funcBodyOf returns the source of the function starting at sig, up to the
+// closing brace at column 0 (the page's top-level function shape).
+func funcBodyOf(page, sig string) (string, bool) {
+	i := strings.Index(page, sig)
+	if i < 0 {
+		return "", false
+	}
+	rest := page[i:]
+	if j := strings.Index(rest, "\n}\n"); j > 0 {
+		return rest[:j+2], true
+	}
+	return "", false
+}
+
 // TestWeb_PageA11yBaseline is the GOOD state: the embedded page as shipped
 // clears every group.
 func TestWeb_PageA11yBaseline(t *testing.T) {
@@ -2277,8 +2475,51 @@ func TestWeb_A11yBaselineDetects(t *testing.T) {
 			`<div id="list"></div>`, `<main id="list"></main>`,
 			[]string{"<main>"}},
 		{"session row left to name-from-content",
-			"row.setAttribute('aria-label', (s.archived", "row.dataset.label = (s.archived",
-			[]string{"a11y row piece"}},
+			"open.setAttribute('aria-label', (s.archived", "open.dataset.label = (s.archived",
+			[]string{"native-row piece"}},
+		{"workspace head left to name-from-content",
+			"nameBtn.setAttribute('aria-label', (g.noBind", "nameBtn.dataset.label = (g.noBind",
+			[]string{"native-row piece"}},
+		// The nested-control shape the card retired, injected back on the
+		// STATIC markup: a role=button container wrapping a real button. This
+		// is what the DOM walk exists for — no string test sees containment.
+		{"button role wrapping a real button (static markup)",
+			`<div id="sess-list"></div>`,
+			`<div id="sess-list"><div role="button" tabindex="0"><span>行</span><button type="button">重命名</button></div></div>`,
+			[]string{"interactive"}},
+		{"button role wrapping a link (static markup)",
+			`<div id="sess-list"></div>`,
+			`<div id="sess-list"><span role="button"><a href="#x">打开</a></span></div>`,
+			[]string{"interactive"}},
+		// …and back on the RUNTIME shape: the component tree is built in JS, so
+		// the one way the container semantics can return is an injected role.
+		{"runtime container given role=button",
+			"row.className = 'sess-row' + (s.archived ? ' arch' : '');",
+			"row.className = 'sess-row' + (s.archived ? ' arch' : '');\n  row.setAttribute('role', 'button');",
+			[]string{"injects"}},
+		{"rename / archive nested inside the row button",
+			`  acts.appendChild(ren);`,
+			`  open.appendChild(ren);`,
+			[]string{"nests"}},
+		{"caret nested inside the head's main button",
+			`  head.appendChild(caret);`,
+			`  nameBtn.appendChild(caret);`,
+			[]string{"nests"}},
+		// Tab order (acceptance ③): the action group reaching the row through
+		// insertBefore reorders the DOM without touching any appendChild
+		// literal — the very oversight the order guard exists for.
+		{"row actions moved in front of the main button",
+			`  row.appendChild(acts);`,
+			`  row.insertBefore(acts, open);`,
+			[]string{"reorders"}},
+		// Enter / Space (acceptance ④): a hand-written keydown on the row is
+		// the retired div behaviour, and it fires again on an inner button's
+		// own Enter.
+		{"hand-written Enter/Space guard back on the row",
+			`  open.addEventListener('click', () => openSession(s.sid));`,
+			`  open.addEventListener('click', () => openSession(s.sid));
+  row.addEventListener('keydown', ev => { if (ev.key === 'Enter') openSession(s.sid); });`,
+			[]string{"keydown"}},
 		{"selection written around setCur",
 			"setCur(row, row.dataset.name === name);", "row.classList.toggle('cur', row.dataset.name === name);",
 			[]string{"setCur"}},

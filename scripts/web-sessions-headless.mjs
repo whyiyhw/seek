@@ -191,7 +191,7 @@ const snapshot = () => evalJS(`(() => {
   };
 })()`);
 const clickSel = sel => evalJS(`(document.querySelector(${JSON.stringify(sel)})||{click(){}}).click(),'ok'`);
-const clickRow = sid => clickSel(`#sess-list .sess-row[data-sid="${sid}"]`);
+const clickRow = sid => clickSel(`#sess-list .sess-row[data-sid="${sid}"] .sess-open`);
 const typeSearch = v => evalJS(`(() => {
   const el = document.getElementById('side-search');
   el.value = ${JSON.stringify(v)};
@@ -406,7 +406,7 @@ try {
     JSON.stringify(base.groups));
   ck('组头名 = cwd 的 basename', base.groups[0].name === 'w44-fixture', base.groups[0].name);
   ck('组头带 ＋（在该工作区开新会话）', base.groups[0].addBtn, JSON.stringify(base.groups));
-  await clickSel('#sess-list .ws-head');
+  await clickSel('#sess-list .ws-name-btn');
   const s = await until('续接回执', s => s.chatText.includes('已续接会话'), 10000);
   ck('点组头 → 发 /resume（不是 /bind：不重置上下文）',
     s.chatText.includes('已续接会话 ' + LONG_SID), s.chatText.slice(-160));

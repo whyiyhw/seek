@@ -232,7 +232,7 @@ try {
   ck('侧栏开：夹具会话在列', listed.sideOpen, '');
 
   await evalJS(`(document.querySelector(${JSON.stringify(
-    `#sess-list .sess-row[data-sid="${treeSid}"]`)})||{click(){}}).click(),'ok'`);
+    `#sess-list .sess-row[data-sid="${treeSid}"] .sess-open`)})||{click(){}}).click(),'ok'`);
   const treeSnap = () => evalJS(`(() => ({
     tnodes: [...document.querySelectorAll('#hist .tcall')].map(t => ({
       nm: t.querySelector('.nm').textContent,
