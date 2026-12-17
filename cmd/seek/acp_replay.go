@@ -17,6 +17,7 @@ package main
 
 import (
 	"github.com/whyiyhw/seek/internal/acp"
+	"github.com/whyiyhw/seek/internal/tools/bash"
 	"github.com/whyiyhw/seek/pkg/agent"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
@@ -39,7 +40,10 @@ import (
 //     transcript already ran.
 //   - tool          → tool_call_update for that CallID carrying the
 //     kind-shaped rawOutput (acpToolOutput); the call itself was
-//     announced by the preceding assistant message.
+//     announced by the preceding assistant message. A result the user
+//     cancelled mid-run replays as status failed (its header carries
+//     bash.CancelledAnnotation) — the same pair the live path sends
+//     (c_ypfwjz).
 //   - read-vision image message (machine-appended user) → no user bubble;
 //     one content-only tool_call_update per call it names, carrying the
 //     image — the same update the live turn sent (acp_toolimage.go).
@@ -119,6 +123,15 @@ func acpReplayUpdates(sessionID string, msgs []deepseek.Message, cwd string, loa
 				"sessionUpdate": "tool_call_update",
 				"toolCallId":    m.ToolCallID,
 				"status":        "completed",
+			}
+			// A call the user cancelled while it ran is in the transcript
+			// too, and its result header says so (bash.CancelledAnnotation,
+			// c_ypfwjz). Replaying it as completed would restage exactly
+			// the misreading the live path no longer sends, so the same
+			// status mapping applies: failed, with the annotation riding
+			// rawOutput.
+			if bash.CancelledResult(m.Content) {
+				u["status"] = "failed"
 			}
 			if name := toolNames[m.ToolCallID]; name != "" {
 				u["name"] = name
