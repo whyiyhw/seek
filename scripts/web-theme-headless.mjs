@@ -591,7 +591,7 @@ const facesAt = async (theme) => {
   await checkFace(theme, '语音·录音态', '#mic');
   await evalJS(`document.getElementById('mic').classList.remove('rec'),'ok'`);
   // 会话正文：点 fixture 行（两条消息 + 代码块）。
-  clickSel(`#sess-list .sess-row[data-sid="${SID}"]`);
+  clickSel(`#sess-list .sess-row[data-sid="${SID}"] .sess-open`);
   await until('历史视图开（W6-5）', `document.body.classList.contains('viewing')
     && document.querySelectorAll('#hist .msg').length>=2`);
   await checkFace(theme, '历史视图', '#hist');

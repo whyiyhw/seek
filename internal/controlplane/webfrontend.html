@@ -551,8 +551,13 @@
                            padding: 0 16px 12px; text-align: center; }
 
   .sess-row { display: flex; align-items: center; gap: 8px; width: 100%;
-              text-align: left; border-radius: 8px; padding: 4px 8px; height: 32px;
-              background: transparent; cursor: pointer; position: relative; }
+              border-radius: 8px; padding: 4px 8px; height: 32px;
+              background: transparent; position: relative; }
+  /* 行主操作是真按钮（标题 + 相对时间）；外层盒只管布局与 .cur/.arch/.editing 标记，
+     不再带 role / tabindex / keydown——按钮角色里再嵌按钮，读屏不一定播报内层（c_3ygovq）。 */
+  .sess-open { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center;
+               gap: 8px; padding: 0; background: transparent; border-radius: 8px;
+               color: inherit; font: inherit; text-align: left; }
   .sess-row .t1 { flex: 1; min-width: 0; display: block; overflow: hidden;
                   text-overflow: ellipsis; white-space: nowrap; }
   .sess-row .t-when { flex: none; color: var(--seek-fg-dim); font-size: 12px; }
@@ -562,7 +567,6 @@
   .sess-row.cur .t-when { color: var(--seek-fg-soft); }
  
   .sess-row.arch:not(.cur) { background: var(--seek-inset); }
-  .sess-row:focus-visible { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }
  
   .sess-row.cur, .mem-row.cur, .ag-row.cur { box-shadow: inset 2px 0 0 var(--seek-brand); }
  
@@ -579,18 +583,22 @@
                color: inherit; border: 1px solid var(--seek-line); border-radius: 8px;
                padding: 4px 8px; font: inherit; font-size: 13px; outline: none; }
   .sess-row.editing .sess-edit { display: block; }
-  .sess-row.editing .t1, .sess-row.editing .t-when,
+  .sess-row.editing .sess-open,
   .sess-row.editing .sess-acts { display: none; }
  
   .ws-group { display: block; }
   .ws-head { display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 2px;
-             background: var(--seek-inset); cursor: pointer;
+             background: var(--seek-inset);
              border-bottom: 1px solid var(--seek-line-2); }
   .ws-head.cur { box-shadow: inset 2px 0 0 var(--seek-brand); }  /* 选中标记=品牌蓝（dsh nav-active） */
  
   .ws-head .ws-caret { display: inline-flex; flex: none; width: 24px; height: 24px; padding: 0;
                        align-items: center; justify-content: center;
                        background: transparent; border-radius: 8px; }
+  /* 组主操作=真按钮（文件夹图标 + 名字 + 会话数）；外层盒只布局 + .cur 标记（理由同行容器）。 */
+  .ws-head .ws-name-btn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px;
+                          padding: 0; background: transparent; border-radius: 8px;
+                          color: inherit; font: inherit; text-align: left; }
   .ws-head .ic { width: 14px; height: 14px; flex: none; color: var(--seek-fg-dim); }
   .ws-head .ws-caret .ic { width: 13px; height: 13px; }
   .ws-head .ws-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
@@ -3046,18 +3054,24 @@ function sortedSessions() {
 
 // 当前项 = 主区打开的那条，退化为已绑定的会话（两者都是「你正在看的」）。
 function curSid() { return (sel && sel.sid) || boundSession; }
+// 选择态的单一写入点：.cur 落在外层盒（CSS 的 .sess-row.cur / .ws-head.cur 与
+// 无头脚本都读外层），aria-current 落在真正带 button 角色的那个元素——传进来的
+// 就是主操作按钮（c_3ygovq；mem-row / ag-row 本身就是按钮，落回 el）。
 function setCur(el, on) {
-  el.classList.toggle('cur', !!on);
+  const box = el.closest('.sess-row, .ws-head') || el;
+  box.classList.toggle('cur', !!on);
   if (on) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');
 }
 function markCur() {
   const cur = curSid();
   const boundRoot = boundProject ? cleanRoot(boundProject) : '';
-  for (const row of sessList.querySelectorAll('.sess-row')) {
-    setCur(row, !!row.dataset.sid && row.dataset.sid === cur);
+  for (const open of sessList.querySelectorAll('.sess-open')) {
+    const row = open.closest('.sess-row');
+    setCur(open, !!row.dataset.sid && row.dataset.sid === cur);
   }
-  for (const head of sessList.querySelectorAll('.ws-head')) {
-    setCur(head, !!head.dataset.root && head.dataset.root === boundRoot);
+  for (const btn of sessList.querySelectorAll('.ws-name-btn')) {
+    const head = btn.closest('.ws-head');
+    setCur(btn, !!head.dataset.root && head.dataset.root === boundRoot);
   }
   renderConvHead();
 }
@@ -3077,14 +3091,13 @@ function renderConvHead() {
 }
 
 // 组头：折叠箭头 + 文件夹 + 名字 + 会话数 + 悬停操作（＋新会话）。
+// 外层是纯布局盒（无 role / tabindex / keydown）：主操作换成真按钮
+// .ws-name-btn，caret 与 ＋ 都是它的同级——按钮角色里再嵌按钮，读屏
+// 不一定播报内层，原生控件优先（references/accessibility-baseline.md，c_3ygovq）。
 function buildWsHead(g) {
   const head = document.createElement('div');
   head.className = 'ws-head';
   head.dataset.root = g.root;
-  head.tabIndex = 0;
-  head.setAttribute('role', 'button');
-  head.setAttribute('aria-label', (g.noBind ? '工作区 ' : '切换到工作区 ') + g.name
-    + '（' + g.sessions.length + ' 个会话）');
   const collapsed = wsClosed.has(g.root);
   const caret = document.createElement('button');
   caret.type = 'button';
@@ -3095,16 +3108,27 @@ function buildWsHead(g) {
   setBtnIcon(caret, collapsed ? 'chevron-right' : 'chevron-down');
   caret.addEventListener('click', ev => { ev.stopPropagation(); toggleWs(g.root); });
   head.appendChild(caret);
-  head.appendChild(iconEl(g.noBind ? 'alert' : 'folder'));
+  // 主操作：真 <button>（文件夹图标 + 名字 + 会话数）。可访问名自己给：内容里
+  // 没有动词，且会话数要念成「N 个会话」（c_jkyu7a 的无障碍树读数口径）。
+  const nameBtn = document.createElement('button');
+  nameBtn.type = 'button';
+  nameBtn.className = 'ws-name-btn';
+  nameBtn.setAttribute('aria-label', (g.noBind ? '工作区 ' : '切换到工作区 ') + g.name
+    + '（' + g.sessions.length + ' 个会话）');
+  nameBtn.appendChild(iconEl(g.noBind ? 'alert' : 'folder'));
   const name = document.createElement('span');
   name.className = 'ws-name';
   name.textContent = g.name;
   name.title = g.noBind ? '这些会话的 header 没有记下 cwd——可浏览可续接，不能绑定' : g.root;
-  head.appendChild(name);
+  nameBtn.appendChild(name);
   const cnt = document.createElement('span');
   cnt.className = 'ws-cnt';
   cnt.textContent = String(g.sessions.length);
-  head.appendChild(cnt);
+  nameBtn.appendChild(cnt);
+  // 点字面 = 去这个工作区（语义见本节头注释；空组也走这条）。Enter/Space
+  // 是原生 button 的默认动作，不再手写 keydown。
+  nameBtn.addEventListener('click', () => { if (!g.noBind) treeBind(g.root); });
+  head.appendChild(nameBtn);
   const acts = document.createElement('span');
   acts.className = 'ws-acts';
   const addBtn = document.createElement('button');
@@ -3117,14 +3141,6 @@ function buildWsHead(g) {
   else addBtn.addEventListener('click', ev => { ev.stopPropagation(); treeNewSession(g.root); });
   acts.appendChild(addBtn);
   head.appendChild(acts);
-  // 点字面 = 去这个工作区（语义见本节头注释；空组也走这条）。
-  const go = () => { if (!g.noBind) treeBind(g.root); };
-  head.addEventListener('click', go);
-  head.addEventListener('keydown', ev => {
-    if (ev.target !== head || (ev.key !== 'Enter' && ev.key !== ' ')) return;
-    ev.preventDefault();
-    go();
-  });
   return head;
 }
 
@@ -3197,15 +3213,17 @@ function renderSessRows() {
 }
 
 // 单条会话行（原 renderSessRows 的行体，原样搬出来只加“挂在组下”这一层）。
+// 外层是纯布局盒（无 role / tabindex / keydown，只留 .cur/.arch/.editing 标记）：
+// 主操作换成真按钮 .sess-open（标题 + 相对时间），改名 / 归档两钮是它的同级——
+// 按钮角色里再嵌按钮，读屏不一定播报内层（c_3ygovq）。Enter/Space 走原生
+// button 的默认 click，不再手写 keydown。
 function buildSessRow(s) {
-  // div 承载（CSS 注）：行内要装操作钮/输入框，button 嵌套不合法；
-  // 键盘路径 Enter/Space 开会话，与 click 同一条 openSession。
   const row = document.createElement('div');
   row.className = 'sess-row' + (s.archived ? ' arch' : '');
   row.dataset.sid = s.sid;
-  row.tabIndex = 0;
-  row.setAttribute('role', 'button');
-  setCur(row, s.sid === curSid());
+  const open = document.createElement('button');
+  open.type = 'button';
+  open.className = 'sess-open';
   const t1 = document.createElement('span');
   t1.className = 't1';
   t1.textContent = s.title || '（无标题）';
@@ -3216,14 +3234,17 @@ function buildSessRow(s) {
   bits.push(fmtTurns(s.turns), s.model || '?', fmtUSD(s.cost_usd));
   row.title = bits.join(' · ');
   const ago = fmtAgo(s.last_at);
-  // 可访问名自己给（理由同组头）：行聚焦时 :focus-within 让改名/归档两钮现身，
-  // 从内容拼的名字会跟着变成「标题 6天 重命名会话 归档会话」（Chrome 无障碍树实测）。
-  row.setAttribute('aria-label', (s.archived ? '已归档，' : '') + (s.title || '（无标题）') + (ago ? '，' + ago : ''));
+  // 可访问名自己给（理由同组头）：行悬停/聚焦时同级 (:hover / :focus-within)
+  // 会露出改名/归档两钮，从内容拼的名字会跟着变成「标题 6天 重命名会话
+  // 归档会话」（Chrome 无障碍树实测）。名字 = 标题 + 相对时间。
+  open.setAttribute('aria-label', (s.archived ? '已归档，' : '') + (s.title || '（无标题）') + (ago ? '，' + ago : ''));
   const tw = document.createElement('span');
   tw.className = 't-when';
   tw.textContent = ago;
-  row.appendChild(t1);
-  row.appendChild(tw);
+  open.appendChild(t1);
+  open.appendChild(tw);
+  open.addEventListener('click', () => openSession(s.sid));
+  row.appendChild(open);
   const acts = document.createElement('span');
   acts.className = 'sess-acts';
   const ren = document.createElement('button');
@@ -3232,14 +3253,13 @@ function buildSessRow(s) {
   ren.title = '重命名（Enter 提交，Esc 取消）';
   ren.setAttribute('aria-label', '重命名会话');
   setBtnIcon(ren, 'pencil');
-  ren.addEventListener('click', ev => { ev.stopPropagation(); startRename(row, s); });
+  ren.addEventListener('click', () => startRename(row, s));
   const arc = document.createElement('button');
   arc.type = 'button';
   arc.className = 'btn-icon sm';
   if (s.archived) { arc.title = '取消归档'; arc.setAttribute('aria-label', '取消归档'); setBtnIcon(arc, 'archive-restore'); }
   else { arc.title = '归档（列表隐藏，不删文件）'; arc.setAttribute('aria-label', '归档会话'); setBtnIcon(arc, 'archive'); }
-  arc.addEventListener('click', ev => {
-    ev.stopPropagation();
+  arc.addEventListener('click', () => {
     rpc('session/archive', { sid: s.sid, archived: !s.archived })
       .then(() => loadSessions())
       .catch(e => sideErr((s.archived ? '取消归档' : '归档') + '失败：' + e.message));
@@ -3247,12 +3267,6 @@ function buildSessRow(s) {
   acts.appendChild(ren);
   acts.appendChild(arc);
   row.appendChild(acts);
-  row.addEventListener('click', () => openSession(s.sid));
-  row.addEventListener('keydown', ev => {
-    if (ev.target !== row || (ev.key !== 'Enter' && ev.key !== ' ')) return;
-    ev.preventDefault();
-    openSession(s.sid);
-  });
   return row;
 }
 

@@ -272,7 +272,7 @@ async function navigate(panel) {
   if (panel.key === 'chat-rich') {
     await backToChat();
     if (!RICH_SID) throw new Error('未传 --rich-sid');
-    await evalJS(`document.querySelector('.sess-row[data-sid="${RICH_SID}"]').click()`);
+    await evalJS(`document.querySelector('.sess-row[data-sid="${RICH_SID}"] .sess-open').click()`);
     // 就绪条件跟页面的对话流形态走：W6-3 起历史由 histTurn 渲染（.msg / .tcall），
     // W6-5 起落在 #hist——驱动还等旧载体的类名/容器（.smsg 与当时的会话正文容器）就是等
     // 8 秒超时后硬拍，「富会话」镜头全没走完导航（W6-3/W6-4 的证据即如此，
@@ -622,7 +622,7 @@ if (process.env.W6_FINAL === '1') {
       const rich = () => document.querySelector('#hist .msg.user .bub')
         && [...document.querySelectorAll('#hist *')].some(isMono);
       for (const r of document.querySelectorAll('#sess-list .sess-row')) {
-        r.click(); await wait(900);
+        r.querySelector('.sess-open').click(); await wait(900);
         if (rich()) break;
       }
       await wait(600);

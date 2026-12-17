@@ -234,7 +234,7 @@ for (const theme of ['dark', 'light']) {
   const closed = await evalJS(`(() => {
     const row = document.querySelector('.sess-row');
     if (!row) return 'no-row';
-    row.click();
+    row.querySelector('.sess-open').click();
     return new Promise(r => setTimeout(() => r(
       !document.body.classList.contains('side-drawer') &&
       document.body.classList.contains('viewing') ? 'ok'
