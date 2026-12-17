@@ -41,10 +41,7 @@ func (e *ParagraphElement) Finish(w io.Writer, ctx RenderContext) error {
 	mw := NewMarginWriter(ctx, w, rules)
 	defer mw.Close() //nolint:errcheck
 	if len(strings.TrimSpace(bs.Current().Block.String())) > 0 {
-		blk := bs.Current().Block.String()
-		if !ctx.options.PreserveNewLines {
-			blk = strings.ReplaceAll(blk, "\n", " ")
-		}
+		blk := strings.ReplaceAll(bs.Current().Block.String(), "\n", " ")
 		flow := lipgloss.Wrap(blk, int(bs.Width(ctx)), "")
 
 		_, err := io.WriteString(mw, flow)

@@ -8,7 +8,6 @@ import (
 // An ImageElement is used to render images elements.
 type ImageElement struct {
 	Text     string
-	BaseURL  string
 	URL      string
 	Child    ElementRenderer
 	TextOnly bool
@@ -41,7 +40,7 @@ func (e *ImageElement) Render(w io.Writer, ctx RenderContext) error {
 	}
 
 	if len(e.URL) > 0 {
-		token := hyperlink + resolveRelativeURL(e.BaseURL, e.URL) + resetHyperlink
+		token := hyperlink + resolveRelativeURL(e.URL) + resetHyperlink
 		el := &BaseElement{
 			Token:  token,
 			Prefix: " ",

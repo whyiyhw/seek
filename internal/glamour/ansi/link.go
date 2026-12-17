@@ -12,7 +12,6 @@ import (
 
 // A LinkElement is used to render hyperlinks.
 type LinkElement struct {
-	BaseURL  string
 	URL      string
 	Children []ElementRenderer
 	SkipText bool
@@ -78,7 +77,7 @@ func (e *LinkElement) renderHrefPart(w io.Writer, ctx RenderContext) error {
 	}
 
 	if e.validURL {
-		token := e.hyperlink + resolveRelativeURL(e.BaseURL, e.URL) + e.resetHyperlink
+		token := e.hyperlink + resolveRelativeURL(e.URL) + e.resetHyperlink
 		el := &BaseElement{
 			Token:  token,
 			Prefix: prefix,

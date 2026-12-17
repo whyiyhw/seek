@@ -340,8 +340,6 @@ func newFakeBackend(t *testing.T, replies map[string]string, failText string) *f
 	return fb
 }
 
-func (fb *fakeBackend) handlerURL() string { return fb.srv.URL }
-
 func (fb *fakeBackend) handle(w http.ResponseWriter, r *http.Request) {
 	body := wireRequest{}
 	if err := decodeBody(r, &body); err != nil {
