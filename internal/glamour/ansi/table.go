@@ -59,11 +59,7 @@ func (e *TableElement) Render(w io.Writer, ctx RenderContext) error {
 	_, _ = renderText(iw, style, rules.Prefix)
 	width := int(ctx.blockStack.Width(ctx))
 
-	wrap := true
-	if ctx.options.TableWrap != nil {
-		wrap = *ctx.options.TableWrap
-	}
-	ctx.table.lipgloss = table.New().Width(width).Wrap(wrap)
+	ctx.table.lipgloss = table.New().Width(width).Wrap(true)
 
 	if err := e.collectLinksAndImages(ctx); err != nil {
 		return err
