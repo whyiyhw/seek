@@ -1,0 +1,37 @@
+v0.17.0 — auto-compact reaches the ACP lane, cancelled bash commands stop claiming they completed, and the glamour fork sheds about 470 lines.
+
+Behaviour changes:
+
+- `seek acp` now honours `auto_compact`. Before this release the ACP lane never compacted, whatever the config said. If you have not configured `auto_compact` (or `$SEEK_AUTO_COMPACT`), nothing changes; if you have, ACP sessions now compact at the trigger like the TUI and print lanes already did.
+- Over ACP, a bash command interrupted by `session/cancel` now reports `status: "failed"` instead of `"completed"`, and its result header says it was cancelled. `session/load` replays it the same way. (Tool calls that ended with an error were already reported as failed.)
+- A summariser that answers HTTP 200 with blank content is now a failed compaction on every lane, `--no-save` included. Before, the conversation was silently replaced by an empty summary.
+- `seek judge` on a non-DeepSeek provider (Anthropic, OpenAI, Gemini, or an OpenAI-compatible endpoint) now actually sends `temperature: 0`. It used to drop it while `_meta.temperature` still printed `0`.
+
+Prefix cache: no change to how prompts or message histories are built. An ACP compaction replaces the history only at the configured trigger, exactly as `/compact` always has (that is the point of compacting); the cancel annotation is written into a tool result once, when the command is cancelled, and never edits an earlier message.
+
+Notable changes:
+
+- **Auto-compact on the ACP lane.** The other lanes compact by forking: the old session id keeps the full history and a new id carries on. That does not work over ACP, where the editor holds the sessionId, it equals the transcript id, and the protocol has no way for the server to hand out a new one. After a restart, `session/load` of the old id would bring the uncompacted history back. So ACP compacts **in place**:
+  - The client's sessionId keeps the conversation on the summary. The full history is copied to a fresh archive session that the live session points at as its parent, which gives the same on-disk shape as a fork.
+  - It runs synchronously at the end of a turn that completed, before the reply to `session/prompt`. The client sees the turn as busy while the summary is written (bounded at 60 s), and a note appears in the thought stream before and after. `session/cancel` aborts it with the history untouched. Turns that failed or were cancelled are never compacted.
+  - An untitled session keeps its title instead of jumping to the next message you type.
+  - Config: `seek acp` reads `auto_compact` once at start, so restart the lane after changing it; `$SEEK_AUTO_COMPACT` is re-read on every check. Details: [guide-budget.md §2.5](https://github.com/whyiyhw/seek/blob/v0.17.0/docs/guide-budget.md#25-自动压缩--auto-compact).
+
+- **Blank summaries refused everywhere.** The TUI (with or without `--no-save`), the print/json lane and ACP all check the summary before writing anything. In the TUI the billed summariser call still shows up in the cost line.
+
+- **ACP cancels tell the truth.** ACP v1's tool-call status has no `cancelled` value, so a killed bash command is reported as `failed` plus a model-visible `, CANCELLED — the user cancelled the turn; this command did not finish` note in its result header. Timeouts keep their own `TIMED OUT` marker. The plan step that was running goes back to pending with its own `plan` frame, so the client's task list does not keep spinning.
+
+- **Judge: `--isolated` and an ordering guarantee.** `seek judge` accepts `--isolated`. It changes nothing on the wire: the judge lane never loaded skills, MCP, project instructions or memory, and the flag just states that. Output order now equals input order as a stated guarantee. Tests also pin cancellation mid-run (partial output is still valid JSONL) and that a run writes nothing under `SEEK_HOME`. Plus the temperature fix above.
+
+- **Web console.** In the session list, rows and workspace headers are no longer `div[role=button]` wrapping real buttons: each now has a native button for its main action, with the other actions as sibling buttons, so tab order and Enter/Space come from the browser. A Markdown table that scrolls sideways fades at its edge until you reach the end, which matters most on phone widths where the scrollbar is hidden. The settings switches went from an 8 px to a 4 px corner radius, so they read as checkboxes rather than radio buttons. The cache line in the trend chart now uses the same colour as the cache hit bar on the same page.
+
+- **Subtraction: the vendored glamour Markdown renderer shrank again**, about 470 lines net. Gone: two themes nothing could select, 13 unused functions, and three option fields nothing ever set. Terminal Markdown output is unchanged. Two defaults that looked dead turned out to be live, so they stayed and are now pinned by tests: the footnote list under tables, and the rewriting of relative links.
+
+Known limitations:
+
+- ACP auto-compact is tested in-process against a fake upstream: trigger and gates, failed, malformed and blank summaries, cancel mid-summary, `session/load` after compaction, and a concurrent `session/new`. Not tested: the 60 s ceiling firing (it would take a 60 s test), a failed write of the live session after a good archive write, and a `session/new` landing during the compaction's own disk writes, which a field-by-field write-back guards against.
+- After an ACP compaction the context meter updates on the next turn's `usage_update`, not immediately. There is still no manual `/compact` over ACP: the session lifecycle belongs to the client.
+- read-vision remains unverified against real Anthropic and Gemini endpoints (adapter tests only).
+- On Windows the tool named `bash` runs `cmd.exe`, so POSIX commands need Git's tools on PATH; the 0600 mode on credential files is not enforced there (protection comes from the profile directory's ACL).
+
+Build: the local darwin/arm64 release build (`-trimpath -ldflags "-s -w"`, go1.27.3) is 15,745,826 B, 96 B smaller than v0.16.0 rebuilt with the same toolchain. The 15.02 MB in v0.16.0's notes came from an older toolchain and is not comparable.
