@@ -8,6 +8,7 @@
 - c_ahdsc6：glamour ansi.Options 半截清理：BaseURL/TableWrap/PreserveNewLines 三字段已无写入方，读分支仍在
 - c_ypfwjz：ACP：被 session/cancel 打断的工具调用在线上报 completed，且 plan 步停在 in_progress
 - c_3ygovq：seek·改进：会话行与工作区头是 div[role=button]，里面还嵌着真按钮（嵌套交互控件）
+- c_tpeyqk：seek·手机宽：Markdown 表格收尾 hash 列横滚硬切、无任何滚动提示（13/27）
 
 ## v0.16.0（2026-12-14）
 
