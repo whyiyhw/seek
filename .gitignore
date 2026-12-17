@@ -72,3 +72,6 @@ bench-*.json
 # (c_ru7rbn first proposed both lines; only the commit note had landed).
 .butler-commit.md
 .butler-verify.md
+
+# Wrangler 本地缓存（wrangler deploy 会往 assets 目录里写 .wrangler/）
+examples/.wrangler/
