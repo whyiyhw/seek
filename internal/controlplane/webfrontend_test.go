@@ -2339,13 +2339,26 @@ func nestedInteractiveProblems(page string) []string {
 	// <button>, appended to the container, and the action group is appended
 	// to the container as its SIBLING. Anything appended into the main button
 	// is the retired nesting again.
+	//
+	// `order` pins the DOM order of the container's appends, because DOM order
+	// IS the tab order here — the two rows carry no CSS `order` (that would
+	// reorder Tab against the visual sequence), and the retired div-with-
+	// keydown could be re-entered from any inner button. caret → workspace
+	// main button → ＋ is the head; main button → rename → archive is the row
+	// (c_3ygovq acceptance ③). A builder that reaches for insertBefore /
+	// prepend reorders without tripping the literals below, so those are
+	// refused outright, and so is a hand-written keydown (acceptance ④:
+	// Enter / Space ride the native button's own click).
 	for _, b := range []struct {
-		sig, main, container, acts, what string
-		inner                            []string
+		sig, main, mainAppend, container, acts, what string
+		order                                        []string
+		inner                                        []string
 	}{
-		{"function buildSessRow(s) {", "open.className = 'sess-open'", "row.appendChild(open)", "row.appendChild(acts)", ".sess-row",
+		{"function buildSessRow(s) {", "open.className = 'sess-open'", "row.appendChild(open)", "row", "row.appendChild(acts)", ".sess-row",
+			[]string{"row.appendChild(open)", "row.appendChild(acts)"},
 			[]string{"open.appendChild(ren)", "open.appendChild(arc)", "open.appendChild(acts)"}},
-		{"function buildWsHead(g) {", "nameBtn.className = 'ws-name-btn'", "head.appendChild(nameBtn)", "head.appendChild(acts)", ".ws-head",
+		{"function buildWsHead(g) {", "nameBtn.className = 'ws-name-btn'", "head.appendChild(nameBtn)", "head", "head.appendChild(acts)", ".ws-head",
+			[]string{"head.appendChild(caret)", "head.appendChild(nameBtn)", "head.appendChild(acts)"},
 			[]string{"nameBtn.appendChild(addBtn)", "nameBtn.appendChild(caret)", "nameBtn.appendChild(acts)"}},
 	} {
 		body, ok := funcBodyOf(page, b.sig)
@@ -2356,7 +2369,7 @@ func nestedInteractiveProblems(page string) []string {
 		if got := strings.Count(body, b.main); got != 1 {
 			bad("%s builder creates the main button %d× (%q), want exactly 1 — every %s row/head needs one native main action (c_3ygovq)", b.what, got, b.main, b.what)
 		}
-		for _, need := range []string{`createElement('button')`, b.main + ";", b.container + ";", b.acts + ";"} {
+		for _, need := range []string{`createElement('button')`, b.main + ";", b.mainAppend + ";", b.acts + ";"} {
 			if !strings.Contains(body, need) {
 				bad("%s builder lost %q — the row's action group must be the main button's sibling, not its descendant (c_3ygovq)", b.what, need)
 			}
@@ -2365,6 +2378,21 @@ func nestedInteractiveProblems(page string) []string {
 			if strings.Contains(body, inner) {
 				bad("%s builder nests %q — an interactive control inside the main button is the retired shape (c_3ygovq)", b.what, inner)
 			}
+		}
+		for i := 1; i < len(b.order); i++ {
+			prev, cur := strings.Index(body, b.order[i-1]), strings.Index(body, b.order[i])
+			if prev < 0 || cur < 0 || cur < prev {
+				bad("%s builder appends %q before %q — DOM order is the tab order, and it must stay (c_3ygovq ③); got %d/%d",
+					b.what, b.order[i], b.order[i-1], cur, prev)
+			}
+		}
+		for _, reorder := range []string{b.container + ".insertBefore", b.container + ".prepend"} {
+			if strings.Contains(body, reorder) {
+				bad("%s builder reorders children with %q — that moves a control out of the tab order the source literals promise, without changing them (c_3ygovq ③)", b.what, reorder)
+			}
+		}
+		if strings.Contains(body, "addEventListener('keydown'") {
+			bad("%s builder hand-writes a keydown — Enter / Space come from the native <button>; a hand-written handler fires again on an inner button's own Enter (c_3ygovq ④)", b.what)
 		}
 	}
 	return probs
@@ -2477,6 +2505,21 @@ func TestWeb_A11yBaselineDetects(t *testing.T) {
 			`  head.appendChild(caret);`,
 			`  nameBtn.appendChild(caret);`,
 			[]string{"nests"}},
+		// Tab order (acceptance ③): the action group reaching the row through
+		// insertBefore reorders the DOM without touching any appendChild
+		// literal — the very oversight the order guard exists for.
+		{"row actions moved in front of the main button",
+			`  row.appendChild(acts);`,
+			`  row.insertBefore(acts, open);`,
+			[]string{"reorders"}},
+		// Enter / Space (acceptance ④): a hand-written keydown on the row is
+		// the retired div behaviour, and it fires again on an inner button's
+		// own Enter.
+		{"hand-written Enter/Space guard back on the row",
+			`  open.addEventListener('click', () => openSession(s.sid));`,
+			`  open.addEventListener('click', () => openSession(s.sid));
+  row.addEventListener('keydown', ev => { if (ev.key === 'Enter') openSession(s.sid); });`,
+			[]string{"keydown"}},
 		{"selection written around setCur",
 			"setCur(row, row.dataset.name === name);", "row.classList.toggle('cur', row.dataset.name === name);",
 			[]string{"setCur"}},

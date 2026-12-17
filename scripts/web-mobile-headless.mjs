@@ -231,6 +231,87 @@ for (const theme of ['dark', 'light']) {
   // 会话正文（含代码块）：开抽屉 → 点会话行 → 抽屉自动收
   await evalJS(`document.getElementById('side-toggle').click()`);
   await delay(300);
+  // 行 / 组头分层（c_3ygovq ①②③④⑥）：外层盒是裸 div（无 role / tabindex），
+  // 主操作是它里面唯一的一个真按钮（.sess-open / .ws-name-btn），操作钮是
+  // 主按钮的同级而不是后代。此前外层 div 带 role=button，里层真按钮是
+  // 「按钮角色里再嵌交互控件」——读屏不一定播报内层（原生控件优先）。
+  const rowShape = await evalJS(`(() => {
+    const row = document.querySelector('.sess-row');
+    if (!row) return 'no-row';
+    const acts = row.querySelector('.sess-acts');
+    const open = row.querySelector('.sess-open');
+    return {
+      role: row.getAttribute('role') || '',
+      tab: row.getAttribute('tabindex') || '',
+      opens: row.querySelectorAll('.sess-open').length,
+      actsBtns: acts ? acts.querySelectorAll('button').length : 0,
+      sibling: !!acts && acts.parentElement === row,
+      inner: open ? open.querySelectorAll('button, a').length : -1,
+      order: [...row.querySelectorAll('button')].map(b => b.className),
+      actsHidden: acts ? getComputedStyle(acts).display === 'none' : false,
+      label: open ? (open.getAttribute('aria-label') || '').length > 0 : false,
+    };
+  })()`);
+  ck(`${theme} 行分层：裸容器 + 恰一个 .sess-open + 同级两钮`,
+    typeof rowShape === 'object' && rowShape.role === '' && rowShape.tab === ''
+      && rowShape.opens === 1 && rowShape.actsBtns === 2 && rowShape.sibling
+      && rowShape.inner === 0 && rowShape.actsHidden && rowShape.label
+      && rowShape.order.join('|') === 'sess-open|btn-icon sm|btn-icon sm',
+    JSON.stringify(rowShape));
+  const headShape = await evalJS(`(() => {
+    const h = document.querySelector('.ws-head');
+    if (!h) return 'no-head';
+    const nb = h.querySelector('.ws-name-btn'), acts = h.querySelector('.ws-acts');
+    return {
+      role: h.getAttribute('role') || '', tab: h.getAttribute('tabindex') || '',
+      names: h.querySelectorAll('.ws-name-btn').length,
+      actsBtns: acts ? acts.querySelectorAll('button').length : 0,
+      sibling: !!acts && acts.parentElement === h && !!nb,
+      inner: nb ? nb.querySelectorAll('button, a').length : -1,
+      order: [...h.querySelectorAll('button')].map(b => b.className),
+      label: nb ? (nb.getAttribute('aria-label') || '').length > 0 : false,
+    };
+  })()`);
+  ck(`${theme} 组头分层：裸容器 + 恰一个 .ws-name-btn + caret/＋ 同级`,
+    typeof headShape === 'object' && headShape.role === '' && headShape.tab === ''
+      && headShape.names === 1 && headShape.actsBtns === 1 && headShape.sibling
+      && headShape.inner === 0 && headShape.label
+      && headShape.order.join('|') === 'ws-caret|ws-name-btn|btn-icon sm',
+    JSON.stringify(headShape));
+  // 聚焦行主按钮（Tab 到它）= :focus-within 让两钮现身；390px 下不许压标题。
+  const focusArt = await evalJS(`(() => {
+    const row = document.querySelector('.sess-row');
+    const acts = row.querySelector('.sess-acts');
+    row.querySelector('.sess-open').focus();
+    return { shown: getComputedStyle(acts).display === 'flex',
+             focused: document.activeElement.className || '' };
+  })()`);
+  ck(`${theme} 聚焦行主按钮 → 操作钮显形`,
+    focusArt.shown && focusArt.focused === 'sess-open', JSON.stringify(focusArt));
+  await evalJS(`document.activeElement && document.activeElement.blur(), 'ok'`);
+  // 悬停同一行（真鼠标事件，不是 CSSOM 补丁）：显形且两钮落在让位后的
+  // padding-right 里，标题与主按钮都不被盖住（⑥ 的 390px 现场）。
+  const rowPt = await evalJS(`(() => {
+    const r = document.querySelector('.sess-row').getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rowPt.x, y: rowPt.y });
+  await delay(200);
+  const hoverArt = await evalJS(`(() => {
+    const row = document.querySelector('.sess-row');
+    const ar = row.querySelector('.sess-acts').getBoundingClientRect();
+    const tr = row.querySelector('.t1').getBoundingClientRect();
+    const or = row.querySelector('.sess-open').getBoundingClientRect();
+    return { shown: getComputedStyle(row.querySelector('.sess-acts')).display === 'flex',
+             overlapTitle: !(ar.left >= tr.right - 0.5 || ar.right <= tr.left),
+             overlapOpen: !(ar.left >= or.right - 0.5 || ar.right <= or.left),
+             padR: getComputedStyle(row).paddingRight };
+  })()`);
+  ck(`${theme} 悬停行 → 两钮显形且不压标题 / 主按钮`,
+    hoverArt.shown && !hoverArt.overlapTitle && !hoverArt.overlapOpen, JSON.stringify(hoverArt));
+  await shot(`${theme === 'dark' ? '1' : '2'}2b-row-hover`);
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 389, y: 820 });
+  await delay(150);
   const closed = await evalJS(`(() => {
     const row = document.querySelector('.sess-row');
     if (!row) return 'no-row';
