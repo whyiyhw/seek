@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os/exec"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -118,6 +119,44 @@ func clampOutput(out []byte) (clamped []byte, elidedBytes int) {
 
 var errKillWaitGrace = errors.New("bash: process did not exit after kill")
 
+// CancelledAnnotation is what formatResult splices into the header of a
+// command the TURN's cancellation killed (Esc / session/cancel), as
+// opposed to a deadline (", TIMED OUT"). Two readers depend on it:
+//
+//   - the model. Before c_ypfwjz a cancelled `sleep 90` read back as
+//     "(exit=-1, elapsed=24.094s)" and nothing else — the same shape as a
+//     command that ran and failed, so the model could not tell the user
+//     had pressed stop.
+//   - the ACP lane's closing-frame mapping (cmd/seek acpUpdate via
+//     CancelledResult): ACP v1's tool_call status has no "cancelled"
+//     member, so the frame reports failed and this text is what makes
+//     "interrupted" distinguishable from "broke".
+//
+// Wire-format contract, the [plan: approved] precedent: parsed text, so
+// none of the words before ", CANCELLED" may be reworded, and additions
+// go AFTER the annotation (inside the parens is fine — the annotation
+// itself carries no ')' so the header still ends at the first ")\n").
+const CancelledAnnotation = ", CANCELLED — the user cancelled the turn; this command did not finish"
+
+// CancelledResult reports whether a bash result string came from a
+// cancelled turn. Only the header is trusted (the body may contain
+// anything the command printed): same posture as bashExitCode in
+// cmd/seek, and why the annotation must never contain a ')'.
+func CancelledResult(result string) bool {
+	if !strings.HasPrefix(result, "$ ") {
+		return false
+	}
+	i := strings.Index(result, "\n(exit=")
+	if i < 0 {
+		return false
+	}
+	header := result[i+len("\n(exit="):]
+	if end := strings.Index(header, ")\n"); end >= 0 {
+		header = header[:end]
+	}
+	return strings.Contains(header, CancelledAnnotation)
+}
+
 // lockedBuffer wraps bytes.Buffer for concurrent writes from os/exec pipe
 // goroutines and a post-Wait read on the main goroutine. When killWaitGrace
 // expires before cmd.Wait() returns (e.g. WSL sudo), we still need a safe
@@ -221,6 +260,13 @@ type Result struct {
 	// TimedOut marks a command the runner had to kill at the deadline —
 	// it rides the header as ", TIMED OUT" exactly like the local path.
 	TimedOut bool
+	// Cancelled marks a command the TURN's cancellation killed (Esc /
+	// session/cancel), as opposed to a deadline: it rides the header as
+	// ", CANCELLED …" and is what makes the ACP lane report the closing
+	// tool_call_update as failed instead of completed (c_ypfwjz). Never
+	// set together with TimedOut — a killed command did not finish either
+	// way, but the two causes need different words.
+	Cancelled bool
 	// Truncated marks output the runner bounded by its own byte limit.
 	// Honest annotation, model-visible, so a cut tail is never mistaken
 	// for the command's real ending.
@@ -438,6 +484,7 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 				output:          []byte(r.Output),
 				exitCode:        r.ExitCode,
 				timedOut:        r.TimedOut,
+				cancelled:       r.Cancelled,
 				dur:             time.Since(start),
 				clientTruncated: r.Truncated,
 			}), nil
@@ -514,6 +561,7 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 
 	exitCode := 0
 	timedOut := false
+	cancelled := false
 	if err != nil {
 		forcedExit := errors.Is(err, errKillWaitGrace)
 		if errors.Is(cctx.Err(), context.DeadlineExceeded) {
@@ -521,6 +569,10 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 			forcedExit = true
 		}
 		if errors.Is(cctx.Err(), context.Canceled) {
+			// The TURN died under the command (Esc / session/cancel), not
+			// the command's own deadline: say so in the result instead of
+			// letting "exit=-1" read like an ordinary failure (c_ypfwjz).
+			cancelled = true
 			forcedExit = true
 		}
 		var ee *exec.ExitError
@@ -536,10 +588,11 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 	}
 
 	return t.formatResult(a.Command, execCommand, a, execOutcome{
-		output:   output,
-		exitCode: exitCode,
-		timedOut: timedOut,
-		dur:      dur,
+		output:    output,
+		exitCode:  exitCode,
+		timedOut:  timedOut,
+		cancelled: cancelled,
+		dur:       dur,
 	}), nil
 }
 
@@ -550,6 +603,7 @@ type execOutcome struct {
 	output          []byte
 	exitCode        int
 	timedOut        bool
+	cancelled       bool // the turn's ctx died under the command (not a deadline)
 	dur             time.Duration
 	clientTruncated bool // runner-reported truncation (its own byte limit)
 }
@@ -566,6 +620,9 @@ func (t Tool) formatResult(shownCommand, execCommand string, a Args, o execOutco
 	header := fmt.Sprintf("$ %s\n(exit=%d, elapsed=%s", shownCommand, o.exitCode, o.dur.Round(time.Millisecond))
 	if o.timedOut {
 		header += ", TIMED OUT"
+	}
+	if o.cancelled {
+		header += CancelledAnnotation
 	}
 	if elidedBytes > 0 {
 		header += fmt.Sprintf(", %d bytes elided mid-output (head+tail kept)", elidedBytes)

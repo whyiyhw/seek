@@ -17,6 +17,7 @@ import (
 	"github.com/whyiyhw/seek/internal/fileroute"
 	"github.com/whyiyhw/seek/internal/paths"
 	"github.com/whyiyhw/seek/internal/permission"
+	"github.com/whyiyhw/seek/internal/tools/bash"
 	"github.com/whyiyhw/seek/pkg/agent"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 	"github.com/whyiyhw/seek/pkg/llm"
@@ -108,6 +109,26 @@ func TestACPUpdate_Mapping(t *testing.T) {
 	}
 	if ro, ok := teErr["rawOutput"].(map[string]any); !ok || ro["error"] != "boom" {
 		t.Fatalf("failed rawOutput must be {error: …} → %T %v", teErr["rawOutput"], teErr["rawOutput"])
+	}
+
+	// Tool-call end after a session/cancel (c_ypfwjz): ACP v1's status enum
+	// has no "cancelled" member, so the closing frame says failed and the
+	// result text carries the annotation. Neither half alone is enough —
+	// failed without the text is a lie ("it broke"), the text without
+	// failed is a success card for a command that never finished.
+	cancelledResult := "$ sleep 60\n(exit=-1, elapsed=1.2s" + bash.CancelledAnnotation + ")\n"
+	teCancel := upd(agent.ToolExecEnd{CallID: "c3", Name: "bash", Result: cancelledResult, Args: `{"command":"sleep 60"}`})
+	if teCancel["status"] != "failed" {
+		t.Fatalf("a cancelled tool call must not report completed (c_n4p44k §F4): %v", teCancel)
+	}
+	if ro, ok := teCancel["rawOutput"].(map[string]any); !ok || !strings.Contains(ro["output"].(string), "CANCELLED") {
+		t.Fatalf("cancelled rawOutput must carry the annotation → %T %v", teCancel["rawOutput"], teCancel["rawOutput"])
+	}
+	// A TIMEOUT keeps its own words: the deadline is the command's verdict,
+	// not the human's, and reporting it as a cancellation would be wrong.
+	teTimeout := upd(agent.ToolExecEnd{CallID: "c4", Name: "bash", Result: "$ sleep 9\n(exit=-1, elapsed=200ms, TIMED OUT)\n"})
+	if teTimeout["status"] != "completed" {
+		t.Fatalf("a timed-out command is a normal completion of its own deadline, got %v", teTimeout["status"])
 	}
 }
 

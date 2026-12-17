@@ -216,6 +216,7 @@ func (t *acpTerminals) runner(ctx context.Context, req bash.RunnerRequest) (bash
 	}
 	wres, werr := tc.WaitForExit(ctx, ids, timeoutForWait(req))
 	timedOut := false
+	cancelled := false
 	switch {
 	case werr == nil:
 		if wres.ExitCode != nil {
@@ -230,8 +231,15 @@ func (t *acpTerminals) runner(ctx context.Context, req bash.RunnerRequest) (bash
 		// Turn cancelled (Esc / client stop) or the channel died mid-flight.
 		// Kill so the client's process does not outlive the turn.
 		kill("cancel")
+		// A dead TURN is the case the model and the client card must be able
+		// to tell apart from a command that ran and failed (c_ypfwjz): the
+		// header says CANCELLED and the ACP closing frame reports failed.
+		// A dead CHANNEL with a live turn is a transport failure and stays
+		// an ordinary exit=-1 — there was no user intent to name.
+		cancelled = ctx.Err() != nil && !timedOut
 	}
 	out.TimedOut = timedOut
+	out.Cancelled = cancelled
 
 	// One output pull AFTER the exit settles — the model only needs the
 	// final text, and the client already renders the live terminal itself

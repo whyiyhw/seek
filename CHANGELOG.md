@@ -6,6 +6,7 @@
 - c_l3xhi3：v0.16.0 减法卡（第 7 刀）：glamour fork 收缩 + 2026-12 死码裁决
 - c_zjvbvt：v0.16.0 功能卡：judge-engine 剩余工作项 2/3/4/5后半/6（winnow 前置）
 - c_ahdsc6：glamour ansi.Options 半截清理：BaseURL/TableWrap/PreserveNewLines 三字段已无写入方，读分支仍在
+- c_ypfwjz：ACP：被 session/cancel 打断的工具调用在线上报 completed，且 plan 步停在 in_progress
 
 ## v0.16.0（2026-12-14）
 
