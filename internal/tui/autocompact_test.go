@@ -231,6 +231,37 @@ func TestCompactDone_ClearsLatch(t *testing.T) {
 	}
 }
 
+// TestCompactDone_BlankSummaryRefused: a summariser that answers 200 with
+// no text must not replace the history — with a session (the ForkSnapshot
+// path) or without one (--no-save, where the TUI resets the agent itself).
+func TestCompactDone_BlankSummaryRefused(t *testing.T) {
+	for _, noSave := range []bool{false, true} {
+		m, fa := autoCompactModel(t, 350_000, 400_000)
+		sid := m.opts.Session.ID
+		if noSave {
+			m.opts.Session, m.opts.Store = nil, nil
+		}
+		m.compacting = true
+		before := m.opts.Tracker.Cumulative().CompletionTokens
+		cmds := m.handleCompactDone(compactDoneMsg{summary: "  \n", usage: deepseek.Usage{PromptTokens: 10, CompletionTokens: 7}})
+		if got := m.opts.Tracker.Cumulative().CompletionTokens - before; got != 7 {
+			t.Errorf("noSave=%v: the billed summariser call must still be recorded, completion delta = %d, want 7", noSave, got)
+		}
+		if got := len(fa.Messages()); got != 4 {
+			t.Fatalf("noSave=%v: history = %d messages after a blank summary, want the untouched 4", noSave, got)
+		}
+		if m.compacting {
+			t.Errorf("noSave=%v: a refused compaction must still clear the latch", noSave)
+		}
+		if len(cmds) == 0 {
+			t.Errorf("noSave=%v: a refused compaction must say so in scrollback", noSave)
+		}
+		if !noSave && m.opts.Session.ID != sid {
+			t.Errorf("session forked to %s on a blank summary", m.opts.Session.ID)
+		}
+	}
+}
+
 // TestCmdCompact_RefusesWhileCompacting: a manual /compact during an
 // automatic one must not start a second summariser.
 func TestCmdCompact_RefusesWhileCompacting(t *testing.T) {

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/whyiyhw/seek/internal/cache"
+	"github.com/whyiyhw/seek/internal/compact"
 	"github.com/whyiyhw/seek/internal/hooks"
 	"github.com/whyiyhw/seek/internal/session"
 	"github.com/whyiyhw/seek/pkg/agent"
@@ -310,6 +311,32 @@ func TestProcessEndCompact_SummariserFailureLeavesSessionAlone(t *testing.T) {
 	}
 	if len(loaded.Messages) != 5 {
 		t.Errorf("session messages = %d after a failed compaction, want the untouched 5", len(loaded.Messages))
+	}
+}
+
+// A 200 whose summary is blank is a failure, not a compaction: no snapshot
+// write, no fork, the agent untouched, an error the caller warns with.
+func TestProcessEndCompact_BlankSummaryLeavesSessionAlone(t *testing.T) {
+	srv := newChatBackend(t, `{
+	  "choices":[{"index":0,"message":{"role":"assistant","content":" \n"},"finish_reason":"stop"}],
+	  "usage":{"prompt_tokens":10,"completion_tokens":1}
+	}`, 0)
+	f := newCompactFixture(t, 5000, 5000, srv.URL)
+
+	before := f.ag.Messages()
+	child, _, err := f.run()
+	if !errors.Is(err, compact.ErrEmptySummary) || child != nil {
+		t.Fatalf("run = (%v, %v), want (nil, ErrEmptySummary)", child, err)
+	}
+	if len(f.ag.Messages()) != len(before) {
+		t.Fatal("agent history changed on a blank summary")
+	}
+	loaded, lerr := f.store.Load(f.sess.ID)
+	if lerr != nil {
+		t.Fatalf("load: %v", lerr)
+	}
+	if len(loaded.Messages) != 5 {
+		t.Errorf("session messages = %d after a blank summary, want the untouched 5", len(loaded.Messages))
 	}
 }
 

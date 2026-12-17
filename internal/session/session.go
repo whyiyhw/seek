@@ -235,13 +235,6 @@ func repairMessages(msgs []deepseek.Message) (_ []deepseek.Message, dropped int)
 // the fork point should Save it before calling Fork.
 func (s *Session) Fork() *Session {
 	now := time.Now().UTC()
-	msgs := make([]deepseek.Message, len(s.Messages))
-	for i, m := range s.Messages {
-		if len(m.ToolCalls) > 0 {
-			m.ToolCalls = append([]deepseek.ToolCall(nil), m.ToolCalls...)
-		}
-		msgs[i] = m
-	}
 	return &Session{
 		SchemaVersion: CurrentSchemaVersion,
 		ID:            generateID(now),
@@ -252,9 +245,40 @@ func (s *Session) Fork() *Session {
 		Plan:          s.Plan,
 		CWD:           s.CWD,
 		SystemPrompt:  s.SystemPrompt,
-		Messages:      msgs,
+		Messages:      copyMessages(s.Messages),
 		ParentID:      s.ID,
 	}
+}
+
+// Archive returns a full copy of s under a fresh ID — Fork's mirror
+// image. Every header field is kept (counters, usage, title, effort,
+// goal, and ParentID, so the copy sits where s sat in the lineage);
+// messages are copied independently. It exists for in-place compaction
+// (internal/compact.InPlace), where the session id is owned by a client
+// and must not move: the copy becomes the frozen full-history record and
+// s keeps its id and continues.
+func (s *Session) Archive() *Session {
+	c := *s
+	c.SchemaVersion = CurrentSchemaVersion
+	c.ID = generateID(time.Now().UTC())
+	c.Messages = copyMessages(s.Messages)
+	if s.Tools != nil {
+		c.Tools = append([]string(nil), s.Tools...)
+	}
+	return &c
+}
+
+// copyMessages copies a message slice deeply enough that the copy can be
+// appended to or have its ToolCalls edited without touching the source.
+func copyMessages(in []deepseek.Message) []deepseek.Message {
+	msgs := make([]deepseek.Message, len(in))
+	for i, m := range in {
+		if len(m.ToolCalls) > 0 {
+			m.ToolCalls = append([]deepseek.ToolCall(nil), m.ToolCalls...)
+		}
+		msgs[i] = m
+	}
+	return msgs
 }
 
 // ---------- Store ----------

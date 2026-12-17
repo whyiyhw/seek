@@ -40,8 +40,10 @@ package servecli
 // lane now has the equivalent judgement point (process end — the answer is
 // already out, the last turn is final), and `seek -p … --json` IS what serve
 // spawns, so the existing classification became true for auto_compact too.
-// Nothing here changed to achieve that. ACP still does not compact (the
-// client owns that UI; docs/guide-budget.md §2.5).
+// Nothing here changed to achieve that. ACP compacts too, in place at a
+// completed turn's end (cmd/seek/acp_compact.go), but it reads config once
+// at lane start, so for an already-running `seek acp` a write here is a
+// restart-class change (docs/guide-budget.md §2.5).
 //
 // `live` is real, not a promise: the planner does NOT hoist config
 // `model` / `temperature` onto the child argv (c_rek5gq rework). The old

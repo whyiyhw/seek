@@ -887,6 +887,19 @@ func (m *Model) handleCompactDone(msg compactDoneMsg) []tea.Cmd {
 	// Clear the re-entry latch first: whichever way this compaction
 	// resolved, the next stream-end is allowed to try again.
 	m.compacting = false
+	if msg.err == nil {
+		// A 200 with a blank summary must not replace the history: the
+		// --no-save branch below resets the agent itself, outside
+		// ForkSnapshot's own check, so the refusal happens here for both.
+		// The call was still billed, so its usage is folded in first (no
+		// Seal: the history is unchanged, so ctx% keeps its reading).
+		if err := compact.Usable(msg.summary); err != nil {
+			if m.opts.Tracker != nil {
+				m.opts.Tracker.Record(msg.usage, m.opts.Model, pricing.CurrentTier(time.Now()))
+			}
+			msg.err = err
+		}
+	}
 	if msg.err != nil {
 		return []tea.Cmd{m.appendHistory(styleErr.Render("  ! compact failed: " + msg.err.Error()))}
 	}

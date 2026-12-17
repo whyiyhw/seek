@@ -834,3 +834,30 @@ func TestEphemeralID(t *testing.T) {
 		t.Fatal("EphemeralID collided on consecutive draws")
 	}
 }
+
+// Archive is Fork's mirror: fresh id, but EVERY header field kept (lineage
+// included) and an independent message slice.
+func TestArchive_KeepsHeaderFreshIDIndependentMessages(t *testing.T) {
+	s := New("m", "/cwd", "sys", true, false)
+	s.ParentID = "p"
+	s.Title, s.Goal, s.Effort = "t", "g", "max"
+	s.Turns, s.ToolCalls = 4, 2
+	s.Usage = deepseek.Usage{PromptTokens: 10}
+	s.Tools = []string{"read"}
+	s.Messages = []deepseek.Message{{Role: deepseek.RoleAssistant, ToolCalls: []deepseek.ToolCall{{ID: "c1"}}}}
+
+	a := s.Archive()
+	if a.ID == s.ID || a.ID == "" {
+		t.Fatalf("archive id = %q, want a fresh id (source %q)", a.ID, s.ID)
+	}
+	if a.ParentID != "p" || a.Title != "t" || a.Goal != "g" || a.Effort != "max" ||
+		a.Turns != 4 || a.ToolCalls != 2 || a.Usage.PromptTokens != 10 || !a.Yolo ||
+		a.CWD != "/cwd" || a.SystemPrompt != "sys" || !a.CreatedAt.Equal(s.CreatedAt) {
+		t.Fatalf("archive header drifted: %+v", a)
+	}
+	a.Messages[0].ToolCalls[0].ID = "changed"
+	a.Tools[0] = "changed"
+	if s.Messages[0].ToolCalls[0].ID != "c1" || s.Tools[0] != "read" {
+		t.Fatal("archive shares backing arrays with the source")
+	}
+}
