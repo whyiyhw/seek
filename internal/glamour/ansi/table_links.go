@@ -109,9 +109,6 @@ func (e *TableElement) printTableLinks(ctx RenderContext) {
 }
 
 func (e *TableElement) shouldPrintTableLinks(ctx RenderContext) bool {
-	if ctx.options.InlineTableLinks {
-		return false
-	}
 	if len(ctx.table.tableLinks) == 0 && len(ctx.table.tableImages) == 0 {
 		return false
 	}

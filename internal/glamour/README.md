@@ -16,6 +16,8 @@ What changed (everything else is upstream code, import paths rewritten):
 | `ansi/templatehelper.go` | deleted (`TemplateFuncMap`) | — |
 | `ansi/context.go` | `SanitizeHTML` keeps text via the `x/net/html` tokenizer, skips script/style bodies | bluemonday + gorilla/css |
 | `glamour.go`, `ansi/renderer.go` | `WithChromaFormatter` / `Options.ChromaFormatter` removed | — |
+| `glamour.go`, `ansi/renderer.go` | shrink pass (c_l3xhi3): `Render`/`RenderBytes`/`RenderWithEnvironmentConfig` package funcs, `WithBaseURL`/`WithStyles`/`WithStylesFromJSON{File,Bytes}`/`WithTableWrap`/`WithInlineTableLinks`/`WithPreservedNewLines`/`WithOptions`/`WithEnvironmentConfig`, `getEnvironmentStyle` (the `GLAMOUR_STYLE` env) and the `InlineTableLinks` option all removed — nothing outside this tree called them | dead API surface only; table footer links (the `InlineTableLinks` default) stay, that code path is live |
+| `styles/styles.go` | only `dark`/`light`/`notty`/`ascii`/`pink` remain; `dracula.go`, `tokyo-night.go` deleted | two unbuilt themes the TUI never passed |
 
 Not copied: upstream tests, `internal/generate-style-json`, style
 gallery/examples. `internal/guards/heavydeps_test.go` fails if any of the

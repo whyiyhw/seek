@@ -1,6 +1,9 @@
-// Package glamour lets you render markdown documents & templates on ANSI
-// compatible terminals. You can create your own stylesheet or simply use one of
-// the stylish defaults
+// Package glamour lets you render markdown documents on ANSI compatible
+// terminals, using one of the builtin styles.
+//
+// This is seek's trimmed fork of charm.land/glamour/v2 (see README.md): the TUI
+// is the only consumer, so only the surface it uses survives —
+// NewTermRenderer, the With* options below, and the two render entry points.
 package glamour
 
 import (
@@ -38,32 +41,6 @@ type TermRenderer struct {
 	renderBuf   bytes.Buffer
 }
 
-// Render initializes a new TermRenderer and renders a markdown with a specific
-// style.
-func Render(in string, stylePath string) (string, error) {
-	b, err := RenderBytes([]byte(in), stylePath)
-	return string(b), err
-}
-
-// RenderWithEnvironmentConfig initializes a new TermRenderer and renders a
-// markdown with a specific style defined by the GLAMOUR_STYLE environment variable.
-func RenderWithEnvironmentConfig(in string) (string, error) {
-	b, err := RenderBytes([]byte(in), getEnvironmentStyle())
-	return string(b), err
-}
-
-// RenderBytes initializes a new TermRenderer and renders a markdown with a
-// specific style.
-func RenderBytes(in []byte, stylePath string) ([]byte, error) {
-	r, err := NewTermRenderer(
-		WithStylePath(stylePath),
-	)
-	if err != nil {
-		return nil, err
-	}
-	return r.RenderBytes(in)
-}
-
 // NewTermRenderer returns a new TermRenderer the given options.
 func NewTermRenderer(options ...TermRendererOption) (*TermRenderer, error) {
 	tr := &TermRenderer{
@@ -96,14 +73,6 @@ func NewTermRenderer(options ...TermRendererOption) (*TermRenderer, error) {
 	return tr, nil
 }
 
-// WithBaseURL sets a TermRenderer's base URL.
-func WithBaseURL(baseURL string) TermRendererOption {
-	return func(tr *TermRenderer) error {
-		tr.ansiOptions.BaseURL = baseURL
-		return nil
-	}
-}
-
 // WithStandardStyle sets a TermRenderer's styles with a standard (builtin)
 // style.
 func WithStandardStyle(style string) TermRendererOption {
@@ -115,12 +84,6 @@ func WithStandardStyle(style string) TermRendererOption {
 		tr.ansiOptions.Styles = *styles
 		return nil
 	}
-}
-
-// WithEnvironmentConfig sets a TermRenderer's styles based on the
-// GLAMOUR_STYLE environment variable.
-func WithEnvironmentConfig() TermRendererOption {
-	return WithStylePath(getEnvironmentStyle())
 }
 
 // WithStylePath sets a TermRenderer's style from stylePath. stylePath is first
@@ -142,33 +105,6 @@ func WithStylePath(stylePath string) TermRendererOption {
 	}
 }
 
-// WithStyles sets a TermRenderer's styles.
-func WithStyles(styles ansi.StyleConfig) TermRendererOption {
-	return func(tr *TermRenderer) error {
-		tr.ansiOptions.Styles = styles
-		return nil
-	}
-}
-
-// WithStylesFromJSONBytes sets a TermRenderer's styles by parsing styles from
-// jsonBytes.
-func WithStylesFromJSONBytes(jsonBytes []byte) TermRendererOption {
-	return func(tr *TermRenderer) error {
-		return json.Unmarshal(jsonBytes, &tr.ansiOptions.Styles)
-	}
-}
-
-// WithStylesFromJSONFile sets a TermRenderer's styles from a JSON file.
-func WithStylesFromJSONFile(filename string) TermRendererOption {
-	return func(tr *TermRenderer) error {
-		jsonBytes, err := os.ReadFile(filename)
-		if err != nil {
-			return fmt.Errorf("glamour: error reading file: %w", err)
-		}
-		return json.Unmarshal(jsonBytes, &tr.ansiOptions.Styles)
-	}
-}
-
 // WithWordWrap sets a TermRenderer's word wrap.
 func WithWordWrap(wordWrap int) TermRendererOption {
 	return func(tr *TermRenderer) error {
@@ -177,49 +113,10 @@ func WithWordWrap(wordWrap int) TermRendererOption {
 	}
 }
 
-// WithTableWrap controls whether table content will wrap if too long.
-// This is true by default. If false, table content will be truncated with an
-// ellipsis if too long to fit.
-func WithTableWrap(tableWrap bool) TermRendererOption {
-	return func(tr *TermRenderer) error {
-		tr.ansiOptions.TableWrap = &tableWrap
-		return nil
-	}
-}
-
-// WithInlineTableLinks forces tables to render links inline. By default,links
-// are rendered as a list of links at the bottom of the table.
-func WithInlineTableLinks(inlineTableLinks bool) TermRendererOption {
-	return func(tr *TermRenderer) error {
-		tr.ansiOptions.InlineTableLinks = inlineTableLinks
-		return nil
-	}
-}
-
-// WithPreservedNewLines preserves newlines from being replaced.
-func WithPreservedNewLines() TermRendererOption {
-	return func(tr *TermRenderer) error {
-		tr.ansiOptions.PreserveNewLines = true
-		return nil
-	}
-}
-
 // WithEmoji sets a TermRenderer's emoji rendering.
 func WithEmoji() TermRendererOption {
 	return func(tr *TermRenderer) error {
 		emoji.New().Extend(tr.md)
-		return nil
-	}
-}
-
-// WithOptions sets multiple TermRenderer options within a single TermRendererOption.
-func WithOptions(options ...TermRendererOption) TermRendererOption {
-	return func(tr *TermRenderer) error {
-		for _, o := range options {
-			if err := o(tr); err != nil {
-				return err
-			}
-		}
 		return nil
 	}
 }
@@ -266,15 +163,6 @@ func (tr *TermRenderer) RenderBytes(in []byte) ([]byte, error) {
 	var buf bytes.Buffer
 	err := tr.md.Convert(in, &buf)
 	return buf.Bytes(), err
-}
-
-func getEnvironmentStyle() string {
-	glamourStyle := os.Getenv("GLAMOUR_STYLE")
-	if len(glamourStyle) == 0 {
-		glamourStyle = styles.DarkStyle
-	}
-
-	return glamourStyle
 }
 
 func getDefaultStyle(style string) (*ansi.StyleConfig, error) {
