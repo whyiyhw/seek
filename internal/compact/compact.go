@@ -79,6 +79,12 @@ type History interface {
 // assistant turn that follows. Upstream pi / Claude Code shape: the next
 // real user message slots in after an assistant turn, so the API never sees
 // two user turns back to back.
+//
+// The assistant turn is BootstrapAssistantReply followed by ReinjectBlock
+// (reinject.go) — the deterministic, model-free restatement of the rules
+// that otherwise ride only per-turn injections and would be missing until
+// the next user prompt. BootstrapAssistantReply stays the stable opening
+// the transcript readers and pins key on.
 const (
 	BootstrapUserPrefix     = "Here is a summary of our earlier conversation. Continue from this context:\n\n"
 	BootstrapAssistantReply = "Understood — I have the context. Ready to continue."
@@ -87,10 +93,14 @@ const (
 // Bootstrap returns the history a compacted agent continues from.
 // Agent.Reset re-prepends the system prompt itself, so the effective
 // in-memory history is [system, bootstrap user, bootstrap assistant].
+//
+// The assistant turn is BootstrapAssistantContent() — ack + ReinjectBlock
+// — and is a pure function of the summary (no clock, no model, no disk),
+// so two calls on the same summary produce identical bytes.
 func Bootstrap(summary string) []deepseek.Message {
 	return []deepseek.Message{
 		{Role: deepseek.RoleUser, Content: BootstrapUserPrefix + summary},
-		{Role: deepseek.RoleAssistant, Content: BootstrapAssistantReply},
+		{Role: deepseek.RoleAssistant, Content: BootstrapAssistantContent()},
 	}
 }
 

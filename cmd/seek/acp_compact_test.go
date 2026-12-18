@@ -403,7 +403,7 @@ func TestACPAutoCompact_LoadAfterCompactionResumesSummary(t *testing.T) {
 		t.Fatalf("session/load after compaction: %v", err)
 	}
 	hist := b2.ag.Messages()
-	if len(hist) != 3 || hist[1].Content != compact.BootstrapUserPrefix+"SUMMARY" || hist[2].Content != compact.BootstrapAssistantReply {
+	if len(hist) != 3 || hist[1].Content != compact.BootstrapUserPrefix+"SUMMARY" || hist[2].Content != compact.BootstrapAssistantContent() {
 		t.Fatalf("loaded history = %+v, want [system, bootstrap pair]", hist)
 	}
 	if b2.sess.ID != sid || b2.sess.ParentID == "" {

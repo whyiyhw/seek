@@ -319,6 +319,15 @@ m.opts.Agent.Reset([]deepseek.Message{
 
 assistant 那句 "Understood — I have the context. Ready to continue." 看起来像样板，但它解决的是"角色交替"的硬要求。
 
+**回执里还接着一段规则块（`c_e4th3j`）**。system prompt 本身不会丢——`Agent.Reset` 会把它重新前置——但**只在用户回合触发**的东西会丢：memory / hook 的 `Prepend`、每回合追加的 `ModeReminder()+workflowReminder`。压缩后到用户说下一句之间没有任何用户回合，这些就一直不在。所以回执句后面接一段确定的（不调模型、不读时钟）`ReinjectBlock`，把"只存在于每回合注入"的规则在最近处重申一遍。不复制 system prompt——那会变成第三份 prompt 副本，正是漂移的来源。
+
+```go
+// internal/compact/reinject.go
+func BootstrapAssistantContent() string {
+    return BootstrapAssistantReply + "\n\n" + ReinjectBlock
+}
+```
+
 ---
 
 ## 10.7 一个细节：tracker.Record 在 compact 路径上
