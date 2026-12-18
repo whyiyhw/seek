@@ -46,6 +46,13 @@ func acpAutoCompactAt() func(model string) int {
 // acpCompactThought is the reasoning-region text a client sees while and
 // after the lane compacts. agent_thought_chunk, not agent_message_chunk:
 // the notice is process, and it must not be glued onto the answer text.
+//
+// The wording carries one fact the frame cannot: compaction runs only
+// AFTER the turn's answer, so the turn is finished, not cut off. A client
+// renders the notice as a trailing "Thinking" block below the answer, and
+// "the conversation continues from a summary" there read as "interrupted,
+// it will resume" — a Paseo user waited, then typed 继续 to restart an
+// agent that had finished 40 minutes earlier (2026-12-18).
 func acpCompactThought(sessionID, text string) acp.SessionUpdate {
 	return acp.SessionUpdate{SessionID: sessionID, Update: map[string]any{
 		"sessionUpdate": "agent_thought_chunk",
@@ -75,7 +82,7 @@ func (b *acpBackend) maybeAutoCompact(ctx context.Context, sessionID string, las
 		return
 	}
 
-	sendU(acpCompactThought(sessionID, fmt.Sprintf("Context reached %d tokens (auto-compact at %d) — summarising the conversation…", used, at)))
+	sendU(acpCompactThought(sessionID, fmt.Sprintf("Context reached %d tokens (auto-compact at %d). The answer above is complete; summarising the conversation for your next message (usually under a minute)…", used, at)))
 	b.hooks.NotifyPreCompact(ctx, hooks.PreCompactEvent{Trigger: "auto"})
 
 	sumCtx, cancel := context.WithTimeout(ctx, summariseCeiling)
@@ -119,7 +126,7 @@ func (b *acpBackend) maybeAutoCompact(ctx context.Context, sessionID string, las
 	}
 	fmt.Fprintf(os.Stderr, "acp: compacted session %s: full history archived as %s (%d prompt + %d completion tokens)\n",
 		live.ID, archive.ID, usage.PromptTokens, usage.CompletionTokens)
-	sendU(acpCompactThought(sessionID, fmt.Sprintf("Context compacted — the conversation continues from a summary; the full history is archived as session %s.", archive.ID)))
+	sendU(acpCompactThought(sessionID, fmt.Sprintf("Context compacted. This turn is finished — nothing was interrupted and nothing will auto-resume; your next message continues from the summary. Full history archived as session %s.", archive.ID)))
 }
 
 // warnCompact reports a failed attempt on stderr and, briefly, to the
@@ -127,7 +134,7 @@ func (b *acpBackend) maybeAutoCompact(ctx context.Context, sessionID string, las
 // the trigger again.
 func (b *acpBackend) warnCompact(sessionID string, sendU func(acp.SessionUpdate), err error) {
 	fmt.Fprintf(os.Stderr, "acp: warning: auto-compact failed (session left unchanged): %v\n", err)
-	sendU(acpCompactThought(sessionID, "Auto-compact failed; the conversation continues unchanged."))
+	sendU(acpCompactThought(sessionID, "Auto-compact failed. This turn is finished; your next message continues the conversation unchanged."))
 }
 
 // midTurnSummariseTimeout bounds the mid-turn summariser call: a 400k

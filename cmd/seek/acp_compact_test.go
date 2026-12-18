@@ -127,6 +127,15 @@ func hasThought(r *compactRec, prefix string) bool {
 	return false
 }
 
+func thoughtContains(r *compactRec, sub string) bool {
+	for _, s := range r.thoughts() {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
+}
+
 func compactBackend(t *testing.T, up *compactUpstream, at int) (*acpBackend, string) {
 	t.Helper()
 	b := multiBackend(t, up.URL)
@@ -196,6 +205,11 @@ func TestACPAutoCompact_InPlaceKeepsSessionID(t *testing.T) {
 	}
 	if !hasThought(rec, "Context reached 5002 tokens") || !hasThought(rec, "Context compacted") {
 		t.Fatalf("thought notices = %q, want the start and done notices", rec.thoughts())
+	}
+	// The done notice must say the turn is over: rendered below the answer,
+	// anything vaguer reads as "interrupted, will resume" (2026-12-18).
+	if !thoughtContains(rec, "This turn is finished") {
+		t.Fatalf("thought notices = %q, want the done notice to say the turn is finished", rec.thoughts())
 	}
 	// The termination frame is still the last update ahead of the response.
 	rec.mu.Lock()
