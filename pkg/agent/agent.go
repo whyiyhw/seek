@@ -24,6 +24,7 @@ import (
 	"github.com/whyiyhw/seek/internal/agenthook"
 	"github.com/whyiyhw/seek/internal/budget"
 	"github.com/whyiyhw/seek/internal/modelcap"
+	"github.com/whyiyhw/seek/internal/redact"
 	"github.com/whyiyhw/seek/internal/tools"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 	"github.com/whyiyhw/seek/pkg/llm"
@@ -258,6 +259,14 @@ type Agent struct {
 	// midTurn is the mid-turn compaction wiring (midturn.go); nil = off.
 	// Written by SetMidTurnCompact under mu, read once per Prompt.
 	midTurn *MidTurnCompact
+
+	// redactor masks credential VALUES in tool output before they reach
+	// a deepseek.Message (and therefore the session JSONL). Built ONCE
+	// in New from the process environment — the childenv name set is
+	// captured at the session boundary, never re-read per turn (the
+	// session-date discipline). nil when the environment carries no
+	// credential values, and a nil Redactor is a no-op.
+	redactor *redact.Redactor
 }
 
 // SetModel changes the active model. Safe to call between (not during) turns.
@@ -502,6 +511,13 @@ func New(cfg Config) (*Agent, error) {
 		cfg.MaxTokens = defaultMaxTokens
 	}
 	a := &Agent{cfg: cfg, explicitMaxTokens: explicitMaxTokens}
+	// Output-side credential seam (card c_ple2ns): the values childenv
+	// classifies as credentials, captured ONCE here from the environment
+	// seek was started with (the child the bash tool spawns inherits a
+	// scrubbed copy, but a tool can still echo a value it was handed
+	// explicitly, or print one from a file it read). Redaction is
+	// name-derived and value-matched — see internal/redact.
+	a.redactor = redact.FromEnv()
 	if cfg.SystemPrompt != "" {
 		a.messages = append(a.messages, deepseek.Message{
 			Role:    deepseek.RoleSystem,
@@ -1328,7 +1344,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 					go func(i int, tc deepseek.ToolCall) {
 						defer wg.Done()
 						result, terr := a.dispatchTool(a.sinkCtx(ctx, images, i), tc, out)
-						toolMsgs[i] = buildToolResultMsg(tc.ID, result, terr)
+						toolMsgs[i] = buildToolResultMsg(tc.ID, result, terr, a.redactor)
 						toolErrs[i] = terr
 					}(i, tc)
 				} else {
@@ -1340,7 +1356,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 					for _, i := range seqIdx {
 						tc := assistant.ToolCalls[i]
 						result, terr := a.dispatchTool(a.sinkCtx(ctx, images, i), tc, out)
-						toolMsgs[i] = buildToolResultMsg(tc.ID, result, terr)
+						toolMsgs[i] = buildToolResultMsg(tc.ID, result, terr, a.redactor)
 						toolErrs[i] = terr
 					}
 				})
@@ -2100,7 +2116,18 @@ const ToolErrorPrefix = "tool error: "
 // sequential mixed batch) can't drift, and so the empty-content guard
 // has exactly one home. Errors always win: a non-nil terr formats into
 // the message regardless of what result the tool partially produced.
-func buildToolResultMsg(callID, result string, terr error) deepseek.Message {
+//
+// It is ALSO the single output-side credential seam (card c_ple2ns): a
+// tool's stdout is chosen by the model or by third-party code, so
+// `npm test` printing a token or a compiler error quoting a key is
+// invisible to childenv's name-based scrub (which only guards the input
+// side) and would otherwise be persisted verbatim in the session JSONL
+// forever. Redaction runs last, after the error/placeholder shaping, so
+// ToolErrorPrefix stays the first bytes of an error result (internal/
+// friction parses it) while the values inside are masked. r may be nil —
+// a no-op for tests and for sessions started with no credential in the
+// environment.
+func buildToolResultMsg(callID, result string, terr error, r *redact.Redactor) deepseek.Message {
 	msg := deepseek.Message{
 		Role:       deepseek.RoleTool,
 		ToolCallID: callID,
@@ -2112,6 +2139,7 @@ func buildToolResultMsg(callID, result string, terr error) deepseek.Message {
 	if msg.Content == "" {
 		msg.Content = emptyToolContentPlaceholder
 	}
+	msg.Content = r.String(msg.Content)
 	return msg
 }
 

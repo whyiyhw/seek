@@ -94,17 +94,40 @@ var sensitivePrefixes = []string{
 // withheld from child processes. Matching is case-insensitive; an empty
 // name is not sensitive (callers filter malformed entries separately).
 func IsSensitive(name string) bool {
+	return IsCredential(name) || hasSensitivePrefix(name)
+}
+
+// IsCredential reports whether a variable name looks CREDENTIAL-bearing —
+// the sensitiveSubstrings half of IsSensitive, WITHOUT the SEEK_* prefix
+// namespace.
+//
+// The two halves answer different questions and a second reader needs
+// only this one: internal/redact masks credential VALUES found in tool
+// output, and the SEEK_* namespace is withheld from children for
+// configurability reasons (SEEK_HOME, SEEK_STYLE), not because its values
+// are secret. Masking a SEEK_HOME value would corrupt every path a tool
+// prints.
+func IsCredential(name string) bool {
+	if name == "" {
+		return false
+	}
+	up := strings.ToUpper(name)
+	for _, s := range sensitiveSubstrings {
+		if strings.Contains(up, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasSensitivePrefix is the SEEK_* half of IsSensitive.
+func hasSensitivePrefix(name string) bool {
 	if name == "" {
 		return false
 	}
 	up := strings.ToUpper(name)
 	for _, p := range sensitivePrefixes {
 		if strings.HasPrefix(up, p) {
-			return true
-		}
-	}
-	for _, s := range sensitiveSubstrings {
-		if strings.Contains(up, s) {
 			return true
 		}
 	}
