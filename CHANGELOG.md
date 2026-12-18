@@ -1,12 +1,11 @@
 # 更新日志（CHANGELOG）
 
 ## 已进 main、未部署
-- c_n6zir2：seek·无障碍：侧栏收成图标轨后，底部五个导航按钮没有可访问名称（全部手机镜头 + 桌面收起态）
 
 ## v0.17.1（2026-12-18）
 
 发布说明见 [GitHub Release v0.17.1](https://github.com/whyiyhw/seek/releases/tag/v0.17.1)（与 annotated tag `v0.17.1` 同文：`git tag -n99 v0.17.1`；源文件 `docs/release-notes-v0.17.1.tagmsg`）。
 
-`seek acp` 在一个长工具回合中途越过 `auto_compact` 阈值时就地压缩，并在同一回合里自动续跑，不用再发「继续」：完整历史先归档，续跑带上本回合的请求原文与附件、已批准 plan 的状态和最近一个工具轮；阈值在已知窗口上封顶，窗口拒绝（400 超长 / 413）时压缩后重发一次，二线 provider 同样生效。回合尾压缩的两条提示改口为「答案已完整、不会自动续跑」。摘要 prompt 新增「正在做的事与下一步」。
+`seek acp` 在一个长工具回合中途越过 `auto_compact` 阈值时就地压缩，并在同一回合里自动续跑，不用再发「继续」：完整历史先归档，续跑带上本回合的请求原文与附件、已批准 plan 的状态和最近一个工具轮；阈值在已知窗口上封顶，窗口拒绝（400 超长 / 413）时压缩后重发一次，二线 provider 同样生效。回合尾压缩的两条提示改口为「答案已完整、不会自动续跑」。摘要 prompt 新增「正在做的事与下一步」。Web 控制台：侧栏收成图标轨后，底部五个导航按钮补上可访问名称，面板开着时跟着按钮文字变（c_n6zir2）。
 
 更早的版本见 [GitHub Releases](https://github.com/whyiyhw/seek/releases)——每个 release body 与其 annotated tag 同文。本文件只保留当前版本，历史版本查 git 历史（`git show vX.Y.Z:CHANGELOG.md`）。

@@ -1,4 +1,4 @@
-v0.17.1 — ACP compacts in the middle of a long turn and keeps going, and turn-end compaction notices stop reading as "interrupted".
+v0.17.1 — ACP compacts in the middle of a long turn and keeps going, turn-end compaction notices stop reading as "interrupted", and the web console's sidebar icons get accessible names.
 
 Behaviour changes:
 
@@ -18,6 +18,8 @@ Notable changes:
   - The trigger is capped by the model's context window when the window is known, so a trigger set above the window still fires before the window fills. If a request is rejected for size anyway (HTTP 400 with context-length wording, or HTTP 413 on a large history), it compacts once and retries the same turn — on DeepSeek, Anthropic, OpenAI-compatible and Gemini endpoints alike.
   - Guard rails: at most 2 compactions per prompt, and a compaction that does not bring the context under the trigger is not repeated. If a summary fails or times out, the turn carries on uncompacted with a note, and no further mid-turn compaction is tried in that prompt. `session/cancel` works at every point; a cancel that lands while the archive is being written lets that write finish, so the session is either fully compacted or untouched, never half.
   - Design and review record: [docs/design/midturn-compact.md](https://github.com/whyiyhw/seek/blob/v0.17.1/docs/design/midturn-compact.md) (Chinese).
+
+- **Web console: the sidebar's icon buttons have names again.** When the sidebar collapses to its icon rail (phone widths, or collapsed on desktop), the five navigation buttons at the bottom (memory, stats, background, audit, settings) were nameless to screen readers. They now carry the same name as their visible label, and it follows the label when a panel opens and the button turns into "chat".
 
 Verification: a live `seek acp` run against DeepSeek at the protocol level (two compactions in one prompt, the turn finished on its own with the correct answer) and a real-model replay of a 400k-token session (the next action after compaction matched what the original session did next). The size-rejection fallback on Anthropic, OpenAI-compatible and Gemini endpoints is covered by tests against fake endpoints only.
 
