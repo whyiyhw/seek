@@ -395,6 +395,9 @@ func TestChatStream_ErrorStatus(t *testing.T) {
 	if !strings.Contains(err.Error(), "429") {
 		t.Errorf("error %q should mention status 429", err.Error())
 	}
+	if got := llm.HTTPStatusOf(err); got != 429 {
+		t.Errorf("llm.HTTPStatusOf = %d, want 429", got)
+	}
 }
 
 // TestBuildRequest_Images: a user message with attachments becomes a

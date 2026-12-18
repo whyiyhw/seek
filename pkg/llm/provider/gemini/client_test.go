@@ -532,3 +532,26 @@ func TestBuildRequest_ToolResultThenUserImage(t *testing.T) {
 		t.Fatalf("image content = %s", body)
 	}
 }
+
+// A non-2xx answer is typed: the status is readable without parsing the
+// message, and the message keeps its historical shape.
+func TestChatStream_StatusErrorTyped(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":{"message":"input too long"}}`)
+	}))
+	defer srv.Close()
+	_, err := newWithBase("k", srv.URL).ChatStream(context.Background(), llm.ChatRequest{
+		Model:    "gemini-pro",
+		Messages: []llm.Message{{Role: "user", Content: "hi"}},
+	})
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if got := llm.HTTPStatusOf(err); got != http.StatusBadRequest {
+		t.Fatalf("llm.HTTPStatusOf = %d, want 400 (err %v)", got, err)
+	}
+	if want := "gemini: status 400: "; !strings.HasPrefix(err.Error(), want) {
+		t.Fatalf("error = %q, want prefix %q", err, want)
+	}
+}

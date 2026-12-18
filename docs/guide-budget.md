@@ -91,6 +91,7 @@ seek 维护了一份各模型的上下文窗口大小硬编码表（来源：各
 | `-p`（print） | 进程收尾（答案已输出、最后一回合已定稿） | 触发即压缩：写快照 → fork 子会话 → 历史换成摘要对；stderr 一行 `compacted: …` |
 | `-json` | 同 print | 同 print，另外 stdout 多一行 `{"type":"compact",…}`，且 `agent_end.session_id` 指向**新子会话**——控制面按这个 id 回绑，所以 web 会话下一条消息就按摘要历史继续 |
 | ACP | 回合正常结束、回 `PromptResult` 之前（仍持有回合闸） | **原地压缩**：客户端手里的 `sessionId` 不变，会话继续在摘要对上跑；完整历史另存到一个新 id 的归档会话，当前会话的 `ParentID` 指向它（磁盘形状与分叉子会话相同）。压缩期间客户端看到的仍是「回合进行中」，思考区先后各有一条 `agent_thought_chunk` 说明；`session/cancel` 中止摘要、历史不动；出错或取消的回合不判。未生成标题的会话会把压缩前推导出的标题写进头部，免得列表标题跳变 |
+| ACP：回合中途 | 每个**工具轮**之后（读数 = 本轮 prompt+completion + 刚追加的工具结果估算）；另有兜底：主请求被窗口以 400/413 拒绝时 | **同样原地压缩，然后在同一回合里接着跑**，客户端不用发「继续」。压缩后的历史 = 摘要对 + 一条机器续跑消息（引用本次请求原文与期间插话）+ 已批准 plan 的状态调用 + 最近一个工具轮原样。思考区两条提示：`Context reached N tokens mid-task … the turn will continue automatically…` 与 `Context compacted — continuing the task. Full history archived as session <id>.`，随后一帧回落的 `usage_update`。防风暴：每次 prompt 最多尝试 2 次、两次至少隔 2 个模型轮、任何一次失败即本 prompt 不再尝试、压缩后首个读数仍超阈值也不再尝试。摘要上限 120s；`session/cancel` 照常中止 |
 
 `seek serve` 的每轮子进程就是 `seek -p <msg> --json --no-cron-tick`，所以**面板里打开自动压缩对 web 会话是真的生效**（写口把它归在 `live` 组即为此意）。
 
@@ -115,6 +116,7 @@ seek 维护了一份各模型的上下文窗口大小硬编码表（来源：各
 - 摘要模型回了 200 但内容为空白，按压缩失败处理（四条车道都一样，在任何写盘之前拒绝），不会把对话换成一段空摘要。
 - 一次会话里压缩失败不会关闭该功能：TUI 会打印一行错误、下一个回合结束继续按阈值判；print/json 车道打一行 `warning: auto-compact … failed` 到 stderr，退出码不变（答案已经输出，压缩是收尾增值）。
 - `--no-save` 下不自动压缩（没有快照就没有退路）；TUI 里手动 `/compact` 仍可用。
+- **回合中途的有效阈值**按窗口封顶：模型窗口已知时取 `min(配置阈值, 窗口 − max_tokens − 4096)`，所以 `at_tokens` 填得比窗口还大也会在撑爆前触发；窗口未知的模型不封顶（未知模型的 128k 只是回落值，按它封顶会让 1M 模型每轮都压），靠 400/413 溢出兜底。目前只有 ACP 车道做回合中途压缩，TUI 与 print/json 仍只在回合尾 / 进程收尾判定。
 - ACP 车道是长驻进程，`auto_compact` 配置在 `seek acp` 启动时读一次：改了配置要重启 ACP 进程（客户端重连）才生效；`SEEK_AUTO_COMPACT` 环境变量照常每次判定时重读。ACP 判定读的是本次 prompt 里**最后一个模型回合**的 prompt+completion。
 
 ---

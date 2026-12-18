@@ -138,7 +138,7 @@ func (c *Client) ChatStream(ctx context.Context, req llm.ChatRequest) (<-chan ll
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
 		raw, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("gemini: status %d: %s", resp.StatusCode, raw)
+		return nil, &llm.HTTPStatusError{Provider: "gemini", Status: resp.StatusCode, Body: string(raw)}
 	}
 
 	out := make(chan llm.Event, 16)

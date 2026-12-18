@@ -38,6 +38,7 @@ func TestMachineUserKind_RecognizesEveryKind(t *testing.T) {
 		{"The last 12 tool calls all failed.", MachineGuidance},
 		{"Here is a summary of our earlier conversation. Continue from this context:\n\nwe fixed X", MachineCompact},
 		{"The goal is NOT yet met: tests pass\nKeep working toward the goal.", MachineGoal},
+		{"[compact: mid-turn] Context was compacted in the middle of the current task.", MachineCompactMidTurn},
 		{"<context>\n[agent: background done sub-sid=s1]\n</context>", MachineContext},
 		{"<context source=\"memory.soul\">\nprefers terse\n</context>", MachineContext},
 		{"<context type=\"hook\" name=\"ci\">\ngreen\n</context>", MachineContext},

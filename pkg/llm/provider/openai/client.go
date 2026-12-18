@@ -481,6 +481,14 @@ func (e *statusError) Error() string {
 	return fmt.Sprintf("openai: status %d: %s", e.code, e.body)
 }
 
+// Unwrap exposes the status as the provider-neutral llm.HTTPStatusError
+// (same Error text), so callers outside this package read it with
+// errors.As / llm.HTTPStatusOf. statusError itself stays private: the
+// Retry-After it also carries is this package's retry ladder's business.
+func (e *statusError) Unwrap() error {
+	return &llm.HTTPStatusError{Provider: "openai", Status: e.code, Body: string(e.body)}
+}
+
 // transient reports whether the code is worth another attempt: 5xx and 429.
 // Every other 4xx is a configuration problem (bad key, bad model id, bad
 // payload) that the SAME request cannot fix by being sent again.

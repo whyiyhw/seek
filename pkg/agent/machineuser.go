@@ -20,7 +20,9 @@ const (
 	MachineGuidance   = machineuser.Guidance
 	MachineContext    = machineuser.Context
 	MachineCompact    = machineuser.Compact
-	MachineGoal       = machineuser.Goal
+	// MachineCompactMidTurn: internal/compact.MidTurnContinue.
+	MachineCompactMidTurn = machineuser.CompactMidTurn
+	MachineGoal           = machineuser.Goal
 )
 
 // Writer-side texts pkg/agent appends (see internal/machineuser).

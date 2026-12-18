@@ -239,7 +239,7 @@ wire 形状与参照实现出处：[`docs/prd/archive/feature-paseo-provider.md`
 
 - `/model` —— 已有协议通道（§5.2 configOptions 下拉 + `session/set_config_option`），不重复造。
 - `/yolo` —— 车道姿态，启动期 env `SEEK_ACP_YOLO` 表达（§5.1）。不做会话中翻转：pref 与烤进系统提示的 Mode 标签必须一致（P0-2 的脱钩教训），会话中翻转会把「prompt 说的姿态」和「门实际姿态」拆开。
-- `/compact`、`/reset`、`/new`、`/resume`、`/clear` —— 会话/上下文生命周期在 ACP 下归**客户端**管（`session/new`、`session/load` 就是客户端的动词），band 内再造一套等于一个会话两个主人。（配置了 `auto_compact` 时的**自动**压缩是另一回事：它在服务端回合结束时原地发生，`sessionId` 不变，见 [guide-budget.md](guide-budget.md) §2.5。）
+- `/compact`、`/reset`、`/new`、`/resume`、`/clear` —— 会话/上下文生命周期在 ACP 下归**客户端**管（`session/new`、`session/load` 就是客户端的动词），band 内再造一套等于一个会话两个主人。（配置了 `auto_compact` 时的**自动**压缩是另一回事：它在服务端原地发生，`sessionId` 不变：回合结束时判一次，一个长工具回合中途越过阈值时也会就地压缩并在同一回合里自动续跑，见 [guide-budget.md](guide-budget.md) §2.5。）
 - `/lang`、`/skill`（管理动词）、`/agents`、`/distill` 等 —— TUI 本地 UI/会话状态或人审门（skill 安装铁律），没有客户端可消费的协议形态；真需要时逐个立卡。`/skill use` 例外：它以「每个 skill 一条命令」的形式经 `available_commands_update` 协议化（上一段）。
 - 原则：**ACP 车道不做「prompt 里伪 slash 解析」**——模型不该看到 slash（申报过的 skill 命令是协议自己的命令通道，改写后模型同样看不到斜杠）；凡是「模式/配置」类语义走协议方法（modes / configOptions），凡是「会话生命周期」类语义留在客户端。
 
@@ -312,7 +312,7 @@ acp: mcp closed 1 server(s)
 - `used` / `size` 是 **ACP 协议字段**（RFD "Session Context Size and Cost"，ACP 1.2 起进 schema；paseo 的 `zUsageUpdate` 正是 `z.object({used, size})`）。协议里**没有** percent 字段——客户端自己除。所以 seek 不自造字段名，把补充信息放进协议预留的 `_meta`（"Implementations MUST NOT make assumptions about values at these keys"）。
 - `_meta.seek.ctx.percent`：取整的占用百分比，与 TUI 状态栏那个 `ctx NN%` 是同一个数。
 - `_meta.seek.ctx.severity`：`ok` / `warn` / `critical`，三档对应 `budget.Classify`。
-- **告警帧**：只在**跨过阈值的那一帧**额外发一帧（同一 used/size），多带 `alert`（= 该档 severity）与 `notice`（`warn` → `"ctx 70%"`，`critical` → `"ctx 80% — /compact soon"`，措辞照抄 `formatBudget`）。为什么不把 alert 挂在每一帧上：每次 arrival 都会被客户端渲染成一次仪表更新，每轮重复告警是噪声；只报"刚跨过"才是一条真正的信号。落回阈值以下、`session/load` 换进来一个会话、或自动压缩之后，跨越记忆会重置（压缩后余量条要到下一回合的 `usage_update` 才会回落）。
+- **告警帧**：只在**跨过阈值的那一帧**额外发一帧（同一 used/size），多带 `alert`（= 该档 severity）与 `notice`（`warn` → `"ctx 70%"`，`critical` → `"ctx 80% — /compact soon"`，措辞照抄 `formatBudget`）。为什么不把 alert 挂在每一帧上：每次 arrival 都会被客户端渲染成一次仪表更新，每轮重复告警是噪声；只报"刚跨过"才是一条真正的信号。落回阈值以下、`session/load` 换进来一个会话、或自动压缩之后，跨越记忆会重置（回合尾压缩后余量条要到下一回合的 `usage_update` 才会回落；回合中途压缩会立刻补发一帧按估算回落的 `usage_update`）。
 - **开关**：`SEEK_ACP_CTX_ALERT=0`（或 `false`/`no`/`off`，大小写不敏感）关掉告警帧，普通 `usage_update` 照常每轮发——余量条不会因此消失。默认**开**。ACP 车道不吃任何 flag（同 §5.1 的理由），所以只能走 env。
 - **阈值的边界**：这里用 `budget.Classify`（编译期 0.60 / 0.75），与 Web 顶栏 ctxmeter 的色阶一致。TUI 的 `formatBudget` 在**配了 `auto_compact`** 时会把红色点挪到触发点的 80%（`ClassifyAt`）——ACP 不跟这个会话级配置走：余量条是客户端自己的 UI，阈值该是协议面上稳定的常量，会话级自定义属于客户端侧。
 - **不发的情形**：窗口大小不可用（`budget.Limit` ≤ 0）。RFD 明确没有 `size: null` 这种状态，协议自己也说"无法给出有意义的窗口就干脆不要发"。

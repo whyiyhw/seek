@@ -4,7 +4,7 @@
 // in-memory history with the two-message bootstrap pair carrying the
 // summary, then write the child.
 //
-// Three lanes drive it:
+// Three lanes drive it, through four seams:
 //
 //   - the TUI, at an explicit /compact or at a turn end that crossed the
 //     configured trigger (internal/tui handleCompactDone / maybeAutoCompact);
@@ -13,7 +13,12 @@
 //     `seek -p … --json` child gets auto-compact at all;
 //   - the ACP lane, at a completed turn's end (cmd/seek's
 //     acpBackend.maybeAutoCompact) — through InPlace, not ForkSnapshot,
-//     because there the session id belongs to the client.
+//     because there the session id belongs to the client;
+//   - the ACP lane again, in the MIDDLE of a turn (the agent's
+//     CompactCommit handshake, cmd/seek's handleMidTurnCommit) — through
+//     InPlaceMidTurn (midturn.go), whose history also carries the request
+//     in flight, the plan state and the last tool round so the turn keeps
+//     running on it.
 //
 // Why one package instead of a copy per lane: two things here are
 // load-bearing and drift silently when duplicated —
@@ -210,7 +215,15 @@ func InPlace(live *session.Session, store *session.Store, ag History, summary st
 		return nil, err
 	}
 
-	live.Messages = ag.Messages()
+	return inPlace(live, store, ag, ag.Messages(), Bootstrap(summary))
+}
+
+// inPlace is the write sequence InPlace and InPlaceMidTurn share — kept
+// in one place because its ORDER is the load-bearing part (package doc):
+// archive history under a fresh id, pin a derived title, reset the agent
+// onto next, then save live pointing at the archive.
+func inPlace(live *session.Session, store *session.Store, ag History, history, next []deepseek.Message) (*session.Session, error) {
+	live.Messages = history
 	archive := live.Archive()
 	if err := store.Save(archive); err != nil {
 		return nil, fmt.Errorf("compact: save archive %s: %w", archive.ID, err)
@@ -220,7 +233,7 @@ func InPlace(live *session.Session, store *session.Store, ag History, summary st
 		live.Title = session.FirstUserTitle(store.Dir(), archive.ID)
 	}
 
-	ag.Reset(Bootstrap(summary))
+	ag.Reset(next)
 	live.Messages = withoutLeadingSystem(ag.Messages())
 	live.ParentID = archive.ID
 	live.Turns, live.ToolCalls, live.Usage = 0, 0, deepseek.Usage{}
