@@ -55,7 +55,7 @@ func TestInPlace_LiveKeepsIDArchiveKeepsHistory(t *testing.T) {
 	}
 	if len(onDisk.Messages) != 2 ||
 		onDisk.Messages[0].Content != BootstrapUserPrefix+"SUMMARY" ||
-		onDisk.Messages[1].Content != BootstrapAssistantReply {
+		onDisk.Messages[1].Content != BootstrapAssistantContent() {
 		t.Fatalf("live transcript = %+v, want exactly the bootstrap pair", onDisk.Messages)
 	}
 	if onDisk.Turns != 0 || onDisk.ToolCalls != 0 || onDisk.Usage.PromptTokens != 0 {
