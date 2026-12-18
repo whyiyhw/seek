@@ -82,8 +82,18 @@ type subagentRunnerOpts struct {
 	// bashSandbox, when true, confines the child's bash to its own
 	// worktree via the OS sandbox (v7 柱 O integration; macOS only for
 	// now). Each autopilot subagent thus can't write outside the worktree
-	// it was given.
+	// it was given. Static because the autopilot lane is unattended by
+	// definition — its posture cannot change mid-run.
 	bashSandbox bool
+	// bashSandboxYolo is the yolo-lane half of the same wiring (card
+	// c_5hdekz): true when config `"sandbox": {"enabled": true}` resolved
+	// to a gate. The child's bash then jails itself IFF the CHILD policy's
+	// live preference is yolo — a child spawned by a yolo session inherits
+	// yolo (ParentPolicy.Spawn copies the pref), while one spawned under
+	// plan workflow or an ask posture does not, and the two must not be
+	// confined alike. Superseded by bashSandbox (autopilot's worktree jail
+	// already covers that lane, and the gate would only re-derive it).
+	bashSandboxYolo bool
 	// bashEnvKeep carries config.BashEnvPassthrough down to the child's
 	// bash tool. Subagents run the SAME scrub as the parent — an
 	// unattended child is exactly where a leaked credential is least
@@ -287,6 +297,13 @@ func buildSubagentRunner(opts subagentRunnerOpts) subagent.Runner {
 					if wt := job.Policy.CWD(); wt != "" && sandbox.Available() {
 						bt = bt.WithSandbox(sandbox.Options{WritableDirs: []string{wt}})
 					}
+				} else if opts.bashSandboxYolo {
+					// The yolo-lane half (c_5hdekz): a gate on the CHILD
+					// policy, so the jail follows the pref the child was
+					// actually spawned with — not the parent's live value,
+					// which may have moved since (e.g. the parent left yolo
+					// mid-run while this child keeps its inherited pref).
+					bt = bt.WithSandboxGate(bash.YoloSandboxGate(job.Policy))
 				}
 				childReg.Add(bt)
 			default:
