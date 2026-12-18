@@ -26,6 +26,9 @@
 // place without touching pkg/agent. The one shell-side PrePrompt entry
 // is the authorized pre_prompt_inject face (shell_inject.go): opt-in
 // stdout injection through the same Prepend seam, bounded and audited.
+// The one non-shell PreToolUse entry is the declarative [deny] face
+// (deny.go): literal rules from hooks.toml, matched in-process — same
+// PreToolUseHook chain, so the deny surface does not grow.
 package hooks
 
 import (

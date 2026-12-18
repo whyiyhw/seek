@@ -19,6 +19,8 @@
 //   - Static syntax validation via `bash -n` (PRD §3.4) so hooks with
 //     broken shell never get a chance to run.
 //   - Sha256Hex() for the trust-on-change flow.
+//   - The declarative [deny] section (Deny / DenyRule): rules, not
+//     hooks — parsed here, enforced by internal/hooks.
 //
 // What does NOT live here: the actual execution of `bash -c` lives in
 // internal/hooks/shell_runner.go. trust prompting / audit log writing
@@ -209,18 +211,93 @@ type Config struct {
 	// Match is meaningless here (ignored at dispatch, same as the
 	// observer events); MaxBytes carries the per-hook byte budget.
 	PrePromptInject []Hook `toml:"pre_prompt_inject"`
+
+	// Deny is the declarative [deny] section (c_ueixka) — rules, not
+	// hooks: no entry in All(), so Validate / StaticCheck / Summarize
+	// never see it. internal/hooks compiles it onto PreToolUseHook.
+	Deny Deny `toml:"deny"`
 }
 
-// IsEmpty reports whether this Config registers any hooks at all.
-// Useful so the wiring layer can skip ShellRunner registration entirely
-// when both user and project files are missing.
+// IsEmpty reports whether this Config registers any hooks or deny
+// rules at all. Useful so the wiring layer can skip ShellRunner
+// registration entirely when both user and project files are missing.
 func (c Config) IsEmpty() bool {
 	return len(c.PreTool) == 0 && len(c.PostTool) == 0 && len(c.PrePrompt) == 0 &&
 		len(c.SessionStart) == 0 && len(c.SessionEnd) == 0 &&
 		len(c.SubagentStart) == 0 && len(c.SubagentStop) == 0 &&
 		len(c.Stop) == 0 && len(c.PreCompact) == 0 && len(c.Notification) == 0 &&
-		len(c.PrePromptInject) == 0
+		len(c.PrePromptInject) == 0 && c.Deny.IsEmpty()
 }
+
+// Deny is the declarative [deny] section of hooks.toml (c_ueixka): two
+// lists of literal strings — data, not shell.
+//
+//	[deny]
+//	paths    = ["~/.ssh/id_rsa", ".env"]   # files that are secrets
+//	commands = ["git clean -fdx"]          # commands that cannot be undone
+//
+// Why data rather than a [[pre_tool]] shell hook: a repo owner who
+// wants "never read the deploy key, never run git clean" could say it
+// only as a `case "$SEEK_TOOL_ARGS_JSON" in …` snippet, which a PR
+// reviewer cannot diff against the intent — and Policy.alwaysDeny
+// forgets at session end. A [deny] rule is one line a reviewer reads.
+//
+// What it is NOT: a sandbox. A rule hits when its literal appears in
+// the tool call's arguments (which arguments: internal/hooks/deny.go);
+// anything that avoids the literal — a variable, another flag
+// spelling — passes. It is an auditable declaration enforced on the
+// literal text; isolation is the OS sandbox's job (internal/sandbox).
+type Deny struct {
+	Paths    []string `toml:"paths"`
+	Commands []string `toml:"commands"`
+}
+
+// DenyKind names the list a rule was declared in. Wire format — it is
+// the toml key and the middle word of the rule label (DenyRule.String).
+type DenyKind string
+
+const (
+	DenyPaths    DenyKind = "paths"
+	DenyCommands DenyKind = "commands"
+)
+
+// DenyRule is one flattened [deny] entry: the list it came from plus
+// the declared literal, trimmed.
+type DenyRule struct {
+	Kind    DenyKind
+	Pattern string
+}
+
+// String is the rule's label — `[deny] paths "~/.ssh/id_rsa"` — in one
+// spelling shared by the deny text the model sees, the trust prompt,
+// `seek hooks list` and the audit log, so a denial traces back to the
+// toml line that caused it.
+func (r DenyRule) String() string {
+	return fmt.Sprintf("[deny] %s %q", r.Kind, r.Pattern)
+}
+
+// Rules flattens the two lists into one ordered rule list: every paths
+// entry, then every commands entry, declaration order inside each.
+// Blank entries are not rules — a blank pattern would match every
+// call — so they are left out here regardless of what the caller did
+// with Validate's warning.
+func (d Deny) Rules() []DenyRule {
+	var out []DenyRule
+	for _, l := range []struct {
+		kind DenyKind
+		list []string
+	}{{DenyPaths, d.Paths}, {DenyCommands, d.Commands}} {
+		for _, p := range l.list {
+			if p = strings.TrimSpace(p); p != "" {
+				out = append(out, DenyRule{Kind: l.kind, Pattern: p})
+			}
+		}
+	}
+	return out
+}
+
+// IsEmpty reports whether d carries any rule.
+func (d Deny) IsEmpty() bool { return len(d.Rules()) == 0 }
 
 // All flattens the Config into a single slice for callers that want to
 // iterate hooks regardless of event. Order = PreTool, PostTool,
@@ -337,6 +414,10 @@ func Merge(project, user Config) Config {
 		PreCompact:      append(append([]Hook{}, project.PreCompact...), user.PreCompact...),
 		Notification:    append(append([]Hook{}, project.Notification...), user.Notification...),
 		PrePromptInject: append(append([]Hook{}, project.PrePromptInject...), user.PrePromptInject...),
+		Deny: Deny{
+			Paths:    append(append([]string{}, project.Deny.Paths...), user.Deny.Paths...),
+			Commands: append(append([]string{}, project.Deny.Commands...), user.Deny.Commands...),
+		},
 	}
 }
 
@@ -346,6 +427,11 @@ func Merge(project, user Config) Config {
 // individual hooks with SkipReason so list-style commands can still
 // show them annotated.
 //
+// A blank [deny] entry is the deny-side twin of ErrEmptyHook: it would
+// match every call, so it is reported here and dropped by Gate — never
+// enforced.
+var ErrEmptyDenyRule = errors.New("hooksconfig: blank [deny] rule")
+
 // Static `bash -n` checking is NOT done here — that's StaticCheck
 // below, separated because it shells out and Validate is pure.
 func Validate(c Config) error {
@@ -353,6 +439,16 @@ func Validate(c Config) error {
 		if strings.TrimSpace(h.Name) == "" || strings.TrimSpace(h.Command) == "" {
 			return fmt.Errorf("%w: source=%s event=%s name=%q",
 				ErrEmptyHook, h.Source, h.Event, h.Name)
+		}
+	}
+	for _, l := range []struct {
+		kind DenyKind
+		list []string
+	}{{DenyPaths, c.Deny.Paths}, {DenyCommands, c.Deny.Commands}} {
+		for i, p := range l.list {
+			if strings.TrimSpace(p) == "" {
+				return fmt.Errorf("%w: [deny].%s[%d]", ErrEmptyDenyRule, l.kind, i)
+			}
 		}
 	}
 	return nil

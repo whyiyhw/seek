@@ -1612,6 +1612,16 @@ func run() error {
 			hooks.WithVersion(tui.VersionString()),
 			hooks.WithProjectContext(paths.ProjectID(abs), abs),
 		)
+		// Declarative [deny] rules (c_ueixka) ride the same trust gate
+		// — they are lines in the same file — and go in FRONT of the
+		// shell hooks: the check is in-process string matching, so a
+		// call the rules deny must not pay for a `bash -c` first (the
+		// reasoning Merge applies to project-vs-user order). A file
+		// may declare rules and no shell hook: the two flags are
+		// independent.
+		if shellRunner.HasDenyRules() {
+			hooksReg.Register(shellRunner.DenyHook())
+		}
 		if shellRunner.HasHooks() {
 			hooksReg.Register(shellRunner)
 		}

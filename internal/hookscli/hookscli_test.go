@@ -90,6 +90,31 @@ match = { tool = "*" }
 	}
 }
 
+// [deny] rules are not hook rows, but `list` is the merged view of
+// what a session enforces — a deny-only file must not read as "no
+// hooks configured".
+func TestRun_ListDenyRules(t *testing.T) {
+	withSEEKHome(t)
+	userPath, _ := paths.UserHooksToml()
+	writeFile(t, userPath, `[deny]
+paths    = ["~/.ssh/id_rsa", ".env"]
+commands = ["git clean -fdx"]
+`)
+	var stdout, stderr bytes.Buffer
+	if err := Run([]string{"list"}, &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	out := stdout.String()
+	for _, want := range []string{"deny rules", `[deny] paths "~/.ssh/id_rsa"`, `[deny] paths ".env"`, `[deny] commands "git clean -fdx"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("list output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "no hooks configured") {
+		t.Errorf("deny-only file reported as unconfigured:\n%s", out)
+	}
+}
+
 func TestRun_CheckEventTool(t *testing.T) {
 	withSEEKHome(t)
 	userPath, _ := paths.UserHooksToml()
