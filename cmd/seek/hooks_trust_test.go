@@ -28,6 +28,45 @@ func TestStdinTrustPrompt_NoTTY_AlwaysRefuses(t *testing.T) {
 	}
 }
 
+// The no-TTY line must describe the file that was actually skipped:
+// "defines 0 shell hook(s)" for a [deny]-only file reads as "nothing
+// here" while the session silently loses the owner's rules (c_ueixka).
+// It also has to say the file stayed untrusted, which is what the
+// operator's log grep looks for.
+func TestStdinTrustPrompt_NoTTY_SummaryNamesDenyRules(t *testing.T) {
+	var stderr bytes.Buffer
+	p := &stdinTrustPrompt{in: strings.NewReader(""), out: &stderr, tty: false}
+	if p.AskTrustHooks(hooksconfig.TrustRequest{
+		ProjectPath: "/x",
+		DenyRules:   []string{`[deny] paths "~/.ssh/id_rsa"`, `[deny] commands "git clean -fdx"`},
+	}) {
+		t.Fatalf("non-TTY should refuse")
+	}
+	out := stderr.String()
+	for _, want := range []string{"2 deny rule(s), no shell hooks", "untrusted"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no-TTY summary lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestTrustRequestSummary(t *testing.T) {
+	cases := []struct {
+		req  hooksconfig.TrustRequest
+		want string
+	}{
+		{hooksconfig.TrustRequest{}, "no hooks and no deny rules"},
+		{hooksconfig.TrustRequest{DenyRules: []string{"[deny] paths \".env\""}}, "1 deny rule(s), no shell hooks"},
+		{hooksconfig.TrustRequest{HookCount: 3}, "3 shell hook(s)"},
+		{hooksconfig.TrustRequest{HookCount: 1, DenyRules: []string{"[deny] commands \"git clean -fdx\""}}, "1 shell hook(s) and 1 deny rule(s)"},
+	}
+	for _, tc := range cases {
+		if got := trustRequestSummary(tc.req); got != tc.want {
+			t.Errorf("trustRequestSummary(%+v) = %q, want %q", tc.req, got, tc.want)
+		}
+	}
+}
+
 func TestStdinTrustPrompt_TTY_AcceptsY(t *testing.T) {
 	var stderr bytes.Buffer
 	p := &stdinTrustPrompt{

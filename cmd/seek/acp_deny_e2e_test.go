@@ -47,6 +47,11 @@ commands = ["git clean -fdx"]
 // writeDenyE2EProject installs the project hooks.toml and, when trusted
 // is true, pre-seeds the trust store exactly as an approved prompt
 // would have (key = absolute project path, value = sha256 of the file).
+//
+// workDir MUST be the physical spelling (multiDir, i.e. EvalSymlinks):
+// the child keys the store on os.Getwd(), which returns the physical
+// path — on macOS /var/folders/… surfaces as /private/var/folders/…,
+// so a logical-path key silently misses and the file stays untrusted.
 func writeDenyE2EProject(t *testing.T, workDir string, trusted bool) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(workDir, ".seek"), 0o755); err != nil {
@@ -147,7 +152,7 @@ func (b *denyBackend) toolResults(t *testing.T) string {
 // A trusted project file refuses the two card-named commands, tells
 // the model which rule did it, and lets everything else through.
 func TestACPDenyE2E_TrustedProjectRulesRefuse(t *testing.T) {
-	workDir := t.TempDir()
+	workDir := multiDir(t)
 	writeDenyE2EProject(t, workDir, true)
 	b := newDenyBackend(t, workDir)
 	c := startACPChild(t, b.srv.URL, workDir, "SEEK_ACP_YOLO=1")
@@ -199,7 +204,7 @@ func TestACPDenyE2E_TrustedProjectRulesRefuse(t *testing.T) {
 // TTY) an unapproved project file contributes nothing, and the same
 // commands run.
 func TestACPDenyE2E_UntrustedProjectRulesStayDormant(t *testing.T) {
-	workDir := t.TempDir()
+	workDir := multiDir(t)
 	writeDenyE2EProject(t, workDir, false)
 	b := newDenyBackend(t, workDir)
 	c := startACPChild(t, b.srv.URL, workDir, "SEEK_ACP_YOLO=1")

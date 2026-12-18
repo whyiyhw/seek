@@ -51,8 +51,8 @@ func newStdinTrustPrompt() *stdinTrustPrompt {
 func (p *stdinTrustPrompt) AskTrustHooks(req hooksconfig.TrustRequest) bool {
 	if !p.tty {
 		fmt.Fprintf(p.out,
-			"hooks: project at %s defines %d shell hook(s); skipping (no TTY for trust prompt).\n  Run `seek hooks list` interactively to approve, or `seek hooks trust --reset` to clear.\n",
-			req.ProjectPath, req.HookCount)
+			"hooks: project at %s defines %s; untrusted, skipping (no TTY for trust prompt).\n  Run `seek hooks list` interactively to approve, or `seek hooks trust --reset` to clear.\n",
+			req.ProjectPath, trustRequestSummary(req))
 		return false
 	}
 	fmt.Fprintln(p.out)
@@ -95,4 +95,22 @@ func (p *stdinTrustPrompt) AskTrustHooks(req hooksconfig.TrustRequest) bool {
 	}
 	c := strings.ToLower(line)[0]
 	return c == 'y'
+}
+
+// trustRequestSummary is the no-TTY line's noun phrase: what the project
+// file actually declares. "defines 0 shell hook(s)" was the old wording
+// and it is a lie for a [deny]-only file (c_ueixka) — the file declares
+// rules, they are just data rather than shell, and they are exactly what
+// the session goes without until someone approves it.
+func trustRequestSummary(req hooksconfig.TrustRequest) string {
+	switch {
+	case req.HookCount == 0 && len(req.DenyRules) == 0:
+		return "no hooks and no deny rules"
+	case req.HookCount == 0:
+		return fmt.Sprintf("%d deny rule(s), no shell hooks", len(req.DenyRules))
+	case len(req.DenyRules) == 0:
+		return fmt.Sprintf("%d shell hook(s)", req.HookCount)
+	default:
+		return fmt.Sprintf("%d shell hook(s) and %d deny rule(s)", req.HookCount, len(req.DenyRules))
+	}
 }
