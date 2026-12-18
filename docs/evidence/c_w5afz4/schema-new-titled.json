@@ -1,0 +1,43 @@
+{
+  "sessionId": "sess-1",
+  "mode": "form",
+  "message": "The assistant needs an answer before it can continue.",
+  "requestedSchema": {
+    "type": "object",
+    "title": "seek asks",
+    "properties": {
+      "q1": {
+        "type": "array",
+        "title": "Which features?",
+        "items": {
+          "anyOf": [
+            {
+              "const": "a",
+              "title": "Alpha"
+            },
+            {
+              "const": "b",
+              "title": "Beta"
+            },
+            {
+              "const": "c",
+              "title": "Gamma",
+              "description": "the loud one"
+            },
+            {
+              "const": "d",
+              "title": "d"
+            }
+          ]
+        },
+        "minItems": 1,
+        "maxItems": 4
+      },
+      "q1_other": {
+        "type": "string",
+        "title": "Which features? (or type your own answer)",
+        "description": "Use this instead of picking an option when none of them fit."
+      }
+    }
+  }
+}

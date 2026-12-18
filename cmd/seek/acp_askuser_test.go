@@ -85,9 +85,11 @@ func TestBuildElicitationParams_SingleChoice(t *testing.T) {
 	}
 }
 
-// TestBuildElicitationParams_MultiChoice pins the array shape: enum of
-// ids on items, bounded by minItems/maxItems, and the option labels
-// folded into the description (an array property has no per-item title).
+// TestBuildElicitationParams_MultiChoice pins the array shape: the TITLED
+// items branch (`anyOf` of const/title options), bounded by
+// minItems/maxItems. The untitled branch (`items:{type:"string",enum:…}`)
+// must NOT come back — it is mutually exclusive with this one, and without
+// per-item titles every row renders as a bare id (card c_w5afz4).
 func TestBuildElicitationParams_MultiChoice(t *testing.T) {
 	b := askuser.Batch{Questions: []askuser.Question{multiChoiceQuestion()}}
 	p := buildElicitationParams("sess-1", 1, b)
@@ -99,14 +101,83 @@ func TestBuildElicitationParams_MultiChoice(t *testing.T) {
 	if q1.OneOf != nil {
 		t.Errorf("q1.oneOf = %v, want nil for a multi-select", q1.OneOf)
 	}
-	if q1.Items == nil || q1.Items.Type != "string" || len(q1.Items.Enum) != 3 {
-		t.Fatalf("q1.items = %+v, want string enum of 3", q1.Items)
+	if q1.Items == nil {
+		t.Fatalf("q1.items = nil, want the titled items")
+	}
+	if q1.Items.Type != "" || len(q1.Items.Enum) != 0 {
+		t.Errorf("q1.items = %+v, want the titled branch only (no type, no enum)", q1.Items)
+	}
+	if len(q1.Items.AnyOf) != 3 {
+		t.Fatalf("q1.items.anyOf = %+v, want one entry per option", q1.Items.AnyOf)
+	}
+	for i, want := range []struct{ constID, title string }{{"a", "Alpha"}, {"b", "Beta"}, {"c", "Gamma"}} {
+		got := q1.Items.AnyOf[i]
+		if got.Const != want.constID || got.Title != want.title {
+			t.Errorf("anyOf[%d] = %+v, want {%s, %s}", i, got, want.constID, want.title)
+		}
 	}
 	if q1.MinItems != 1 || q1.MaxItems != 3 {
 		t.Errorf("bounds = %d..%d, want 1..3", q1.MinItems, q1.MaxItems)
 	}
-	if q1.Description == "" {
-		t.Error("array field needs a description carrying the option labels; ids alone are unreadable")
+}
+
+// TestBuildElicitationParams_MultiChoiceWire pins the emitted JSON, not just
+// the Go struct: a multi-select field must carry `items.anyOf` (the client's
+// TitledMultiSelectItems branch) and MUST NOT carry `items.type` / `items.enum`
+// (that is the other, incompatible branch), while every option's const and
+// title are non-empty — a blank title would render as an empty row.
+func TestBuildElicitationParams_MultiChoiceWire(t *testing.T) {
+	q := multiChoiceQuestion()
+	q.Options = append(q.Options, askuser.Option{ID: "d"}) // label-less option: title falls back to the id
+	b := askuser.Batch{Questions: []askuser.Question{q}}
+	raw, err := json.Marshal(buildElicitationParams("s", 1, b))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wire struct {
+		Schema struct {
+			Properties map[string]struct {
+				Type  string `json:"type"`
+				Items struct {
+					Type  *string  `json:"type"`
+					Enum  []string `json:"enum"`
+					AnyOf []struct {
+						Const       string `json:"const"`
+						Title       string `json:"title"`
+						Description string `json:"description"`
+					} `json:"anyOf"`
+				} `json:"items"`
+			} `json:"properties"`
+		} `json:"requestedSchema"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatalf("wire shape: %v (%s)", err, raw)
+	}
+
+	q1, ok := wire.Schema.Properties["q1"]
+	if !ok {
+		t.Fatalf("no q1 on the wire: %s", raw)
+	}
+	if q1.Type != "array" {
+		t.Errorf("q1.type = %q, want array", q1.Type)
+	}
+	if q1.Items.Type != nil {
+		t.Errorf("q1.items.type = %q, want it absent (the titled branch has no type)", *q1.Items.Type)
+	}
+	if len(q1.Items.Enum) != 0 {
+		t.Errorf("q1.items.enum = %v, want absent (untitled branch is incompatible)", q1.Items.Enum)
+	}
+	if len(q1.Items.AnyOf) != 4 {
+		t.Fatalf("q1.items.anyOf = %+v, want one entry per option", q1.Items.AnyOf)
+	}
+	for i, opt := range q1.Items.AnyOf {
+		if opt.Const == "" || opt.Title == "" {
+			t.Errorf("anyOf[%d] = %+v, want non-empty const AND title", i, opt)
+		}
+	}
+	if last := q1.Items.AnyOf[3]; last.Title != last.Const {
+		t.Errorf("label-less option title = %q, want the id %q", last.Title, last.Const)
 	}
 }
 
@@ -311,8 +382,8 @@ func TestElicitationParams_MarshalRoundTrip(t *testing.T) {
 	if len(back.RequestedSchema.Properties) != 4 {
 		t.Fatalf("round trip props = %v, want 4", keysOf(back.RequestedSchema.Properties))
 	}
-	if got := back.RequestedSchema.Properties["q2"].Items; got == nil || len(got.Enum) != 3 {
-		t.Fatalf("round trip q2 items = %+v, want 3-value enum", got)
+	if got := back.RequestedSchema.Properties["q2"].Items; got == nil || len(got.AnyOf) != 3 {
+		t.Fatalf("round trip q2 items = %+v, want 3 titled options", got)
 	}
 }
 

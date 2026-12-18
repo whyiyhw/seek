@@ -181,6 +181,73 @@ func TestACPElicitationE2E_ClientAdvertisesForm_QuestionReachesUser(t *testing.T
 	}
 }
 
+// TestACPElicitationE2E_MultiSelectTitledItems pins the multi-select shape
+// on the real binary's wire (card c_w5afz4): the question's array field
+// must carry `items.anyOf` (const + human title per row) and must NOT
+// carry the untitled branch's `items.type` / `items.enum`, and the answer
+// — an array of ids — must reach the model as chosen_ids.
+func TestACPElicitationE2E_MultiSelectTitledItems(t *testing.T) {
+	workDir := t.TempDir()
+	const multiArgs = `{"question":"Which features?","multi_select":true,"options":[{"id":"a","label":"Alpha"},{"id":"b","label":"Beta"},{"id":"c","label":"Gamma","description":"the loud one"}]}`
+	b := askBackendWithQuestion(t, multiArgs)
+	c := startACPChild(t, b.URL, workDir)
+	sid := c.handshakeWithFormElicitation(t, workDir)
+
+	c.startPromptForAsk(t, sid)
+	frame := c.waitWhere(t, "elicitation/create (multi-select)", 60*time.Second, isElicitationCreate)
+
+	var p struct {
+		Schema struct {
+			Properties map[string]struct {
+				Type  string `json:"type"`
+				Items struct {
+					Type  *string  `json:"type"`
+					Enum  []string `json:"enum"`
+					AnyOf []struct {
+						Const       string `json:"const"`
+						Title       string `json:"title"`
+						Description string `json:"description"`
+					} `json:"anyOf"`
+				} `json:"items"`
+			} `json:"properties"`
+		} `json:"requestedSchema"`
+	}
+	if err := json.Unmarshal(frame["params"], &p); err != nil {
+		t.Fatalf("elicitation params: %v (%s)", err, frame["params"])
+	}
+	q1, ok := p.Schema.Properties["q1"]
+	if !ok {
+		t.Fatalf("no q1 field; props = %v", p.Schema.Properties)
+	}
+	if q1.Type != "array" {
+		t.Errorf("q1.type = %q, want array", q1.Type)
+	}
+	if q1.Items.Type != nil || len(q1.Items.Enum) != 0 {
+		t.Errorf("q1.items = %+v, want the titled branch only (no type/enum)", q1.Items)
+	}
+	if len(q1.Items.AnyOf) != 3 {
+		t.Fatalf("q1.items.anyOf = %+v, want one entry per option", q1.Items.AnyOf)
+	}
+	for i, opt := range q1.Items.AnyOf {
+		if opt.Const == "" || opt.Title == "" {
+			t.Errorf("anyOf[%d] = %+v, want non-empty const AND title", i, opt)
+		}
+	}
+	if first := q1.Items.AnyOf[0]; first.Const != "a" || first.Title != "Alpha" {
+		t.Errorf("anyOf[0] = %+v, want {a Alpha}", first)
+	}
+	if last := q1.Items.AnyOf[2]; last.Const != "c" || last.Description != "the loud one" {
+		t.Errorf("anyOf[2] = %+v, want the option description carried through", last)
+	}
+
+	c.answerElicitation(t, frame, map[string]any{"q1": []string{"a", "c"}})
+
+	c.awaitToolOutcome(t, `"chosen_ids":["a","c"]`)
+	if reason := c.awaitTurnEnd(t); reason != "end_turn" {
+		t.Fatalf("stopReason = %q, want end_turn", reason)
+	}
+}
+
 // TestACPElicitationE2E_DeclineBecomesCancelled pins the decline ending:
 // the tool result must be a cancelled answer (the tool layer's own
 // contract), and the turn must still end cleanly — a refusal to answer
