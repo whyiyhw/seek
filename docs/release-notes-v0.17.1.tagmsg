@@ -1,0 +1,31 @@
+v0.17.1 — ACP compacts in the middle of a long turn and keeps going, and turn-end compaction notices stop reading as "interrupted".
+
+Behaviour changes:
+
+- `seek acp` with `auto_compact` configured now also compacts **during** a turn. After each tool-calling round it checks the context against the trigger; when it is crossed, it compacts in place and the same turn carries on by itself — you do not need to type "continue". Before, ACP compacted only at the end of a turn, so one long tool turn could grow far past the trigger (a real session reached about 400k tokens) and the compaction only helped your next message. Without `auto_compact` (or `$SEEK_AUTO_COMPACT`), mid-turn compaction and its size-rejection fallback below stay off.
+- The turn-end compaction notices now say the answer above is complete and that nothing will auto-resume; your next message continues from the summary. They used to sit under the finished answer and read like an interrupted turn waiting to resume.
+- The summariser prompt (the separate request that writes the summary) now asks for the task in progress and the single next action, so a compacted conversation picks the work back up instead of re-surveying. This applies to every lane's compaction.
+
+Prefix cache: the requests of the conversation itself are unchanged from v0.17.0 on every lane until a compaction happens; on the TUI, print/json and sub-agent lanes a test pins them byte for byte. Each mid-turn compaction rewrites the history once, when it triggers — not on every tool round — the same way every compaction does.
+
+Notable changes:
+
+- **Mid-turn compaction on the ACP lane.**
+  - Turn it on the same way as before: `auto_compact` in the config (read once when `seek acp` starts) or `$SEEK_AUTO_COMPACT` in the environment the editor launches `seek acp` with, e.g. `SEEK_AUTO_COMPACT=350000` (tokens) or `=0.35` (fraction of the model's window). See [guide-budget.md §2.5](https://github.com/whyiyhw/seek/blob/v0.17.1/docs/guide-budget.md#25-自动压缩--auto-compact) (Chinese).
+  - How to see it: two notes appear in the thought stream — `Context reached N tokens mid-task … compacting; the turn will continue automatically…`, then `Context compacted — continuing the task. Full history archived as session <id>.` — followed at once by a `usage_update` with the lower estimate. If your client hides thoughts, the context meter dropping mid-turn is the other sign. The full pre-compaction history stays readable: `seek -resume <id>`, or `session/load` of that id.
+  - Cost and wait: each compaction is one extra summary call on the session's own model (bounded at 120 s; from seconds up to about a minute on a 400k-token history), and the prompt cache rebuilds once from the shorter history. The turn stays busy meanwhile.
+  - Same in-place shape as turn-end compaction: the sessionId stays, the full history goes to a fresh archive session first, then the agent continues on the summary. What survives verbatim: the request you made in this turn (and anything you typed while it ran), the prompt's images and files, an approved plan's state, and the last tool round.
+  - The trigger is capped by the model's context window when the window is known, so a trigger set above the window still fires before the window fills. If a request is rejected for size anyway (HTTP 400 with context-length wording, or HTTP 413 on a large history), it compacts once and retries the same turn — on DeepSeek, Anthropic, OpenAI-compatible and Gemini endpoints alike.
+  - Guard rails: at most 2 compactions per prompt, and a compaction that does not bring the context under the trigger is not repeated. If a summary fails or times out, the turn carries on uncompacted with a note, and no further mid-turn compaction is tried in that prompt. `session/cancel` works at every point; a cancel that lands while the archive is being written lets that write finish, so the session is either fully compacted or untouched, never half.
+  - Design and review record: [docs/design/midturn-compact.md](https://github.com/whyiyhw/seek/blob/v0.17.1/docs/design/midturn-compact.md) (Chinese).
+
+Verification: a live `seek acp` run against DeepSeek at the protocol level (two compactions in one prompt, the turn finished on its own with the correct answer) and a real-model replay of a 400k-token session (the next action after compaction matched what the original session did next). The size-rejection fallback on Anthropic, OpenAI-compatible and Gemini endpoints is covered by tests against fake endpoints only.
+
+Known limitations:
+
+- Mid-turn compaction is ACP-only in this release; the TUI and print/json lanes still compact at turn end / process end.
+- Not yet run end-to-end inside an editor's ACP client UI (such as Paseo); verified at the protocol level as above.
+- Mid-turn compaction runs only after tool-calling rounds. If a text-only round right after a mid-turn compaction still overflows the window, it is reported as an error rather than compacted again (no history is lost).
+- A session whose earlier turns used a model or endpoint that does not record reasoning traces still gets HTTP 400 if switched to DeepSeek's thinking mode, compacted or not. Unchanged in this release.
+
+Binary size (darwin/arm64, go1.27.3, `-trimpath -ldflags "-s -w"`): 15,795,794 B, +49,968 B vs v0.17.0 built with the same toolchain.
