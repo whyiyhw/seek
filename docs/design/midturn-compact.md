@@ -115,9 +115,11 @@ agent **不落盘、不自调 `Reset`**。等 ack 期间 agent goroutine 不持 
 - `MidTurnBootstrap(summary, continueMsg, carry, tail)` 产出：
 
 ```
-[system] [U: BootstrapUserPrefix+summary] [plan 携带(A,T…)…] [A: BootstrapAssistantReply]
+[system] [U: BootstrapUserPrefix+summary] [plan 携带(A,T…)…] [A: BootstrapAssistantReply + ReinjectBlock]
 [U: MidTurnContinuePrefix…+ModeReminder] [A: 本批 tool_calls] [T: 结果…] ([U: 工具图片])
 ```
+
+  `ReinjectBlock`（`internal/compact/reinject.go`，c_e4th3j）是确定的（不调模型、不读时钟）规则块，接在回执句之后：压缩后到下一句话之间没有任何用户回合，memory / hook 的 `Prepend` 与每回合 `ModeReminder()+workflowReminder` 都不会触发，这段补在最近处。它只重申「只存在于每回合注入」的规则，不复制 system prompt（第三份 prompt 副本就是漂移源）。
 
   消息按 user/assistant 交替，tool 结果紧跟其 assistant。最后一条通常是 tool 结果或工具图片 user 消息；溢出兜底场景下可能是已 commit 的注入或 guidance user 消息；尾巴为空时是续跑 user 消息。DeepSeek 与二线 provider 都合法。
 
