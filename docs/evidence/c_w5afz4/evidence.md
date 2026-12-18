@@ -8,7 +8,7 @@
 
 | 对端 | 版本 | 读法 | 结论 |
 |---|---|---|---|
-| Paseo（真机 app） | 0.21.5 | `readMultiSelectOptions`：`items.anyOf` → `readTitledOptions`；再 `oneOf`；再 `enum`（三路都吃）。`readTitledOptions` 要求每个条目 `{const:string, title?:string}`，`label = nonEmpty(title) ?? const` | **认 titled**，且标签真的上屏（见 §3 复刻跑出的行） |
+| Paseo（真机 app） | 0.21.5 | `readMultiSelectOptions`：`items.anyOf` → `readTitledOptions`；再 `oneOf`；再 `enum`（三路都吃）。`readTitledOptions` 要求每个条目 `{const:string, title?:string}`，`label = nonEmpty(title) ?? const` | **reader 认 titled**（见 §3 复刻跑出的行）；但**本机 seek provider 走不到这段代码**——`extends:"acp"` 解析到 `GenericACPAgentClient`（内置 provider 线，无 `createElicitation`），能画表单的是同包的插件线（`acp-internal/connection.js` 硬编码 `elicitation.form`）。见 `docs/guide-zed.md` §5.7「客户端现状」 |
 | zcode bridge | `~/.paseo/zcode-acp`（0.106.x 旁的 dist） | 目录里 grep 不到 `anyOf`/`items` 的读取逻辑（它不做 elicitation form 渲染，走 request_permission 兜底） | 不涉及 |
 | ACP SDK（Zed 侧校验） | `@agentclientprotocol/sdk` 1.4.0（Paseo 内嵌）与 0.22.1（本机 openclaw 内嵌） | `zMultiSelectItems = union([zUntitledMultiSelectItems{enum,type:string}, zTitledMultiSelectItems{anyOf:[zEnumOption{const,title}]}])` | **两个分支都合法**；titled 分支不要求 `type` |
 | 真 Zed | **本机未安装**（`/Applications`、`mdfind` 均无 Zed.app） | — | **未验**。只能用 `scripts/acp-client-driver.mjs` 那类手写客户端证协议合法（`cmd/seek/acp_askuser_e2e_test.go` 的 e2e 即此类），证不了人的渲染。留待主会话/人补证 |
@@ -73,4 +73,4 @@ old untitled shape rows: [{"value":"a","label":"a"},{"value":"b","label":"b"},..
 ## 4. 留在车道外的
 
 - **真 Zed 的渲染**（§1 末行）：本机没客户端，未验。
-- 真机 Paseo 手测（起 `paseo run` 看卡片行）：本卡不含——Paseo 0.21.5 确实有 elicitation form 渲染，但走它需要真人点选，无人值守机器上只能脚本化答复，等价于 e2e 已覆盖的协议层。
+- 真机 Paseo 手测（起 `paseo run` 看卡片行）：本卡不含，而且**当前 config 下不可能**——`/tmp/seek-acp.log` 当日全部 0.21.5 真实握手（15/15）`clientCapabilities` 都不带 `elicitation`，`elicitation/create` 0 帧，seek 走的是 request_permission 兜底（多选因此直接 `cancelled`）。有表单渲染能力的是同 asar 的插件线，`extends:"acp"` 的 provider 解析不到它；哪天下沉到内置 provider 才能真上屏。协议层形状由 §2/§3 的 e2e + 复刻覆盖。
