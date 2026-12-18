@@ -164,21 +164,33 @@ type EnumOption struct {
 
 // ElicitationItems describes the elements of an array field (multi-select).
 //
-// The schema's MultiSelectItems is a UNION of two mutually exclusive shapes,
-// and a client validates `items` against exactly one of them:
+// The schema's MultiSelectItems is a UNION of tagged shapes, and a client
+// validates `items` against exactly one of them:
 //
 //   - UntitledMultiSelectItems = {type:"string", enum:[ids]} — ids only, so
 //     every row renders as a bare id;
 //   - TitledMultiSelectItems   = {anyOf:[EnumOption…]} — a const + title per
-//     row, and NO `type` field at all (only the untitled branch owns it).
+//     row, and NO `type` field at all (only the untitled branch owns it);
+//   - the forward-compatibility catch-all {type:string; [k]:unknown} — the
+//     tag "string" is reserved for the untitled branch, so any OTHER type
+//     string parks the payload here, unvalidated.
 //
 // seek emits the TITLED branch (card c_w5afz4) so the human reads the option
-// labels instead of raw ids. Both fields therefore carry omitempty: TitledMultiSelectItems
-// has no `type` member, so a zero-value `Type` would put `"type":""` on the
-// wire — an unknown member the schema does not define. The loose zod mirror
-// tolerates it (looseObject), which makes it a SILENT downgrade rather than a
-// loud rejection: a strict client can drop the titles and render free-form
-// strings instead. Never serialize a branch's member you did not mean to send.
+// labels instead of raw ids. Both fields therefore carry omitempty:
+// TitledMultiSelectItems has no `type` member, so a zero-value `Type` would
+// put `"type":""` on the wire.
+//
+// Emitting that empty tag is NOT harmless, and it is NOT rejected: `""` is a
+// type value that is not "string", so SDK 1.9.0 / 1.4.0 route the payload to
+// MultiSelectItems' THIRD union branch — the forward-compatibility catch-all
+// `{type: string; [k]: unknown}` — where the titled branch is never consulted
+// and `anyOf` survives only as unvalidated catch-all payload (proved by them
+// accepting `{anyOf:"garbage", type:""}`). A client that dispatches on the
+// parsed variant tag therefore treats the field as a custom/unknown variant;
+// one that reads raw JSON by field presence still finds `anyOf`. SDK 0.22.1
+// has no catch-all: it strips the tag and lands in titled. Same bytes, a
+// meaning that depends on the client — never serialize a branch's member you
+// did not mean to send.
 type ElicitationItems struct {
 	Type  string       `json:"type,omitempty"`
 	Enum  []string     `json:"enum,omitempty"`

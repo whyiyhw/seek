@@ -57,7 +57,18 @@ old untitled shape rows: [{"value":"a","label":"a"},{"value":"b","label":"b"},..
 
 再拿 SDK 的 `zCreateElicitationRequest.safeParse` 校验同一份 params：`success: true`。
 
-**一条反直觉的核实结果**：把 `type:""` 混进 titled `items`、甚至把两个分支同时塞进一个 `items`，SDK 1.4.0 的 zod 校验**全部放行**（`MultiSelectItems` 的第三义是 `{type: string, [k]: unknown}` 的保留分支，加 `looseObject`）。所以「这样发客户端会拒」不能拿 SDK 校验当证据——它是**静默收下**、可能悄悄退化成纯字符串字段。wire 事实只有一条：titled 分支的 `type` 是 schema **没定义**的成员，`omitempty` 是唯一可靠的防线。这一点写进 `docs/pitfalls/acp-editor-headless-lanes/`（同条也记了「行内断言只看得见结构体、看不见线上 JSON」）。
+**一条反直觉的核实结果（2026-12-18 复核，含原文更正）**：把 `type:""` 混进 titled `items`，zod 校验**不报错**——不是因为 `looseObject` 松散，而是 `MultiSelectItems` 的**第三支**是给未来变体留的 catch-all `{type:string; [k]:unknown}`，而 `""` 不等于 `"string"`（`"string"` 被 `excludeKnownTags` 保留给 untitled 支）。实测三个本地 SDK 副本：
+
+| items | 1.9.0 / 1.4.0 | 0.22.1 |
+|---|---|---|
+| `{anyOf:[{const:"a",title:"Alpha"}]}` | ACCEPT（落 titled） | ACCEPT（落 titled） |
+| `+ type:"string"` | ACCEPT，**type 被剥掉**，仍落 titled | 同左 |
+| `+ type:""` | ACCEPT，`anyOf` **原样未校验**地留在 catch-all 支 | ACCEPT，type 被剥、落 titled |
+| `{type:"string", enum:[…], anyOf:[…]}`（两分支同时发） | ACCEPT，结果只剩 untitled（`anyOf` 被丢） | 同左 |
+
+决定性证据：1.9.0/1.4.0 连 `{anyOf:"garbage", type:""}` 都 ACCEPT——titled 分支根本没被读；0.22.1 对它 REJECT，但没有 catch-all 时它会把 `type:""` 剥掉。
+
+所以「这样发客户端会拒」是错的，「这样发大概没事」也是错的：**同一串字节在不同 SDK 上落到不同分支**——按 variant tag 分派的客户端会把它当自定义变体，按字段在场读原始 JSON 的仍看得到 `anyOf`。wire 事实只有一条：titled 分支的 `type` 是 schema **没定义**的成员，`omitempty` 是唯一可靠的防线，因为**行为差异只在带 tag 时出现**。这一点已写进 `docs/pitfalls/acp-editor-headless-lanes/`（同条也记了「行内断言只看得见结构体、看不见线上 JSON」）。
 
 ## 4. 留在车道外的
 

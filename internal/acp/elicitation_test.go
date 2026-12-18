@@ -180,9 +180,16 @@ func TestCreateElicitationParams_WireShape(t *testing.T) {
 
 // TestElicitationItems_BranchExclusion pins the wire form of the two
 // MultiSelectItems branches: the TITLED one (`anyOf`) carries no `type` at
-// all, the UNTITLED one (`type`+`enum`) carries no `anyOf`. A struct that
-// spells `"type":""` on the titled branch matches neither branch of the
-// client's union, so the whole form fails their schema check (c_w5afz4).
+// all, the UNTITLED one (`type`+`enum`) carries no `anyOf` (c_w5afz4).
+//
+// The "no type" half is load-bearing, and NOT because a stray tag would be
+// rejected — on 1.9.0/1.4.0 it is not. `""` is not the tag "string", so those
+// unions hand the payload to MultiSelectItems' third branch, the
+// forward-compatibility catch-all `{type: string; [k]: unknown}`, where `anyOf`
+// stays RAW and unvalidated and the titled branch is never consulted (they
+// accept `{anyOf:"garbage", type:""}`). 0.22.1 has no catch-all: it strips the
+// tag and lands in titled. Same bytes, different meaning per client — so the
+// only safe wire form is the ABSENT key, which is what this test pins.
 func TestElicitationItems_BranchExclusion(t *testing.T) {
 	titled, err := json.Marshal(ElicitationItems{AnyOf: []EnumOption{{Const: "a", Title: "A"}}})
 	if err != nil {
