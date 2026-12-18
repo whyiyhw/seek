@@ -1086,11 +1086,13 @@
     <div id="side-foot">
       <div id="side-err" hidden></div>
       <div id="side-nav">
-        <button id="mem-btn" type="button"><svg class="ic" aria-hidden="true"><use href="#i-brain"/></svg><span class="lbl">记忆</span></button>
-        <button id="stat-btn" type="button"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg><span class="lbl">统计</span></button>
-        <button id="agents-btn" type="button"><svg class="ic" aria-hidden="true"><use href="#i-tasks"/></svg><span class="lbl">后台</span></button>
-        <button id="hk-btn" type="button"><svg class="ic" aria-hidden="true"><use href="#i-activity"/></svg><span class="lbl">审计</span></button>
-        <button id="set-btn" type="button"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg><span class="lbl">设置</span></button>
+        <!-- aria-label 与 .lbl 同文：图标轨态（body.side-rail）把 #side .lbl 设 display:none，
+             文字随之掉出可访问树，名称只能自带；面板开着时 setPaneBtn() 一并换成「聊天」。 -->
+        <button id="mem-btn" type="button" aria-label="记忆"><svg class="ic" aria-hidden="true"><use href="#i-brain"/></svg><span class="lbl">记忆</span></button>
+        <button id="stat-btn" type="button" aria-label="统计"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg><span class="lbl">统计</span></button>
+        <button id="agents-btn" type="button" aria-label="后台"><svg class="ic" aria-hidden="true"><use href="#i-tasks"/></svg><span class="lbl">后台</span></button>
+        <button id="hk-btn" type="button" aria-label="审计"><svg class="ic" aria-hidden="true"><use href="#i-activity"/></svg><span class="lbl">审计</span></button>
+        <button id="set-btn" type="button" aria-label="设置"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg><span class="lbl">设置</span></button>
       </div>
     </div>
   </aside>
@@ -1239,6 +1241,12 @@ function setBtn(btn, id, text) {
   t.className = 'lbl';
   t.textContent = text;
   btn.replaceChildren(iconEl(id), t);
+}
+// 侧栏面板入口钮：setBtn 只换子节点、不碰属性，而图标轨里 .lbl 是 display:none，
+// 名称只能来自 aria-label——不同步的话面板开着、按钮已经是「回聊天」，读屏还念原名（c_n6zir2）。
+function setPaneBtn(btn, icon, text) {
+  setBtn(btn, icon, text);
+  btn.setAttribute('aria-label', text);
 }
 // 已有图标钮换图标（不重建节点，仅改 <use href>）——侧栏折叠钮两态用。
 function swapIcon(el, id) {
@@ -3732,7 +3740,7 @@ function closePanes() {
   closeSettings({ restoreFocus: false });
   for (const p of Object.values(panes)) {
     document.body.classList.toggle(p.cls, false);
-    setBtn(p.btn, p.icon, p.label);
+    setPaneBtn(p.btn, p.icon, p.label);
   }
   document.body.classList.remove('browsing');
   document.body.classList.remove('viewing');
@@ -3748,7 +3756,7 @@ function togglePane(name) {
   if (active) {
     document.body.classList.add(panes[name].cls, 'browsing');
     document.body.classList.remove('viewing');      // 历史视图让位（中栏一个面）
-    setBtn(panes[name].btn, 'chat', '聊天');
+    setPaneBtn(panes[name].btn, 'chat', '聊天');
     panes[name].load();
   } else {
     input.focus();   // 收起回聊天面
