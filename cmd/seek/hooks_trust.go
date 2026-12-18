@@ -56,17 +56,32 @@ func (p *stdinTrustPrompt) AskTrustHooks(req hooksconfig.TrustRequest) bool {
 		return false
 	}
 	fmt.Fprintln(p.out)
-	fmt.Fprintf(p.out, "seek: project %s defines %d shell hook(s):\n", req.ProjectPath, req.HookCount)
-	for i, name := range req.Names {
-		event := ""
-		if i < len(req.Events) {
-			event = " (" + req.Events[i] + ")"
+	if req.HookCount > 0 {
+		fmt.Fprintf(p.out, "seek: project %s defines %d shell hook(s):\n", req.ProjectPath, req.HookCount)
+		for i, name := range req.Names {
+			event := ""
+			if i < len(req.Events) {
+				event = " (" + req.Events[i] + ")"
+			}
+			fmt.Fprintf(p.out, "  - %s%s\n", name, event)
 		}
-		fmt.Fprintf(p.out, "  - %s%s\n", name, event)
+	}
+	// [deny] rules run no shell; they only forbid. Listed so the user
+	// approves what the file actually says — a deny-only file has no
+	// hook names above.
+	if len(req.DenyRules) > 0 {
+		fmt.Fprintf(p.out, "seek: project %s denies the agent (no shell runs; these are refused):\n", req.ProjectPath)
+		for _, r := range req.DenyRules {
+			fmt.Fprintf(p.out, "  %s\n", r)
+		}
 	}
 	fmt.Fprintf(p.out, "  file:    %s\n", req.Path)
 	fmt.Fprintf(p.out, "  sha256:  %s\n", req.SHA256)
-	fmt.Fprint(p.out, "\nThese hooks will run shell commands on tool-use events. Trust them? [y/N]: ")
+	if req.HookCount > 0 {
+		fmt.Fprint(p.out, "\nThese hooks will run shell commands on tool-use events. Trust them? [y/N]: ")
+	} else {
+		fmt.Fprint(p.out, "\nTrust this file? [y/N]: ")
+	}
 	reader := bufio.NewReader(p.in)
 	line, err := reader.ReadString('\n')
 	if err != nil {

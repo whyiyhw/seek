@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -34,8 +35,12 @@ type TrustRequest struct {
 	HookCount   int
 	Events      []string // unique events touched, e.g. ["pre_tool", "post_tool"]
 	Names       []string // hook names in declaration order
-	SHA256      string   // hex; the value that will be saved on Approve
-	Path        string   // absolute path to hooks.toml for "show me the file" UX
+	// DenyRules lists the file's [deny] rules by label (DenyRule.String),
+	// so the user sees what the project would forbid before approving —
+	// a file carrying only [deny] has HookCount 0 and Names empty.
+	DenyRules []string
+	SHA256    string // hex; the value that will be saved on Approve
+	Path      string // absolute path to hooks.toml for "show me the file" UX
 }
 
 // Gate is the all-in-one loader for the wiring layer. Given a user
@@ -160,6 +165,9 @@ func buildTrustRequest(projectAbsDir, path, sha string, cfg Config) TrustRequest
 		}
 		req.Names = append(req.Names, h.Name)
 	}
+	for _, r := range cfg.Deny.Rules() {
+		req.DenyRules = append(req.DenyRules, r.String())
+	}
 	return req
 }
 
@@ -191,5 +199,21 @@ func dropMalformed(c Config) Config {
 		PreCompact:      drop(c.PreCompact),
 		Notification:    drop(c.Notification),
 		PrePromptInject: drop(c.PrePromptInject),
+		Deny:            dropBlankDeny(c.Deny),
 	}
+}
+
+// dropBlankDeny is drop's [deny] twin: Validate reports the first blank
+// entry, this removes all of them.
+func dropBlankDeny(d Deny) Deny {
+	keep := func(list []string) []string {
+		out := make([]string, 0, len(list))
+		for _, p := range list {
+			if strings.TrimSpace(p) != "" {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	return Deny{Paths: keep(d.Paths), Commands: keep(d.Commands)}
 }

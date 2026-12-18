@@ -47,6 +47,28 @@ max_bytes = 2048                                   # 硬上限，默认 2048，�
 - **子代理**：注入面随共享 Registry 下发到子代理（同 `pre_tool` 语义），子代理每次 Prompt 同样触发。
 - **状态栏提示**：不做「本 turn 注入 N bytes」（M-O3.2 拍板）：字节量已沉淀在 transcript 的 `<context type="hook">` 块里、audit 有结构化计数，状态栏 per-turn 计数信息密度不抵其占用的常驻宽度（且状态事件链已在卡 c_z4mn6y 作为死代码移除，不为低密度指标复活写者）。
 
+## 2b. `[deny]` — 声明式拒绝段
+
+> A `[deny]` section turns "these files are secrets / these commands cannot be undone" into two lists a PR reviewer can read — instead of a `[[pre_tool]]` shell snippet nobody can diff against the intent.
+
+```toml
+# ~/.seek/hooks.toml 或 <project>/.seek/hooks.toml（项目级需 trust，与其余内容同一道门）
+[deny]
+paths    = ["~/.ssh/id_rsa", ".env", "secrets/"]   # 秘密文件
+commands = ["git clean -fdx", "git reset --hard"]  # 不可回滚的命令
+```
+
+- **纯数据**：两列表都是字面串，不执行任何东西。加载时编译成一个 `PreToolUseHook`（`internal/hooks.DenyRunner`），注册在 shell `pre_tool` hook **之前**——命中即 Deny 短路，不花一次 `bash -c`。deny 点不变：仍是 `Registry.ApplyPreToolUse`。
+- **命中 = 字面子串**（比较前双侧先把 `~/` 展开成家目录、`\` 归一成 `/`）：
+  - `paths` 规则看文件类工具的 `path` / `file_path` 入参（read / write / edit / grep / listdir……按入参名匹配，新增工具自动覆盖），**以及** bash 命令文本、`git` 工具按 `git <subcommand> <args…>` 还原出的一行——`cat ~/.ssh/id_rsa`、`git show HEAD:.env` 与 `read` 读到的是同一个文件。
+  - `commands` 规则只看命令文本。
+  - 自由文本入参（edit 的 `old_string`、agent 的 prompt、URL、MCP 载荷）**不读**：`.env` 规则不会拒绝编辑一个只是提到 `.env` 的脚本。
+- **不是沙箱**。它只拒绝「照字面写出来」的调用：`$HOME` 代替 `~`、`-f -d -x` 代替 `-fdx`、换个包装脚本都能过去。它的价值是可审计 + 拦住明面上的拼写；真隔离是 OS 沙箱的事（[`guide-sandbox.md`](guide-sandbox.md)）。子串语义偏严：`.env` 也命中 `.env.example`——多拒是安全方向，模型看得到规则名，会换路。
+- **信任门完全复用**：项目级 `[deny]` 与 shell hook 同在一个文件、过同一道 sha256 门——首次访问问信（提示里逐条列出规则），文件一改即重新问信；无 TTY 且未信任时整文件不生效。用户级文件不设门。
+- **留痕**：拒绝文本进 transcript，带规则标签 `[deny] paths "~/.ssh/id_rsa"`，并明说这是声明、不是沙箱、不要绕；审计日志记一行与 shell hook 拒绝同形的记录（`event=pre_tool denied=true hook="[deny] …"`，**不记录触发参数**——被拒命令可能正带着要保护的那个秘密）。`seek hooks audit --denied` 一处看全，`seek hooks list` 在合并视图末尾列出生效规则。
+- **空串不是规则**：`Validate` 报警告、Gate 丢弃——空模式会命中一切，永不执行。
+- **子代理**：随共享 Registry 下发（`CloneWithout` 快照带上），同 shell `pre_tool`。
+
 ## 3. Hook 类型 / Hook kinds
 
 两类 hooks，在类型层面区分，以便前缀缓存的安全性在编译时得到保证：
@@ -56,7 +78,7 @@ max_bytes = 2048                                   # 硬上限，默认 2048，�
 | Hook | 触发时机 | 作用 |
 |------|---------|------|
 | `PrePromptHook` | 每轮 Prompt() 调用前，用户消息追加到历史之前 | 注入记忆、展开斜杠命令、改写用户文本（写面仅限前沿两字段 UserText + Prepend） |
-| `PreToolUseHook` | 每轮工具调用执行前 | deny 工具调用、脱敏改写入参（唯一 deny 面，含 shell `pre_tool`） |
+| `PreToolUseHook` | 每轮工具调用执行前 | deny 工具调用、脱敏改写入参（唯一 deny 面：shell `pre_tool` 与声明式 `[deny]`） |
 
 ### 观察器（Observers）——只读
 
@@ -81,16 +103,17 @@ Observer 接口无返回值——签名本身保证它们碰不到 prompt 字节
 - **记忆系统**（`internal/memory`）——`PrePrompt` + `PostToolUse` + `SessionStart` + `SessionEnd` 实现 L/M/S 三层记忆（单缝的既有最大消费者）
 - **后台完成通知**（`internal/subagent.Notifier`）——`PrePrompt` 将后台子代理结果注入父会话（父专属，子代理经 `CloneWithout` 剥离）
 - **授权 shell 注入**（`internal/hooks.InjectRunner`）——`PrePrompt` 将 `pre_prompt_inject` 的 stdout 注入前沿（上节）
+- **声明式拒绝**（`internal/hooks.DenyRunner`）——`PreToolUse` 把 hooks.toml `[deny]` 的字面规则匹配到工具入参，进程内、不执行（§2b）
 
 ---
 
 ## 5. `seek hooks` CLI
 
 ```bash
-seek hooks list                        # 合并视图 + 近 50 次平均耗时
+seek hooks list                        # 合并视图 + 近 50 次平均耗时 + 生效的 [deny] 规则
 seek hooks check --event <event>       # dry-run 哪些 hook 会触发（不执行）
 seek hooks trust [--reset[=<path>]]    # 项目级 hook 信任管理
-seek hooks audit [--since 24h] [--denied]  # 审计记录（含 injected_bytes）
+seek hooks audit [--since 24h] [--denied]  # 审计记录（含 injected_bytes 与 [deny] 拒绝）
 ```
 
 事件名全集：`pre_tool` `post_tool` `pre_prompt` `session_start` `session_end` `subagent_start` `subagent_stop` `stop` `pre_compact` `notification` `pre_prompt_inject`。
@@ -124,5 +147,5 @@ registry.Register(&myHook{}) // 自动分发到满足的所有 slot
 
 - **单一注入缝**——所有 per-turn 注入（memory / 通知 / 授权 stdout / steer）共用 `Prepend` 一条缝，让「注入必落前沿」成为一条断言可测的性质（`internal/hooks/zones_test.go`）
 - **零侵入观察器**——observer 接口签名强制只读；shell hook 超时/失败只 audit 不阻断
-- **deny 面单点**——`pre_tool` 是唯一 shell deny 点，审计与测试的杠杆
+- **deny 面单点**——`pre_tool` 是唯一 shell deny 点，审计与测试的杠杆；声明式 `[deny]` 不新增 deny 点，它编译进同一条 `PreToolUseHook` 链（§2b）
 - **hook 脚本**——shell-level 钩子见 `seek hooks` CLI；项目级 hook 需 trust（sha256 追踪改动）

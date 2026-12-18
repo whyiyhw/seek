@@ -70,7 +70,10 @@ Files:
   ~/.seek/trusted-projects.json   Trust store.
   ~/.seek/hooks-audit.jsonl       Audit log.
 
-See docs/prd/archive/feature-shell-hooks.md for the full spec.
+Either hooks.toml may also carry a [deny] section (paths / commands lists of
+literals the agent is refused) — data, not shell; same trust gate.
+
+See docs/guide-hooks.md and docs/prd/archive/feature-shell-hooks.md for the full spec.
 `)
 }
 
@@ -112,7 +115,8 @@ func cmdList(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	rows := hooksconfig.Summarize(cfg)
-	if len(rows) == 0 {
+	deny := cfg.Deny.Rules()
+	if len(rows) == 0 && len(deny) == 0 {
 		fmt.Fprintln(stdout, "no hooks configured")
 		return nil
 	}
@@ -122,8 +126,10 @@ func cmdList(args []string, stdout, stderr io.Writer) error {
 		hooksconfig.SortByName(rows)
 	}
 
-	fmt.Fprintf(stdout, "%-12s  %-8s  %-30s  %-10s  %-10s  %s\n",
-		"EVENT", "SOURCE", "NAME", "TOOL", "AVG_MS", "COMMAND")
+	if len(rows) > 0 {
+		fmt.Fprintf(stdout, "%-12s  %-8s  %-30s  %-10s  %-10s  %s\n",
+			"EVENT", "SOURCE", "NAME", "TOOL", "AVG_MS", "COMMAND")
+	}
 	for _, r := range rows {
 		cmd := r.Command
 		if len(cmd) > 60 {
@@ -139,6 +145,15 @@ func cmdList(args []string, stdout, stderr io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "%-12s  %-8s  %-30s  %-10s  %-10s  %s%s\n",
 			r.Event, r.Source, r.Name, r.Tool, avg, cmd, skip)
+	}
+	// [deny] rules are data, not hooks — no row above — but they are
+	// what the session enforces, so the merged view must show them.
+	// Merge puts the project file's rules first.
+	if len(deny) > 0 {
+		fmt.Fprintln(stdout, "deny rules (project file first, then user file):")
+		for _, r := range deny {
+			fmt.Fprintf(stdout, "  %s\n", r)
+		}
 	}
 	return nil
 }
