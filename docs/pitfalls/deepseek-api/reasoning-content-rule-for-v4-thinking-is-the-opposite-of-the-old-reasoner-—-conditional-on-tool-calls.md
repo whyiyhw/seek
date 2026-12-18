@@ -2,5 +2,6 @@
 - **Saw**: multi-turn V4 thinking session, tool_call in turn 1 → turn 2 400: `The 'reasoning_content' in the thinking mode must be passed back to the API`. `pkg/deepseek.StripReasoningContent` stripped it from every assistant message.
 - **Why**: pre-V4 `deepseek-reasoner` (retired 2026-07-24) REJECTED retained prior `reasoning_content`; V4 thinking reverses this for tool-call turns — passed back in all later turns — plain assistant turns (no tool_calls) may still drop it.
 - **Fix**: `StripReasoningContent` keeps `reasoning_content` where `len(ToolCalls) > 0`, strips elsewhere; a test asserts the resend body (Refs).
+- **Position matters too** (measured 2026-12-18): a reasoning-less tool-call assistant is accepted BEFORE the last user message and 400s AFTER it — so a history rewrite that moves an old tool call past a new user turn (mid-turn compaction's plan carry) can break a request that worked; `internal/compact.MidTurnBootstrap` keeps carried calls inside the bootstrap turn.
 - **Lesson**: provider contracts can REVERSE between major versions — a load-bearing rule turns 100% wrong; re-validate every "must" against the vendor doc on model-family upgrades.
 - **Refs**: `pkg/deepseek/stream.go:StripReasoningContent`, `pkg/agent/agent_test.go:TestAgent_PreservesReasoningContentOnToolCallTurns`, api-docs.deepseek.com/guides/thinking_mode

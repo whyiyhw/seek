@@ -254,6 +254,10 @@ type Agent struct {
 	injectMu     sync.Mutex
 	injectQueue  []string
 	injectActive bool
+
+	// midTurn is the mid-turn compaction wiring (midturn.go); nil = off.
+	// Written by SetMidTurnCompact under mu, read once per Prompt.
+	midTurn *MidTurnCompact
 }
 
 // SetModel changes the active model. Safe to call between (not during) turns.
@@ -591,10 +595,22 @@ const workflowReminder = "\n\n[Workflow: grep→read(offset,limit≤50). edit→
 // call that produces a /compact summary. Tuned for ~400 words — long
 // enough to preserve goals and decisions, short enough that the
 // compacted history fits comfortably in the cache prefix.
+//
+// The "task in progress" line (docs/design/midturn-compact.md D3): a
+// briefing that only listed open items left a bare "continue" after
+// compaction to re-derive what was being done — a field session spent
+// ~66k tokens re-orienting (board, git log, re-reading files) before
+// acting. Naming the step in flight and the next action is what lets a
+// compacted conversation, mid-turn or at rest, pick the work back up.
+//
+// A side-channel request: its bytes are not part of any main-conversation
+// prefix, so rewording it changes no cache hit — but it is still a prompt,
+// pinned by TestSummariserPrompt_Pinned.
 const summariserPrompt = `Summarise the conversation so far into a compact briefing that lets a fresh assistant pick up where we left off:
 - The user's overall goal and any constraints they mentioned.
 - Key files, commands, or decisions made — name them explicitly.
-- Outstanding questions or next steps.
+- The task in progress right now: what was just done, and the single next action to take.
+- Outstanding questions or remaining steps.
 
 Keep it under ~400 words. Bullet points where they help. Do not narrate that you are summarising; output only the briefing.`
 
@@ -721,7 +737,10 @@ func drainSummariseStream(ctx context.Context, p llm.Provider, req llm.ChatReque
 //  3. If finish_reason="tool_calls": dispatch the batch PARTITIONED —
 //     read-only calls concurrently, the rest sequentially in original
 //     order, the two streams overlapping — then append tool result
-//     messages in original call order, loop.
+//     messages in original call order, loop. When a lane armed
+//     SetMidTurnCompact and the round's context crossed the trigger, it
+//     is compacted here (CompactCommit handshake, midturn.go) and the
+//     loop continues on the compacted history.
 //  4. Otherwise: terminate.
 //
 // images (feature-vision) are attached to THIS user message only —
@@ -832,6 +851,9 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 		}
 		a.appendMessage(userMsg)
 		out <- AgentStart{}
+		// Mid-turn compaction bookkeeping (midturn.go): nil-safe, inert
+		// unless the lane armed it with SetMidTurnCompact.
+		mt := newMidTurnState(a.midTurnConfig(), prePrompt.UserText, userMsg)
 
 		var (
 			totalUsage     deepseek.Usage
@@ -868,7 +890,9 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				// text is the more specific instruction, and saying both
 				// in one breath dilutes the human one. Guidance only
 				// gets the boundary when nothing was injected.
-				if !a.commitInjected(turn, out) && haveBrief {
+				if injected := a.commitInjected(turn, out); len(injected) > 0 {
+					mt.addRequest(injected)
+				} else if haveBrief {
 					a.commitGuidance(turn, lastBrief, out)
 				}
 			}
@@ -964,6 +988,17 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 						attempt--
 						continue
 					}
+				}
+
+				// Mid-turn compaction's overflow fallback (midturn.go):
+				// the request no longer fits the window, so compact and
+				// re-issue the SAME turn once. The failed attempt
+				// appended nothing, so the history is still legal; like
+				// the migration above it costs no retry budget, and
+				// justCompacted makes a second overflow surface.
+				if err != nil && a.midTurnOnOverflow(ctx, out, mt, turn, err) {
+					attempt--
+					continue
 				}
 
 				if !canRetry {
@@ -1116,6 +1151,10 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				}
 			}
 
+			// Where this turn's assistant message lands: if the turn
+			// becomes a tool round, this is where its verbatim tail
+			// starts for a mid-turn compaction (midturn.go).
+			assistantAt := a.historyLen()
 			a.appendMessage(assistant)
 			out <- MessageEnd{Message: assistant}
 
@@ -1235,8 +1274,11 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				// "not yet" — every extra turn produces a fresh brief
 				// that qualifies again. Only a HUMAN injection earns
 				// one more turn (the user asked for something).
-				if turn < a.cfg.MaxTurns-1 && a.commitInjected(turn+1, out) {
-					continue
+				if turn < a.cfg.MaxTurns-1 {
+					if injected := a.commitInjected(turn+1, out); len(injected) > 0 {
+						mt.addRequest(injected)
+						continue
+					}
 				}
 				// The round settles HERE: this turn produced no tool
 				// calls, so Prompt() is about to return. finish is the
@@ -1313,6 +1355,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				batch = append(slices.Clip(toolMsgs), *img)
 			}
 			a.appendMessage(batch...)
+			mt.setTail(assistantAt)
 			for _, msg := range batch {
 				out <- MessageStart{Message: msg}
 				out <- MessageEnd{Message: msg}
@@ -1347,6 +1390,12 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				Finish:    finish,
 			})
 			settledTurns++
+			// Mid-turn compaction (midturn.go): judged here — after this
+			// round's results are in history and TurnEnd is out (the lane
+			// has saved it), BEFORE the next iteration's injection drain,
+			// so a queued human message lands after the compacted tail
+			// instead of being summarised away.
+			a.midTurnAfterToolRound(ctx, out, mt, turn, usage, batch)
 		}
 
 		out <- AgentEnd{Usage: totalUsage, Turns: turns, ToolCalls: totalToolCalls, Finish: lastFinish}

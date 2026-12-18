@@ -228,6 +228,74 @@ type PlanStepUpdated struct {
 	CurrentIdx int
 }
 
+// CompactStart: a mid-turn compaction is starting (midturn.go). Used is
+// the reading that fired it (or, on the overflow fallback, the estimate
+// of the rejected history); At is the effective trigger.
+//
+// The lane MUST call Ready once it has done its pre-summary work (the
+// PreCompact hook): the out channel is buffered, so without this handshake
+// the summariser request could race ahead of the hook. The round waits for
+// Ready (or ctx) before summarising.
+type CompactStart struct {
+	Used  int
+	At    int
+	ready chan<- struct{}
+}
+
+// Ready releases the summary. Non-blocking and safe to call more than once
+// or on a zero CompactStart.
+func (c CompactStart) Ready() {
+	select {
+	case c.ready <- struct{}{}:
+	default:
+	}
+}
+
+// CompactCommit hands a mid-turn summary to the lane, which MUST archive
+// and reset the agent (compact.InPlaceMidTurn) on its event goroutine and
+// then call Ack — the round blocks until it does, even past a cancel
+// (the lane may be resetting the history at that moment). Ack(nil)
+// means the agent's history WAS replaced (even if a later save of the
+// live file failed: that is the lane's warning, not a failed compaction);
+// Ack(err) means it was not touched.
+type CompactCommit struct {
+	Summary string
+	// Usage is the summariser call's own usage (not part of the round's).
+	Usage deepseek.Usage
+	// Request is what the human asked for in this round: the prompt plus
+	// anything injected while it ran.
+	Request string
+	// Images and Files are the prompt's own attachments. The prompt's
+	// user message is summarised away (and the summary is text-only), so
+	// the lane puts them on the continuation turn — a "match this
+	// screenshot" task must still see the screenshot after compaction.
+	Images []deepseek.ImagePart
+	Files  []deepseek.FilePart
+	// TailFrom indexes Messages() at the last tool round's assistant
+	// message, or is -1 when the round has none.
+	TailFrom int
+
+	ack chan<- error
+}
+
+// Ack reports the lane's outcome. Only the first call counts.
+func (c CompactCommit) Ack(err error) {
+	select {
+	case c.ack <- err:
+	default:
+	}
+}
+
+// CompactEnd closes a mid-turn compaction. Err nil: the history was
+// replaced and Estimate approximates the next request's size in tokens —
+// the reading that fired it, with the history part swapped for the new
+// history's estimate (for an immediate context-meter update). Err non-nil: nothing changed and the
+// round continues uncompacted.
+type CompactEnd struct {
+	Err      error
+	Estimate int
+}
+
 func (AgentStart) isEvent()                  {}
 func (AgentEnd) isEvent()                    {}
 func (TurnStart) isEvent()                   {}
@@ -246,3 +314,6 @@ func (PlanProposalApproved) isEvent()        {}
 func (PlanProposalAdjustRequested) isEvent() {}
 func (PlanProposalCancelled) isEvent()       {}
 func (PlanStepUpdated) isEvent()             {}
+func (CompactStart) isEvent()                {}
+func (CompactCommit) isEvent()               {}
+func (CompactEnd) isEvent()                  {}

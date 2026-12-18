@@ -351,7 +351,7 @@ func (c *Client) ChatStream(ctx context.Context, req llm.ChatRequest) (<-chan ll
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
 		errBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("anthropic: status %d: %s", resp.StatusCode, string(errBody))
+		return nil, &llm.HTTPStatusError{Provider: "anthropic", Status: resp.StatusCode, Body: string(errBody)}
 	}
 
 	out := make(chan llm.Event, 16)

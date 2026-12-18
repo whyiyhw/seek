@@ -4576,6 +4576,9 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 		finish     string // AgentEnd.Finish — the final turn's upstream finish reason
 		sawEnd     bool
 		lastUsage  deepseek.Usage // the last TurnEnd's usage — the auto-compact reading
+		// midTurnArchive carries a mid-turn compaction's archive id from
+		// its CompactCommit to its CompactEnd notice.
+		midTurnArchive string
 	)
 	// termIDFor is the terminal lookup acpUpdate uses to attach the
 	// protocol's terminal content block to a bash card. nil when the lane
@@ -4604,6 +4607,19 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 			if pendingErr == nil {
 				pendingErr = e.Err
 			}
+			continue
+		// Mid-turn compaction (acp_compact.go). The commit is answered
+		// here, on the goroutine that also runs saveTurn: that is what
+		// keeps "archive first, then reset" true.
+		case agent.CompactStart:
+			b.startMidTurnCompact(ctx, p.SessionID, e, sendU)
+			continue
+		case agent.CompactCommit:
+			midTurnArchive = b.handleMidTurnCommit(ctx, e)
+			continue
+		case agent.CompactEnd:
+			b.endMidTurnCompact(ctx, p.SessionID, midTurnArchive, e, sendU)
+			midTurnArchive = ""
 			continue
 		case agent.AgentEnd:
 			sawEnd = true
@@ -5522,6 +5538,7 @@ func runACP(ctx context.Context, o acpOptions) error {
 		autoCompactAt: o.autoCompactAt,
 		hooks:         o.hooks,
 	}
+	b.armMidTurnCompact()
 	if o.planHook != nil {
 		o.planHook(b.applyPlanSubstate)
 	}

@@ -1,6 +1,9 @@
 package llm
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // ModelDeprecatedError is a gateway's "this model id no longer exists"
 // answer. The OpenCode Go and OpenDesign gateways both speak it: HTTP
@@ -44,4 +47,33 @@ func (e *ModelDeprecatedError) Error() string {
 		return fmt.Sprintf("model %q has been retired by the provider — use %q instead", e.Model, e.Replacement)
 	}
 	return fmt.Sprintf("model %q has been retired by the provider and no replacement was named", e.Model)
+}
+
+// HTTPStatusError is a second-tier provider's non-2xx answer, typed so a
+// caller can read the status without parsing a message string. pkg/agent's
+// mid-turn compaction needs exactly that: a context-overflow 400/413 is
+// worth one compact-and-retry, while the same words inside a 200 stream
+// error or a 5xx are not (docs/design/midturn-compact.md §3.7).
+//
+// Error() keeps the "<provider>: status <code>: <body>" line every provider
+// printed before this type existed, so error displays and tests that match
+// on it are unchanged.
+type HTTPStatusError struct {
+	Provider string
+	Status   int
+	Body     string
+}
+
+func (e *HTTPStatusError) Error() string {
+	return fmt.Sprintf("%s: status %d: %s", e.Provider, e.Status, e.Body)
+}
+
+// HTTPStatusOf returns the HTTP status a provider typed into err (through
+// any wrapping), or 0 when none did.
+func HTTPStatusOf(err error) int {
+	var se *HTTPStatusError
+	if errors.As(err, &se) {
+		return se.Status
+	}
+	return 0
 }

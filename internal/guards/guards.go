@@ -670,3 +670,42 @@ func stringLit(e ast.Expr) (string, bool) {
 	s, err := strconv.Unquote(lit.Value)
 	return s, err == nil
 }
+
+// CallSites lists every production call of a method or function named
+// name under root/dirs as "<slash path>:<enclosing func>", sorted. A call
+// outside any function (a package-level var initialiser) reports "-".
+// Selector calls (x.name(...)) and plain calls (name(...)) both count —
+// the guards that use this pin WHERE something may be invoked, and a
+// receiver's type is beside the point for that.
+func CallSites(root string, dirs []string, name string) ([]string, error) {
+	var sites []string
+	err := walkGoFiles(root, dirs, false, func(path string, f *ast.File, _ *token.FileSet) {
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		for _, decl := range f.Decls {
+			encl := "-"
+			if fd, ok := decl.(*ast.FuncDecl); ok {
+				encl = fd.Name.Name
+			}
+			ast.Inspect(decl, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				switch fn := call.Fun.(type) {
+				case *ast.SelectorExpr:
+					if fn.Sel.Name == name {
+						sites = append(sites, rel+":"+encl)
+					}
+				case *ast.Ident:
+					if fn.Name == name {
+						sites = append(sites, rel+":"+encl)
+					}
+				}
+				return true
+			})
+		}
+	})
+	sort.Strings(sites)
+	return sites, err
+}

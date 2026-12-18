@@ -947,6 +947,11 @@ func TestChatStream_RetryStatus(t *testing.T) {
 			if !c.wantErrAnnot && strings.Contains(err.Error(), "attempts") {
 				t.Errorf("non-transient %d must not be retried, error = %q", c.status, err)
 			}
+			// The status stays readable through the attempt annotation
+			// (mid-turn compaction keys its overflow retry on it).
+			if got := llm.HTTPStatusOf(err); got != c.status {
+				t.Errorf("llm.HTTPStatusOf = %d, want %d", got, c.status)
+			}
 		})
 	}
 }

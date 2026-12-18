@@ -101,19 +101,8 @@ func toolNameAt(msgs []deepseek.Message, i int) string {
 // contract after `-resume` (c_n2k6qi §6.2).
 func ReconstructFromTranscript(msgs []deepseek.Message) ([]Step, int, bool) {
 	// Pass 1: find the index of the last "[plan: approved]" tool
-	// message. Iterate from the tail so we land on the most recent
-	// approval if multiple exist (re-propose flow).
-	approvalIdx := -1
-	for i, m := range slices.Backward(msgs) {
-		if m.Role != deepseek.RoleTool {
-			continue
-		}
-		if toolNameAt(msgs, i) != "propose" || !strings.HasPrefix(m.Content, approvedMarker) {
-			continue
-		}
-		approvalIdx = i
-		break
-	}
+	// message (latestApproval).
+	approvalIdx := latestApproval(msgs)
 	if approvalIdx < 0 {
 		return nil, -1, false
 	}
@@ -181,6 +170,72 @@ func ReconstructFromTranscript(msgs []deepseek.Message) ([]Step, int, bool) {
 	}
 
 	return steps, currentIdx, batch
+}
+
+// latestApproval returns the index of the last "[plan: approved]"
+// propose result in msgs, or -1. It iterates from the tail so a
+// re-propose flow lands on the most recent approval.
+func latestApproval(msgs []deepseek.Message) int {
+	for i, m := range slices.Backward(msgs) {
+		if m.Role != deepseek.RoleTool {
+			continue
+		}
+		if toolNameAt(msgs, i) == "propose" && strings.HasPrefix(m.Content, approvedMarker) {
+			return i
+		}
+	}
+	return -1
+}
+
+// StateCallIndices returns, in ascending order, the indices of the
+// assistant messages in msgs whose tool calls ReconstructFromTranscript
+// reads: the one carrying the governing approved propose call, and every
+// one carrying a plan call whose result follows that approval. nil when
+// msgs holds no approved plan.
+//
+// Mid-turn compaction (internal/compact) carries these messages' whole
+// tool batches verbatim past a summary, so the folded plan state — step
+// list, current step, approval mode — survives the history rewrite. The
+// format's owner decides what matters; the compactor only copies.
+func StateCallIndices(msgs []deepseek.Message) []int {
+	approvalIdx := latestApproval(msgs)
+	if approvalIdx < 0 {
+		return nil
+	}
+	results := []int{approvalIdx}
+	for i := approvalIdx + 1; i < len(msgs); i++ {
+		if msgs[i].Role == deepseek.RoleTool && toolNameAt(msgs, i) == toolName {
+			results = append(results, i)
+		}
+	}
+	// Each result's caller is the NEAREST preceding assistant carrying its
+	// id — positional, not a global id set: Gemini numbers calls per turn
+	// (gemini_0, gemini_1, …), so one id recurs all through a session and
+	// a set match would carry nearly every tool round.
+	var out []int
+	for _, r := range results {
+		if c := callerAt(msgs, r); c >= 0 && (len(out) == 0 || c > out[len(out)-1]) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// callerAt returns the index of the nearest assistant message before the
+// tool result at r whose tool_calls include r's id, or -1.
+func callerAt(msgs []deepseek.Message, r int) int {
+	id := msgs[r].ToolCallID
+	for j := r - 1; j >= 0; j-- {
+		if msgs[j].Role != deepseek.RoleAssistant {
+			continue
+		}
+		for _, tc := range msgs[j].ToolCalls {
+			if tc.ID == id {
+				return j
+			}
+		}
+	}
+	return -1
 }
 
 // extractProposeSteps walks the assistant messages in msgs looking

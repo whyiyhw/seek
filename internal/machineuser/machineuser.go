@@ -49,6 +49,9 @@ const (
 	Context Kind = "context"
 	// Compact: the /compact bootstrap summary turn.
 	Compact Kind = "compact-summary"
+	// CompactMidTurn: the continuation turn a mid-turn compaction writes
+	// after the bootstrap pair (internal/compact.MidTurnContinue).
+	CompactMidTurn Kind = "compact-midturn"
 	// Goal: a /goal loop continuation directive.
 	Goal Kind = "goal"
 )
@@ -79,6 +82,8 @@ const (
 	guidanceFailureTail  = " tool calls all failed."
 	// internal/compact.BootstrapUserPrefix.
 	compactOpening = "Here is a summary of our earlier conversation. Continue from this context:\n\n"
+	// internal/compact.MidTurnContinuePrefix.
+	compactMidTurnOpening = "[compact: mid-turn] "
 	// internal/goal.Continuation.
 	goalOpening = "The goal is NOT yet met: "
 )
@@ -108,6 +113,8 @@ func KindOf(m deepseek.Message) Kind {
 		return Guidance
 	case strings.HasPrefix(c, compactOpening):
 		return Compact
+	case strings.HasPrefix(c, compactMidTurnOpening):
+		return CompactMidTurn
 	case strings.HasPrefix(c, goalOpening):
 		return Goal
 	}

@@ -93,26 +93,28 @@ func (a *Agent) endTurnSession() {
 
 // commitInjected drains the queue, appends each message to history with
 // the same mode-reminder suffix every user turn carries, and emits one
-// InjectedMessage per commit. Reports whether anything landed — the
-// caller uses that to decide between continuing the loop and settling.
+// InjectedMessage per commit. Returns the raw texts that landed (nil when
+// none) — the caller uses "anything?" to decide between continuing the
+// loop and settling, and mid-turn compaction quotes the texts as part of
+// the request in flight (midturn.go).
 //
 // Call sites are the ONLY two legal insertion points, both after a tool
 // batch's results are in history:
 //   - top of an iteration with turn > 0 (turn 0 is the user's own prompt),
 //   - the settle point, where an injection turns "about to return" into
 //     "one more turn" instead of silently dropping the text.
-func (a *Agent) commitInjected(turn int, out chan<- Event) bool {
+func (a *Agent) commitInjected(turn int, out chan<- Event) []string {
 	a.injectMu.Lock()
 	pending := a.injectQueue
 	a.injectQueue = nil
 	a.injectMu.Unlock()
 	if len(pending) == 0 {
-		return false
+		return nil
 	}
 	for _, text := range pending {
 		msg := deepseek.Message{Role: deepseek.RoleUser, Content: text + a.ModeReminder()}
 		a.appendMessage(msg)
 		out <- InjectedMessage{Index: turn, Message: msg, Source: InjectedSourceUser}
 	}
-	return true
+	return pending
 }

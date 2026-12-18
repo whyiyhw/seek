@@ -181,7 +181,7 @@
 #  主会话在主检出重跑 gate 自会落回该值。
 #  本次同时结清 ①+② 而非只抬 ①：合并闸是绝对字节数对 pin，留着 ② 不抬则闸
 #  恒红且无从 --force 之外落地（先例 c_vxh4ro 一次吸收 62 提交漂移，同姿势）。
-23264885
+23315359
 # 2026-12-03 c_tlkp4n 向下棘轮：−106288B（DELTA-added，32140336 → 32034048）。
 # 同路径非 -trimpath 实测（linux/amd64 CGO_ENABLED=0，本 worktree）：
 # 32228037B → 32121749B（−106288B）；-trimpath 交叉核：32150971B → 32048371B
@@ -364,3 +364,11 @@
 # 长路径 worktree 会量出 ~+23KB 的路径 skew（本 worktree 实测 23480931B），属既有
 # 已知现象（docs/pitfalls/web-frontend-asset-plane/「size 基线钉在哪个工具链量的」），
 # 判据以 CI 的短路径读数为准。
+# 2026-12-18 feat(acp) 回合中途自动压缩（本次 delta +50,474B，只按 delta 抬 pin）：
+# pkg/agent/midturn.go（触发判定、CompactStart/Commit/End 握手、溢出兜底）、
+# internal/compact/midturn.go（InPlaceMidTurn、续跑消息、plan 携带）、
+# llm.HTTPStatusError 与三个二线 provider 的类型化状态错误、ACP lane 处理器。
+# 口径：同一短路径（/tmp/mt-gate/{base,feat}，等长）分别 checkout main d7d8492f
+# 与 main+本改动各构建一次（linux/amd64 CGO_ENABLED=0，非 -trimpath）：
+# 23461630B → 23512104B = +50,474B。抬 pin 后本分支 over 196,745B（预算 204,800B），
+# 与 main 今日同口径 196,745B 同水位。不吸收 main 侧既有未棘轮漂移（谁长谁棘轮）。
