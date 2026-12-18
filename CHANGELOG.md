@@ -3,6 +3,7 @@
 ## 已进 main、未部署
 
 - c_e4th3j：seek·会话：/compact 之后注入式规则（memory / pre_prompt hook）断档到下一句话——回执里补一段确定的规则块，不复制 system prompt
+- c_qy37cr：seek·通用·改进：空的全新会话在手机宽多出一条「— 已到末尾 —」，桌面同态没有（12/26 对 05/19）
 
 ## v0.17.1（2026-12-18）
 

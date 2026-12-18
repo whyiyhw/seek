@@ -1551,6 +1551,42 @@ func TestWeb_PageLazyResumeW65(t *testing.T) {
 	}
 }
 
+// TestWeb_PageHistFootExitsWithHist pins c_qy37cr: #hist-foot (the history
+// pager — 「加载更多」/「— 已到末尾 —」) is an appendage of #hist, so every
+// path that hides #hist must hide the foot in the same breath. Both exits
+// (viewLive, closePanes) used to drop only the pane: back on the live face
+// the previously viewed session's foot stayed on under the live list — under
+// the empty-state Hero, where「已到末尾」reads as nonsense (390 and 1440
+// alike; the mobile lens just photographed first).
+//
+// The CSS fallback is scoped to the empty state and MUST keep
+// :not(.viewing): chat-empty-on keys off the live #list alone and stays on
+// while a session is viewed, where the pager has to stay reachable — the
+// unguarded selector would delete pagination from the most common viewing
+// state (fresh load, live list empty). Same trap as the empty-state
+// conv-head (c_mo7quv rework).
+func TestWeb_PageHistFootExitsWithHist(t *testing.T) {
+	page := string(webPage)
+	for _, sig := range []string{"function viewLive() {", "function closePanes() {"} {
+		body := pageFuncBody(t, page, sig)
+		for _, need := range []string{"sessMsgs.hidden = true;", "sessFoot.hidden = true;"} {
+			if !strings.Contains(body, need) {
+				t.Errorf("%s hides #hist without its foot: lost %q (c_qy37cr)", sig, need)
+			}
+		}
+	}
+	// 将来新增的退场路径同理：#hist 退场语句与翻页脚退场语句必须一样多。
+	if strings.Count(page, "sessMsgs.hidden = true;") != strings.Count(page, "sessFoot.hidden = true;") {
+		t.Error("an #hist exit path hides the pane without its foot (c_qy37cr) — pair sessFoot.hidden = true with it")
+	}
+	if rule := cssRuleAt(page, "body.chat-empty-on:not(.viewing) #hist-foot"); !strings.Contains(rule, "display: none;") {
+		t.Errorf("empty-state foot fallback lost its display:none (c_qy37cr): %q", rule)
+	}
+	if cssRuleAt(page, "body.chat-empty-on #hist-foot") != "" {
+		t.Error("body.chat-empty-on #hist-foot must stay guarded with :not(.viewing) — unguarded it hides the pager while a session is viewed")
+	}
+}
+
 // TestWeb_PageAssetPanelsW67 pins the W6-7 shape: memory / stats / agents /
 // hooks share one head (.pane-bar — name + count | tools + close) and put
 // their content in the 768 reading column; the list+detail panels show the

@@ -29,7 +29,7 @@ import (
 // updates this pin IN THE SAME COMMIT:
 //
 //	shasum -a 256 internal/controlplane/webfrontend.html
-const webPageSHA256 = "16ffcbb26f1115ce1aab5e68a0c2fa174599b48d86d91d3286d7da506e589ef9"
+const webPageSHA256 = "35106abab99af12c717ff00e669e367f20714fb2c226a4c4fdd9efafe1e92866"
 
 func TestWeb_AssetHashPinned(t *testing.T) {
 	sum := sha256.Sum256(webPage)
