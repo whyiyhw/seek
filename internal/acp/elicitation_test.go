@@ -178,6 +178,46 @@ func TestCreateElicitationParams_WireShape(t *testing.T) {
 	}
 }
 
+// TestElicitationItems_BranchExclusion pins the wire form of the two
+// MultiSelectItems branches: the TITLED one (`anyOf`) carries no `type` at
+// all, the UNTITLED one (`type`+`enum`) carries no `anyOf`. A struct that
+// spells `"type":""` on the titled branch matches neither branch of the
+// client's union, so the whole form fails their schema check (c_w5afz4).
+func TestElicitationItems_BranchExclusion(t *testing.T) {
+	titled, err := json.Marshal(ElicitationItems{AnyOf: []EnumOption{{Const: "a", Title: "A"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titledMap map[string]any
+	if err := json.Unmarshal(titled, &titledMap); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := titledMap["type"]; ok {
+		t.Errorf("titled items must not carry a type key: %s", titled)
+	}
+	if _, ok := titledMap["enum"]; ok {
+		t.Errorf("titled items must not carry an enum key: %s", titled)
+	}
+	if _, ok := titledMap["anyOf"]; !ok {
+		t.Errorf("titled items must carry anyOf: %s", titled)
+	}
+
+	untitled, err := json.Marshal(ElicitationItems{Type: "string", Enum: []string{"a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var untitledMap map[string]any
+	if err := json.Unmarshal(untitled, &untitledMap); err != nil {
+		t.Fatal(err)
+	}
+	if untitledMap["type"] != "string" {
+		t.Errorf("untitled items must still spell type:string: %s", untitled)
+	}
+	if _, ok := untitledMap["anyOf"]; ok {
+		t.Errorf("untitled items must not carry anyOf: %s", untitled)
+	}
+}
+
 // TestMethodElicitationCreate pins the wire method string. The SDK's
 // CLIENT_METHODS constant is "elicitation/create" — a typo here is a
 // -32601 nobody sees until a user asks a question.

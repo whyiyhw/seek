@@ -222,7 +222,7 @@ wire 形状与参照实现出处：[`docs/prd/archive/feature-paseo-provider.md`
 
 **`ask_user` / `propose` 在 ACP 车道**（2026-11-27 更新：双路承载）。要点：ACP 车道**永远有人**（编辑器里坐着的那位），所以这条车道总是把 `askPolicy` 点成 `ModeAsk`——问**怎么送到人面前**才分两条路：
 
-- **申报了 `clientCapabilities.elicitation.form` 的客户端**（真 Zed、zcode bridge）→ 走协议的 `elicitation/create` form 模式：一批问句渲染成一张表单，枚举 + 自由文本双字段，多选也是数组字段。这是 §5.7 前半的老路，行为一字未变。
+- **申报了 `clientCapabilities.elicitation.form` 的客户端**（真 Zed、zcode bridge）→ 走协议的 `elicitation/create` form 模式：一批问句渲染成一张表单，枚举 + 自由文本双字段，多选也是数组字段（2026-12-18 起多选的每行带 per-item `title`，见 §5.7 形状约定）。
 - **没申报的客户端**（Paseo 0.17.4 就是，它连 `createElicitation` handler 都没有）→ 退到 `session/request_permission`：**每题一个 popup**，选项就是问句自己的 2–4 行（全 `allow_once`）+ 末尾一行 Skip（`reject_once`）。选中的 id 就是答案。
 
 两条路的差别是刻意的，因为 `request_permission` 的语义被权限钉死成单选：多选承载不了（每项拆 yes/no 会被无人值守宿主的 auto-accept 全部静默答 yes——等于伪造用户答案），自由文本也没有承载位。遇到这两种问句，fallback 直接回 `cancelled:true` 并在 stderr 说明，模型据此把问题改写进正文——诚实胜过假答案。完整形状与收尾表见 §5.7。
@@ -360,7 +360,7 @@ acp: mcp closed 1 server(s)
 形状约定：
 
 - **单选**用 `oneOf`（带 title → 客户端渲染标签而不是裸 id），不用 `enum`。
-- **多选**（`multi_select:true`）用 `type:"array"` + `items:{type:"string",enum:[…]}`，`minItems:1` / `maxItems:len`。数组属性**没有** per-item title，所以选项标签 + 描述折进字段的 `description`（换行分隔）。
+- **多选**（`multi_select:true`）用 `type:"array"` + **`items.anyOf`**（`items:{anyOf:[{const,title,description?}…]}`，schema 的 `TitledMultiSelectItems` 分支，2026-12-18 起），`minItems:1` / `maxItems:len`，**字段 `description` 留空**。人话标签走 **per-item `title`**。为什么留空：会画表单的客户端得挑一句话当卡片正文，Paseo 的 `buildHeaderAndQuestion` 在「短 title + description 同时在场」时选 **description** 当正文、title 降级成 header——旧版折进 description 的那张标签表因此抢了正文位，而逐行 title 上线后同一份清单会被画两遍；留空则走「只有 title」分支，header = `Question N`、正文 = 问句原文。titled 分支**没有** `type` 成员，多发一个 `"type":""` 就是 schema 没定义的成员：它与 untitled 分支（`items:{type:"string",enum:[…]}`）同为 `MultiSelectItems` 的**互斥变体**，只能选一个。内嵌 SDK 的宽松 zod（`looseObject`）会默默收下多发的键，所以别指望客户端报错提醒你——Go 侧靠 `omitempty` 保证它不上线，测试断言落在**线上 JSON**（`items` 里没有 `type`/`enum` 键）。`label` 为空时 `title` 回落成 id（不是装饰：`EnumOption.title` 是必填非空串，空值会被客户端静默降级成裸 id）。
 - **batch**（1–4 题）是**一张表单的多个字段**：第 i 题占 `q<i>`（枚举）与 `q<i>_other`（自由文本）。
 - **`required` 恒为空**：`_other` 是枚举的替代品，强制任何一边都会让另一边无法作答。
 - **`toolCallId` 省略**：askuser 触发点上没有 ACP 可见的 tool-call id，schema 里它是可选的。

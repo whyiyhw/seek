@@ -162,11 +162,27 @@ type EnumOption struct {
 	Description string `json:"description,omitempty"`
 }
 
-// ElicitationItems describes the elements of an array field (schema:
-// MultiSelectItems → StringMultiSelectItems & {type:"string"}).
+// ElicitationItems describes the elements of an array field (multi-select).
+//
+// The schema's MultiSelectItems is a UNION of two mutually exclusive shapes,
+// and a client validates `items` against exactly one of them:
+//
+//   - UntitledMultiSelectItems = {type:"string", enum:[ids]} — ids only, so
+//     every row renders as a bare id;
+//   - TitledMultiSelectItems   = {anyOf:[EnumOption…]} — a const + title per
+//     row, and NO `type` field at all (only the untitled branch owns it).
+//
+// seek emits the TITLED branch (card c_w5afz4) so the human reads the option
+// labels instead of raw ids. Both fields therefore carry omitempty: TitledMultiSelectItems
+// has no `type` member, so a zero-value `Type` would put `"type":""` on the
+// wire — an unknown member the schema does not define. The loose zod mirror
+// tolerates it (looseObject), which makes it a SILENT downgrade rather than a
+// loud rejection: a strict client can drop the titles and render free-form
+// strings instead. Never serialize a branch's member you did not mean to send.
 type ElicitationItems struct {
-	Type string   `json:"type"`
-	Enum []string `json:"enum,omitempty"`
+	Type  string       `json:"type,omitempty"`
+	Enum  []string     `json:"enum,omitempty"`
+	AnyOf []EnumOption `json:"anyOf,omitempty"`
 }
 
 // ElicitationResponse is the decoded reply to one elicitation/create call.
