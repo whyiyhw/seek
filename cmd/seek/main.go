@@ -1217,6 +1217,23 @@ func run() error {
 	readCfg := bashCfg
 	bashEnvKeep := bashCfg.BashEnvPassthrough
 	goalBash := bash.New(policy).WithBackground(bgMgr).WithEnvPassthrough(bashEnvKeep).WithAskTools(askTools)
+	// OS sandbox on the yolo lane (card c_5hdekz): `"sandbox": {"enabled":
+	// true}` in config.json confines every command the main agent runs in
+	// yolo posture to the project root (writes only — reads stay open, see
+	// docs/guide-sandbox.md §5). Resolved ONCE here, like the guard below,
+	// for two reasons: the failIfUnavailable refusal has to land before any
+	// provider work (a host with no backend must not start a session that
+	// only PRETENDS to be jailed), and the policy itself is a fixed
+	// translation of the file. The resolver still reads the LIVE pref/cwd
+	// per call, so `/yolo` typed mid-session is jailed from its next command
+	// on — that is the whole point of the gate (bash.YoloSandboxGate).
+	sandboxGate, sandboxErr := resolveSandboxGate(bashCfg, policy, sandbox.Available())
+	if sandboxErr != nil {
+		return sandboxErr
+	}
+	if sandboxGate != nil {
+		goalBash = goalBash.WithSandboxGate(sandboxGate)
+	}
 	// No-remote guard, configuration-driven since c_wi7hzl. The posture
 	// belongs to the LANE (autopilot.LaneGuardDefault: goal/autopilot ON,
 	// acp OFF) and ~/.seek/config.json's `remote_guard` section (plus
@@ -1751,8 +1768,15 @@ func run() error {
 				routes:      buildSubagentRoutes(dsClient, *baseURL),
 				bashGuard:   guardFor(guardPolicy, autopilotGuardLane),
 				bashSandbox: autopilotMode,
-				bashEnvKeep: bashEnvKeep,
-				bgMgr:       bgMgr,
+				// The yolo-lane half (c_5hdekz): config `sandbox.enabled`
+				// reaches the children a yolo session spawns too, so
+				// `agent` doesn't become a way around a boundary the operator
+				// just switched on. The child's own policy decides (it
+				// inherits the parent's pref at spawn), and autopilot keeps
+				// its static worktree jail above — hence the either/or.
+				bashSandboxYolo: sandboxGate != nil,
+				bashEnvKeep:     bashEnvKeep,
+				bgMgr:           bgMgr,
 				// read-vision for children: the child judges its own
 				// model; assets share the parent's project library.
 				imageLoader:    imageAssetsLoader(abs),

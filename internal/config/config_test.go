@@ -842,3 +842,50 @@ func TestReadViewImages_DefaultOnExplicitOff(t *testing.T) {
 		t.Fatal("explicit false must turn it off")
 	}
 }
+
+// TestSandbox_DefaultOffAndRoundTrip pins the c_5hdekz contract: the
+// `sandbox` section is opt-in (absent = off, so every config written before
+// it existed keeps its behaviour), and an explicit enable survives Save/Load
+// — the file is what the startup gate reads.
+func TestSandbox_DefaultOffAndRoundTrip(t *testing.T) {
+	var zero Config
+	if zero.SandboxEnabled() {
+		t.Fatal("absent sandbox section must default OFF (the shipped posture)")
+	}
+	withSeekHome(t)
+	if err := Save(Config{Sandbox: &SandboxConfig{Enabled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.SandboxEnabled() {
+		t.Fatalf(`"sandbox": {"enabled": true} must survive Save/Load, got %+v`, got.Sandbox)
+	}
+	// And an old config (no sandbox key at all) stays off, not an error.
+	dir := withSeekHome(t)
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"model": "deepseek-flash"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := Load()
+	if err != nil {
+		t.Fatalf("legacy config must load clean: %v", err)
+	}
+	if legacy.SandboxEnabled() {
+		t.Fatal("legacy config without the section must read as off")
+	}
+}
+
+// TestSandbox_WireKeyIsEnabled pins the on-disk key: a rename would orphan
+// every user's `sandbox` section silently (unknown keys are ignored, so there
+// would be no error to notice).
+func TestSandbox_WireKeyIsEnabled(t *testing.T) {
+	b, err := json.Marshal(SandboxConfig{Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != `{"enabled":true}` {
+		t.Fatalf("sandbox wire key changed: %s", b)
+	}
+}

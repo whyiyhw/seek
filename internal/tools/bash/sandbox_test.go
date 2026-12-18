@@ -78,6 +78,91 @@ func TestBash_NoSandbox_Unchanged(t *testing.T) {
 	}
 }
 
+// TestBash_YoloSandboxGate_ConfinesYoloLane is card c_5hdekz's acceptance
+// (①): with `sandbox.enabled`, a YOLO-lane bash cannot write outside its
+// project root, while writes inside it still work — and flipping the
+// preference out of yolo (what `sandbox.enabled` off means for this lane)
+// lets the SAME command through, so the switch is provably consulted rather
+// than a hardcoded boundary moved somewhere else.
+//
+// Real kernel enforcement, both platforms: seatbelt on macOS, Landlock via
+// the re-exec trampoline on Linux (main_test.go's TestMain is the host hook).
+// The forbidden path is anchored under $HOME (not the system temp dir, which
+// both backends always allow) so the "denied" attempt is genuinely outside.
+func TestBash_YoloSandboxGate_ConfinesYoloLane(t *testing.T) {
+	if !sandbox.Available() {
+		t.Skip("OS sandbox unavailable on this host")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home dir")
+	}
+	root, err := os.MkdirTemp(home, ".seek-yolosb-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+
+	// proj = the project root the policy is anchored to; outside.txt sits
+	// one level ABOVE it, exactly the `touch ../outside.txt` the card names.
+	proj := filepath.Join(root, "proj")
+	if err := os.Mkdir(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(root, "outside.txt")
+	inside := filepath.Join(proj, "in.txt")
+
+	p, err := permission.New(proj, permission.PrefYolo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := New(p).WithSandboxGate(YoloSandboxGate(p))
+
+	// Yolo + sandbox on: write INSIDE the project succeeds. (The assertions
+	// below key off `(exit=N` and the filesystem, never off a string the
+	// command itself printed — the result header echoes the command text, so
+	// a sentinel word would match the echo and prove nothing.)
+	out, err := run(t, tool, Args{Command: "echo ok > ./in.txt"})
+	if err != nil {
+		t.Fatalf("inside write must not error: %v", err)
+	}
+	if !strings.Contains(out, "exit=0") {
+		t.Fatalf("write inside the project root must succeed under the jail:\n%s", out)
+	}
+	if _, err := os.Stat(inside); err != nil {
+		t.Fatalf("in.txt not created inside the project root: %v", err)
+	}
+
+	// Yolo + sandbox on: write OUTSIDE the project is kernel-denied.
+	if out, err := run(t, tool, Args{Command: "touch ../outside.txt"}); err != nil {
+		t.Fatalf("outside touch must not error at the tool layer (a jail denial is a result, not an error): %v", err)
+	} else if strings.Contains(out, "exit=0") {
+		t.Fatalf("`touch ../outside.txt` must be DENIED by the yolo-lane jail:\n%s", out)
+	}
+	if _, err := os.Stat(outside); err == nil {
+		t.Fatal("outside.txt must not exist — the jail let the write through")
+	}
+
+	// Sandbox off (`"sandbox": {"enabled": false}`, or no section at all):
+	// cmd/seek wires no gate, so the SAME tool shape runs unconfined and the
+	// same command lands. This is the second half of the card's acceptance —
+	// "关掉后两者都成功". (The LIVE-preference half of the gate, /yolo typed
+	// mid-session, is pinned separately in sandboxgate_test.go.)
+	ungated := New(p)
+	if out, err := run(t, ungated, Args{Command: "touch ../outside.txt"}); err != nil {
+		t.Fatalf("ungated touch errored: %v", err)
+	} else if !strings.Contains(out, "exit=0") {
+		t.Fatalf("with the gate off, `touch ../outside.txt` must succeed:\n%s", out)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("outside.txt not created after the jail was lifted: %v", err)
+	}
+	// ...and the inside write still works, i.e. nothing else changed shape.
+	if out, err := run(t, ungated, Args{Command: "echo ok2 > ./in.txt"}); err != nil || !strings.Contains(out, "exit=0") {
+		t.Fatalf("ungated inside write broke: %q err=%v", out, err)
+	}
+}
+
 // TestBash_SandboxDenial_IsAttributed closes the loop that the unit
 // tests in sandboxhint_test.go cannot: it drives a REAL seatbelt denial
 // and asserts the resulting output carries the attribution hint.

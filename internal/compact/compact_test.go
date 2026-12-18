@@ -118,7 +118,7 @@ func TestForkSnapshot_SnapshotThenChild(t *testing.T) {
 	if loaded.Messages[0].Content != BootstrapUserPrefix+"SUMMARY" {
 		t.Errorf("child user turn = %q, want the prefix + summary", loaded.Messages[0].Content)
 	}
-	if loaded.Messages[1].Content != BootstrapAssistantReply {
+	if loaded.Messages[1].Content != BootstrapAssistantContent() {
 		t.Errorf("child assistant turn = %q", loaded.Messages[1].Content)
 	}
 

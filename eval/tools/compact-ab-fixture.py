@@ -20,7 +20,10 @@ session to exactly two messages:
 Arm B reproduces that pair verbatim; the summary text is this script's
 only degree of freedom (`--summary good|bad`). Everything else — model,
 cwd, header shape — is identical between the arms, which is what makes
-the comparison mean anything.
+the comparison mean anything. (The production ack also appends
+`internal/compact.ReinjectBlock`, a constant rule block added in c_e4th3j;
+it is omitted here on purpose — it carries none of the facts this case
+measures. See the note next to the pair below.)
 
 Both sessions are written to $SEEK_HOME/sessions/ (the caller points
 SEEK_HOME at an isolated scratch dir), and arm B carries `parent_id`
@@ -116,6 +119,12 @@ def main():
     write_session(arm_a, header(args.arm_a, cwd, args.model, turns=2), HISTORY)
 
     summary = GOOD_SUMMARY if args.summary == "good" else BAD_SUMMARY
+    # The real bootstrap ack also appends internal/compact.ReinjectBlock
+    # (c_e4th3j): constant rule text — workflow pointer, "the system prompt
+    # still carries the project rules". Deliberately NOT reproduced here:
+    # this case measures whether the SUMMARY kept the task's facts, and the
+    # rule block carries none of them, so adding it would only add noise to
+    # the request the extractive endpoint parses.
     pair = [
         {"role": "user", "content": SUMMARY_PREFIX + summary},
         {"role": "assistant",

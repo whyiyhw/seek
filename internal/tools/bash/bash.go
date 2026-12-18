@@ -195,7 +195,14 @@ type Tool struct {
 	bgMgr   *bgjob.Manager
 	deny    func(command string) (bool, string)
 	sandbox *sandbox.Options
-	envKeep []string
+	// sandboxGate, when non-nil, resolves the confinement AT EXEC TIME and
+	// supersedes `sandbox`. The yolo lane needs that resolution to be late:
+	// whether the jail applies depends on the LIVE preference, and `/yolo`
+	// can be typed mid-session (a startup-only decision would leave an
+	// unattended session unjailed for the rest of its life). nil = the
+	// static field is the whole story (every existing caller).
+	sandboxGate func() *sandbox.Options
+	envKeep     []string
 	// advisory caps the success-path [hint:] trailer to one firing per
 	// class per session. Nil in a zero-value Tool (tests) → uncapped.
 	advisory *advisoryLimiter
@@ -335,17 +342,40 @@ func (t Tool) WithSandbox(opt sandbox.Options) Tool {
 	return t
 }
 
+// WithSandboxGate confines commands per a resolver consulted AT EXEC TIME
+// (nil = run unconfined this time). Supersedes WithSandbox. The yolo lane
+// wires it so `sandbox.enabled` applies to every yolo command and to the
+// remainder of a session the user just switched to yolo — the jail is a
+// property of the LIVE preference, not of a startup snapshot (card
+// c_5hdekz).
+func (t Tool) WithSandboxGate(fn func() *sandbox.Options) Tool {
+	t.sandboxGate = fn
+	return t
+}
+
+// sandboxOptions is the confinement in force for THIS call: the gate's
+// answer when one is installed, the static option otherwise. Nil = run
+// unconfined. Everything below (argv wrapping, the runner-delegation
+// guard, the denial attribution) reads it here so a gated tool and a
+// statically-confined tool behave identically.
+func (t Tool) sandboxOptions() *sandbox.Options {
+	if t.sandboxGate != nil {
+		return t.sandboxGate()
+	}
+	return t.sandbox
+}
+
 // shellArgv builds the argv for command, wrapped in the OS sandbox when
-// one is configured. Off-sandbox it's the plain `/bin/sh -c` (or cmd.exe)
+// opt is non-nil. Off-sandbox it's the plain `/bin/sh -c` (or cmd.exe)
 // argv, so the existing exec machinery (Setsid + process-group kill) is
 // unchanged.
-func (t Tool) shellArgv(command string) (string, []string) {
+func (t Tool) shellArgv(command string, opt *sandbox.Options) (string, []string) {
 	name, args := "/bin/sh", []string{"-c", command}
 	if runtime.GOOS == "windows" {
 		name, args = "cmd.exe", []string{"/C", command}
 	}
-	if t.sandbox != nil {
-		name, args = sandbox.Argv(*t.sandbox, name, args...)
+	if opt != nil {
+		name, args = sandbox.Argv(*opt, name, args...)
 	}
 	return name, args
 }
@@ -432,12 +462,19 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 		return "", err
 	}
 
+	// Confinement for THIS call, resolved once: the yolo lane's gate reads
+	// the live preference, so a `/yolo` typed mid-session applies from the
+	// very next command on. Nothing below re-consults it — argv wrapping,
+	// the runner-delegation refusal and the denial attribution must all
+	// describe the same jail.
+	sb := t.sandboxOptions()
+
 	// Background launch: permission already cleared above (same KindBash
 	// gate). Detach and return a handle immediately — never block the turn,
 	// never bind the process to the turn ctx (PRD §4 D5).
 	if a.RunInBackground {
 		execCmd, stripped := stripRedundantCD(a.Command, t.policy.CWD())
-		return t.runBackground(execCmd, a.Command, stripped)
+		return t.runBackground(execCmd, a.Command, stripped, sb)
 	}
 
 	// Permission above saw the model's ORIGINAL command (the approval text
@@ -466,12 +503,12 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 	// straight through to the local path below. The result is assembled by
 	// the SAME formatter, so the model reads identical bytes either way.
 	//
-	// A sandboxed tool never delegates: the OS jail (WithSandbox) is
-	// applied by wrapping the LOCAL argv, and a client terminal is not a
-	// process seek can jail — delegating here would run an unjailed copy
-	// of a command the lane asked to confine. Nothing wires the two today;
-	// the guard is what keeps it that way.
-	if t.runner != nil && t.sandbox == nil {
+	// A sandboxed tool never delegates: the OS jail (WithSandbox /
+	// WithSandboxGate) is applied by wrapping the LOCAL argv, and a client
+	// terminal is not a process seek can jail — delegating here would run
+	// an unjailed copy of a command the lane asked to confine. Nothing
+	// wires the two today; the guard is what keeps it that way.
+	if t.runner != nil && sb == nil {
 		start := time.Now()
 		if r, ok := t.runner(ctx, RunnerRequest{
 			Command: execCommand,
@@ -487,11 +524,11 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 				cancelled:       r.Cancelled,
 				dur:             time.Since(start),
 				clientTruncated: r.Truncated,
-			}), nil
+			}, sb), nil
 		}
 	}
 
-	shell, shArgs := t.shellArgv(execCommand)
+	shell, shArgs := t.shellArgv(execCommand, sb)
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
 		cmd = exec.CommandContext(cctx, shell, shArgs...)
@@ -593,7 +630,7 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 		timedOut:  timedOut,
 		cancelled: cancelled,
 		dur:       dur,
-	}), nil
+	}, sb), nil
 }
 
 // execOutcome is the raw material both execution paths produce, kept in
@@ -611,8 +648,10 @@ type execOutcome struct {
 // formatResult renders the model-visible tool result: the `$ cmd` /
 // `(exit=…)` header, the (clamped) output, the advisory hint, and the
 // sandbox attribution. Shared by the local and runner paths — the fast-path
-// assertion in the card is that these are byte-for-byte identical.
-func (t Tool) formatResult(shownCommand, execCommand string, a Args, o execOutcome) string {
+// assertion in the card is that these are byte-for-byte identical. sb is the
+// confinement resolved for this call (nil = unconfined), the same value the
+// argv was built from.
+func (t Tool) formatResult(shownCommand, execCommand string, a Args, o execOutcome, sb *sandbox.Options) string {
 	// Both paths funnel through the same budget: a runner reports output
 	// bounded by its own client-side limit, the local path by pipes — the
 	// clamp is what makes the two results byte-comparable.
@@ -648,7 +687,7 @@ func (t Tool) formatResult(shownCommand, execCommand string, a Args, o execOutco
 	// expensive under autopilot where nobody is watching the model retry
 	// a path it will never be allowed to write. Appended (not
 	// substituted) so the command's own output stays intact.
-	if diag, hint := diagnoseSandbox(t.sandbox, o.exitCode, result); diag != sandboxDiagNone {
+	if diag, hint := diagnoseSandbox(sb, o.exitCode, result); diag != sandboxDiagNone {
 		result += "\n[sandbox: " + hint + "]\n"
 	}
 	return result
@@ -659,7 +698,7 @@ func (t Tool) formatResult(shownCommand, execCommand string, a Args, o execOutco
 // turn ctx, no timeout ctx): a background job must outlive the turn that
 // started it (PRD §4 D5). Cleanup is via the monitor tool's kill or the
 // manager's Shutdown at session end — never via turn cancellation.
-func (t Tool) runBackground(execCommand, shownCommand string, strippedCD bool) (string, error) {
+func (t Tool) runBackground(execCommand, shownCommand string, strippedCD bool, sb *sandbox.Options) (string, error) {
 	if t.bgMgr == nil {
 		return "", errors.New("bash: background execution is unavailable in this session (run_in_background not supported here)")
 	}
@@ -668,7 +707,7 @@ func (t Tool) runBackground(execCommand, shownCommand string, strippedCD bool) (
 		return "", err // concurrency cap reached — message is already actionable
 	}
 
-	shell, shArgs := t.shellArgv(execCommand)
+	shell, shArgs := t.shellArgv(execCommand, sb)
 	cmd := exec.Command(shell, shArgs...)
 	if cwd := t.policy.CWD(); cwd != "" {
 		cmd.Dir = cwd
