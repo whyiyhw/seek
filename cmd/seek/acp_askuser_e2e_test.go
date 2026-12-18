@@ -184,8 +184,11 @@ func TestACPElicitationE2E_ClientAdvertisesForm_QuestionReachesUser(t *testing.T
 // TestACPElicitationE2E_MultiSelectTitledItems pins the multi-select shape
 // on the real binary's wire (card c_w5afz4): the question's array field
 // must carry `items.anyOf` (const + human title per row) and must NOT
-// carry the untitled branch's `items.type` / `items.enum`, and the answer
-// — an array of ids — must reach the model as chosen_ids.
+// carry the untitled branch's `items.type` / `items.enum` or a field
+// description (that slot belongs to the question text — a client that
+// prefers `description` would otherwise render the old folded label list
+// as the question), and the answer — an array of ids — must reach the model
+// as chosen_ids.
 func TestACPElicitationE2E_MultiSelectTitledItems(t *testing.T) {
 	workDir := t.TempDir()
 	const multiArgs = `{"question":"Which features?","multi_select":true,"options":[{"id":"a","label":"Alpha"},{"id":"b","label":"Beta"},{"id":"c","label":"Gamma","description":"the loud one"}]}`
@@ -199,8 +202,10 @@ func TestACPElicitationE2E_MultiSelectTitledItems(t *testing.T) {
 	var p struct {
 		Schema struct {
 			Properties map[string]struct {
-				Type  string `json:"type"`
-				Items struct {
+				Type        string `json:"type"`
+				Title       string `json:"title"`
+				Description string `json:"description"`
+				Items       struct {
 					Type  *string  `json:"type"`
 					Enum  []string `json:"enum"`
 					AnyOf []struct {
@@ -221,6 +226,9 @@ func TestACPElicitationE2E_MultiSelectTitledItems(t *testing.T) {
 	}
 	if q1.Type != "array" {
 		t.Errorf("q1.type = %q, want array", q1.Type)
+	}
+	if q1.Description != "" {
+		t.Errorf("q1.description = %q, want absent (the question text owns that slot)", q1.Description)
 	}
 	if q1.Items.Type != nil || len(q1.Items.Enum) != 0 {
 		t.Errorf("q1.items = %+v, want the titled branch only (no type/enum)", q1.Items)

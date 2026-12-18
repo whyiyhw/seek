@@ -87,9 +87,16 @@ func TestBuildElicitationParams_SingleChoice(t *testing.T) {
 
 // TestBuildElicitationParams_MultiChoice pins the array shape: the TITLED
 // items branch (`anyOf` of const/title options), bounded by
-// minItems/maxItems. The untitled branch (`items:{type:"string",enum:…}`)
-// must NOT come back — it is mutually exclusive with this one, and without
-// per-item titles every row renders as a bare id (card c_w5afz4).
+// minItems/maxItems, with NO field description. The untitled branch
+// (`items:{type:"string",enum:…}`) must NOT come back — it is a mutually
+// exclusive variant, and without per-item titles every row renders as a bare
+// id (card c_w5afz4).
+//
+// The empty Description is an assertion with a job, not an absence: the
+// original "ids alone are unreadable" concern is now carried by the per-item
+// titles, and the field description must stay free so the question text owns
+// that slot (a client that prefers `description` over `title` would otherwise
+// render the folded label list as the question).
 func TestBuildElicitationParams_MultiChoice(t *testing.T) {
 	b := askuser.Batch{Questions: []askuser.Question{multiChoiceQuestion()}}
 	p := buildElicitationParams("sess-1", 1, b)
@@ -110,14 +117,46 @@ func TestBuildElicitationParams_MultiChoice(t *testing.T) {
 	if len(q1.Items.AnyOf) != 3 {
 		t.Fatalf("q1.items.anyOf = %+v, want one entry per option", q1.Items.AnyOf)
 	}
+	// (a) the question text keeps the card's question slot
+	if q1.Description != "" {
+		t.Errorf("q1.description = %q, want empty (the title carries the question; a description would displace it)", q1.Description)
+	}
+	// (b) the labels the description used to carry live on each row now
 	for i, want := range []struct{ constID, title string }{{"a", "Alpha"}, {"b", "Beta"}, {"c", "Gamma"}} {
 		got := q1.Items.AnyOf[i]
+		if got.Const == "" || got.Title == "" {
+			t.Errorf("anyOf[%d] = %+v, want non-empty const AND title (ids alone are unreadable)", i, got)
+		}
 		if got.Const != want.constID || got.Title != want.title {
 			t.Errorf("anyOf[%d] = %+v, want {%s, %s}", i, got, want.constID, want.title)
 		}
 	}
 	if q1.MinItems != 1 || q1.MaxItems != 3 {
 		t.Errorf("bounds = %d..%d, want 1..3", q1.MinItems, q1.MaxItems)
+	}
+}
+
+// TestBuildElicitationParams_MultiChoiceLabelFallback pins the label→ID
+// fallback as load-bearing. EnumOption.Title is a REQUIRED non-empty string:
+// on the wire a blank title is either rejected outright or silently degraded
+// to the raw id by a client that reads `title ?? const`. An option with an
+// empty Label must therefore still emit a non-empty Title equal to its ID.
+func TestBuildElicitationParams_MultiChoiceLabelFallback(t *testing.T) {
+	q := multiChoiceQuestion()
+	q.Options[1] = askuser.Option{ID: "b"} // no label at all
+	p := buildElicitationParams("sess-1", 1, askuser.Batch{Questions: []askuser.Question{q}})
+
+	q1 := p.RequestedSchema.Properties["q1"]
+	if q1.Items == nil || len(q1.Items.AnyOf) != 3 {
+		t.Fatalf("q1.items = %+v, want three titled options", q1.Items)
+	}
+	for i, opt := range q1.Items.AnyOf {
+		if opt.Title == "" {
+			t.Fatalf("anyOf[%d] = %+v, want a non-empty title (blank degrades to a raw id)", i, opt)
+		}
+	}
+	if got := q1.Items.AnyOf[1]; got.Title != got.Const || got.Title != "b" {
+		t.Errorf("label-less anyOf[1] = %+v, want title == const == \"b\"", got)
 	}
 }
 

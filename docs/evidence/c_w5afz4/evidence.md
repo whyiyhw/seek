@@ -15,16 +15,30 @@
 
 关键约束（决定了「切换而不是追加」）：
 
-- 两个分支是同一 union 里的**互斥**成员，同一 `items` 对象里都发是不可能同时命中的；
+- 两个分支是同一 union 里的**互斥**变体，同一 `items` 对象里都发是不可能同时命中的；
 - 旧 Go 结构 `ElicitationItems{Type string \`json:"type"\`}` 不带 omitempty，切到 anyOf 时零值会照发 `"type":""` —— TitledMultiSelectItems 里根本没有 `type` 成员。所以 `Type`/`Enum` 都改 `omitempty`，让它在线上彻底消失。
+- **字段 `description` 一并留空**（`describeOptions` 删除）：会画表单的客户端要挑一句话当卡片正文，而 Paseo 的 `buildHeaderAndQuestion` 在「短 title + description 同时在场」时把 **description** 当正文、title 降级成 header。下面是用它逐字节复刻跑出的对照（`/tmp/paseo_header.mjs`，不在库内）：
+
+```
+OLD (labels folded into description)
+  card header: "Which features?"
+  card question body: "Alpha (a)\nBeta (b)\nGamma (c) — the loud one"
+
+NEW (per-item titles, no description)
+  card header: "Question"
+  card question body: "Which features?"
+```
+
+  即：旧形状下卡片正文是那张标签表、真正的问句只是个 header；而逐行 title 上线后同一份清单会被画两遍。留空则走「只有 title」分支，正文回到问句原文。没有替代品的 description hint（如「select one or more」）会**重新占掉**这个正文位、把问句藏起来，所以不放。
 
 ## 2. 沙盒内能证的（全部在本 worktree 跑）
 
 - `go test -race ./internal/acp ./cmd/seek` 全绿；
-- `TestBuildElicitationParams_MultiChoice`（改形状，断言不删）：`items.type` 为空、`items.enum` 为空、`items.anyOf` 三项 const/title 对得上；
-- `TestBuildElicitationParams_MultiChoiceWire`（新增）：直接断言 **JSON**——`items` 里没有 `type`/`enum` 键、`anyOf` 每项 const 与 title 都非空，且 label 为空的选项 title 回落成 id；
+- `TestBuildElicitationParams_MultiChoice`（改形状，**断言不删**、落成一对）：(a) `q1.Description == ""` —— 问句正文那一格必须留给 `title`；(b) 每个 `items.anyOf[i]` 的 `Const` 与 `Title` 都非空（`ids alone are unreadable` 的原始意图换了载体，不丢）；
+- `TestBuildElicitationParams_MultiChoiceWire`（新增）：直接断言 **JSON**——`items` 里没有 `type`/`enum` 键、`anyOf` 每项 const 与 title 都非空；
+- `TestBuildElicitationParams_MultiChoiceLabelFallback`（新增）：`Label` 为空的选项必须发出 **非空且等于 ID** 的 `title`（`EnumOption.title` 是必填非空串，空值会被客户端 `title ?? const` 静默降级成裸 id——这个回落是承重的，不是装饰）；
 - `TestElicitationItems_BranchExclusion`（新增，`internal/acp`）：titled 分支不带 `type`/`enum`，untitled 分支不带 `anyOf`；
-- `TestACPElicitationE2E_MultiSelectTitledItems`（新增）：真二进制发出的 `elicitation/create` 帧上钉死上述形状，回 `["a","c"]` 后模型工具结果是 `"chosen_ids":["a","c"]`；
+- `TestACPElicitationE2E_MultiSelectTitledItems`（新增）：真二进制发出的 `elicitation/create` 帧上钉死上述形状（含 `description` 缺席），回 `["a","c"]` 后模型工具结果是 `"chosen_ids":["a","c"]`；
 - `TestElicitationParams_MarshalRoundTrip` 的 `items` 断言同步改成 `len(AnyOf)==3`。
 
 `docs/evidence/c_w5afz4/schema-new-titled.json` 是 `buildElicitationParams` 实际发出的 params（用 `json.MarshalIndent` 落盘），可对照。
