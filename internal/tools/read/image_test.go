@@ -191,10 +191,12 @@ func TestReadImage_ConcurrentSinks(t *testing.T) {
 }
 
 // read-vision changes no parameter schema byte (the tools prefix of every
-// request): the hash is the pre-feature schemaBytes (main efbfb9a4).
+// request): the hash was the pre-feature schemaBytes (main efbfb9a4).
+// Updated once, intentionally, when offset gained `maximum` (2026-12-19
+// schema-maxima sweep — the tools prefix changes once, then re-pins).
 func TestReadImage_SchemaBytesUnchanged(t *testing.T) {
 	sum := sha256.Sum256(schemaBytes)
-	if got := hex.EncodeToString(sum[:]); got != "d9964a2b2a6e695854b5f9f3fe2ebab0feb7af2030d34f28707b128bcc31cd87" {
+	if got := hex.EncodeToString(sum[:]); got != "6c0345f51c5f404c4d5061bda1f44960009c5523d2fb355c43bfc24e073ff797" {
 		t.Fatalf("read schema bytes changed: %s", got)
 	}
 	if !strings.HasSuffix(description, " Images (png/jpg/gif/webp) are shown to vision-capable models.") {

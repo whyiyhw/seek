@@ -272,3 +272,24 @@ func TestRead_SchemaIsStable(t *testing.T) {
 		t.Errorf("schema bytes drifted")
 	}
 }
+
+// TestRead_OffsetExceedsMaximum: the schema's offset maximum is advisory
+// to the model; a value past it must be rejected with a clear error
+// rather than driving a scan for a pathologically large line number.
+func TestRead_OffsetExceedsMaximum(t *testing.T) {
+	tool, dir := testReadTool(t)
+	p := writeFileIn(t, dir, "1\n2\n3\n")
+	raw, _ := json.Marshal(map[string]any{"path": p, "offset": maxOffset + 1})
+	_, err := tool.Execute(context.Background(), raw)
+	if err == nil {
+		t.Fatal("expected error for offset > maximum")
+	}
+	if !strings.Contains(err.Error(), "exceeds maximum") {
+		t.Errorf("wrong error message: %v", err)
+	}
+	// At the maximum is still accepted (it's a valid probe past EOF).
+	raw, _ = json.Marshal(map[string]any{"path": p, "offset": maxOffset})
+	if _, err := tool.Execute(context.Background(), raw); err != nil {
+		t.Errorf("offset at maximum should be accepted: %v", err)
+	}
+}

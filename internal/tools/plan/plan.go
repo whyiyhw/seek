@@ -44,7 +44,9 @@ const description = "Track execution progress against the plan approved by propo
 
 // schemaBytes is a package-level []byte so the wire bytes stay stable
 // across turns (CLAUDE.md: identical schema bytes = DeepSeek prefix
-// cache hits).
+// cache hits). The schema's index `maximum` (20) mirrors the propose
+// tool's `maxSteps` — an approved plan can never have more steps; the
+// active plan's step count still gates the runtime range check.
 var schemaBytes = []byte(`{
   "type": "object",
   "properties": {
@@ -56,6 +58,7 @@ var schemaBytes = []byte(`{
     "index": {
       "type": "integer",
       "minimum": 1,
+      "maximum": 20,
       "description": "1-based step index to act on. Must be within the active plan's step count."
     }
   },

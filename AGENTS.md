@@ -68,7 +68,7 @@ Self-recovery first — "ask the user" is the LAST resort. Read the error (the h
 
 - **Stdlib first.** `pkg/deepseek` has zero external deps.
 - **Tool JSON schemas are package-level `[]byte` constants** — identical bytes across turns are what let the prefix cache hit.
-- **Tool schemas must not expose parameters that let the model bypass output size limits** (`read` limit ≤ 200, `grep` `max_matches` default 20, `propose` ≤ 20 steps). Reject values above a safety-critical max with a clear error.
+- **Tool schemas must not expose parameters that let the model bypass output size limits** (`read` limit ≤ 200, `grep` `max_matches` default 20, `propose` ≤ 20 steps). Every `integer` carries `maximum`, every `array` `maxItems`, runtime-checked (`guards.SchemaMaximaViolations`). Reject values above a safety-critical max with a clear error.
 - **New tools** live at `internal/tools/<name>/` with a `New(...)` constructor; inject `*permission.Policy` if the tool can mutate the filesystem or shell, `*askuser.Policy` if it wants user choice. Descriptions are tuned through [`eval/README.md`](eval/README.md).
 - **Sink interfaces: don't break the main contract — add OPTIONAL sibling interfaces** and upcast at the call site (`if r, ok := sink.(FooReporter); ok { … }`).
 - **Wire-format strings are contracts when something parses them**: additions go AFTER the closing token (`[plan: approved] (auto-approve-per-step)`), and a new variant gets a `HasPrefix` test.

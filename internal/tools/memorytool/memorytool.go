@@ -138,13 +138,17 @@ func (t Recall) searchByQuery(query string) (string, error) {
 
 // ----- memory_remember -----
 
+// maxTags caps the tags array; mirrors the schema's `maxItems`. Only the
+// first tag sets the M-index group — a handful is enough.
+const maxTags = 10
+
 var rememberSchema = []byte(`{
   "type": "object",
   "properties": {
     "name":    {"type": "string", "description": "kebab-case unique key."},
     "tagline": {"type": "string", "description": "One line shown in the M-index: a reusable lesson or decision, not a bug report."},
     "content": {"type": "string", "description": "Full rationale: what was decided, why, alternatives rejected. ≤500 words."},
-    "tags":    {"type": "array", "items": {"type": "string"}, "description": "Optional tags; the FIRST tag sets the entry's M-index group."}
+    "tags":    {"type": "array", "maxItems": 10, "items": {"type": "string"}, "description": "Optional tags; the FIRST tag sets the entry's M-index group."}
   },
   "required": ["name", "tagline", "content"],
   "additionalProperties": false
@@ -191,6 +195,9 @@ func (t Remember) Execute(_ context.Context, raw json.RawMessage) (string, error
 		if missing.val == "" {
 			return "", tools.MissingField("memory_remember", missing.field, raw, "name", "tagline", "content", "tags")
 		}
+	}
+	if len(a.Tags) > maxTags {
+		return "", fmt.Errorf("memory_remember: too many tags (got %d, max %d)", len(a.Tags), maxTags)
 	}
 	if t.project == nil {
 		return "", errors.New("memory_remember: memory is not available in this session")

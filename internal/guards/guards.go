@@ -34,7 +34,7 @@
 //     explore/plan without a sound (docs/pitfalls/typed-agents-orchestration/
 //     "Retiring a tool silently narrows the built-in agent whitelists").
 //
-// contracts.go adds four architecture-contract guards with the same
+// contracts.go adds five architecture-contract guards with the same
 // shape (2026-12-19 audit of prose rules that had no mechanical check):
 //
 //   - DeepSeekImports: pkg/deepseek must not import pkg/llm (only CI's
@@ -45,6 +45,8 @@
 //     actually read (the rest is render-only).
 //   - CapabilityDeclViolations: per-model capability authorities live in
 //     internal/modelcap, never in a provider package.
+//   - SchemaMaximaViolations: every tool-schema integer property carries
+//     `maximum` and every array `maxItems`.
 //
 // Deliberately no panic/exit: guards return violations so a test can
 // print the full, actionable list instead of dying on the first one.

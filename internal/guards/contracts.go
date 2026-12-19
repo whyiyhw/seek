@@ -9,6 +9,7 @@ package guards
 // manufacture exactly one violation.
 
 import (
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/token"
@@ -294,4 +295,121 @@ func CapabilityDeclViolations(root string, dirs []string) (viol []string, scanne
 	})
 	sort.Strings(viol)
 	return viol, scanned, err
+}
+
+// SchemaMaximaViolations parses every package-level JSON-schema string
+// literal under dirs (a `var x = []byte(\`{...}\`)` or a plain string
+// const template with `%s` placeholders) and reports integer ("integer")
+// properties with no `maximum`, and array ("array") properties with no
+// `maxItems`.
+//
+// Rationale: a schema without a ceiling reads as "any non-negative int /
+// unbounded list is fine", so the model has no in-band signal about the
+// tool's real limit and the only defence is a runtime clamp the model
+// cannot see. Every size-bearing tool parameter already has a runtime
+// bound (hardLineCap, maxSteps, maxReplacements, maxOffset, maxTags,
+// …); the schema must say so, and a new numeric/array parameter must
+// state its bound in the same change.
+//
+// schemas counts parsed schema literals so a caller can prove the guard
+// did not go vacuously green over an empty walk.
+func SchemaMaximaViolations(root string, dirs []string) (viol []string, schemas int, err error) {
+	err = walkGoFiles(root, dirs, false, func(path string, f *ast.File, fset *token.FileSet) {
+		rel := relSlash(root, path)
+		for _, decl := range f.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, id := range vs.Names {
+					if i >= len(vs.Values) {
+						continue
+					}
+					text, ok := schemaLiteralText(vs.Values[i])
+					if !ok || !strings.Contains(text, `"properties"`) {
+						continue
+					}
+					text = strings.ReplaceAll(text, "%s", `""`)
+					var doc map[string]any
+					if jerr := json.Unmarshal([]byte(text), &doc); jerr != nil {
+						pos := fset.Position(vs.Pos())
+						viol = append(viol, fmt.Sprintf("%s:%d: %s: schema literal is not valid JSON after %%s substitution: %v", rel, pos.Line, id.Name, jerr))
+						continue
+					}
+					schemas++
+					checkSchemaMaxima(&viol, rel, id.Name, "", doc)
+				}
+			}
+		}
+	})
+	sort.Strings(viol)
+	return viol, schemas, err
+}
+
+// schemaLiteralText returns the unquoted text of a package-level string
+// value: a bare string literal (const template) or the `[]byte(\`...\`)`
+// conversion the tool packages use. In go/ast the latter's Fun is an
+// *ast.ArrayType (`[]byte`), not an Ident.
+func schemaLiteralText(e ast.Expr) (string, bool) {
+	if call, ok := e.(*ast.CallExpr); ok && len(call.Args) == 1 {
+		switch fn := call.Fun.(type) {
+		case *ast.Ident:
+			if fn.Name == "byte" {
+				e = call.Args[0]
+			}
+		case *ast.ArrayType:
+			if el, ok := fn.Elt.(*ast.Ident); ok && el.Name == "byte" {
+				e = call.Args[0]
+			}
+		}
+	}
+	lit, ok := e.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	s, err := strconv.Unquote(lit.Value)
+	if err != nil {
+		return "", false
+	}
+	return s, true
+}
+
+// checkSchemaMaxima recurses through an object schema's properties
+// (including nested `items` / inline `properties` blocks) and appends a
+// violation for every integer without `maximum` and every array without
+// `maxItems`.
+func checkSchemaMaxima(viol *[]string, rel, name, trail string, node map[string]any) {
+	props, ok := node["properties"].(map[string]any)
+	if !ok {
+		if items, ok := node["items"].(map[string]any); ok {
+			checkSchemaMaxima(viol, rel, name, trail+"[]", items)
+		}
+		return
+	}
+	for prop, raw := range props {
+		sub, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		path := prop
+		if trail != "" {
+			path = trail + "." + prop
+		}
+		switch sub["type"] {
+		case "integer":
+			if _, ok := sub["maximum"].(float64); !ok {
+				*viol = append(*viol, fmt.Sprintf("%s: %s: property %s is an integer with no `maximum` — state the tool's real ceiling", rel, name, path))
+			}
+		case "array":
+			if _, ok := sub["maxItems"].(float64); !ok {
+				*viol = append(*viol, fmt.Sprintf("%s: %s: property %s is an array with no `maxItems` — state the tool's real ceiling", rel, name, path))
+			}
+		}
+		checkSchemaMaxima(viol, rel, name, path, sub)
+	}
 }

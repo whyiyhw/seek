@@ -59,6 +59,11 @@ const hardLineCap = 500
 // the model to explicitly opt in by passing max_lines.
 const defaultLineCap = 100
 
+// maxArgs caps the arg slice; mirrors the schema's `maxItems`. A
+// read-only query needs a handful of flags and pathspecs — anything
+// beyond this is a runaway call, not an intent.
+const maxArgs = 32
+
 // execTimeout caps how long a single git invocation can run. 30s
 // covers `git blame` on a 5K-line file or `git diff` across a
 // thousand-commit range; longer is suspicious and usually means a
@@ -151,11 +156,14 @@ var schemaBytes = []byte(`{
     },
     "args": {
       "type": "array",
+      "maxItems": 32,
       "items": {"type": "string"},
       "description": "Additional flags and positional args, one per element — the subcommand itself goes in the subcommand field, never repeated as an arg. Examples: [\"--oneline\",\"-n\",\"20\"], [\"HEAD~5..HEAD\"], [\"--stat\",\"main...feature\"]. NEVER include -c, -C, --git-dir, --work-tree, --exec, --upload-pack, --output, --delete, -d, -D, --force, -f, --prune (refused). For destructive operations, use bash. One query per call; never embed shell separators (';', '&&', '|') in an element. Use a bare '--' element before pathspecs that could be mistaken for revisions."
     },
     "max_lines": {
       "type": "integer",
+      "minimum": 1,
+      "maximum": 500,
       "description": "Cap on output lines. Default 100, hard maximum 500. Use this to keep 'git log' and 'git diff' bounded. To see more history use --oneline + -n N rather than raising this cap."
     }
   },
@@ -221,6 +229,9 @@ func (Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) {
 			a.Subcommand, strings.Join(append([]string{a.Subcommand}, a.Args...), " "),
 			a.Subcommand, a.Subcommand, a.Subcommand,
 		)
+	}
+	if len(a.Args) > maxArgs {
+		return "", fmt.Errorf("git: too many args (got %d, max %d) — one flag/path per element; narrow the query", len(a.Args), maxArgs)
 	}
 	if err := validateArgs(a.Args); err != nil {
 		return "", fmt.Errorf("git: %w", err)

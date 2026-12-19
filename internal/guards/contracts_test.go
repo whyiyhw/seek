@@ -342,3 +342,98 @@ func filesFor(model string) bool { return true }
 		t.Errorf("scanned = %d, want 2 non-modelcap files", scanned)
 	}
 }
+
+func TestGuardSchemaMaxima_RealTree(t *testing.T) {
+	viol, schemas, err := SchemaMaximaViolations(repoRoot(t), []string{"internal/tools"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(viol) != 0 {
+		t.Errorf("tool schema integer/array parameters must carry `maximum` / `maxItems`:\n  %s", strings.Join(viol, "\n  "))
+	}
+	// Guard-of-the-guard: zero violations must not mean zero schemas
+	// parsed.
+	if schemas < 20 {
+		t.Errorf("only %d schema literals parsed under internal/tools — the scanner looks broken (expect ~25)", schemas)
+	}
+}
+
+func TestGuardSchemaMaxima_Fixture(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, map[string]string{
+		"tools/bad/bad.go": `package bad
+
+var schemaBytes = []byte(` + "`" + `{
+  "type": "object",
+  "properties": {
+    "count": {"type": "integer", "minimum": 1},
+    "items": {"type": "array", "items": {"type": "string"}},
+    "nested": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "properties": {
+          "opts": {"type": "array", "items": {"type": "string"}},
+          "n": {"type": "integer", "maximum": 9}
+        }
+      }
+    }
+  }
+}` + "`" + `)
+`,
+		"tools/good/good.go": `package good
+
+var schemaBytes = []byte(` + "`" + `{
+  "type": "object",
+  "properties": {
+    "count": {"type": "integer", "minimum": 1, "maximum": 50},
+    "items": {"type": "array", "maxItems": 4, "items": {"type": "string"}}
+  }
+}` + "`" + `)
+`,
+		"tools/tmpl/tmpl.go": `package tmpl
+
+const schemaTmpl = ` + "`" + `{
+  "type": "object",
+  "properties": {
+    "kind": {"type": "string", "enum": %s, "description": %s},
+    "limit": {"type": "integer", "maximum": 10}
+  }
+}` + "`" + `
+`,
+		"tools/broken/broken.go": `package broken
+
+var schemaBytes = []byte(` + "`" + `{"properties": {` + "`" + `)
+`,
+	})
+	viol, schemas, err := SchemaMaximaViolations(root, []string{"tools"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(viol, "\n")
+	for _, want := range []string{
+		"tools/bad/bad.go: schemaBytes: property count is an integer with no `maximum`",
+		"tools/bad/bad.go: schemaBytes: property items is an array with no `maxItems`",
+		"tools/bad/bad.go: schemaBytes: property nested[].opts is an array with no `maxItems`",
+		"tools/broken/broken.go:3: schemaBytes: schema literal is not valid JSON",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("violations missing %q:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "nested[].n") {
+		t.Errorf("nested integer WITH maximum flagged:\n%s", joined)
+	}
+	for _, ok := range []string{"good/good.go", "tmpl/tmpl.go"} {
+		if strings.Contains(joined, ok) {
+			t.Errorf("%s flagged:\n%s", ok, joined)
+		}
+	}
+	if len(viol) != 4 {
+		t.Errorf("got %d violations, want 4:\n%s", len(viol), joined)
+	}
+	if schemas != 3 {
+		t.Errorf("schemas = %d, want 3 valid schema literals (bad + good + tmpl; broken fails to parse)", schemas)
+	}
+}
