@@ -570,6 +570,9 @@ func cmdRemove(args []string, stdout, stderr io.Writer) error {
 	if fi, err := os.Stat(mcpPath); err == nil {
 		mode = fi.Mode().Perm()
 	}
+	if err := os.MkdirAll(filepath.Dir(mcpPath), 0o700); err != nil {
+		return fmt.Errorf("cua remove: %w", err)
+	}
 	if err := atomicfile.Write(mcpPath, data, mode); err != nil {
 		return fmt.Errorf("cua remove: %w", err)
 	}
