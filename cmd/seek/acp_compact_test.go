@@ -8,9 +8,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -101,25 +103,78 @@ func (r *compactRec) send(u acp.SessionUpdate) {
 	r.mu.Unlock()
 }
 
-// thoughts returns the agent_thought_chunk texts sent so far.
-func (r *compactRec) thoughts() []string {
+func (r *compactRec) snapshot() []acp.SessionUpdate {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]acp.SessionUpdate(nil), r.ups...)
+}
+
+// notices returns the compaction-notice texts sent so far, whichever shape
+// the lane used: a fallback agent_message_chunk's text, or a protocol
+// compaction_update's summary (completed) / error (failed) text.
+func (r *compactRec) notices() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []string
 	for _, u := range r.ups {
-		m, ok := u.Update.(map[string]any)
-		if !ok || m["sessionUpdate"] != "agent_thought_chunk" {
-			continue
-		}
-		if c, ok := m["content"].(map[string]any); ok {
-			out = append(out, c["text"].(string))
+		switch v := u.Update.(type) {
+		case map[string]any:
+			if v["sessionUpdate"] != "agent_message_chunk" {
+				continue
+			}
+			if c, ok := v["content"].(map[string]any); ok {
+				out = append(out, c["text"].(string))
+			}
+		case acp.CompactionUpdate:
+			if len(v.Summary) > 0 {
+				out = append(out, v.Summary[0].Text)
+			}
+			if v.Error != "" {
+				out = append(out, v.Error)
+			}
 		}
 	}
 	return out
 }
 
-func hasThought(r *compactRec, prefix string) bool {
-	for _, s := range r.thoughts() {
+// compactionUpdates returns the protocol compaction_update frames sent.
+func (r *compactRec) compactionUpdates() []acp.CompactionUpdate {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []acp.CompactionUpdate
+	for _, u := range r.ups {
+		if v, ok := u.Update.(acp.CompactionUpdate); ok {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// noticeChunks returns the compaction NOTICE chunks among the
+// agent_message_chunk frames: those carrying a messageId (the answer
+// stream's chunks have none; the notices' ids are "<compactionId>:<status>").
+func (r *compactRec) noticeChunks() []struct{ ID, Text string } {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []struct{ ID, Text string }
+	for _, u := range r.ups {
+		m, ok := u.Update.(map[string]any)
+		if !ok || m["sessionUpdate"] != "agent_message_chunk" {
+			continue
+		}
+		id, _ := m["messageId"].(string)
+		if id == "" {
+			continue
+		}
+		c, _ := m["content"].(map[string]any)
+		text, _ := c["text"].(string)
+		out = append(out, struct{ ID, Text string }{ID: id, Text: text})
+	}
+	return out
+}
+
+func hasNotice(r *compactRec, prefix string) bool {
+	for _, s := range r.notices() {
 		if strings.HasPrefix(s, prefix) {
 			return true
 		}
@@ -127,8 +182,8 @@ func hasThought(r *compactRec, prefix string) bool {
 	return false
 }
 
-func thoughtContains(r *compactRec, sub string) bool {
-	for _, s := range r.thoughts() {
+func noticeContains(r *compactRec, sub string) bool {
+	for _, s := range r.notices() {
 		if strings.Contains(s, sub) {
 			return true
 		}
@@ -203,19 +258,22 @@ func TestACPAutoCompact_InPlaceKeepsSessionID(t *testing.T) {
 	if !hasUser(archive, "hello") {
 		t.Fatalf("archive lost the pre-compact history: %v", userTexts(archive))
 	}
-	if !hasThought(rec, "Context reached 5002 tokens") || !hasThought(rec, "Context compacted") {
-		t.Fatalf("thought notices = %q, want the start and done notices", rec.thoughts())
+	if !hasNotice(rec, "Context reached 5002 tokens") || !hasNotice(rec, "Context compacted") {
+		t.Fatalf("notices = %q, want the start and done notices", rec.notices())
 	}
 	// The done notice must say the turn is over: rendered below the answer,
 	// anything vaguer reads as "interrupted, will resume" (2026-12-18).
-	if !thoughtContains(rec, "This turn is finished") {
-		t.Fatalf("thought notices = %q, want the done notice to say the turn is finished", rec.thoughts())
+	if !noticeContains(rec, "This turn is finished") {
+		t.Fatalf("notices = %q, want the done notice to say the turn is finished", rec.notices())
 	}
 	// The termination frame is still the last update ahead of the response.
 	rec.mu.Lock()
 	lastUp := rec.ups[len(rec.ups)-1]
 	rec.mu.Unlock()
-	if m, ok := lastUp.Update.(map[string]any); ok && m["sessionUpdate"] == "agent_thought_chunk" {
+	if _, ok := lastUp.Update.(acp.CompactionUpdate); ok {
+		t.Fatal("a compaction_update was sent after the termination frame")
+	}
+	if m, ok := lastUp.Update.(map[string]any); ok && m["sessionUpdate"] == "agent_message_chunk" {
 		t.Fatal("a compaction notice was sent after the termination frame")
 	}
 
@@ -307,8 +365,8 @@ func summaryFailureCase(t *testing.T, mode string) {
 	if transcripts(t, b) != 1 {
 		t.Fatalf("%d transcripts, want 1 (no archive)", transcripts(t, b))
 	}
-	if !hasThought(rec, "Auto-compact failed") {
-		t.Fatalf("thoughts = %q, want the failure notice", rec.thoughts())
+	if !hasNotice(rec, "Auto-compact failed") {
+		t.Fatalf("notices = %q, want the failure notice", rec.notices())
 	}
 	if !hasUser(b.sess, "hello") {
 		t.Fatal("agent-side session slot lost its history after a failed summary")
@@ -421,5 +479,285 @@ func TestACPAutoCompactAt_ReadsEnvOverride(t *testing.T) {
 	t.Setenv("SEEK_AUTO_COMPACT", "off")
 	if got := acpAutoCompactAt()(deepseek.ModelV41Flash); got != 0 {
 		t.Fatalf("threshold with off = %d, want 0", got)
+	}
+}
+
+// --- compaction-marker channel -------------------------------------------
+//
+// Two shapes, one gate (internal/acp/compaction.go):
+//   - client advertised session.compaction → typed compaction_update frames
+//     (in_progress → completed / failed / cancelled), keyed by one
+//     compactionId per attempt;
+//   - otherwise → visible agent_message_chunk notices, each with its OWN
+//     messageId so a client merges neither with the answer text nor with
+//     each other (Paseo renders thought chunks as collapsed reasoning, so
+//     the old agent_thought_chunk fallback was invisible).
+
+// advertisedBackend arms the marker channel on b exactly as Initialize does.
+func advertisedBackend(t *testing.T, up *compactUpstream, at int) (*acpBackend, string) {
+	t.Helper()
+	b, sid := compactBackend(t, up, at)
+	b.compactMarker = newACPCompactMarker()
+	b.compactMarker.arm(true)
+	return b, sid
+}
+
+// Fallback (Paseo today): the notices are assistant messages, one messageId
+// each, start and done never share one, and no compaction_update is sent.
+func TestACPAutoCompact_FallbackIsVisibleWithDistinctMessageIDs(t *testing.T) {
+	up := newCompactUpstream(t)
+	b, sid := compactBackend(t, up, 1000) // hand-built literal: marker nil = unadvertised
+	rec := &compactRec{}
+	promptRec(context.Background(), t, b, sid, "hello", rec)
+
+	if ups := rec.compactionUpdates(); len(ups) != 0 {
+		t.Fatalf("unadvertised client got compaction_update: %+v", ups)
+	}
+	chunks := rec.noticeChunks()
+	if len(chunks) != 2 {
+		t.Fatalf("fallback message chunks = %d (%+v), want the start and done notices", len(chunks), chunks)
+	}
+	if !strings.HasPrefix(chunks[0].Text, "Context reached 5002 tokens") || !strings.HasPrefix(chunks[1].Text, "Context compacted") {
+		t.Fatalf("fallback texts = %+v", chunks)
+	}
+	if chunks[0].ID == "" || chunks[1].ID == "" || chunks[0].ID == chunks[1].ID {
+		t.Fatalf("fallback messageIds = %q / %q, want distinct non-empty ids", chunks[0].ID, chunks[1].ID)
+	}
+	// No thought-channel notice survives: that channel is folded away.
+	for _, u := range rec.snapshot() {
+		if m, ok := u.Update.(map[string]any); ok && m["sessionUpdate"] == "agent_thought_chunk" {
+			if c, _ := m["content"].(map[string]any); c != nil && strings.Contains(c["text"].(string), "Context ") {
+				t.Fatalf("compaction notice still on the thought channel: %v", c["text"])
+			}
+		}
+	}
+}
+
+// Advertised: turn-end compaction emits in_progress → completed under ONE
+// compactionId, with the summary on completed, and no fallback chunk.
+func TestACPAutoCompact_AdvertisedEmitsCompactionUpdates(t *testing.T) {
+	up := newCompactUpstream(t)
+	b, sid := advertisedBackend(t, up, 1000)
+	rec := &compactRec{}
+	promptRec(context.Background(), t, b, sid, "hello", rec)
+
+	ups := rec.compactionUpdates()
+	if len(ups) != 2 {
+		t.Fatalf("compaction_updates = %+v, want in_progress then completed", ups)
+	}
+	if ups[0].Status != acp.CompactionInProgress || ups[1].Status != acp.CompactionCompleted {
+		t.Fatalf("statuses = %q → %q, want in_progress → completed", ups[0].Status, ups[1].Status)
+	}
+	if ups[0].CompactionID == "" || ups[0].CompactionID != ups[1].CompactionID {
+		t.Fatalf("compactionIds = %q / %q, want the same non-empty id", ups[0].CompactionID, ups[1].CompactionID)
+	}
+	if len(ups[0].Summary) != 0 || ups[0].Error != "" {
+		t.Fatalf("in_progress carried summary/error: %+v", ups[0])
+	}
+	if len(ups[1].Summary) != 1 || !strings.HasPrefix(ups[1].Summary[0].Text, "Context compacted") || ups[1].Error != "" {
+		t.Fatalf("completed summary = %+v, want the done notice as one text block", ups[1])
+	}
+	if chunks := rec.noticeChunks(); len(chunks) != 0 {
+		t.Fatalf("advertised client also got fallback chunks: %+v", chunks)
+	}
+	// The termination frame is still last.
+	rec.mu.Lock()
+	lastUp := rec.ups[len(rec.ups)-1]
+	rec.mu.Unlock()
+	if _, ok := lastUp.Update.(acp.CompactionUpdate); ok {
+		t.Fatal("a compaction_update was sent after the termination frame")
+	}
+}
+
+// Advertised + failed summary: in_progress → failed carrying the error text
+// (not a summary), and the marker still closes.
+func TestACPAutoCompact_AdvertisedFailureClosesWithFailed(t *testing.T) {
+	up := newCompactUpstream(t)
+	up.mode.Store("fail")
+	b, sid := advertisedBackend(t, up, 1000)
+	rec := &compactRec{}
+	promptRec(context.Background(), t, b, sid, "hello", rec)
+
+	ups := rec.compactionUpdates()
+	if len(ups) != 2 || ups[0].Status != acp.CompactionInProgress || ups[1].Status != acp.CompactionFailed {
+		t.Fatalf("compaction_updates = %+v, want in_progress → failed", ups)
+	}
+	if ups[0].CompactionID != ups[1].CompactionID {
+		t.Fatalf("failure changed the id: %q → %q", ups[0].CompactionID, ups[1].CompactionID)
+	}
+	if ups[1].Error == "" || !strings.Contains(ups[1].Error, "Auto-compact failed") || len(ups[1].Summary) != 0 {
+		t.Fatalf("failed update = %+v, want the failure text in error and no summary", ups[1])
+	}
+}
+
+// Advertised + cancelled while the summary is in flight: the opened
+// in_progress marker gets its terminal `cancelled` status (a client would
+// otherwise spin on it forever) and carries no text.
+func TestACPAutoCompact_AdvertisedCancelClosesWithCancelled(t *testing.T) {
+	up := newCompactUpstream(t)
+	up.mode.Store("hang")
+	b, sid := advertisedBackend(t, up, 1000)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		<-up.summarised
+		cancel()
+	}()
+	rec := &compactRec{}
+	promptRec(ctx, t, b, sid, "hello", rec)
+
+	ups := rec.compactionUpdates()
+	if len(ups) != 2 || ups[0].Status != acp.CompactionInProgress || ups[1].Status != acp.CompactionCancelled {
+		t.Fatalf("compaction_updates = %+v, want in_progress → cancelled", ups)
+	}
+	if ups[1].Summary != nil || ups[1].Error != "" {
+		t.Fatalf("cancelled update carried text: %+v", ups[1])
+	}
+	// No fallback chunk on a cancelled turn either (fallback path is silent).
+	if chunks := rec.noticeChunks(); len(chunks) != 0 {
+		t.Fatalf("cancelled turn emitted fallback chunks: %+v", chunks)
+	}
+}
+
+// Mid-turn, advertised: CompactStart opens in_progress with the mid-task
+// text, the meter frame lands first, then CompactEnd closes completed with
+// the archive id in the summary — all under one compactionId, unchanged
+// from the CompactStart site's mint to CompactEnd.
+func TestACPMidTurn_AdvertisedEmitsCompactionUpdates(t *testing.T) {
+	up := newMidTurnUpstream(t)
+	b, sid := midTurnBackend(t, up)
+	b.compactMarker = newACPCompactMarker()
+	b.compactMarker.arm(true)
+	rec := &compactRec{}
+	if res := promptRec(context.Background(), t, b, sid, "build it", rec); res.StopReason != acp.StopEndTurn {
+		t.Fatalf("stopReason = %q", res.StopReason)
+	}
+	live, err := b.store.Load(sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ups := rec.compactionUpdates()
+	if len(ups) != 2 {
+		t.Fatalf("compaction_updates = %+v, want in_progress → completed", ups)
+	}
+	if ups[0].Status != acp.CompactionInProgress || ups[1].Status != acp.CompactionCompleted || ups[0].CompactionID != ups[1].CompactionID {
+		t.Fatalf("lifecycle = %+v, want one id in_progress → completed", ups)
+	}
+	if len(ups[0].Summary) != 0 || ups[0].Error != "" {
+		t.Fatalf("in_progress carried summary/error: %+v", ups[0])
+	}
+	if len(ups[1].Summary) != 1 || !strings.Contains(ups[1].Summary[0].Text, "Full history archived as session "+live.ParentID) {
+		t.Fatalf("completed summary = %+v, want the archive id in the done notice", ups[1].Summary)
+	}
+	if chunks := rec.noticeChunks(); len(chunks) != 0 {
+		t.Fatalf("advertised mid-turn also got fallback chunks: %+v", chunks)
+	}
+}
+
+// Mid-turn, advertised, cancelled during the summary: the marker opened at
+// CompactStart is closed with `cancelled` — no dangling in_progress.
+func TestACPMidTurn_AdvertisedCancelClosesWithCancelled(t *testing.T) {
+	up := newMidTurnUpstream(t)
+	up.gated.Store(true)
+	b, sid := midTurnBackend(t, up)
+	b.compactMarker = newACPCompactMarker()
+	b.compactMarker.arm(true)
+	ctx, cancel := context.WithCancel(context.Background())
+	rec := &compactRec{}
+	done := make(chan acp.PromptResult, 1)
+	go func() {
+		res, _ := b.Prompt(ctx, acp.PromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "build it"}}}, rec.send)
+		done <- res
+	}()
+	<-up.summarised
+	cancel()
+	res := <-done
+	if res.StopReason != acp.StopCancelled {
+		t.Fatalf("stopReason = %q, want cancelled", res.StopReason)
+	}
+	ups := rec.compactionUpdates()
+	if len(ups) != 2 || ups[0].Status != acp.CompactionInProgress || ups[1].Status != acp.CompactionCancelled {
+		t.Fatalf("compaction_updates = %+v, want in_progress → cancelled", ups)
+	}
+	if ups[1].Summary != nil || ups[1].Error != "" {
+		t.Fatalf("cancelled update carried text: %+v", ups[1])
+	}
+	if chunks := rec.noticeChunks(); len(chunks) != 0 {
+		t.Fatalf("cancelled turn emitted fallback chunks: %+v", chunks)
+	}
+}
+
+// Mid-turn, advertised, archive save fails: CompactEnd.Err closes the
+// marker with `failed` and the failure text in error.
+func TestACPMidTurn_AdvertisedFailureClosesWithFailed(t *testing.T) {
+	up := newMidTurnUpstream(t)
+	b, sid := midTurnBackend(t, up)
+	b.compactMarker = newACPCompactMarker()
+	b.compactMarker.arm(true)
+	dir := b.store.Dir()
+	aside := dir + ".aside"
+	if err := os.Rename(dir, aside); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, []byte("not a dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := &compactRec{}
+	promptRec(context.Background(), t, b, sid, "build it", rec)
+	_ = os.Remove(dir)
+	_ = os.Rename(aside, dir)
+
+	ups := rec.compactionUpdates()
+	if len(ups) != 2 || ups[0].Status != acp.CompactionInProgress || ups[1].Status != acp.CompactionFailed {
+		t.Fatalf("compaction_updates = %+v, want in_progress → failed", ups)
+	}
+	if !strings.Contains(ups[1].Error, "Auto-compact failed mid-task") || len(ups[1].Summary) != 0 {
+		t.Fatalf("failed update = %+v", ups[1])
+	}
+}
+
+// Two compactions in one process (two sessions) mint distinct ids: the
+// schema requires compactionId unique within the session, and a per-process
+// counter is what keeps a client from patching the wrong marker.
+func TestACPCompactMarker_IDsAreDistinctPerAttempt(t *testing.T) {
+	m := newACPCompactMarker()
+	m.arm(true)
+	a, b := m.nextID("s1"), m.nextID("s1")
+	if a == b || a == "" {
+		t.Fatalf("ids = %q / %q, want distinct non-empty", a, b)
+	}
+	if m.enabled() != true {
+		t.Fatal("armed marker must report enabled")
+	}
+	var nilM *acpCompactMarker
+	if nilM.enabled() {
+		t.Fatal("nil marker must read as unadvertised")
+	}
+}
+
+// Initialize arms the marker channel exactly as the schema demands: only a
+// client whose initialize params carry `clientCapabilities.session.compaction`
+// as an object flips the lane to compaction_update frames. Without it the
+// lane stays on the visible message-chunk fallback.
+func TestACPCompactMarker_InitializeArmsFromCapability(t *testing.T) {
+	b := multiBackend(t, "http://127.0.0.1:1") // Initialize never reaches the lane
+	b.compactMarker = newACPCompactMarker()
+
+	b.Initialize(acp.InitializeParams{ProtocolVersion: 1})
+	if b.compactMarker.enabled() {
+		t.Fatal("no clientCapabilities must leave the marker channel off")
+	}
+	b.Initialize(acp.InitializeParams{ProtocolVersion: 1, ClientCapabilities: &acp.ClientCapabilities{
+		Terminal: true,
+		Session:  &acp.ClientSessionCapabilities{Compaction: json.RawMessage(`null`)},
+	}})
+	if b.compactMarker.enabled() {
+		t.Fatal("null session.compaction must leave the marker channel off")
+	}
+	b.Initialize(acp.InitializeParams{ProtocolVersion: 1, ClientCapabilities: &acp.ClientCapabilities{
+		Session: &acp.ClientSessionCapabilities{Compaction: json.RawMessage(`{}`)},
+	}})
+	if !b.compactMarker.enabled() {
+		t.Fatal("session.compaction:{} must arm the marker channel")
 	}
 }
