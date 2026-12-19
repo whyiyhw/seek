@@ -639,7 +639,8 @@ func Load() (Credentials, bool) {
 }
 
 // Save writes the credentials atomically with mode 0600. The rename keeps
-// a crash mid-write from leaving a truncated token file behind.
+// a crash mid-write from leaving a truncated token file behind. The parent
+// dir is created on first use: a fresh machine has no ~/.seek yet.
 func Save(cred Credentials) error {
 	p, err := Path()
 	if err != nil {
@@ -648,6 +649,9 @@ func Save(cred Credentials) error {
 	raw, err := json.Marshal(cred)
 	if err != nil {
 		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return fmt.Errorf("opencode auth: mkdir %s: %w", filepath.Dir(p), err)
 	}
 	return atomicfile.Write(p, raw, 0o600)
 }

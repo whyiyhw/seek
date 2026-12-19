@@ -525,6 +525,34 @@ func TestStore_PermissionsAndCorruption(t *testing.T) {
 	}
 }
 
+// TestStore_CreatesMissingHome: on a fresh machine ~/.seek/ does not exist
+// yet; Save must create it instead of failing at CreateTemp with ENOENT
+// (and drop the token the user just obtained).
+func TestStore_CreatesMissingHome(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "fresh", ".seek")
+	t.Setenv("SEEK_HOME", home)
+	if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Fatalf("precondition: home %s should not exist (stat err = %v)", home, err)
+	}
+	cred := Credentials{ClientID: "oac_test", AccessToken: "st_1", RefreshToken: "rt_1"}
+	if err := Save(cred); err != nil {
+		t.Fatalf("Save into missing home: %v", err)
+	}
+	got, ok := Load()
+	if !ok || got.AccessToken != "st_1" || got.RefreshToken != "rt_1" {
+		t.Errorf("Load after first Save = %+v ok=%v", got, ok)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o700 {
+			t.Errorf("created home mode = %v, want 0700", info.Mode().Perm())
+		}
+	}
+}
+
 func TestCLI_StatusLogoutAndUsage(t *testing.T) {
 	t.Setenv("SEEK_HOME", t.TempDir())
 	var out, errW bytes.Buffer

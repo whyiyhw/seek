@@ -11,6 +11,7 @@
 - c_ple2ns：seek·安全：工具输出按**值**脱敏（只认 childenv 已判定的凭证变量名所对应的值），接在 buildToolResultMsg 这一个汇聚点——密钥一旦进 transcript 就永久留存
 - c_27c6j7：seek 文档：hooks 指南补 SEEK_* 环境变量表与 toml schema，修 CLI/observer 计数漂移
 - c_vdcv4j：ACP：压缩提示走能力门控 compaction_update + 可见文本回退
+- c_effcrr：fix(opencodeauth): 新机器首次 auth opencode 写盘丢 token（atomicfile 父目录未建）
 
 ## v0.17.1（2026-12-18）
 

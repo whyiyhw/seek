@@ -484,3 +484,17 @@ func TestGCDrafts_AgeAndCap(t *testing.T) {
 		}
 	}
 }
+
+// atomicWriteFile is the shared write body for drafts and project skills;
+// it must create a missing parent dir itself (atomicfile.Write requires
+// the parent to exist) rather than relying on the caller.
+func TestAtomicWriteFile_CreatesParentDir(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "missing", "nested", "file.txt")
+	if err := atomicWriteFile(p, []byte("hello\n")); err != nil {
+		t.Fatalf("atomicWriteFile: %v", err)
+	}
+	got, err := os.ReadFile(p)
+	if err != nil || string(got) != "hello\n" {
+		t.Fatalf("read back = %q, %v", got, err)
+	}
+}

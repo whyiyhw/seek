@@ -535,8 +535,12 @@ func (s *DraftStore) readUpdatedAt(name string) time.Time {
 }
 
 // atomicWriteFile replaces path via a uniquely named temp + rename
-// (internal/atomicfile); the temp is removed on every error path.
+// (internal/atomicfile); the temp is removed on every error path. The
+// parent dir is created on demand — atomicfile.Write requires it.
 func atomicWriteFile(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
 	return atomicfile.Write(path, data, 0o644)
 }
 
