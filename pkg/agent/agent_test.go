@@ -446,7 +446,7 @@ func TestBuildToolResultMsg(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			msg := buildToolResultMsg(c.id, c.res, c.err)
+			msg := buildToolResultMsg(c.id, c.res, c.err, nil)
 			if msg.Role != deepseek.RoleTool {
 				t.Errorf("Role = %q, want %q", msg.Role, deepseek.RoleTool)
 			}

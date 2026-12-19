@@ -57,3 +57,9 @@ internal/imgfit
 # leaf (pkg/deepseek + stdlib) so session can use it without a test-time
 # import cycle — admitted 2026-12-11
 internal/machineuser
+# internal/redact: the output-side counterpart of childenv — masks
+# credential VALUES in tool output before they reach a deepseek.Message
+# and thus the session JSONL that keeps them forever. pkg/agent is its
+# only caller, so the edge is kernel->kernel (childenv is admitted);
+# dependencies: childenv + stdlib only (card c_ple2ns)
+internal/redact
