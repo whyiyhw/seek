@@ -8,6 +8,22 @@ import (
 	"syscall"
 )
 
+// useRawCmdLine hands cmd.exe the command line built by cmdExeCmdLine
+// instead of the escaped Args join, for the plain cmd.exe /C <command>
+// shape (sandbox.Argv is the identity on Windows). The rest of the
+// argv stays intact; only Args is emptied, as os/exec documents for
+// SysProcAttr.CmdLine.
+func useRawCmdLine(cmd *exec.Cmd, shellArgs []string) {
+	if len(shellArgs) != 2 || shellArgs[0] != "/C" {
+		return
+	}
+	cmd.Args = nil
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.CmdLine = cmdExeCmdLine(shellArgs[1])
+}
+
 // detachStdin is a no-op on Windows. The controlling-terminal problem
 // described in bash_unix.go is Unix-specific; Windows console handles
 // and process groups have different semantics.

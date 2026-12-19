@@ -366,3 +366,22 @@ func TestEdit_LFFileUnchangedByCRLFTier(t *testing.T) {
 		t.Errorf("file = %q", got)
 	}
 }
+
+// TestEdit_ExpectedReplacementsExceedsMaximum: the schema's maximum is
+// advisory to the model; an oversized count must be rejected before
+// touching the file, not treated as a match attempt.
+func TestEdit_ExpectedReplacementsExceedsMaximum(t *testing.T) {
+	body := "x\n"
+	path, tool := setup(t, body)
+	_, err := run(t, tool, Args{Path: path, OldString: "x", NewString: "y", ExpectedReplacements: maxReplacements + 1})
+	if err == nil {
+		t.Fatal("expected error for expected_replacements > maximum")
+	}
+	if !strings.Contains(err.Error(), "exceeds maximum") {
+		t.Errorf("wrong error message: %v", err)
+	}
+	got, _ := os.ReadFile(path)
+	if string(got) != body {
+		t.Errorf("file mutated on rejected call: %q", got)
+	}
+}

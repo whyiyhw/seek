@@ -45,11 +45,16 @@ var schemaBytes = []byte(`{
     "path":                  {"type": "string", "description": "Path to the file to edit."},
     "old_string":            {"type": "string", "description": "Exact substring to replace. Must include enough surrounding context to be unique unless expected_replacements is set."},
     "new_string":            {"type": "string", "description": "Replacement text. Empty string deletes the match."},
-    "expected_replacements": {"type": "integer", "description": "Number of matches expected. Defaults to 1. If the actual count differs the edit fails atomically.", "minimum": 1}
+    "expected_replacements": {"type": "integer", "description": "Number of matches expected. Defaults to 1. If the actual count differs the edit fails atomically.", "minimum": 1, "maximum": 1000}
   },
   "required": ["path", "old_string", "new_string"],
   "additionalProperties": false
 }`)
+
+// maxReplacements caps expected_replacements; mirrors the schema's
+// `maximum`. Below the cap is a bulk replace, above it the count is a
+// typo, not an intent.
+const maxReplacements = 1000
 
 const description = "Replace exact substring(s) in a file. Before calling, read the target lines first to capture exact whitespace for old_string — guessing from memory causes failures. old_string must appear in the file the exact number of times given by expected_replacements (default 1). new_string=\"\" deletes the match. Edits outside the working directory are refused unless seek was started with --yolo."
 
@@ -119,6 +124,9 @@ func (t Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 	}
 	if a.ExpectedReplacements <= 0 {
 		a.ExpectedReplacements = 1
+	}
+	if a.ExpectedReplacements > maxReplacements {
+		return "", fmt.Errorf("edit: expected_replacements=%d exceeds maximum (%d)", a.ExpectedReplacements, maxReplacements)
 	}
 
 	clean := t.policy.Resolve(a.Path)

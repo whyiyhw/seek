@@ -28,7 +28,7 @@ var schemaBytes = []byte(`{
   "type": "object",
   "properties": {
     "path":   {"type": "string", "description": "Absolute or repo-relative path to the file."},
-    "offset": {"type": "integer", "description": "1-based line number to start from. Defaults to 1. Use with successive calls to page through a file.", "minimum": 1},
+    "offset": {"type": "integer", "description": "1-based line number to start from. Defaults to 1. Use with successive calls to page through a file.", "minimum": 1, "maximum": 1000000},
     "limit":  {"type": "integer", "minimum": 1, "maximum": 200, "default": 200, "description": "Maximum lines to return (capped at 200). Defaults to 200. Small files (<= 32 KiB) are always returned whole regardless of limit."}
   },
   "required": ["path"],
@@ -48,6 +48,10 @@ type Args struct {
 const (
 	// defaultMaxLimit caps one read call's emitted lines.
 	defaultMaxLimit = 200
+	// maxOffset caps the 1-based start line; mirrors the schema's
+	// `maximum`. Values above it are rejected with a clear error rather
+	// than scanning a pathologically large line count.
+	maxOffset = 1000000
 	// defaultWholeReadBytes: regular files at or below this size are
 	// emitted whole in one call regardless of limit/offset semantics
 	// (offset still applies). 32 KiB is the measured sweet spot from the
@@ -121,6 +125,9 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 	}
 	if a.Offset == 0 {
 		a.Offset = 1
+	}
+	if a.Offset > maxOffset {
+		return "", fmt.Errorf("read: offset=%d exceeds maximum (%d). Use a smaller 1-based line number.", a.Offset, maxOffset)
 	}
 	// Default limit to maxLimit if omitted (omitempty drops 0 from JSON,
 	// so Go zero-value is 0). Reject values above the configured maximum

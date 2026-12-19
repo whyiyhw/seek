@@ -145,8 +145,8 @@ seek undo                          # Undo last file write/edit (CLI)
 seek redo                          # Redo last undone change (CLI)
 seek memory list                   # List project memory entries
 seek memory search <query>         # Search memory entries
-seek hooks list                    # List trusted hook scripts
-seek hooks trust <path>            # Trust a hook script
+seek hooks list                    # Merged user+project hooks, avg durations, active [deny] rules
+seek hooks trust [--reset[=<path>]] # Manage project hooks.toml trust store (sha256)
 seek ui-trace                      # Folded summary of local interaction trace (~/.seek/ui-trace.jsonl)
 seek ui-trace --rows --since 24h   # Raw rows (newest first) from the last day
 seek keys list                     # Show active keybindings

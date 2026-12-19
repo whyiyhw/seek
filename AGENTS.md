@@ -55,7 +55,7 @@ DeepSeek charges ~10× less per token on cache hits. The cache key is an **exact
 
 - **Two orthogonal axes**: `Preference` (`PrefDeny` / `PrefAsk` / `PrefYolo` — how strict) and `Workflow` (`WorkflowNone` / `WorkflowPlanAnalyze` / `WorkflowPlanExecute` — which ceremony). `Check` runs workflow first; `WorkflowPlanAnalyze` is terminal and stays read-only **even under yolo**.
 - **State extensions**: `preApproved` (plan-execute step fast-path, cleared on every exit), `alwaysAllow` / `alwaysDeny` (per-Kind session allow/deny lists, last answer wins, both cleared on any pref/workflow change; deny refuses only where Ask would prompt), `Action.ReadOnly` (set only by `internal/tools/bash/readonly.go`).
-- `Action.Display` is render-only — `Check` never reads it. Need richer y/N text? Extend `Display`, not `Action`.
+- `Action.Display` is render data — the gate reads only its identity fields, pinned in `internal/guards` (`DisplayReads`). Need richer y/N text? Extend `Display`, not `Action`.
 - **Denials are tool results (`permission.ErrDenied`), never fatal errors** — the model must see "denied, here's why" to recover the turn.
 - Prefer a flag (`Action.ReadOnly`) or a tool-owned gate (git subcommand whitelist, webfetch URL gate) over a new `Kind`; a new workflow is one `case` in `Check`.
 - Full lifecycle and rationale: [`docs/agents-detail.md`](docs/agents-detail.md) § Permission model and `docs/prd/feature-permission-refactor.md`.
@@ -68,7 +68,7 @@ Self-recovery first — "ask the user" is the LAST resort. Read the error (the h
 
 - **Stdlib first.** `pkg/deepseek` has zero external deps.
 - **Tool JSON schemas are package-level `[]byte` constants** — identical bytes across turns are what let the prefix cache hit.
-- **Tool schemas must not expose parameters that let the model bypass output size limits** (`read` limit ≤ 200, `grep` `max_matches` default 20, `propose` ≤ 20 steps). Reject values above a safety-critical max with a clear error.
+- **Tool schemas must not expose parameters that let the model bypass output size limits** (`read` limit ≤ 200, `grep` `max_matches` default 20, `propose` ≤ 20 steps). Every `integer` carries `maximum`, every `array` `maxItems`, runtime-checked (`guards.SchemaMaximaViolations`). Reject values above a safety-critical max with a clear error.
 - **New tools** live at `internal/tools/<name>/` with a `New(...)` constructor; inject `*permission.Policy` if the tool can mutate the filesystem or shell, `*askuser.Policy` if it wants user choice. Descriptions are tuned through [`eval/README.md`](eval/README.md).
 - **Sink interfaces: don't break the main contract — add OPTIONAL sibling interfaces** and upcast at the call site (`if r, ok := sink.(FooReporter); ok { … }`).
 - **Wire-format strings are contracts when something parses them**: additions go AFTER the closing token (`[plan: approved] (auto-approve-per-step)`), and a new variant gets a `HasPrefix` test.

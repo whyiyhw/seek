@@ -27,6 +27,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/whyiyhw/seek/internal/acp"
@@ -43,21 +44,106 @@ func acpAutoCompactAt() func(model string) int {
 	return cfg.AutoCompactThreshold
 }
 
-// acpCompactThought is the reasoning-region text a client sees while and
-// after the lane compacts. agent_thought_chunk, not agent_message_chunk:
-// the notice is process, and it must not be glued onto the answer text.
+// acpCompactMarker is the lane's compaction-marker channel state: whether
+// the client advertised `clientCapabilities.session.compaction` at
+// initialize — the schema's MUST gate for compaction_update (see
+// internal/acp/compaction.go) — plus the process-local counter minting one
+// compactionId per attempt. One per ACP server; nil in a test literal reads
+// as "not advertised".
+type acpCompactMarker struct {
+	mu         sync.Mutex
+	advertised bool
+	seq        uint64
+}
+
+func newACPCompactMarker() *acpCompactMarker { return &acpCompactMarker{} }
+
+// arm records the handshake's answer. Called from Initialize (the serial
+// read loop), read later from the prompt goroutine.
+func (m *acpCompactMarker) arm(on bool) {
+	m.mu.Lock()
+	m.advertised = on
+	m.mu.Unlock()
+}
+
+func (m *acpCompactMarker) enabled() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.advertised
+}
+
+// nextID mints the Agent-owned compaction id (schema: "unique within the
+// session"). The session-id prefix keeps ids readable in a trace.
+func (m *acpCompactMarker) nextID(sessionID string) string {
+	m.mu.Lock()
+	m.seq++
+	n := m.seq
+	m.mu.Unlock()
+	return fmt.Sprintf("%s-compact-%d", sessionID, n)
+}
+
+// newCompactID mints one compaction id; nil marker (hand-built test
+// literals) still yields a usable id for the fallback messageId.
+func (b *acpBackend) newCompactID(sessionID string) string {
+	if b.compactMarker == nil {
+		return sessionID + "-compact"
+	}
+	return b.compactMarker.nextID(sessionID)
+}
+
+// compactNotice is the ONE place the lane tells the client a compaction
+// started / finished / failed / was cancelled. Two shapes, one gate:
 //
-// The wording carries one fact the frame cannot: compaction runs only
-// AFTER the turn's answer, so the turn is finished, not cut off. A client
-// renders the notice as a trailing "Thinking" block below the answer, and
-// "the conversation continues from a summary" there read as "interrupted,
-// it will resume" — a Paseo user waited, then typed 继续 to restart an
-// agent that had finished 40 minutes earlier (2026-12-18).
-func acpCompactThought(sessionID, text string) acp.SessionUpdate {
-	return acp.SessionUpdate{SessionID: sessionID, Update: map[string]any{
-		"sessionUpdate": "agent_thought_chunk",
+//   - client advertised `session.compaction` → a protocol
+//     `compaction_update` keyed by compactID (in_progress → completed /
+//     failed / cancelled), which a client renders as its own compaction
+//     marker (the "正在压缩…" divider Paseo shows for Claude);
+//   - otherwise → a plain `agent_message_chunk` carrying its own messageId,
+//     i.e. a separate visible assistant message. NOT agent_thought_chunk:
+//     Paseo folds thought chunks into a reasoning item whose text is hidden
+//     as collapsed reasoning, so the notice vanished from the timeline; and
+//     a distinct messageId keeps the chunk from gluing onto the answer text.
+//
+// The wording carries one fact the frame cannot: compaction runs only AFTER
+// the turn's answer, so the turn is finished, not cut off ("the
+// conversation continues from a summary" read as "interrupted, it will
+// resume" — a Paseo user waited, then typed 继续 to restart an agent that
+// had finished 40 minutes earlier, 2026-12-18).
+//
+// status cancelled carries no text: a non-advertised client gets nothing
+// (the turn is ending cancelled), while an advertised one gets the terminal
+// status so a marker opened by in_progress does not spin forever.
+func (b *acpBackend) compactNotice(sessionID, compactID, status, text string, sendU func(acp.SessionUpdate)) {
+	if compactID == "" {
+		return
+	}
+	if b.compactMarker.enabled() {
+		var u acp.CompactionUpdate
+		var ok bool
+		switch status {
+		case acp.CompactionCompleted:
+			u, ok = acp.NewCompactionUpdate(true, compactID, status, text, "")
+		case acp.CompactionFailed:
+			u, ok = acp.NewCompactionUpdate(true, compactID, status, "", text)
+		default: // in_progress / cancelled carry no summary or error
+			u, ok = acp.NewCompactionUpdate(true, compactID, status, "", "")
+		}
+		if ok {
+			sendU(acp.SessionUpdate{SessionID: sessionID, Update: u})
+		}
+		return
+	}
+	if text == "" {
+		return
+	}
+	sendU(acp.SessionUpdate{SessionID: sessionID, Update: map[string]any{
+		"sessionUpdate": "agent_message_chunk",
+		"messageId":     compactID + ":" + status,
 		"content":       map[string]any{"type": "text", "text": text},
-	}}
+	}})
 }
 
 // maybeAutoCompact judges the configured trigger against last (the final
@@ -82,7 +168,8 @@ func (b *acpBackend) maybeAutoCompact(ctx context.Context, sessionID string, las
 		return
 	}
 
-	sendU(acpCompactThought(sessionID, fmt.Sprintf("Context reached %d tokens (auto-compact at %d). The answer above is complete; summarising the conversation for your next message (usually under a minute)…", used, at)))
+	id := b.newCompactID(sessionID)
+	b.compactNotice(sessionID, id, acp.CompactionInProgress, fmt.Sprintf("Context reached %d tokens (auto-compact at %d). The answer above is complete; summarising the conversation for your next message (usually under a minute)…", used, at), sendU)
 	b.hooks.NotifyPreCompact(ctx, hooks.PreCompactEvent{Trigger: "auto"})
 
 	sumCtx, cancel := context.WithTimeout(ctx, summariseCeiling)
@@ -90,10 +177,11 @@ func (b *acpBackend) maybeAutoCompact(ctx context.Context, sessionID string, las
 	summary, usage, err := b.ag.Summarise(sumCtx)
 	if ctx.Err() != nil { // the user cancelled while the summary was in flight
 		fmt.Fprintf(os.Stderr, "acp: auto-compact cancelled with the turn (session left unchanged)\n")
+		b.compactNotice(sessionID, id, acp.CompactionCancelled, "", sendU)
 		return
 	}
 	if err != nil {
-		b.warnCompact(sessionID, sendU, err)
+		b.warnCompact(sessionID, id, sendU, err)
 		return
 	}
 
@@ -109,7 +197,7 @@ func (b *acpBackend) maybeAutoCompact(ctx context.Context, sessionID string, las
 	live.Effort = b.ag.Effort()
 	archive, err := compact.InPlace(&live, b.store, b.ag, summary)
 	if archive == nil {
-		b.warnCompact(sessionID, sendU, err)
+		b.warnCompact(sessionID, id, sendU, err)
 		return
 	}
 	b.mu.Lock()
@@ -126,15 +214,15 @@ func (b *acpBackend) maybeAutoCompact(ctx context.Context, sessionID string, las
 	}
 	fmt.Fprintf(os.Stderr, "acp: compacted session %s: full history archived as %s (%d prompt + %d completion tokens)\n",
 		live.ID, archive.ID, usage.PromptTokens, usage.CompletionTokens)
-	sendU(acpCompactThought(sessionID, fmt.Sprintf("Context compacted. This turn is finished — nothing was interrupted and nothing will auto-resume; your next message continues from the summary. Full history archived as session %s.", archive.ID)))
+	b.compactNotice(sessionID, id, acp.CompactionCompleted, fmt.Sprintf("Context compacted. This turn is finished — nothing was interrupted and nothing will auto-resume; your next message continues from the summary. Full history archived as session %s.", archive.ID), sendU)
 }
 
 // warnCompact reports a failed attempt on stderr and, briefly, to the
 // client. The session was left unchanged; the next completed turn judges
 // the trigger again.
-func (b *acpBackend) warnCompact(sessionID string, sendU func(acp.SessionUpdate), err error) {
+func (b *acpBackend) warnCompact(sessionID, compactID string, sendU func(acp.SessionUpdate), err error) {
 	fmt.Fprintf(os.Stderr, "acp: warning: auto-compact failed (session left unchanged): %v\n", err)
-	sendU(acpCompactThought(sessionID, "Auto-compact failed. This turn is finished; your next message continues the conversation unchanged."))
+	b.compactNotice(sessionID, compactID, acp.CompactionFailed, "Auto-compact failed. This turn is finished; your next message continues the conversation unchanged.", sendU)
 }
 
 // midTurnSummariseTimeout bounds the mid-turn summariser call: a 400k
@@ -161,17 +249,21 @@ func (b *acpBackend) armMidTurnCompact() {
 //
 // A turn already cancelled gets neither: the agent has given up on this
 // attempt, so a hook and a "will continue" notice would both be false.
-func (b *acpBackend) startMidTurnCompact(ctx context.Context, sessionID string, e agent.CompactStart, sendU func(acp.SessionUpdate)) {
+// Returns the compaction id the end notice must close ("" when nothing was
+// announced — a turn already cancelled gets neither the hook nor a marker).
+func (b *acpBackend) startMidTurnCompact(ctx context.Context, sessionID string, e agent.CompactStart, sendU func(acp.SessionUpdate)) string {
 	if ctx.Err() != nil {
 		e.Ready()
-		return
+		return ""
 	}
 	b.hooks.NotifyPreCompact(ctx, hooks.PreCompactEvent{Trigger: "auto"})
 	e.Ready()
 	if ctx.Err() != nil { // cancelled while the hook ran
-		return
+		return ""
 	}
-	sendU(acpCompactThought(sessionID, fmt.Sprintf("Context reached %d tokens mid-task (auto-compact at %d) — compacting; the turn will continue automatically…", e.Used, e.At)))
+	id := b.newCompactID(sessionID)
+	b.compactNotice(sessionID, id, acp.CompactionInProgress, fmt.Sprintf("Context reached %d tokens mid-task (auto-compact at %d) — compacting; the turn will continue automatically…", e.Used, e.At), sendU)
+	return id
 }
 
 // handleMidTurnCommit answers agent.CompactCommit on the event goroutine —
@@ -231,17 +323,21 @@ func (b *acpBackend) handleMidTurnCommit(ctx context.Context, e agent.CompactCom
 // and the client is told where the full history went.
 // A failure on a cancelled turn says nothing: the turn is ending, not
 // "continuing without compaction".
-func (b *acpBackend) endMidTurnCompact(ctx context.Context, sessionID, archiveID string, e agent.CompactEnd, sendU func(acp.SessionUpdate)) {
+func (b *acpBackend) endMidTurnCompact(ctx context.Context, sessionID, compactID, archiveID string, e agent.CompactEnd, sendU func(acp.SessionUpdate)) {
 	if e.Err != nil {
 		if ctx.Err() != nil {
+			// No "failed" text on a cancelled turn, but a marker opened by
+			// CompactStart still needs its terminal status or a client
+			// advertising the channel spins on it forever.
+			b.compactNotice(sessionID, compactID, acp.CompactionCancelled, "", sendU)
 			return
 		}
 		fmt.Fprintf(os.Stderr, "acp: warning: mid-turn compaction failed (continuing uncompacted): %v\n", e.Err)
-		sendU(acpCompactThought(sessionID, "Auto-compact failed mid-task; continuing without compaction."))
+		b.compactNotice(sessionID, compactID, acp.CompactionFailed, "Auto-compact failed mid-task; continuing without compaction.", sendU)
 		return
 	}
 	for _, u := range b.ctxMeter.update(sessionID, b.ag.Model(), deepseek.Usage{PromptTokens: e.Estimate}) {
 		sendU(u)
 	}
-	sendU(acpCompactThought(sessionID, fmt.Sprintf("Context compacted — continuing the task. Full history archived as session %s.", archiveID)))
+	b.compactNotice(sessionID, compactID, acp.CompactionCompleted, fmt.Sprintf("Context compacted — continuing the task. Full history archived as session %s.", archiveID), sendU)
 }

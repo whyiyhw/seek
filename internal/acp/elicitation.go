@@ -47,18 +47,35 @@ const (
 // describes loses nothing.
 //
 // The struct is deliberately small: seek gates on `elicitation.form`
-// (the ask_user lane) and `terminal` (the terminal channel — see
-// SupportsTerminal in terminal.go). fs is carried for trace readability
-// only; nothing reads it.
+// (the ask_user lane), `terminal` (the terminal channel — see
+// SupportsTerminal in terminal.go) and `session.compaction` (the
+// experimental compaction_update channel — see compaction.go). fs is
+// carried for trace readability only; nothing reads it.
 type ClientCapabilities struct {
 	Elicitation *ElicitationCapabilities `json:"elicitation,omitempty"`
 	// Terminal is the client's terminal-channel advertisement (schema:
 	// ClientCapabilities.terminal). Read through SupportsTerminal (the
 	// gate), never directly: the _meta switch can revoke it.
 	Terminal bool `json:"terminal,omitempty"`
+	// Session carries session-scoped capabilities (schema:
+	// ClientCapabilities.session → ClientSessionCapabilities). Only the
+	// experimental `compaction` member is read (compaction.go).
+	Session *ClientSessionCapabilities `json:"session,omitempty"`
 	// Meta carries the client's `_meta` object raw; the terminal lane
 	// reads the `terminal_output` kill switch out of it (terminal.go).
 	Meta map[string]json.RawMessage `json:"_meta,omitempty"`
+}
+
+// ClientSessionCapabilities mirrors ClientSessionCapabilities. The members
+// are OBJECTS where presence ({} on the wire) means supported; a JSON null
+// or an omitted member decodes to a nil pointer — both spell "not
+// advertised" in the schema.
+type ClientSessionCapabilities struct {
+	// Compaction gates the experimental compaction_update /
+	// compaction_summary_chunk session updates (compaction.go). Raw JSON
+	// object so only presence is read; the schema's CompactionCapabilities
+	// is an open record (`z.record(z.string(), z.unknown())`).
+	Compaction json.RawMessage `json:"compaction,omitempty"`
 }
 
 // ElicitationCapabilities mirrors the schema: an OBJECT whose sub-fields

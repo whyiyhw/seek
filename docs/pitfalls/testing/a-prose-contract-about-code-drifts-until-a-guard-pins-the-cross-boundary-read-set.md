@@ -1,0 +1,6 @@
+### A prose contract about code drifts until a guard pins the cross-boundary read set
+- **Saw**: `AGENTS.md` / `docs/agents-detail.md` said "`Action.Display` is render-only — `Check` never reads it", but `planAnalyzeGate` and `prefGate` read `Display.MCPTool`, `Display.MemoryName`, `Display.SkillName` (malformed-action checks and denial text). Nothing failed; the claim was simply wrong for years.
+- **Why**: the split (e9896fa4) moved fields into `Display` and then kept adding reads (`Display.MCPTool`, `Display.MemoryName`, `Display.SkillName`, `Display.MCPServer`) in the gate helpers; prose is not re-read when code changes.
+- **Fix**: `guards.DisplayReads` (`internal/guards/contracts.go`) lists every `x.Display.<Field>` read in internal/permission and pins the exact set in `contracts_test.go`; AGENTS.md / agents-detail.md now say "render data, identity fields pinned".
+- **Lesson**: when a doc says "X never reads Y", the only durable form is a test that enumerates the reads and fails on a new one — the claim is about a *future* change, so pin the set two ways.
+- **Refs**: `internal/guards/contracts.go:DisplayReads`, `internal/guards/contracts_test.go:displayReadsPinned`, `internal/permission/permission.go:prefGate`, `docs/agents-detail.md`

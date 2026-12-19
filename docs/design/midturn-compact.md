@@ -129,7 +129,7 @@ agent **不落盘、不自调 `Reset`**。等 ack 期间 agent goroutine 不持 
 
 消费循环新增三个分支：
 
-- `CompactStart`：触发 PreCompact hook（`Trigger: "auto"`，与回合尾一致，在摘要**之前**），随后 `e.Ready()` 放行摘要，并发思考区提示：`Context reached N tokens mid-task (auto-compact at M) — compacting; the turn will continue automatically…`
+- `CompactStart`：触发 PreCompact hook（`Trigger: "auto"`，与回合尾一致，在摘要**之前**），随后 `e.Ready()` 放行摘要，并发压缩提示：`Context reached N tokens mid-task (auto-compact at M) — compacting; the turn will continue automatically…`（能力门控：客户端声明 `session.compaction` 时发 `compaction_update` `in_progress` 并返回该 `compactionId`；否则发独立可见的 `agent_message_chunk`，见 `internal/acp/compaction.go`）
 - `CompactCommit` → `handleMidTurnCommit`：
   - **先查 `ctx.Err()`**：已取消就 `Ack(ctx.Err())`，什么都不写。
   - 否则作为**一个整体**跑完：拷贝会话槽 → `InPlaceMidTurn` → 在 `b.mu` 下只回写压缩负责的字段 → `ctxMeter.reset()` → Ack。
@@ -138,8 +138,9 @@ agent **不落盘、不自调 `Reset`**。等 ack 期间 agent goroutine 不持 
     - `archive != nil` 但 live 保存失败（Reset 已发生）→ stderr 记一条警告，然后 `Ack(nil)`。与回合尾 `maybeAutoCompact` 的处理一致，下一次 `saveTurn` 会重写 live 文件。
 - `CompactEnd`：
   - 回合已取消时 `CompactStart` 只放行、不触发 hook 不发提示，失败的 `CompactEnd` 不发提示（回合正在以 cancelled 结束，「继续跑」是假话）。
-- 成功：按 `Estimate` 补发一帧 `usage_update`（客户端仪表立即回落），再发 `Context compacted — continuing the task. Full history archived as session <id>.`
-  - 失败：`Auto-compact failed mid-task; continuing without compaction.`
+- 成功后：按 `Estimate` 补发一帧 `usage_update`（客户端仪表立即回落），再以同一 `compactionId` 发终态 `completed`（摘要文本 `Context compacted — continuing the task. Full history archived as session <id>.`）；未声明能力的客户端发独立可见的 `agent_message_chunk`。
+  - 失败：`failed` 终态（`error` 文本 `Auto-compact failed mid-task; continuing without compaction.`）。
+  - 回合已取消：已打开的 `in_progress` 标记必须关掉（`cancelled`，不带文本），避免客户端一直转圈；未声明能力的客户端什么都不发。
 
 ### 3.6 防风暴（agent 内，单个 Prompt 作用域）
 

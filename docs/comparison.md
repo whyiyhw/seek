@@ -122,7 +122,7 @@
 | 功能 | Claude Code | Seek | 状态 | 说明 |
 |---|---|---|---|---|
 | 生命周期 hooks（会话开始/结束） | ✅ | ✅ | **对等** | Seek：`hooks.Registry` 含 `SessionStart`、`SessionEnd`、`PrePromptHook` |
-| Pre/post 命令 hooks | ✅ | ✅ **v0.4.1** | **对等** | Seek：`.seek/hooks.toml` 可配置 `pre_tool` deny + 五个 observer |
+| Pre/post 命令 hooks | ✅ | ✅ **v0.4.1+** | **对等** | Seek：`.seek/hooks.toml` 可配置 11 个事件（`pre_tool` deny + 10 个 observer / 授权注入）加声明式 `[deny]` 段 |
 | 插件系统 | ✅ | ❌ **缺失** | — | Claude Code 有插件市场和依赖管理 |
 | 插件 hints / 依赖 | ✅ | ❌ **缺失** | — | 包管理器式插件元数据 |
 
@@ -143,7 +143,7 @@
 | GitHub PR 工作流 | ✅ | 🔶 **等效替代** | Claude Code 通过 `gh` CLI + Bash 创建/审查/合并 PR（无独立的 `/pr-create` 斜杠命令）；Seek 同样可通过 `gh` 经 `bash` 工具达成，但缺少为 PR 流程专门优化的 prompt/skill |
 | Worktree 管理 | ✅ | ✅ **v0.6.0** | **对等** | Seek：`enter_worktree` / `exit_worktree` 工具 + `seek worktree list/gc` CLI + `/worktrees` TUI 面板；`exit if_dirty=discard` 把 work 暂存到 `refs/seek/discarded/<ts>` 防误删 |
 | Tab 补全（TUI 命令） | ✅ | ✅ **v0.4.x (M9.5)** | **对等** | Seek：斜杠命令 Tab 补全；唯一匹配直接 accept，多匹配填到最长公共前缀 |
-| Shell 命令 hooks | ✅ | ✅ **v0.4.1** | **对等** | Seek：`.seek/hooks.toml` 可配置 `pre_tool` deny + 五个 observer |
+| Shell 命令 hooks | ✅ | ✅ **v0.4.1+** | **对等** | Seek：`.seek/hooks.toml` 可配置 11 个事件（`pre_tool` deny + 10 个 observer / 授权注入）加声明式 `[deny]` 段 |
 
 **小结**：开发工作流剩余差距收敛到 **PR 流程优化 prompt** 和 **云端 ultra review**。自动 git checkpoint、文件级 undo/redo 已在 v0.4.0 补齐，斜杠命令 Tab 补全在 v0.4.x（M9.5）补齐，worktree 管理在 v0.6.0 补齐（与下方 §10 子代理强耦合）。
 
@@ -254,7 +254,7 @@
 |---|---|---|---|
 | **🟢 已交付** | 工作流 | **自动 git checkpoint** | v0.4.0：每 turn 首次破坏前自动 git ref 快照 |
 | **🟢 已交付** | 工作流 | **文件级 checkpoint（undo/redo）** | v0.4.0：content-addressed CAS undo/redo，`/undo` `/redo` |
-| **🟢 已交付** | Hooks | **Pre/post 命令 hooks** | v0.4.1：`.seek/hooks.toml` 可配置，`pre_tool` deny + 五个 observer |
+| **🟢 已交付** | Hooks | **Pre/post 命令 hooks** | v0.4.1+：`.seek/hooks.toml` 可配置 11 个事件（`pre_tool` deny + 10 个 observer / 授权注入）加 `[deny]` |
 | **🟢 已交付** | UI | **Tab 补全（斜杠命令）** | v0.4.x（M9.5）：唯一匹配 accept、多匹配填最长公共前缀 |
 | **🟢 已交付** | UI | **快捷键绑定** | v0.4.x（M9.4）：`~/.seek/keybindings.toml` + `keys check` 校验 |
 | **🟢 已交付** | Agent | **子代理 / `agent` 工具 + 3 个内置 type** | v0.6.0（v5 柱 G）：`agent` 工具 + `explore/plan/general-purpose` 模板 + 父子权限单调收紧 + cost 累加 + `/agents` TUI 面板 |

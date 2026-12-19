@@ -465,3 +465,24 @@ func tail(s string, n int) string {
 	}
 	return "..." + s[len(s)-n:]
 }
+
+// TestExecute_TooManyArgsRejected: the schema's args maxItems is
+// advisory to the model; a runaway arg slice must be rejected with a
+// clear error instead of being handed to exec.
+func TestExecute_TooManyArgsRejected(t *testing.T) {
+	tooMany := make([]string, maxArgs+1)
+	for i := range tooMany {
+		tooMany[i] = "--oneline"
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"subcommand": "log",
+		"args":       tooMany,
+	})
+	_, err := Tool{}.Execute(context.Background(), raw)
+	if err == nil {
+		t.Fatal("expected error for args > maxItems")
+	}
+	if !strings.Contains(err.Error(), "too many args") {
+		t.Errorf("wrong error message: %v", err)
+	}
+}

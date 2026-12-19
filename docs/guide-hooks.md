@@ -69,6 +69,58 @@ commands = ["git clean -fdx", "git reset --hard"]  # 不可回滚的命令
 - **空串不是规则**：`Validate` 报警告、Gate 丢弃——空模式会命中一切，永不执行。
 - **子代理**：随共享 Registry 下发（`CloneWithout` 快照带上），同 shell `pre_tool`。
 
+## 2c. Shell hook 配置与 `SEEK_*` 环境变量
+
+两个文件，同一套 schema：`~/.seek/hooks.toml`（用户级，无 trust 门）与 `<project>/.seek/hooks.toml`（项目级，首次访问问信 + sha256 追踪改动）。合并序：**项目级先、用户级后**，各自按声明顺序串行。所有 shell 事件都是顶层数组表：
+
+```toml
+[[pre_tool]]                            # 唯一能 deny 的事件
+name        = "block-kubectl"
+command     = 'case "$SEEK_TOOL_ARGS_JSON" in *kubectl*) echo "use helm instead"; exit 1;; esac'
+match       = { tool = "bash" }         # 仅 pre_tool / post_tool 有效；省略或 "*" = 全部工具
+timeout_ms  = 3000                      # 默认 5000；pre_tool 超时按 deny
+
+[[post_tool]]                           # 观察器：退出码/stdout 只进 audit，永不进 prompt
+name    = "log-edits"
+command = 'echo "$SEEK_TOOL_NAME $SEEK_TOOL_EXIT_OK" >> .seek/tool.log'
+match   = { tool = "edit" }
+
+[[pre_prompt]]                          # 观察器：stdout 弃置（注入走 §2 的 pre_prompt_inject）
+name    = "heartbeat"
+command = "date -u +%FT%TZ >> /tmp/seek-turns"
+```
+
+- **字段**：`name`、`command` 必填（缺任一 → 启动告警并丢弃该条）；`match.tool` 是精确工具名或 `*`，**不支持 glob**；`timeout_ms` 默认 5000（`pre_tool` 超时 = deny，其余事件超时只记 audit）；`max_bytes` 仅对 `pre_prompt_inject` 有意义（默认 2048，上限 8192）。
+- **执行**：`bash -c <command>`，cwd = 项目路径，stdin 为空，继承 seek 进程环境（不脱敏——hook 是你自己写的 shell）。静态检查 `bash -n` 失败的 hook 启动时告警并跳过（`seek hooks list` 标 skipped）。
+- **退出码与 stdout 去向**：
+
+| 事件 | 退出 0 | 退出 ≠ 0 | 超时 | stdout 去向 |
+|---|---|---|---|---|
+| `pre_tool` | 放行，跑下一个 hook | **deny**（trim 后的 stdout = 拒绝理由；空则 `hook "…" exited with code N`） | **deny** | 仅作 deny 理由 |
+| `pre_prompt_inject` | 注入 prompt（见 §2） | 丢弃本条 stdout，跑下一个，不阻断 turn | 同左 | 经 `<context type="hook">` 注前沿 |
+| 其余 9 个事件（`post_tool` `pre_prompt` `session_start` `session_end` `subagent_start` `subagent_stop` `stop` `pre_compact` `notification`） | 无返回 | 仅 audit | 仅 audit | 弃置，永不进 prompt |
+
+- **环境变量**：缺失字段为空字符串。全部事件带基座五项：
+
+| 变量 | 内容 | 哪些事件额外填 |
+|---|---|---|
+| `SEEK_VERSION` | 当前 seek 版本 | 全部 |
+| `SEEK_SESSION_ID` | 当前 session ID | 全部 |
+| `SEEK_PROJECT_ID` | 16 字符项目 ID | 全部 |
+| `SEEK_PROJECT_PATH` | 项目绝对路径 | 全部 |
+| `SEEK_EVENT` | 事件名 | 全部 |
+| `SEEK_TOOL_NAME` | 工具名 | `pre_tool` / `post_tool` |
+| `SEEK_TOOL_ARGS_JSON` | 工具参数紧凑单行 JSON（空 → 空串；非法 JSON 原样 trim 透传） | `pre_tool` / `post_tool` |
+| `SEEK_TOOL_RESULT` | 最多 4096 字节，超限截断并附 ` [truncated]` | `post_tool` |
+| `SEEK_TOOL_EXIT_OK` | `"1"` 工具无错 / `"0"` 出错 | `post_tool` |
+| `SEEK_SUBAGENT_SID` / `_TYPE` / `_DESC` | 子代理 id / 类型 / 描述 | `subagent_start` / `subagent_stop` |
+| `SEEK_SUBAGENT_STATUS` / `_TURNS` / `_TOKENS` | `completed` / `failed` / `killed` / `orphaned`；回合数；prompt+completion token 和 | `subagent_stop` |
+| `SEEK_STOP_TURNS` / `SEEK_STOP_FINISH` | 本回合 model turn 数；`stop` / `length` / `canceled` / `error` / `max_turns` | `stop` |
+| `SEEK_COMPACT_TRIGGER` | `manual` / `auto` | `pre_compact` |
+| `SEEK_NOTIFY_KIND` / `SEEK_NOTIFY_TITLE` | `os` / `ask_user`；通知标题 | `notification` |
+
+`seek hooks check --event <event> [--tool <t>]` 可 dry-run 某事件（带 tool 名）会命中哪些 hook（不执行）。
+
 ## 3. Hook 类型 / Hook kinds
 
 两类 hooks，在类型层面区分，以便前缀缓存的安全性在编译时得到保证：
@@ -104,6 +156,7 @@ Observer 接口无返回值——签名本身保证它们碰不到 prompt 字节
 - **后台完成通知**（`internal/subagent.Notifier`）——`PrePrompt` 将后台子代理结果注入父会话（父专属，子代理经 `CloneWithout` 剥离）
 - **授权 shell 注入**（`internal/hooks.InjectRunner`）——`PrePrompt` 将 `pre_prompt_inject` 的 stdout 注入前沿（上节）
 - **声明式拒绝**（`internal/hooks.DenyRunner`）——`PreToolUse` 把 hooks.toml `[deny]` 的字面规则匹配到工具入参，进程内、不执行（§2b）
+- **技能自动蒸馏**（`internal/skilldistill.AutoHook`）——`SessionStart` 观察器，按会话计数节流触发后台蒸馏草稿；默认关闭，`SEEK_AUTO_SKILL_DISTILL` 开启，`SEEK_SKILL_DISTILL_MODEL` 可切模型。草稿落 `~/.seek/skills/.drafts/`，绝不自动安装
 
 ---
 

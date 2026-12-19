@@ -3,6 +3,7 @@ package memorytool
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/whyiyhw/seek/internal/memory"
 	"github.com/whyiyhw/seek/internal/tools"
@@ -16,7 +17,7 @@ var observeSchema = []byte(`{
     "name":    {"type": "string", "description": "kebab-case unique key."},
     "tagline": {"type": "string", "description": "One line shown in the M-index: a reusable lesson or decision, not a bug report."},
     "content": {"type": "string", "description": "Full rationale: what was decided, why, alternatives rejected. ≤500 words."},
-    "tags":    {"type": "array", "items": {"type": "string"}, "description": "Optional tags; the FIRST tag sets the entry's M-index group."}
+    "tags":    {"type": "array", "maxItems": 10, "items": {"type": "string"}, "description": "Optional tags; the FIRST tag sets the entry's M-index group."}
   },
   "required": ["name", "tagline", "content"],
   "additionalProperties": false
@@ -67,6 +68,9 @@ func (t Observe) Execute(ctx context.Context, raw json.RawMessage) (string, erro
 		if missing.val == "" {
 			return "", tools.MissingField("memory_observe", missing.field, raw, missing.field)
 		}
+	}
+	if len(a.Tags) > maxTags {
+		return "", fmt.Errorf("memory_observe: too many tags (got %d, max %d)", len(a.Tags), maxTags)
 	}
 
 	if t.project == nil {

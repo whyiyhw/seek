@@ -290,3 +290,54 @@ func mustPolicy(t *testing.T) *permission.Policy {
 	}
 	return p
 }
+
+// TestRemember_TooManyTagsRejected: the schema's tags maxItems is
+// advisory to the model; an oversized tag list must be rejected before
+// the permission prompt and the write.
+func TestRemember_TooManyTagsRejected(t *testing.T) {
+	p := setupProject(t)
+	policy, _ := permission.New(t.TempDir(), permission.PrefYolo)
+	tool := NewRemember(p, policy)
+	tags := make([]string, maxTags+1)
+	for i := range tags {
+		tags[i] = "t"
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"name": "too-many-tags", "tagline": "t", "content": "c", "tags": tags,
+	})
+	_, err := tool.Execute(context.Background(), raw)
+	if err == nil {
+		t.Fatal("expected error for tags > maxItems")
+	}
+	if !strings.Contains(err.Error(), "too many tags") {
+		t.Errorf("wrong error message: %v", err)
+	}
+	if _, ok := p.Get("too-many-tags"); ok {
+		t.Errorf("rejected entry should not have been stored")
+	}
+}
+
+// TestObserve_TooManyTagsRejected: same bound on the observe lane; the
+// enqueue must not be called.
+func TestObserve_TooManyTagsRejected(t *testing.T) {
+	p := setupProject(t)
+	enqueued := false
+	tool := NewObserve(p, func(context.Context, memory.Entry) { enqueued = true })
+	tags := make([]string, maxTags+1)
+	for i := range tags {
+		tags[i] = "t"
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"name": "too-many-tags", "tagline": "t", "content": "c", "tags": tags,
+	})
+	_, err := tool.Execute(context.Background(), raw)
+	if err == nil {
+		t.Fatal("expected error for tags > maxItems")
+	}
+	if !strings.Contains(err.Error(), "too many tags") {
+		t.Errorf("wrong error message: %v", err)
+	}
+	if enqueued {
+		t.Error("rejected observe must not enqueue")
+	}
+}
