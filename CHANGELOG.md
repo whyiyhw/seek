@@ -8,6 +8,7 @@
 - c_5hdekz：seek·安全：把已有的 OS 沙箱接线到 yolo 车道（它现在只挡写，不挡读）
 - c_ueixka：seek·安全：hooks.toml 加声明式 [deny] 段（把「不可回滚」写成可审计的数据，而不是一段 shell）
 - c_w5afz4：ACP：multi-select 改用 titled 变体（items.anyOf），让人话标签真的上屏
+- c_ple2ns：seek·安全：工具输出按**值**脱敏（只认 childenv 已判定的凭证变量名所对应的值），接在 buildToolResultMsg 这一个汇聚点——密钥一旦进 transcript 就永久留存
 
 ## v0.17.1（2026-12-18）
 
