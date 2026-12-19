@@ -629,7 +629,9 @@ This repo's own tuning history:
 
 首个基线报告：[`eval/transcript-baseline/2026-11-19.md`](transcript-baseline/2026-11-19.md)
 （含四个关键数字：重复率 6.16% / read 重读率 67.99% / 翻页占比 92.00% /
-offset 步长 `+50` 991 次）。
+offset 步长 `+50` 991 次）。第二份快照
+[`eval/transcript-baseline/2026-12-19.md`](transcript-baseline/2026-12-19.md)
+加入下面三节的新口径（usage / 空会话 / subagent）与 1197 会话的读数。
 
 ### 口径定义（复算以 `scripts/transcript-stats` 的头注释为唯一真源）
 
@@ -651,6 +653,9 @@ offset 步长 `+50` 991 次）。
 | `chains.child_head_rate` | 子会话前 `CHAIN_WINDOW_CALLS`(=10) 个 tool_call 里、参数路径命中「父会话读过的文件集合」的 read 数 / 同期 read 数。压缩的代价是信息丢失，最先表现为「刚读过的又读一遍」 |
 | `chains.baseline` | 参照系：同 cwd、无 `parent_id`、**且不是任何链的父会话**的聚合 `Σ(次数−1)/read`。父会话不算——它本身就是被压缩掉的那段历史 |
 | 分组 | 指标同时按 `model × created_at[:7]` 汇总——5 月 v0.x 时代占 82% 的调用量，不分组会把版本混杂读成趋势 |
+| `usage` | 每个会话 header 的 `usage` 累计块（`deepseek.Usage` 同名五键：`prompt_tokens` / `completion_tokens` / `total_tokens` / `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`）按会话求和；缺失或全 0 = 未计量会话，**不进 `usage.sessions`**。`cache_hit_rate` = `Σhit / (Σhit + Σmiss)`（与 `deepseek.Usage.HitRatio` 同式，不是 `hit/prompt`），并同样按 model×月份分组 |
+| `empty_sessions` | transcript 实解析 `tool_calls=0` 的会话单独计数（按是否出现过 assistant 消息拆 `no_assistant` / `assistant_no_tools`），**不混进** `nonempty_calls_per_session` 均值。全量 `calls_per_session` 与 `nonempty_calls_per_session` 两行并列打印——引用「每会话调用数」必须说明用的哪一行 |
+| `subagents` | 折 `projects/*/subagents.jsonl`（`--projects-dir` 可参数化；默认 `sessions` 同级 `projects/`）：按 `sub_sid` 折叠，终态取**最后出现的终态事件**（实测有 `orphaned → completed` 的补写，先终态先赢会把它错计 orphaned；`notified` 只是注解不改状态）；`states` 六态计数、`success_rate` = `completed / sub_sids`（active 也占分母）、`failed_reasons` 按 `reason`、`failed_causes` 按 `spawn_error` 的 `cause`（旧事件无该字段 → `(unset)`）、`tokens` 只汇总 completed 的 `prompt/completion/cache_hit`。没有索引文件时整段为 0 并打印空态说明，不是崩 |
 
 读取侧纪律：权限受限文件跳过并计数（`skipped_files`）；解析失败行计数
 （`malformed_lines`）而不中断；数据路径可参数化（`--sessions-dir`）供 fixture

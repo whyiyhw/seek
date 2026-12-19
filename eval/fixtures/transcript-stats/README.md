@@ -83,6 +83,62 @@ mktemp 目录再跑，退出即删）。
 baseline 会让参照系变成 25.00%，因为父会话本身就是被压缩掉的那段历史，
 它的 read 不属于「没压缩的会话长什么样」。
 
+## `usage-empty/` — header `usage` 汇总、空会话、非空分布
+
+4 条 v3 会话，同样**独立子目录**（不混进上面「四形态」的封闭断言组）：
+
+| 文件 | 形状 | 覆盖的断言 |
+|---|---|---|
+| `metered-a.jsonl` / `metered-b.jsonl` | 各 1 个 tool_call；header `usage`：flash 1000/900/100（prompt / hit / miss）+ completion 20；pro 500/100/400 + completion 5 | 汇总 5 键 + `cache_hit_rate` = 1000/(1000+500) = **66.67%** |
+| `empty-no-assistant.jsonl` | 只有 system + user，`turns: 0` | 空会话 `no_assistant` |
+| `empty-assistant-no-tools.jsonl` | 有 assistant 回复但 `tool_calls: 0` | 空会话 `assistant_no_tools` |
+
+期望数字（`--selftest` 逐项断言）：
+
+| 指标 | 值 | 口径 |
+|---|---|---|
+| `usage.sessions` | 2 / 4 | 带非零 usage 的会话数 / 总会话数 |
+| `usage.cache_hit_rate` | **66.67%** | `Σ hit / (Σ hit + Σ miss)`，不是 `hit / prompt` |
+| 分组命中率 flash / pro | **90.0% / 20.0%** | 按 `model × 月份` 分组各自算，不被总量加权抹平（合并算会得到 66.67% 一个数，两个模型差距离散即丢信号） |
+| `empty_sessions.sessions` | 2 | `no_assistant` 1 + `assistant_no_tools` 1 |
+| `calls_per_session.mean`（全量） | 0.50 | 2 次调用 / 4 会话——被空壳稀释 |
+| `nonempty_calls_per_session.mean` | **1.00** | 2 次调用 / 2 个非空会话——这是「模型一轮干多少活」的真实均值 |
+
+反向验证：把空会话也计入非空均值 → `nonempty.mean` 1.0 → 0.5 转红；按总量算分组命中率
+（两组都写 66.67%）→ `usage.group.flash` / `usage.group.pro` 转红。
+
+## `subagents/` — `projects/*/subagents.jsonl` 折叠
+
+`projA/subagents.jsonl` + `projB/subagents.jsonl`：8 个 `sub_sid`，1 条损坏行（`not-json`，
+计入 `malformed`），`projB` 证明扫描跨项目目录。
+
+| `sub_sid` | 事件序列 | 折叠结果 |
+|---|---|---|
+| sub-1 | started → completed（tokens 100/10/80） | completed |
+| sub-2 | started → failed(`reason: spawn_error`, `cause: rate_limit`) | failed，cause 有值 |
+| sub-3 | started → failed(`reason: spawn_error`，**无 cause**) | failed，fold 成 `(unset)`（老事件 additive） |
+| sub-4 | started → failed(`reason: canceled`) | failed，无 cause |
+| sub-5 | started → **orphaned → completed**（tokens 200/20/150） | **completed**（终态取最后出现的终态事件；实测数据里有 2 条这种补写） |
+| sub-6 | started → notified（无终态） | active（background，还在飞） |
+| sub-7 | started → completed（tokens 50/5/40）→ notified | completed |
+| sub-8 | started → failed(`cause: route_mismatch`) | failed |
+
+期望数字（`--selftest` 逐项断言）：
+
+| 指标 | 值 | 口径 |
+|---|---|---|
+| files / malformed | 2 / 1 | 扫到的 `subagents.jsonl` 数 / 解析失败行数 |
+| `sub_sids` | 8 | 按 `sub_sid` 去重，只算出现过 `started` 的 |
+| states | completed 3 / failed 4 / active 1（其余 0） | 每条取**最后出现的终态**；未终态的 started 计 active |
+| `success_rate` | **37.50%** | `completed / sub_sids` = 3/8（不是 completed/(completed+failed)=3/7——active 也占分母） |
+| `failed_reasons` | spawn_error 3 / canceled 1 | 原样折叠 `reason`，不改 wire 闭集 |
+| `failed_causes` | rate_limit 1 / `(unset)` 1 / route_mismatch 1 | canceled 那条不贡献 cause；`(unset)` 显式成键，证明是老事件而不是丢失 |
+| tokens | prompt 350 / completion 35 / cache_hit 270 | 只汇总终态 completed 的，failed/active 不计 |
+
+空态（无事件）：`sub_sids=0`、`success_rate=0.0`，render 输出「没有 subagents.jsonl / 没有 started」
+的说明而不是裸 0 表。反向验证：终态改成「First terminal wins」 → sub-5 的 completed 变
+orphaned（states、success_rate 两项转红）。
+
 ## 加样例的规矩
 
 新增形态（例如 `list_dir` 的重复、`grep` 的翻页）要同时改
