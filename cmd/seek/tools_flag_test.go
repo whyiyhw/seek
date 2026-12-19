@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whyiyhw/seek/internal/sandbox"
 	"github.com/whyiyhw/seek/internal/session"
 	"github.com/whyiyhw/seek/internal/tools"
 )
@@ -272,6 +273,14 @@ var (
 // otherwise clean it up from under the next test), so it lands in its
 // own temp dir removed when the whole test binary exits.
 func TestMain(m *testing.M) {
+	// On Linux the yolo-lane sandbox confines via a Landlock re-exec
+	// trampoline whose host must be this binary (main() makes the shipped
+	// seek a host; a test binary reaches the same bash tool in-process —
+	// TestSubagentYoloSandbox_ConfinesChildBash). Without the hook
+	// sandbox.Argv fails closed (exit 127), so the "write inside cwd"
+	// leg never ran: ubuntu-only red, macOS seatbelt hides it because it
+	// wraps with sandbox-exec instead of re-exec'ing os.Executable().
+	sandbox.RunTrampolineIfRequested()
 	// The ACP MCP passthrough tests re-enter this binary as a fake MCP
 	// server over stdio (cmd/seek/acp_mcp_test.go: stubMCPMain). Mirrors
 	// internal/controlplane's `-p` stub dispatch: intercept before

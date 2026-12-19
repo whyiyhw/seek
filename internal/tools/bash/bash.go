@@ -365,6 +365,21 @@ func (t Tool) sandboxOptions() *sandbox.Options {
 	return t.sandbox
 }
 
+// cmdExeCmdLine builds the raw CreateProcess command line for
+// `cmd.exe /C <command>`: `cmd.exe /S /C "<command>"`.
+//
+// os/exec joins Args with CommandLineToArgvW quoting (syscall.EscapeArg),
+// which escapes an embedded `"` as `\"`. cmd.exe does not treat
+// backslash as an escape, so `echo ran > "C:\dir\f"` reached cmd as
+// `cmd.exe /C "echo ran > \"C:\dir\f\""`: cmd stripped the outer pair,
+// took the backslashes literally, and the redirect target became
+// `\C:\dir\f\` — the file was never written (windows CI: acp_deny_e2e
+// sentinels never appeared). With /S, cmd strips exactly the outer
+// quotes and runs the text in between verbatim — the documented /S rule.
+func cmdExeCmdLine(command string) string {
+	return `cmd.exe /S /C "` + command + `"`
+}
+
 // shellArgv builds the argv for command, wrapped in the OS sandbox when
 // opt is non-nil. Off-sandbox it's the plain `/bin/sh -c` (or cmd.exe)
 // argv, so the existing exec machinery (Setsid + process-group kill) is
@@ -532,6 +547,7 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
 		cmd = exec.CommandContext(cctx, shell, shArgs...)
+		useRawCmdLine(cmd, shArgs)
 	} else {
 		// We use exec.Command (NOT CommandContext) on Unix because
 		// exec.CommandContext only kills the direct child PID when the
@@ -709,6 +725,7 @@ func (t Tool) runBackground(execCommand, shownCommand string, strippedCD bool, s
 
 	shell, shArgs := t.shellArgv(execCommand, sb)
 	cmd := exec.Command(shell, shArgs...)
+	useRawCmdLine(cmd, shArgs)
 	if cwd := t.policy.CWD(); cwd != "" {
 		cmd.Dir = cwd
 	}

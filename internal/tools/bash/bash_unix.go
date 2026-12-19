@@ -7,6 +7,11 @@ import (
 	"syscall"
 )
 
+// useRawCmdLine is a no-op outside Windows: os/exec's argv join is
+// exactly what /bin/sh -c expects (see bash_windows.go for why cmd.exe
+// cannot take the same join).
+func useRawCmdLine(cmd *exec.Cmd, shellArgs []string) {}
+
 // detachStdin ensures the child process can't read from the controlling
 // terminal (/dev/tty) directly. Without this, commands that open /dev/tty
 // (sudo, ssh, git credential helpers, docker login, npm init, etc.) steal
