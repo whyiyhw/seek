@@ -29,13 +29,13 @@ var schemaBytes = []byte(`{
   "properties": {
     "path":   {"type": "string", "description": "Absolute or repo-relative path to the file."},
     "offset": {"type": "integer", "description": "1-based line number to start from. Defaults to 1. Use with successive calls to page through a file.", "minimum": 1, "maximum": 1000000},
-    "limit":  {"type": "integer", "minimum": 1, "maximum": 200, "default": 200, "description": "Maximum lines to return (capped at 200). Defaults to 200. Small files (<= 32 KiB) are always returned whole regardless of limit."}
+    "limit":  {"type": "integer", "minimum": 1, "maximum": 200, "default": 200, "description": "Maximum lines to return (capped at 200). Defaults to 200. Small files (<= 32 KiB) are returned whole only when limit is omitted; an explicit limit is always honored."}
   },
   "required": ["path"],
   "additionalProperties": false
 }`)
 
-const description = "Read lines from a file (with 1-based line numbers). Small files (<= 32 KiB) are returned WHOLE in one call. Larger files: accepts optional limit (default 200, max 200) and offset (default 1); the header reports the total ('EOF at line N') when the read reached the end, so you never need a probing read. Over-long single lines are elided in-band. Use grep to locate the exact range first, then read(offset=N, limit=N) to retrieve it. OR list a directory's immediate entries when the path is a directory. For deeper recursion or to show hidden entries, use list_dir explicitly. Images (png/jpg/gif/webp) are shown to vision-capable models."
+const description = "Read lines from a file (with 1-based line numbers). Small files (<= 32 KiB) are returned WHOLE in one call when limit is omitted. Accepts optional limit (default 200, max 200) and offset (default 1); an explicit limit is always honored (small files included). The header reports the total ('EOF at line N') when the read reached the end, so you never need a probing read. Over-long single lines are elided in-band. Use grep to locate the exact range first, then read(offset=N, limit=N) to retrieve it. OR list a directory's immediate entries when the path is a directory. For deeper recursion or to show hidden entries, use list_dir explicitly. Images (png/jpg/gif/webp) are shown to vision-capable models."
 
 // Args is the decoded argument struct for `read`.
 type Args struct {
@@ -53,8 +53,9 @@ const (
 	// than scanning a pathologically large line count.
 	maxOffset = 1000000
 	// defaultWholeReadBytes: regular files at or below this size are
-	// emitted whole in one call regardless of limit/offset semantics
-	// (offset still applies). 32 KiB is the measured sweet spot from the
+	// emitted whole in one call when the caller omitted limit (an explicit
+	// limit is honored — see the whole := line in Execute; offset still
+	// applies). 32 KiB is the measured sweet spot from the
 	// read-tool A/B eval (docs/test-plan-read-tool.md §7.0/§7.2 — 16 KiB
 	// left case C cost 0.3% short of the H1 gate; 64 KiB cost more than
 	// 32 KiB because the model wrote longer answers).
@@ -133,6 +134,15 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 	// so Go zero-value is 0). Reject values above the configured maximum
 	// — the schema's maximum should catch this, but if the model ignores
 	// it, error clearly.
+	//
+	// limitGiven remembers whether the caller ASKED for a window: the
+	// whole-read fast path below only applies when limit was omitted. An
+	// explicit limit (the per-turn workflow reminder says limit≤50) must
+	// be honored or the model's own windowing instruction is silently
+	// discarded — measured 2026-12-18/19: 532 of 1,115 reads (48%) got
+	// more lines than they asked for, 3.56 MB (48% of all read output)
+	// beyond the requested window.
+	limitGiven := a.Limit > 0
 	if a.Limit == 0 {
 		a.Limit = t.maxLimit
 	} else if a.Limit > t.maxLimit {
@@ -172,7 +182,9 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 	// I2: small regular files are emitted whole in one call — the model
 	// should never need to page a file that fits in a single response,
 	// and a whole read is what qualifies as "seen" for the write guard.
-	whole := info.Mode().IsRegular() && info.Size() <= int64(t.wholeReadBytes)
+	// Only when the caller omitted limit: an explicit limit is honored
+	// (a window request is an instruction, not a hint).
+	whole := !limitGiven && info.Mode().IsRegular() && info.Size() <= int64(t.wholeReadBytes)
 	limit := a.Limit
 	if whole {
 		limit = 1 << 30
