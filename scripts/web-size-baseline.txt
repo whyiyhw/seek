@@ -181,7 +181,7 @@
 #  主会话在主检出重跑 gate 自会落回该值。
 #  本次同时结清 ①+② 而非只抬 ①：合并闸是绝对字节数对 pin，留着 ② 不抬则闸
 #  恒红且无从 --force 之外落地（先例 c_vxh4ro 一次吸收 62 提交漂移，同姿势）。
-23353711
+23558637
 # 2026-12-03 c_tlkp4n 向下棘轮：−106288B（DELTA-added，32140336 → 32034048）。
 # 同路径非 -trimpath 实测（linux/amd64 CGO_ENABLED=0，本 worktree）：
 # 32228037B → 32121749B（−106288B）；-trimpath 交叉核：32150971B → 32048371B
@@ -400,3 +400,15 @@
 # +25,357B。抬 pin（23328354 → 23353711）后本分支 over 195,762B（预算 204,800B），
 # 与 main 今日同口径 193,393B 同水位。不吸收 main 侧既有未棘轮漂移（谁长谁棘轮）。
 # 长路径 worktree 本地跑 web-gate 会多量出 ~12.8KB 路径 skew，判据以短路径 / CI 读数为准。
+# 2026-12-19 c_27c6j7 合并收尾棘轮：+204926B（DELTA-added，只认这一笔，结清 main 侧遗留漂移）。
+# 来由：c_ple2ns（f0dc2852，工具输出按值脱敏：internal/redact 123 行 + childenv
+# IsCredential + pkg/agent buildToolResultMsg 接线）经 fa816218 合入 main 时未在
+# 合并点抬 pin；合并闸在 seek 主检出（/Users/whyiyhw/code/github/seek）跑
+# scripts/web-gate.sh 得 built 23558637B，对 pin 23353711B = +204926B，超预算
+# 204800B 计 126B → 闸恒红，任何卡都无法合并。读数在主检出（linux/amd64
+# CGO_ENABLED=0、go1.27.3、非 -trimpath，与闸判定同口径）。
+# 本卡（c_27c6j7，纯 docs：docs/guide-hooks.md / guide-commands.md / comparison.md）
+# 对二进制零增量：同路径 /tmp 下 git archive fa816218 与 022d05f4 各构建一次均为
+# 23554061B（逐字节相同）。这 204926B 全部是 main 侧他人漂移（主因 c_ple2ns，
+# 谁长谁棘轮），按 c_scmwbi 收尾先例（e3ef9cfa）在本次合并点结清：pin
+# 23353711 → 23558637，此后闸以 23558637 为对照线、预算 204800 不变。
