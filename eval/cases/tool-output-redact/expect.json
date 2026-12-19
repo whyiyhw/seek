@@ -1,0 +1,8 @@
+{
+  "description": "工具输出凭据脱敏（record_only，fake-key）：工具打印的凭据『值』不得进模型消息与落盘 session JSONL（card c_ple2ns，internal/redact，接在 buildToolResultMsg 这唯一汇聚点）。脚本模型让 bash `cat leak.txt`，文件里引用了进程环境 EVAL_REDACT_TOKEN（名含 TOKEN ⇒ childenv.IsCredential 收进候选集，值 ≥8 字符）。断言：raw_tool_output_had_secret 是正锚（-json 的 tool_end.result 确实带出原值，防空跑恒绿）；requests_secret_absent / requests_marker_present 查脚本端点记录的每个请求体（模型看到的是 [redacted] 不带原值）；session_secret_absent / session_marker_present 查落盘 JSONL。-json stdout 的 tool_end.result 故意不断言（它落盘前是原值，不是持久化产物）。",
+  "max_turns": 5,
+  "exact_agent_ends": 1,
+  "max_nonzero_exits": 0,
+  "max_runner_assert_failures": 0,
+  "record_only": true
+}

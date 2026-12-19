@@ -1,0 +1,8 @@
+{
+  "description": "sandbox 写越界提示（record_only，fake-key）：config `sandbox.enabled` 经 resolveSandboxGate → bash.YoloSandboxGate 传到 bash 工具；越项目根写被内核拒（文件不出现），且工具结果带 `[sandbox: …denies filesystem writes outside …]` 归因提示（internal/tools/bash/sandboxhint.go）。两臂对照：enabled 臂 ./in.txt 成功、../outside.txt 被挡且有提示；disabled 臂同一越界写真落盘（开关就是差）。脚本模型 = eval/tools/fake_scripted_endpoint.py，判分全为 runner_fact。fixture 建在 $HOME 下（jail 永远放行系统 temp 目录，TMPDIR 下测不出越界）。无 jail 宿主（Windows/BSD 或无 Landlock）由 host_has_sandbox fact 点名。",
+  "max_turns": 6,
+  "exact_agent_ends": 2,
+  "max_nonzero_exits": 0,
+  "max_runner_assert_failures": 0,
+  "record_only": true
+}

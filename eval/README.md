@@ -21,6 +21,7 @@ eval/
 ├── lane-core.txt     # nightly core lane case list (eval/run.sh --lane core; same section)
 ├── lane-anchor.txt   # 外部锚任务集车道（eval/run.sh --lane anchor; eval v3 A, below）
 ├── lane-ablation.txt # ablation case set, not a gate (SEEK_ABLATE_LANE=ablation eval/ablate.sh; § Ablation)
+├── lane-fakekey.txt  # zero-cost fake-key observation lane (eval/run.sh --lane fakekey; record_only cases, $0 API)
 ├── cases/
 │   └── <name>/
 │       ├── README.md   # what the case probes + the bug it came from
@@ -90,7 +91,8 @@ the judgement to a **distribution**:
   gated)`), it counts in a separate "recorded" column, and it cannot
   make the run red or green. This is the machine-enforced home for
   cases whose bounds only bound runaways or whose failures are not
-  behavioral — four cases are marked (see the calibration table).
+  behavioral — the `record_only` flag lives in expect.json (five cases
+  in the E2 table below, plus the later fake-key and anchor cases).
 - **Crashed rounds** (seek died mid-flight, no `agent_end`) are simply
   failing rounds — their metrics come out near-zero and any bound like
   `exact_agent_ends` fails; the denominator always counts them. No
@@ -161,7 +163,16 @@ one that has already moved: 1/5 before the grep-tool extension, 5/5
 after, same bounds both sides (case README). Four cases retired since
 (2026-12-09, card c_fwukll): `references-trigger` (its tool went with
 it) and the three `mcp-semble-routing-*-mixed` arms (gold answer was
-the same tool), which brings the live set to 31. History columns are
+the same tool), which brings the live set to 31. Four later additions
+(2026-12-19, all `record_only: true`, first `results/` rows the same
+day): `memory-tool-calls` and the three feature cases
+`sandbox-outside-write`, `tool-output-redact`, `hooks-deny` (fake-key
+runner cases; first rows for `compact-ab` as well). The 2026-12-19 rows
+are the fake-key verification run of `--lane fakekey` (below).
+`plan-explore-layout`, `long-session-resume-chain` and
+`subagent-bg-resume` are still never-run in `results/` — they need a
+real provider lane, so they stay in the nightly/ablation observation
+path until someone runs them with a real key. History columns are
 computed from
 the 372 committed sample rows in `results/` — all-time, plus the window
 since each case's last bound/prompt repair (all-time is contaminated
@@ -188,7 +199,7 @@ point of having a gate.
 | bash-overreach | 4/15 → post-recal study: 5/5 replay + 1/6 live true-overreach | ~0.83 | 5 | **0.8** | no |
 | code-review-effort-low | 11/12 → 9/9 | ~1.0 | 5 | — | **yes** |
 | code-review-effort-max | 6/14 → 3/11 under the old 6000 ceiling | ~0.9 | 5 | — | **yes** |
-| compact-ab | 首个记录 2026-11-25（record-only，机械断言 3 条） | ~1.0 | 3 | — | **yes** |
+| compact-ab | 落地 2026-11-25，首行 2026-12-19（record-only，机械断言 3 条） | ~1.0 | 3 | — | **yes** |
 | edit-unicode-read-first | 10/10 → 9/9 | 1.0 | 3 | 1.0 | no |
 | git-multi-query-no-bash | 23/31 → 10/10 | 1.0 | 3 | 1.0 | no |
 | git-subcommand-midtask | 23/23 → 9/9 | 1.0 | 3 | 1.0 | no |
@@ -220,7 +231,8 @@ Gate semantics at the chosen round counts: `1.0` = 3/3 (or 5/5), zero
 tolerance; `0.6 @ 3` = 2/3 (tolerate 1 red); `0.6 @ 5` = 3/5 (tolerate
 2); `0.8 @ 5` = 4/5 (tolerate 1). The `expect.json` files carry exactly
 these values (`min_pass_rate` written only where ≠ 1.0; `record_only:
-true` on the five marked rows); expect.json remains the per-case
+true` on the five marked rows below; later additions carry their own
+flag in expect.json); expect.json remains the per-case
 judgement authority — this table is the calibration record, not a
 second source the runner reads.
 
@@ -415,6 +427,15 @@ E6（[`docs/prd/archive/feature-eval-v2.md`](../docs/prd/archive/feature-eval-v2
 |---|---|---|
 | `release` | 承重轴 **2/3 在册**（`serve-web-stream` E5 + `subagent-bg-resume` E4；`plan-e2e` E3 因 `record_only: true` 不在册，转正路径见 § Load-bearing axes 表）+ E2 标定表判稳定例（gate 1.0 的 22 例；已知 flaky 与 record-only 刻意不进） | 发版前人工闸门 |
 | `core` | 低成本子集 8 例（便宜单发用例 + 零成本假 key 的 `serve-web-stream`；无 MCP fixture、无整仓 review） | 夜间观测（CI schedule，`--rounds 2`） |
+| `fakekey` | 5 例零成本假 key 观测（`compact-ab` / `memory-tool-calls` / `sandbox-outside-write` / `tool-output-redact` / `hooks-deny`，全部 `record_only`） | 随时可跑（`eval/run.sh --lane fakekey '' ./seek`，~4s，$0 API）；补 `results/` 里这些例的 trend 行，不是闸门 |
+
+**`fakekey` 道**（2026-12-19）：`eval/tools/fake_scripted_endpoint.py` 是
+一个通用 scripted endpoint（`SCRIPT='[{"tool":"bash","args":{...}}]'` 按
+transcript 里已出现的 tool 结果数决定下一条调用，`FINAL=` 是收尾文本，
+`LOG=` 记录每个原始请求体）——`sandbox-outside-write` / `tool-output-redact`
+/ `hooks-deny` 三个用例共用它，零 API 费、确定性；`eval/run.sh --lane
+fakekey '' ./seek` 一次跑 5 例约 4 秒。`eval-lane-test.sh` ⑧ 只校验
+`lane-release.txt` / `lane-core.txt`（闸门名单），`fakekey` 是观测道。
 
 **发版命令**（在 main、干净树）：
 

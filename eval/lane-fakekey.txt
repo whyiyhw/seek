@@ -1,0 +1,25 @@
+# eval/lane-fakekey.txt — zero-cost fake-key observation lane case list.
+#
+# Consumed by: eval/run.sh --lane fakekey [--rounds N] (ad-hoc; NOT the CI
+# nightly core lane). All entries run against local scripted endpoints
+# (eval/tools/fake_scripted_endpoint.py, fake_memory_endpoint.py,
+# compact-ab-endpoint.py) with fake keys — $0 API, deterministic, ~seconds
+# each. Every one is record_only: true (observation, never a gate) — the
+# release lane's no-record-only invariant (eval-lane-test ⑨) does not
+# apply here because this list is not a gate lane, and the CI streak gate
+# reads only eval/lane-core.txt.
+#
+# Purpose: give the fake-key observation cases that never had a committed
+# result row (2026-12-19: compact-ab / memory-tool-calls / the three new
+# feature cases) a lane to run regularly so trend-report.md stays fresh
+# without spending subscription quota.
+#
+# Format: one case name per line; '#' comments and blank lines are
+# ignored; every entry must name an existing eval/cases/<name>/ dir or
+# run.sh exits 2 before running anything.
+
+compact-ab
+memory-tool-calls
+sandbox-outside-write
+tool-output-redact
+hooks-deny
