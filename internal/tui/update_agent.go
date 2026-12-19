@@ -709,6 +709,21 @@ func (m *Model) applyAgentEvent(ev agent.Event) []tea.Cmd {
 		// Stats footer at turn boundary — gives the user visible
 		// "checkpoints" in history for long sessions.
 		cmds = append(cmds, m.appendHistory(m.renderTurnFooter()))
+		m.midTurnStart = time.Time{}
+
+	case agent.CompactStart:
+		// Mid-turn compaction (midturn.go): the agent's round is blocked on
+		// this handshake. The PreCompact hook fires off the Update goroutine
+		// inside the returned Cmd; Ready() releases the summariser call.
+		cmds = append(cmds, m.handleMidTurnCompactStart(e)...)
+
+	case agent.CompactCommit:
+		// Synchronous on purpose: the agent waits for Ack, and the
+		// fork-snapshot + Reset must finish before the round's next request.
+		cmds = append(cmds, m.handleMidTurnCompactCommit(e)...)
+
+	case agent.CompactEnd:
+		cmds = append(cmds, m.handleMidTurnCompactEnd(e)...)
 
 	case agent.ErrorEvent:
 		m.lastErr = e.Err

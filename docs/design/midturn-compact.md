@@ -4,7 +4,7 @@
 |---|---|
 | 主题 | mid-turn auto-compact：回合内越过（有效）压缩阈值时压缩，并在同一回合自动续跑 |
 | 创建 | 2026-12-17 |
-| 状态 | done（第一批：ACP lane；第二批 TUI、第三批 print/json 未开始） |
+| 状态 | done（第一批 ACP 2026-12-18；第二批 TUI、第三批 print/json 2026-12-19 统一，卡 c_tmtksv） |
 | 批准记录 | 2026-12-17 用户批准第一批步骤 1–4（「d0 做，实施吧」）；D0 做，D1–D7 按 §8 倾向。Web Gemini 事前咨询未做（桥未运行，用户未选起桥，按未做记录）。2026-12-18 用户确认按现状发布（含 §3 实施偏离与 web-gate pin 抬升），随 v0.17.1 发版 |
 
 ## 八关进度
@@ -67,15 +67,15 @@
 
 ## 3. 方案设计
 
-### 3.1 开启方式：setter，只在 ACP 调
+### 3.1 开启方式：setter，只在答握手的车道调
 
 - `pkg/agent` 新增 `func (a *Agent) SetMidTurnCompact(c *MidTurnCompact)`，nil 表示关。
 - `MidTurnCompact{At func(model string) int; SummariseTimeout time.Duration}`，**不放进 `Config`**，`rebuildAgentConfig` 也不会复制它。
-- 唯一调用点是 `cmd/seek/acp_compact.go` 里的 helper `(b *acpBackend) armMidTurnCompact()`：`b.store == nil`（`--no-save`）或 `b.autoCompactAt == nil` 时不调用（`runACP` 已把 `o.autoCompactAt` 拷进 `b`）。
-- `armMidTurnCompact` 只由 `runACP` 调用；`At` 用 `b.autoCompactAt`，不重读配置。
+- 唯一调用点是 `cmd/seek/compact_midturn.go` 的共享 helper `armLaneMidTurnCompact(ag, store, noSave, at)`（`noSave` / `store == nil` / `at == nil` 时不调用）。
+- 它的调用者（2026-12-19 统一后，卡 c_tmtksv）：`acp_compact.go:armMidTurnCompact`（ACP）、`main.go:run` 的 TUI 入口与 `RebuildAgent` 闭包（TUI——重建的 agent 要重新武装，因为 setter 不是 Config 字段）、`main.go:runPrint`、`main.go:runJSON`（print/json，`ec.noSave` 或 `ec.threshold == nil` 时不武装）。
 - guard（验收 9）用 `go/ast` 按**所在函数**判定，按文件判定不行，因为 `mainCfg`、`runACP`、ACP 消费循环都在 `main.go` 里：
-  - 非测试代码中 `SetMidTurnCompact(` 的唯一调用者是 `armMidTurnCompact`；
-  - `armMidTurnCompact` 的唯一调用者是 `runACP`。
+  - 非测试代码中 `SetMidTurnCompact(` 的唯一调用者是 `armLaneMidTurnCompact`；
+  - `armLaneMidTurnCompact` 的调用者集合固定为上面五个（`internal/guards/midturn_test.go` 钉住）。
 
 ### 3.2 触发判定（agent 侧）
 
@@ -182,7 +182,7 @@ agent **不落盘、不自调 `Reset`**。等 ack 期间 agent goroutine 不持 
 
 ## 4. 不做什么
 
-- 第一批不改 TUI、print/json、RPC、goal lane（D1；setter 不在那些 lane 调用）。
+- 第一批不改 TUI、print/json、RPC、goal lane（D1；setter 不在那些 lane 调用）。——**2026-12-19 更新（c_tmtksv）**：用户拍板统一行为，TUI 与 print/json 已接入（fork 子会话形态：`ForkSnapshotMidTurn`，父会话保留完整历史，回合在子会话上续跑；ACP 仍是原地 `InPlaceMidTurn`）；RPC / goal lane 仍不接（未答握手）。
 - 子代理不做中途压缩（`subagent_glue.go` 自建 config，不调用 setter）。
 - 不新增配置项（D4），沿用 `auto_compact` / `$SEEK_AUTO_COMPACT`。
 - 不改回合尾压缩的触发逻辑，也不在本方案修回合尾压缩丢 plan 状态的既有问题（另开卡）。
@@ -233,6 +233,8 @@ agent **不落盘、不自调 `Reset`**。等 ack 期间 agent goroutine 不持 
 19. 本 plan 状态字段改 done。
 
 **验收对照（第一批）**：1 `TestMidTurn_CompactsAndContinuesSameRound`、`TestACPMidTurn_CompactsAndFinishesTheTurn`；2 `…ReadingCountsAppendedBatch`；3 `…EffectiveThreshold`；4 `…CancelDuringSummaryLeavesHistory`、`…CancelDuringCommitWaitsForAck`、`…CancelWhileLaneNeverReady`、`TestACPMidTurn_HandlerSeesCancelWritesNothing`、`…CancelAfterHandlerStartsCompactsWhole`、`…CancelDuringSummary`；5 `…SummaryFailureStopsAttempts`、`…AttemptCapAndTailTooBig`；6 `…SummariseTimeout`；7 `…UnarmedAndUnfiredBytesIdentical`、`TestACPMidTurn_NotArmedWithoutStore`；8 `internal/compact` midturn 测试 + `TestACPMidTurn_ArchiveSaveFailure…`、`…LiveSaveFailureStillCompacted`；9 `TestGuardMidTurnCompactArmedOnlyByACP` + 夹具 `TestGuardCallSites_FixtureCatchesExtraCaller`；10 `internal/compact/midturn_test.go`、`…InjectedMessageSurvivesAndIsQuoted`、`…TailIndexSurvivesCompactionThenOverflow`；11 `TestMachineUserKind_RecognizesEveryKind` 表项、`TestACPMidTurn_ReplayHidesContinuation`；12 `…OverflowFallbackRetriesOnce`、`…OverflowFallbackSecondTier`、`…Overflow413WithoutOverflowWords`、`…OverflowTwiceSurfaces`、`…OverflowWordsWithoutOverflowStatusDoNotCompact`、三个 provider 的 `HTTPStatusOf` 测试；13 `TestACPMidTurn_CompactsAndFinishesTheTurn`；14 `TestACPMidTurn_FirstNewSessionDuringSummaryKeepsCWD`；15 `TestSummariserPrompt_Pinned`；16 见八关表第 6 关；17 文档已改；18 已跑。
+
+**验收对照（第二批 / 第三批，c_tmtksv）**：TUI — `internal/tui/midturn_test.go` 的 `TestMidTurn_TUICompactsAndContinues`（真 agent + httptest，阈值 5000，3 轮工具回合，第 2 轮越阈，摘要恰 1 次，第 3 轮请求 = MidTurnBootstrap 布局，以 AgentEnd 收尾，滚动区两行提示，PreCompact 恰 1 次 auto，父/子两份 transcript）与 `TestMidTurn_TUIUnarmedStaysPut`；print/json — `cmd/seek/compact_midturn_test.go` 的 `TestRunJSON_MidTurnCompactsAndContinues`（另断言 `compact` 行与 `agent_end.session_id` = child）、`TestRunPrint_MidTurnCompactsAndContinues`（child.Turns 归零）、`TestRunPrint_MidTurnUnarmedBytesIdentical`（未武装 / 武装未触发请求逐字节一致）、`TestRunJSON_MidTurnNoSaveNeverArms`；guard 改名 `TestGuardMidTurnCompactArmedOnlyByHandshakeLanes`（白名单五个调用点，夹具保留）。
 
 ## 6. 任务拆解（第一批）
 
@@ -306,8 +308,8 @@ agent **不落盘、不自调 `Reset`**。等 ack 期间 agent goroutine 不持 
 | 步骤 3 | 0.6 天 |
 | 步骤 4 | 0.4 天（含真实模型重放） |
 | **第一批合计** | **约 2.9 天** |
-| 第二批 TUI（另批） | 约 1 天，先做探针：`ForkSnapshot` 在流式中途换会话 id，TUI 状态能不能跟上 |
-| 第三批 print/json（另批） | 约 0.5 天 |
+| 第二批 TUI（2026-12-19，c_tmtksv） | `internal/tui/midturn.go`：三个事件分支；`handleMidTurnCompactCommit` 同步 `ForkSnapshotMidTurn` → 采纳 child + `resetSessionCounters` → tracker Record+Seal → `compactedMsgs` → trace → Ack；PreCompact 在 tea.Cmd 里跑完再 `Ready()`。武装点：`cmd/seek/main.go` 的 TUI 入口与 `RebuildAgent`（setter 不是 Config 字段，重建的 agent 要重新武装）。探针结论：流式中途换 `m.opts.Session` 后状态栏 / 持久化 / `--list` 都跟着 `m.opts.Session` 走，无需额外状态 |
+| 第三批 print/json（2026-12-19，c_tmtksv） | `cmd/seek/compact_midturn.go`：`midTurnStart` / `midTurnCommit`（`ForkSnapshotMidTurn`，Ack 语义同 ACP：归档成功即 Ack(nil)）/ `midTurnEnd`；`runPrint` / `runJSON` 开头 `armLaneMidTurnCompact`（`ec.noSave` 或阈值 nil 时不武装），消费循环加三分支；json 在 Commit 发 `compact` 行（Trigger auto、SessionID=child、SnapshotID=parent），`agent_end.session_id` 自然指向 child；child 计数归零（预压缩的 turns/toolCalls 不算给子会话） |
 
 ## 8. 待拍板的决策点
 

@@ -172,3 +172,29 @@ func InPlaceMidTurn(live *session.Session, store *session.Store, ag History, sum
 	// backing array with the archived one.
 	return inPlace(live, store, ag, history, MidTurnBootstrap(summary, cont, MidTurnCarry(before), tail))
 }
+
+// ForkSnapshotMidTurn is ForkSnapshot for a turn still in flight (the TUI
+// and print/json lanes): the conversation moves to a fresh CHILD session
+// (parent untouched in memory, intact on disk under its own id), and the
+// agent is reset onto MidTurnBootstrap so the running turn can send its
+// next request at once. On disk the child carries the compacted head
+// (summary turn, plan carry, ack, continuation, tail) with ParentID →
+// parent; the parent keeps the full history.
+//
+// Validation (blank summary, tail index) happens before the first write:
+// a bad tail index or a blank summary returns (nil, err) with nothing
+// touched.
+func ForkSnapshotMidTurn(parent *session.Session, store *session.Store, ag History, summary string, cont deepseek.Message, tailFrom int, fill Fill, afterFork func(*session.Session)) (*session.Session, error) {
+	if parent == nil || store == nil || ag == nil {
+		return nil, fmt.Errorf("compact: mid-turn compaction needs a session, a store and an agent")
+	}
+	if err := Usable(summary); err != nil {
+		return nil, err
+	}
+	history := ag.Messages()
+	before, tail, err := splitTail(history, tailFrom)
+	if err != nil {
+		return nil, err
+	}
+	return forkSnapshot(parent, store, ag, history, MidTurnBootstrap(summary, cont, MidTurnCarry(before), tail), fill, afterFork)
+}

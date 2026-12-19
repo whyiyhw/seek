@@ -12,6 +12,7 @@
 - c_27c6j7：seek 文档：hooks 指南补 SEEK_* 环境变量表与 toml schema，修 CLI/observer 计数漂移
 - c_vdcv4j：ACP：压缩提示走能力门控 compaction_update + 可见文本回退
 - c_effcrr：fix(opencodeauth): 新机器首次 auth opencode 写盘丢 token（atomicfile 父目录未建）
+- c_tmtksv：回合中途自动压缩统一到 TUI + print/json（midturn-compact 第二/三批）
 
 ## v0.17.1（2026-12-18）
 

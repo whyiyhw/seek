@@ -498,6 +498,11 @@ type Model struct {
 	// on every turn, paying a full summariser request each time.
 	compactedMsgs int
 
+	// midTurnStart is when the in-flight mid-turn compaction was announced
+	// (CompactStart) — the dur_ms its ui-trace row carries. Zero between
+	// compactions; cleared at commit/end.
+	midTurnStart time.Time
+
 	// cancelStream cancels the context that backs the in-flight
 	// agent.Prompt. Triggered by Esc; cleared on streamEndMsg.
 	cancelStream context.CancelFunc
