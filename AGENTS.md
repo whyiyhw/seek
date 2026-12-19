@@ -55,7 +55,7 @@ DeepSeek charges ~10× less per token on cache hits. The cache key is an **exact
 
 - **Two orthogonal axes**: `Preference` (`PrefDeny` / `PrefAsk` / `PrefYolo` — how strict) and `Workflow` (`WorkflowNone` / `WorkflowPlanAnalyze` / `WorkflowPlanExecute` — which ceremony). `Check` runs workflow first; `WorkflowPlanAnalyze` is terminal and stays read-only **even under yolo**.
 - **State extensions**: `preApproved` (plan-execute step fast-path, cleared on every exit), `alwaysAllow` / `alwaysDeny` (per-Kind session allow/deny lists, last answer wins, both cleared on any pref/workflow change; deny refuses only where Ask would prompt), `Action.ReadOnly` (set only by `internal/tools/bash/readonly.go`).
-- `Action.Display` is render-only — `Check` never reads it. Need richer y/N text? Extend `Display`, not `Action`.
+- `Action.Display` is render data — the gate reads only its identity fields, pinned in `internal/guards` (`DisplayReads`). Need richer y/N text? Extend `Display`, not `Action`.
 - **Denials are tool results (`permission.ErrDenied`), never fatal errors** — the model must see "denied, here's why" to recover the turn.
 - Prefer a flag (`Action.ReadOnly`) or a tool-owned gate (git subcommand whitelist, webfetch URL gate) over a new `Kind`; a new workflow is one `case` in `Check`.
 - Full lifecycle and rationale: [`docs/agents-detail.md`](docs/agents-detail.md) § Permission model and `docs/prd/feature-permission-refactor.md`.
