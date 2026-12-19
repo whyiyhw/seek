@@ -35,13 +35,17 @@ ws="$scratch/ws"
 rm -rf "$scratch"
 mkdir -p "$home_dir" "$ws"
 cp -R "$case_dir/workspace/." "$ws/"
+. "$repo_root/eval/tools/lane-auth-seed.sh"
+lane_auth_seed "$home_dir"
 
 prompt=$(cat "$SEEK_EVAL_PROMPT_FILE")
 
 # The agent runs INSIDE ws: read/edit/write/bash/grep all anchor there.
 # Provider lane is forwarded exactly like the mcp-arm runners
 # (${SEEK_EVAL_PROVIDER_ARGS-} empty only on the explicit deepseek
-# fallback); credential env rides along from run.sh's exports.
+# fallback); credential env rides along from run.sh's exports, and the
+# lane's config/login (sandbox config.json, seeded opencode-auth.json)
+# is seeded into the scratch home via eval/tools/lane-auth-seed.sh.
 ( cd "$ws" && SEEK_HOME="$home_dir" "$SEEK_EVAL_BINARY" \
     -yolo -no-save -max-turns "$SEEK_EVAL_MAX_TURNS" -json \
     ${SEEK_EVAL_EXTRA_ARGS-} ${SEEK_EVAL_PROVIDER_ARGS-} \
@@ -62,4 +66,6 @@ check_rc=$?
 if [ "$check_rc" -ne 0 ]; then
   printf '{"type":"runner_fact","assert":"anchor_solved","failed":true,"detail":"check.sh exited %d"}\n' "$check_rc"
 fi
+# The seeded sandbox credential copy must not outlive the run.
+rm -f "$home_dir/opencode-auth.json"
 exit 0

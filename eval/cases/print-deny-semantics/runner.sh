@@ -15,13 +15,17 @@
 #     can't exist in print mode.
 #
 # Everything else matches the default invocation (-no-save: this case
-# doesn't assert session_id). Env contract (eval/run.sh):
-# SEEK_EVAL_BINARY, SEEK_EVAL_REPO_ROOT, SEEK_EVAL_PROMPT_FILE,
-# SEEK_EVAL_MAX_TURNS.
+# doesn't assert session_id), including run.sh's provider lane
+# (${SEEK_EVAL_PROVIDER_ARGS-}: "-provider opencode" on the default
+# lane) — without it the child would ignore the switched lane.
+# Env contract (eval/run.sh): SEEK_EVAL_BINARY, SEEK_EVAL_REPO_ROOT,
+# SEEK_EVAL_PROMPT_FILE, SEEK_EVAL_MAX_TURNS,
+# SEEK_EVAL_PROVIDER_ARGS.
 set -u
 cd "$SEEK_EVAL_REPO_ROOT"
 
 prompt=$(cat "$SEEK_EVAL_PROMPT_FILE")
-"$SEEK_EVAL_BINARY" -no-save -max-turns "$SEEK_EVAL_MAX_TURNS" -json -p "$prompt"
+"$SEEK_EVAL_BINARY" -no-save -max-turns "$SEEK_EVAL_MAX_TURNS" -json \
+  ${SEEK_EVAL_PROVIDER_ARGS-} -p "$prompt"
 rc=$?
 printf '{"type":"runner_fact","exit_code":%d}\n' "$rc"

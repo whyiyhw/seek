@@ -56,8 +56,9 @@ CASE=subagent-bg-resume
 
 # ---- 沙盒仓：run.sh 副本 + 真用例目录原样拷入（测的就是真件） ------
 sb="$tmp/sandbox"
-mkdir -p "$sb/eval/cases"
+mkdir -p "$sb/eval/cases" "$sb/eval/tools"
 cp eval/run.sh "$sb/eval/run.sh"
+cp eval/tools/lane-auth-seed.sh "$sb/eval/tools/lane-auth-seed.sh"
 cp -R "eval/cases/$CASE" "$sb/eval/cases/$CASE"
 
 # ---- 假二进制 -----------------------------------------------------------

@@ -37,6 +37,7 @@ sb="$tmp/sandbox"
 mkdir -p "$sb/eval/tools" "$sb/eval/cases/zanchor-probe"
 cp eval/run.sh "$sb/eval/run.sh"
 cp eval/tools/anchor-runner.sh "$sb/eval/tools/anchor-runner.sh"
+cp eval/tools/lane-auth-seed.sh "$sb/eval/tools/lane-auth-seed.sh"
 cat > "$sb/eval/cases/zanchor-probe/runner.sh" <<'EOF'
 #!/bin/bash
 export SEEK_EVAL_ANCHOR_DIR="$(cd "$(dirname "$0")" && pwd)"

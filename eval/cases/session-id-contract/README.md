@@ -8,7 +8,7 @@
 - `cmd/seek/main.go` `jsonLine.SessionID`（struct 定义，schema 注释声明 stable contract）与 `runJSON` 末尾 `end.SessionID = activeSession.ID` 的赋值——`-no-save` 时 `activeSession == nil`，字段合法缺席，所以本例**不能**用 harness 默认调用（带 `-no-save`）。
 - `-resume` 加载路径：`cmd/seek/main.go` `store.Load(*resume)`（flag 定义 `-resume`，坏 id = exit 1 + stdout 空，平面侧自愈，不在本例范围）。
 
-**形态**: `runner.sh` 链式两次调用（fresh → 提取 `agent_end.session_id` → `-resume <sid>`），共用隔离 `SEEK_HOME`（`eval/tmp/<case>/home/`，内含复制的 `config.json` 供鉴权，gitignored，`teardown.sh` 清理）。两条流拼接后交给 metric 提取器；退出码经 `runner_fact` 行上浮。
+**形态**: `runner.sh` 链式两次调用（fresh → 提取 `agent_end.session_id` → `-resume <sid>`），共用隔离 `SEEK_HOME`（`eval/tmp/<case>/home/`，gitignored，`teardown.sh` 清理）。凭据由 `eval/tools/lane-auth-seed.sh` 从 run.sh 的沙盒 `$SEEK_HOME` 播种（沙盒 `config.json` + opencode 车道且未设 `OPENCODE_API_KEY` 时的 `opencode-auth.json`，0600；绝不读真 `~/.seek`），车道参数经 `${SEEK_EVAL_PROVIDER_ARGS-}` 转发。两条流拼接后交给 metric 提取器；退出码经 `runner_fact` 行上浮。
 
 **指标**:
 - `exact_agent_ends = 2` —— 两次调用各有 `agent_end`；任一进程中途死掉（无 `agent_end`）即 FAIL。
