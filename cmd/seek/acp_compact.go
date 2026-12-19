@@ -28,7 +28,6 @@ import (
 	"fmt"
 	"os"
 	"sync"
-	"time"
 
 	"github.com/whyiyhw/seek/internal/acp"
 	"github.com/whyiyhw/seek/internal/compact"
@@ -225,23 +224,15 @@ func (b *acpBackend) warnCompact(sessionID, compactID string, sendU func(acp.Ses
 	b.compactNotice(sessionID, compactID, acp.CompactionFailed, "Auto-compact failed. This turn is finished; your next message continues the conversation unchanged.", sendU)
 }
 
-// midTurnSummariseTimeout bounds the mid-turn summariser call: a 400k
-// history took 54s in the field (2026-12-18), so the turn-end ceiling is
-// too tight for the size that triggers it.
-const midTurnSummariseTimeout = 120 * time.Second
-
-// armMidTurnCompact is the ONE place mid-turn compaction is switched on
-// (docs/design/midturn-compact.md §3.1). It is not an agent.Config field
-// because Config is shared by every lane, and a lane that does not answer
-// CompactCommit would block its round forever; internal/guards pins that
-// SetMidTurnCompact is called only from here and this only from runACP.
-// Off without a store (--no-save: no archive, no way back) or without a
-// configured trigger.
+// armMidTurnCompact switches mid-turn compaction on for the ACP lane. It is
+// not an agent.Config field because Config is shared by every lane, and a
+// lane that does not answer CompactCommit would block its round forever;
+// internal/guards pins SetMidTurnCompact to the shared helper
+// (compact_midturn.go) and the helper's callers to the lanes that answer the
+// handshake (runACP, runPrint/runJSON, tui.Run). Off without a store
+// (--no-save: no archive, no way back) or without a configured trigger.
 func (b *acpBackend) armMidTurnCompact() {
-	if b.store == nil || b.autoCompactAt == nil {
-		return
-	}
-	b.ag.SetMidTurnCompact(&agent.MidTurnCompact{At: b.autoCompactAt, SummariseTimeout: midTurnSummariseTimeout})
+	armLaneMidTurnCompact(b.ag, b.store, false, b.autoCompactAt)
 }
 
 // startMidTurnCompact answers agent.CompactStart: PreCompact fires before

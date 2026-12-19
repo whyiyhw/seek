@@ -6,25 +6,38 @@ import (
 )
 
 // Mid-turn compaction (pkg/agent/midturn.go) blocks the round on a
-// CompactStart/CompactCommit handshake that only the ACP lane answers. It
-// is armed through a setter, not a Config field, precisely so a lane that
-// copies Config cannot arm it by accident — and this guard keeps the
-// setter's callers to the one lane that handles the events
-// (docs/design/midturn-compact.md §3.1). A new lane arms it by answering
-// both events first, then widening this list.
-func TestGuardMidTurnCompactArmedOnlyByACP(t *testing.T) {
+// CompactStart/CompactCommit handshake that only a lane answering those
+// events can complete. It is armed through a setter, not a Config field,
+// precisely so a lane that copies Config cannot arm it by accident — and
+// this guard keeps the setter's callers to the shared helper
+// (cmd/seek/compact_midturn.go:armLaneMidTurnCompact) and the helper's
+// callers to the lanes that answer the handshake
+// (docs/design/midturn-compact.md §3.1): ACP, print/json and the TUI (the
+// latter's two call sites are both inside run(): the TUI entry and
+// RebuildAgent). A new lane arms it by answering all three events first,
+// then widening this list.
+func TestGuardMidTurnCompactArmedOnlyByHandshakeLanes(t *testing.T) {
 	root := repoRoot(t)
 	dirs := []string{"cmd", "internal", "pkg"}
-	for _, c := range []struct{ name, want string }{
-		{"SetMidTurnCompact", "cmd/seek/acp_compact.go:armMidTurnCompact"},
-		{"armMidTurnCompact", "cmd/seek/main.go:runACP"},
+	for _, c := range []struct {
+		name string
+		want []string
+	}{
+		{"SetMidTurnCompact", []string{"cmd/seek/compact_midturn.go:armLaneMidTurnCompact"}},
+		{"armLaneMidTurnCompact", []string{
+			"cmd/seek/acp_compact.go:armMidTurnCompact",
+			"cmd/seek/main.go:run",     // TUI entry (armLaneMidTurnCompact before tui.Run)
+			"cmd/seek/main.go:run",     // TUI RebuildAgent closure (/new, /reset)
+			"cmd/seek/main.go:runJSON", // print/json: json lane
+			"cmd/seek/main.go:runPrint",
+		}},
 	} {
 		got, err := CallSites(root, dirs, c.name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(got, []string{c.want}) {
-			t.Errorf("%s production call sites = %v, want only %s", c.name, got, c.want)
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s production call sites = %v, want %v", c.name, got, c.want)
 		}
 	}
 }
