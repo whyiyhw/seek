@@ -1199,8 +1199,14 @@ func (m *Manager) runAndFinish(sp *spawnSetup, background bool) (final Result) {
 		}
 
 	default:
-		// Catch-all: Runner returned an error we don't classify.
+		// Catch-all: Runner returned an error we don't classify into a
+		// wire reason. The wire `reason=` stays the closed-enum
+		// "spawn_error"; the index-only Cause carries WHAT actually
+		// failed (rate_limit / auth / balance / upstream / transport /
+		// route / empty_response / other — failure.go), so subagents.jsonl
+		// can be folded without reading parent transcripts.
 		reason := "spawn_error"
+		cause := classifyFailureCause(runErr)
 		hint := "runner error"
 		if runErr != nil {
 			hint = runErr.Error()
@@ -1212,7 +1218,7 @@ func (m *Manager) runAndFinish(sp *spawnSetup, background bool) (final Result) {
 			hint = "runner returned empty summary with no error (contract violation)"
 		}
 		_ = appendEvent(sp.indexPath, event{
-			Kind: "failed", SubSid: sp.subSid, TS: endTS, Reason: reason,
+			Kind: "failed", SubSid: sp.subSid, TS: endTS, Reason: reason, Cause: cause,
 		})
 		if background {
 			return Result{

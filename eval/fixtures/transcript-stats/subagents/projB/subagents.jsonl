@@ -1,0 +1,2 @@
+{"event":"started","sub_sid":"sub-8","ts":"2026-11-21T09:00:00Z","parent_sid":"parent-2","type":"general-purpose","description":"route mismatch"}
+{"event":"failed","sub_sid":"sub-8","ts":"2026-11-21T09:00:01Z","reason":"spawn_error","cause":"route_mismatch"}

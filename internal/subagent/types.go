@@ -190,6 +190,10 @@ type Subagent struct {
 	// failures add unknown_session / session_active — see
 	// Manager.Continue).
 	Reason string `json:"reason,omitempty"`
+	// Cause refines why a failed run failed (rate_limit / auth / balance
+	// / upstream / transport / route / empty_response / other — see
+	// failure.go). Index-only: it never rides the wire `reason=` token.
+	Cause string `json:"cause,omitempty"`
 }
 
 // Result is what Manager.Spawn returns. Summary is ALWAYS a

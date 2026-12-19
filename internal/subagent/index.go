@@ -42,6 +42,10 @@ type event struct {
 	Background bool    `json:"background,omitempty"`
 	Tokens     *Tokens `json:"tokens,omitempty"`
 	Reason     string  `json:"reason,omitempty"`
+	// Cause refines a `failed` event whose Reason is spawn_error (the
+	// wire enum is closed; the cause is index-only — see failure.go).
+	// Additive + omitempty: older events and readers are unaffected.
+	Cause string `json:"cause,omitempty"`
 }
 
 // indexLock serialises concurrent append callers to a single index
@@ -221,6 +225,7 @@ func applyEvent(bySid map[string]*Subagent, e event) *Subagent {
 		s.Status = StatusFailed
 		s.EndedAt = e.TS
 		s.Reason = e.Reason
+		s.Cause = e.Cause
 		if e.Tokens != nil {
 			s.Tokens = *e.Tokens
 		}

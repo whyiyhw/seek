@@ -29,6 +29,11 @@
 #      SEEK_EVAL_PROVIDER_ARGS / 车道凭证 env、且看不到被擦除的
 #      DEEPSEEK_API_KEY（mcp-arm-runner 类自建调用转发的一行接线形状）；
 #      deepseek 回退腿反证计量 key 只在 deepseek 车道对 runner 可见。
+#   ③b 隔离 HOME 的凭据播种：runner 覆写 SEEK_HOME 时用
+#      eval/tools/lane-auth-seed.sh 从 run.sh 的沙盒 $SEEK_HOME 播种
+#      config.json 与 opencode-auth.json(0600)（opencode 车道且未设
+#      OPENCODE_API_KEY 时）——真 HOME 里的 opencode-auth.json 金丝雀
+#      不得出现在播种结果里；deepseek 车道不播种 auth。
 #   ④ 形状校验：compatible 缺 BASE_URL / 未知 provider → exit 2 带说明。
 #
 # 全部产物落 mktemp 沙盒与 eval/cases/zprovider-*（z 前缀远离真实用例
@@ -49,6 +54,7 @@ command -v go >/dev/null 2>&1 || { echo "eval-provider selftest: go required (bu
 
 CASE1=zprovider-selftest
 CASE2=zprovider-runner-selftest
+CASE3=zprovider-seed-selftest
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/eval-provider-selftest.XXXXXX")
 tmp=$(cd "$tmp" && pwd) || exit 2   # 规范化：折叠 // 与 /private/var 符号链接
 export SEEK_PROVIDER_TEST_LOG="$tmp/invocations.log"
@@ -61,7 +67,7 @@ cleanup() {
     kill "$server_pid" 2>/dev/null
     wait "$server_pid" 2>/dev/null
   fi
-  rm -rf "eval/cases/$CASE1" "eval/cases/$CASE2" "$tmp"
+  rm -rf "eval/cases/$CASE1" "eval/cases/$CASE2" "eval/cases/$CASE3" "$tmp"
   return 0
 }
 trap cleanup EXIT
@@ -90,6 +96,43 @@ set -u
 prompt=$(cat "$SEEK_EVAL_PROMPT_FILE")
 "$SEEK_EVAL_BINARY" -yolo -no-save -max-turns "$SEEK_EVAL_MAX_TURNS" \
   -json ${SEEK_EVAL_PROVIDER_ARGS-} -p "$prompt"
+RUNNER
+
+# 播种用例（③b）：runner 覆写 SEEK_HOME 时用 eval/tools/lane-auth-seed.sh
+# 从 run.sh 的沙盒 $SEEK_HOME 播种凭据（config.json + opencode 车道且无
+# OPENCODE_API_KEY 时的 opencode-auth.json 0600）。SEED_OUT 指到本次腿的
+# 独立目录；结果行只记「有无/权限/内容」，判据在下方断言里。
+mkdir -p "eval/cases/$CASE3"
+printf 'what is the answer?\n' > "eval/cases/$CASE3/prompt.txt"
+printf '{"max_turns":3,"min_turns":1,"exact_agent_ends":1}\n' > "eval/cases/$CASE3/expect.json"
+cat > "eval/cases/$CASE3/runner.sh" <<'RUNNER'
+#!/usr/bin/env bash
+set -u
+. "$SEEK_EVAL_REPO_ROOT/eval/tools/lane-auth-seed.sh"
+out=${SEED_OUT:?SEED_OUT required}
+rm -rf "$out"; mkdir -p "$out"
+lane_auth_seed "$out"
+{
+  echo "=== seed"
+  if [ -f "$out/config.json" ]; then
+    echo "seed:config=$(cat "$out/config.json")"
+  else
+    echo "seed:config=<absent>"
+  fi
+  if [ -f "$out/opencode-auth.json" ]; then
+    echo "seed:auth_present=yes"
+    echo "seed:auth_mode=$(stat -c '%a' "$out/opencode-auth.json" 2>/dev/null || stat -f '%Lp' "$out/opencode-auth.json" 2>/dev/null || echo unknown)"
+    echo "seed:auth_content=$(cat "$out/opencode-auth.json")"
+  else
+    echo "seed:auth_present=no"
+  fi
+} >> "${SEEK_PROVIDER_TEST_LOG:-/dev/null}"
+cat <<'EOF'
+{"type":"text_delta","delta":"seed ok","reasoning":false}
+{"type":"turn_end"}
+{"type":"agent_end","prompt_tokens":10,"completion_tokens":2,"cache_hit_tokens":0,"session_id":"fake-s2"}
+EOF
+exit 0
 RUNNER
 
 # ---- 假二进制：-version 固定串；其余记录 argv+env 视图，回放固定流 ----
@@ -282,6 +325,75 @@ case "$blk" in
 esac
 grep -q "renv:DEEPSEEK_API_KEY=$CANARY" <<<"$blk" \
   || fail "runner leg (deepseek): metered key must be visible on the metered lane: $blk"
+
+# ---- ③b 隔离 HOME 的凭据播种（lane-auth-seed.sh）------------------------
+# 场景：某 runner 覆写了 SEEK_HOME（独立 HOME），凭据必须从 run.sh 的
+# 沙盒 $SEEK_HOME 播种过去——绝不从真 HOME 读 ~/.seek/opencode-auth.json
+# （Token rule: single-use refresh token）。
+seed_home="$tmp/seed-sandbox-home"
+mkdir -p "$seed_home" "$tmp/real-home-canary/.seek"
+printf '{"providers":{"opendesign":{"api_key":"sandbox-od-key"}}}\n' > "$seed_home/config.json"
+printf '{"access_token":"sandbox-st","refresh_token":"sandbox-rt","org_id":"sandbox-org","expires_at":"2099-01-01T00:00:00Z"}\n' > "$seed_home/opencode-auth.json"
+chmod 600 "$seed_home/opencode-auth.json"
+printf '{"access_token":"REAL-HOME-CANARY","refresh_token":"REAL-HOME-RT","org_id":"real-org"}\n' > "$tmp/real-home-canary/.seek/opencode-auth.json"
+printf '{"providers":{"opendesign":{"api_key":"REAL-CONFIG-CANARY"}}}\n' > "$tmp/real-home-canary/.seek/config.json"
+
+# 腿 J：opencode 车道 + 无 OPENCODE_API_KEY → config.json 与 opencode-auth.json
+#       都播种自沙盒；0600；真 HOME 金丝雀不得出现。
+s=$(snap)
+env -u OPENCODE_API_KEY \
+  SEEK_HOME="$seed_home" HOME="$tmp/real-home-canary" \
+  SEEK_EVAL_PROVIDER=opencode SEEK_EVAL_RESULTS_DIR="$tmp/rj" SEED_OUT="$tmp/seed-j" \
+  bash eval/run.sh "$CASE3" "$fake" > "$tmp/legJ.out" 2> "$tmp/legJ.err" \
+  || fail "seed leg J (opencode) run.sh exited non-zero"
+blk=$(slice "$s")
+grep -q 'seed:config={"providers":{"opendesign":{"api_key":"sandbox-od-key"}}}' <<<"$blk" \
+  || fail "seed leg J: config.json not seeded from sandbox SEEK_HOME: $blk"
+grep -q 'seed:auth_present=yes' <<<"$blk" || fail "seed leg J: opencode-auth.json not seeded: $blk"
+grep -q 'seed:auth_mode=600' <<<"$blk" || fail "seed leg J: seeded opencode-auth.json mode != 600: $blk"
+grep -q 'sandbox-st' <<<"$blk" || fail "seed leg J: seeded auth is not the sandbox copy: $blk"
+grep -q 'REAL-HOME-CANARY' <<<"$blk" && fail "seed leg J: real ~/.seek/opencode-auth.json canary leaked into the seed"
+grep -q 'REAL-CONFIG-CANARY' <<<"$blk" && fail "seed leg J: real ~/.seek/config.json canary leaked into the seed"
+
+# 腿 K：同一 opencode 车道但设了 OPENCODE_API_KEY → 不播种 auth 文件（env key
+#       永远压过存储登录），config 照常播种。
+s=$(snap)
+SEEK_HOME="$seed_home" HOME="$tmp/real-home-canary" \
+  OPENCODE_API_KEY=env-key-wins \
+  SEEK_EVAL_PROVIDER=opencode SEEK_EVAL_RESULTS_DIR="$tmp/rk" SEED_OUT="$tmp/seed-k" \
+  bash eval/run.sh "$CASE3" "$fake" > "$tmp/legK.out" 2> "$tmp/legK.err" \
+  || fail "seed leg K (opencode + env key) run.sh exited non-zero"
+blk=$(slice "$s")
+grep -q 'seed:auth_present=no' <<<"$blk" \
+  || fail "seed leg K: auth file seeded although OPENCODE_API_KEY is set: $blk"
+grep -q 'sandbox-od-key' <<<"$blk" || fail "seed leg K: config.json still expected from sandbox: $blk"
+
+# 腿 L：deepseek 车道 → 不播种 opencode-auth.json（它不是该车道凭证），
+#       config 照常播种。
+s=$(snap)
+SEEK_HOME="$seed_home" HOME="$tmp/real-home-canary" \
+  SEEK_EVAL_PROVIDER=deepseek DEEPSEEK_API_KEY="$CANARY" \
+  SEEK_EVAL_RESULTS_DIR="$tmp/rl" SEED_OUT="$tmp/seed-l" \
+  bash eval/run.sh "$CASE3" "$fake" > "$tmp/legL.out" 2> "$tmp/legL.err" \
+  || fail "seed leg L (deepseek) run.sh exited non-zero"
+blk=$(slice "$s")
+grep -q 'seed:auth_present=no' <<<"$blk" \
+  || fail "seed leg L: opencode-auth.json seeded on the deepseek lane: $blk"
+grep -q 'sandbox-od-key' <<<"$blk" || fail "seed leg L: config.json not seeded on deepseek lane: $blk"
+
+# 腿 M：沙盒里根本没有 auth 文件（fake-key 车道）→ 安静 no-op，不报错。
+seed_empty="$tmp/seed-empty-home"
+mkdir -p "$seed_empty"
+s=$(snap)
+SEEK_HOME="$seed_empty" HOME="$tmp/real-home-canary" \
+  SEEK_EVAL_PROVIDER=opencode SEEK_EVAL_RESULTS_DIR="$tmp/rm" SEED_OUT="$tmp/seed-m" \
+  bash eval/run.sh "$CASE3" "$fake" > "$tmp/legM.out" 2> "$tmp/legM.err" \
+  || fail "seed leg M (no source auth) run.sh exited non-zero"
+blk=$(slice "$s")
+grep -q 'seed:auth_present=no' <<<"$blk" \
+  || fail "seed leg M: auth file appeared although sandbox has none (fake-key lane): $blk"
+grep -q 'seed:config=<absent>' <<<"$blk" \
+  || fail "seed leg M: config.json appeared although sandbox has none: $blk"
 
 # ---- ② 请求目标切换 + 计量 key 零引用（真二进制 × 假端点）---------------
 go build -o "$tmp/seek-real" ./cmd/seek \
