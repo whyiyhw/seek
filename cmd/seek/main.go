@@ -3410,6 +3410,13 @@ type acpBackend struct {
 	// Runner seam is installed over it, which is why bash cards can render
 	// a real terminal stream in Paseo/Zed.
 	terminals *acpTerminals
+	// compactMarker is the compaction-marker channel (acp_compact.go,
+	// internal/acp/compaction.go): armed at initialize iff the client
+	// advertises `clientCapabilities.session.compaction`. When armed the
+	// lane emits protocol compaction_update frames; otherwise it falls back
+	// to a visible agent_message_chunk notice. nil in test literals = not
+	// advertised.
+	compactMarker *acpCompactMarker
 	// skills is the launch-time skill set the Skill tool serves (nil
 	// under --isolated). Advertised as ACP slash commands
 	// (acp_commands.go); never written.
@@ -3607,6 +3614,16 @@ func (b *acpBackend) Initialize(p acp.InitializeParams) acp.InitializeResult {
 	// declare `terminal` keeps every bash call local (no behaviour change).
 	if b.terminals != nil {
 		b.terminals.arm(p.SupportsTerminal())
+	}
+	// Compaction-marker channel (internal/acp/compaction.go): the schema
+	// says an agent MUST only send compaction_update when the client
+	// advertised session.compaction; the lane records the answer here and
+	// falls back to a visible message chunk otherwise.
+	if b.compactMarker != nil {
+		b.compactMarker.arm(p.SupportsCompaction())
+		if p.SupportsCompaction() {
+			fmt.Fprintln(os.Stderr, "acp: compaction markers enabled (client advertises session.compaction)")
+		}
 	}
 	return acp.InitializeResult{
 		ProtocolVersion: version,
@@ -4611,8 +4628,11 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 		sawEnd     bool
 		lastUsage  deepseek.Usage // the last TurnEnd's usage — the auto-compact reading
 		// midTurnArchive carries a mid-turn compaction's archive id from
-		// its CompactCommit to its CompactEnd notice.
-		midTurnArchive string
+		// its CompactCommit to its CompactEnd notice; midTurnCompactID is
+		// the compactionId (or fallback messageId) CompactStart minted and
+		// CompactEnd must close.
+		midTurnArchive   string
+		midTurnCompactID string
 	)
 	// termIDFor is the terminal lookup acpUpdate uses to attach the
 	// protocol's terminal content block to a bash card. nil when the lane
@@ -4646,14 +4666,14 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 		// here, on the goroutine that also runs saveTurn: that is what
 		// keeps "archive first, then reset" true.
 		case agent.CompactStart:
-			b.startMidTurnCompact(ctx, p.SessionID, e, sendU)
+			midTurnCompactID = b.startMidTurnCompact(ctx, p.SessionID, e, sendU)
 			continue
 		case agent.CompactCommit:
 			midTurnArchive = b.handleMidTurnCommit(ctx, e)
 			continue
 		case agent.CompactEnd:
-			b.endMidTurnCompact(ctx, p.SessionID, midTurnArchive, e, sendU)
-			midTurnArchive = ""
+			b.endMidTurnCompact(ctx, p.SessionID, midTurnCompactID, midTurnArchive, e, sendU)
+			midTurnArchive, midTurnCompactID = "", ""
 			continue
 		case agent.AgentEnd:
 			sawEnd = true
@@ -5558,10 +5578,11 @@ func runACP(ctx context.Context, o acpOptions) error {
 		// ARMED at initialize, and only for a client that advertises form
 		// elicitation — Initialize owns that decision because the
 		// capability arrives on the handshake.
-		askUser:   newACPAskUser(nil, acpAskTimeoutFromEnv(os.Getenv)),
-		askPolicy: o.askPolicy,
-		terminals: o.terminals,
-		skills:    o.skills,
+		askUser:       newACPAskUser(nil, acpAskTimeoutFromEnv(os.Getenv)),
+		askPolicy:     o.askPolicy,
+		terminals:     o.terminals,
+		compactMarker: newACPCompactMarker(),
+		skills:        o.skills,
 		// The lane's starting effort (SEEK_ACP_EFFORT already folded into
 		// the agent at startup); every new session begins here.
 		effortDefault: o.ag.Effort(),

@@ -122,7 +122,7 @@ func updateKinds(rec *compactRec) []string {
 }
 
 func indexOfThought(rec *compactRec, prefix string) int {
-	for i, s := range rec.thoughts() {
+	for i, s := range rec.notices() {
 		if strings.HasPrefix(s, prefix) {
 			return i
 		}
@@ -194,7 +194,7 @@ func TestACPMidTurn_CompactsAndFinishesTheTurn(t *testing.T) {
 	start := indexOfThought(rec, "Context reached 60") // 6005 + the tool result's estimate
 	done := indexOfThought(rec, "Context compacted — continuing the task. Full history archived as session "+live.ParentID)
 	if start < 0 || done < 0 || done < start {
-		t.Fatalf("thoughts = %q", rec.thoughts())
+		t.Fatalf("notices = %q", rec.notices())
 	}
 	// The frame right before the "compacted" notice is the meter update
 	// carrying CompactEnd.Estimate (the client's gauge moves at once).
@@ -218,7 +218,7 @@ func TestACPMidTurn_CompactsAndFinishesTheTurn(t *testing.T) {
 	if !meterOK {
 		t.Fatalf("no usage_update right before the compacted notice; kinds=%v", kinds)
 	}
-	if kinds[len(kinds)-1] == "agent_thought_chunk" {
+	if last := kinds[len(kinds)-1]; last == "agent_message_chunk" || last == "compaction_update" {
 		t.Fatal("a notice was sent after the termination frame")
 	}
 }
@@ -244,7 +244,7 @@ func TestACPMidTurn_ArchiveSaveFailureLeavesAgentUntouched(t *testing.T) {
 		t.Fatalf("stopReason = %q", res.StopReason)
 	}
 	if indexOfThought(rec, "Auto-compact failed mid-task") < 0 {
-		t.Fatalf("thoughts = %q", rec.thoughts())
+		t.Fatalf("notices = %q", rec.notices())
 	}
 	for _, m := range b.ag.Messages() {
 		if strings.HasPrefix(m.Content, compact.BootstrapUserPrefix) {
@@ -272,7 +272,7 @@ func TestACPMidTurn_LiveSaveFailureStillCompacted(t *testing.T) {
 		t.Fatalf("stopReason = %q", res.StopReason)
 	}
 	if indexOfThought(rec, "Context compacted — continuing the task") < 0 {
-		t.Fatalf("thoughts = %q, want the success notice", rec.thoughts())
+		t.Fatalf("notices = %q, want the success notice", rec.notices())
 	}
 	hist := b.ag.Messages()
 	if len(hist) < 2 || !strings.HasPrefix(hist[1].Content, compact.BootstrapUserPrefix) {
@@ -381,7 +381,7 @@ func TestACPMidTurn_CancelDuringSummary(t *testing.T) {
 	// The turn is ending cancelled — "continuing without compaction" would
 	// be false.
 	if indexOfThought(rec, "Auto-compact failed") >= 0 {
-		t.Fatalf("stale failure notice after cancel: %q", rec.thoughts())
+		t.Fatalf("stale failure notice after cancel: %q", rec.notices())
 	}
 }
 
