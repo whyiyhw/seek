@@ -250,24 +250,56 @@ func buildElicitationParams(sessionID string, form int, b askuser.Batch) acp.Cre
 		}
 
 		if q.MultiSelect {
-			ids := make([]string, 0, len(q.Options))
+			// The TITLED items branch (schema: TitledMultiSelectItems,
+			// `items:{anyOf:[EnumOption…]}`) — the array twin of oneOf below.
+			// The untitled branch (`items:{type:"string",enum:[ids]}`) is a
+			// mutually exclusive variant of MultiSelectItems, so this is a
+			// switch, not an add-on: without a per-item title every row
+			// renders as a bare id.
+			//
+			// No Description on this field, deliberately. A client that draws
+			// a form has to choose what the card's question body is, and
+			// Paseo's buildHeaderAndQuestion picks the DESCRIPTION whenever a
+			// short title is also present (the title is then demoted to a
+			// header). The old folded label list therefore took the question
+			// slot and pushed "Which features?" into a header — and now that
+			// the rows carry their own titles the list would be shown twice.
+			// With title alone the client renders header "Question N" +
+			// question = the actual question text, which is the right shape.
+			// A hint like "select one or more" would re-take that slot.
+			anyOf := make([]acp.EnumOption, 0, len(q.Options))
 			for _, o := range q.Options {
-				ids = append(ids, o.ID)
+				optTitle := o.Label
+				if optTitle == "" {
+					// Load-bearing, not cosmetic: EnumOption.Title is a
+					// REQUIRED non-empty string on the wire, and a client that
+					// falls back to `title ?? const` would silently render a
+					// raw id row. Same fallback as the oneOf branch below.
+					optTitle = o.ID
+				}
+				anyOf = append(anyOf, acp.EnumOption{
+					Const:       o.ID,
+					Title:       optTitle,
+					Description: o.Description,
+				})
 			}
 			props[key] = acp.ElicitationPropertySchema{
-				Type:        "array",
-				Title:       title,
-				Description: describeOptions(q),
-				Items:       &acp.ElicitationItems{Type: "string", Enum: ids},
-				MinItems:    1,
-				MaxItems:    len(ids),
+				Type:     "array",
+				Title:    title,
+				Items:    &acp.ElicitationItems{AnyOf: anyOf},
+				MinItems: 1,
+				MaxItems: len(anyOf),
 			}
 		} else {
 			oneOf := make([]acp.EnumOption, 0, len(q.Options))
 			for _, o := range q.Options {
+				optionTitle := o.Label
+				if optionTitle == "" {
+					optionTitle = o.ID
+				}
 				oneOf = append(oneOf, acp.EnumOption{
 					Const:       o.ID,
-					Title:       o.Label,
+					Title:       optionTitle,
 					Description: o.Description,
 				})
 			}
@@ -371,24 +403,6 @@ func buildAskPermissionParams(sessionID string, index int, q askuser.Question) a
 		},
 		Options: opts,
 	}
-}
-
-// describeOptions renders the option list into the array field's
-// description: an `array` property carries enum ids but no per-item
-// labels, so without this the human would see raw ids.
-func describeOptions(q askuser.Question) string {
-	parts := make([]string, 0, len(q.Options))
-	for _, o := range q.Options {
-		line := o.ID
-		if o.Label != "" && o.Label != o.ID {
-			line = o.Label + " (" + o.ID + ")"
-		}
-		if o.Description != "" {
-			line += " — " + o.Description
-		}
-		parts = append(parts, line)
-	}
-	return strings.Join(parts, "\n")
 }
 
 // answersFromElicitation maps the accepted form content back onto one

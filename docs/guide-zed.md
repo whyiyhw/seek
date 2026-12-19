@@ -222,8 +222,8 @@ wire 形状与参照实现出处：[`docs/prd/archive/feature-paseo-provider.md`
 
 **`ask_user` / `propose` 在 ACP 车道**（2026-11-27 更新：双路承载）。要点：ACP 车道**永远有人**（编辑器里坐着的那位），所以这条车道总是把 `askPolicy` 点成 `ModeAsk`——问**怎么送到人面前**才分两条路：
 
-- **申报了 `clientCapabilities.elicitation.form` 的客户端**（真 Zed、zcode bridge）→ 走协议的 `elicitation/create` form 模式：一批问句渲染成一张表单，枚举 + 自由文本双字段，多选也是数组字段。这是 §5.7 前半的老路，行为一字未变。
-- **没申报的客户端**（Paseo 0.17.4 就是，它连 `createElicitation` handler 都没有）→ 退到 `session/request_permission`：**每题一个 popup**，选项就是问句自己的 2–4 行（全 `allow_once`）+ 末尾一行 Skip（`reject_once`）。选中的 id 就是答案。
+- **申报了 `clientCapabilities.elicitation.form` 的客户端**（真 Zed、zcode bridge）→ 走协议的 `elicitation/create` form 模式：一批问句渲染成一张表单，枚举 + 自由文本双字段，多选也是数组字段（2026-12-18 起多选的每行带 per-item `title`，见 §5.7 形状约定）。
+- **没申报的客户端**（Paseo 就是——0.21.5 仍不申报，见 §5.7 末「客户端现状」；0.17.4 时代连 `createElicitation` handler 都没有）→ 退到 `session/request_permission`：**每题一个 popup**，选项就是问句自己的 2–4 行（全 `allow_once`）+ 末尾一行 Skip（`reject_once`）。选中的 id 就是答案。
 
 两条路的差别是刻意的，因为 `request_permission` 的语义被权限钉死成单选：多选承载不了（每项拆 yes/no 会被无人值守宿主的 auto-accept 全部静默答 yes——等于伪造用户答案），自由文本也没有承载位。遇到这两种问句，fallback 直接回 `cancelled:true` 并在 stderr 说明，模型据此把问题改写进正文——诚实胜过假答案。完整形状与收尾表见 §5.7。
 
@@ -360,7 +360,7 @@ acp: mcp closed 1 server(s)
 形状约定：
 
 - **单选**用 `oneOf`（带 title → 客户端渲染标签而不是裸 id），不用 `enum`。
-- **多选**（`multi_select:true`）用 `type:"array"` + `items:{type:"string",enum:[…]}`，`minItems:1` / `maxItems:len`。数组属性**没有** per-item title，所以选项标签 + 描述折进字段的 `description`（换行分隔）。
+- **多选**（`multi_select:true`）用 `type:"array"` + **`items.anyOf`**（`items:{anyOf:[{const,title,description?}…]}`，schema 的 `TitledMultiSelectItems` 分支，2026-12-18 起），`minItems:1` / `maxItems:len`，**字段 `description` 留空**。人话标签走 **per-item `title`**。为什么留空：会画表单的客户端得挑一句话当卡片正文，Paseo 的 `buildHeaderAndQuestion` 在「短 title + description 同时在场」时选 **description** 当正文、title 降级成 header——旧版折进 description 的那张标签表因此抢了正文位，而逐行 title 上线后同一份清单会被画两遍；留空则走「只有 title」分支，header = `Question N`、正文 = 问句原文。titled 分支**没有** `type` 成员，多发一个 `"type":""` 就是 schema 没定义的成员：它与 untitled 分支（`items:{type:"string",enum:[…]}`）同为 `MultiSelectItems` 的**互斥变体**，只能选一个。`type` 是**判别位，在场即选中**：`MultiSelectItems` 的第三支是给未来变体留的 catch-all `{type:string; [k]:unknown}`，而 `""` 不等于 `"string"`，所以 1.9.0/1.4.0 会把它接走——`anyOf` 以**未校验的原始数据**留在那支里，titled 分支根本没被读（验证：它们连 `{anyOf:"garbage",type:""}` 都放行）；0.22.1 没有 catch-all，会剥掉这个键、照常落进 titled。同一串字节在不同客户端含义不同，所以别指望客户端报错提醒你——Go 侧靠 `omitempty` 保证它不上线，测试断言落在**线上 JSON**（`items` 里没有 `type`/`enum` 键）。`label` 为空时 `title` 回落成 id（不是装饰：`EnumOption.title` 是必填非空串，空值会被客户端静默降级成裸 id）。另两条 0.21.5 的旁证：它的 `readMultiSelectOptions` 按 `anyOf`→`oneOf`→`enum` 顺序认三种形状——titled 分支它读得懂，只是 seek 现在这条内置 provider 线永远走不到；而 `minItems:1` 会被它的 `pairOtherFields` 判成 `mustSelectPrimary`，于是 `q<i>_other` 不折成「+ 自定义输入」那一行，而是多出第二张自由文本卡——语义正确，UI 上多一格。
 - **batch**（1–4 题）是**一张表单的多个字段**：第 i 题占 `q<i>`（枚举）与 `q<i>_other`（自由文本）。
 - **`required` 恒为空**：`_other` 是枚举的替代品，强制任何一边都会让另一边无法作答。
 - **`toolCallId` 省略**：askuser 触发点上没有 ACP 可见的 tool-call id，schema 里它是可选的。
@@ -395,7 +395,7 @@ acp: mcp closed 1 server(s)
 
 **退路：`session/request_permission`（客户端没申报 elicitation.form）**
 
-真 Zed / zcode bridge 走上面的表单；**没有 handler 的客户端（Paseo 0.17.4 就是）走这条**。它是唯一一个最小 ACP 客户端保证实现的"问人"方法——Paseo 实现了 `requestPermission`，还专门判「同种 allow 重复出现」的 **chooser** 形态（`isACPChooserRequest(options)`）并把 `toolCall.content` 当题干渲染，正好接得住选择题。
+真 Zed / zcode bridge 走上面的表单；**没申报的客户端（Paseo 0.21.5 就是）走这条**。它是唯一一个最小 ACP 客户端保证实现的"问人"方法——Paseo 实现了 `requestPermission`，还专门判「同种 allow 重复出现」的 **chooser** 形态（`isACPChooserRequest(options)`）并把 `toolCall.content` 当题干渲染，正好接得住选择题。
 
 **请求形状（seek → 客户端），每题一个**：
 
@@ -437,11 +437,11 @@ acp: mcp closed 1 server(s)
 
 **为什么表单仍是首选**：`request_permission` 的语义被权限钉死（无自由文本、无多选、单题）。`elicitation/create` 是协议为此设计的请求型方法，形状（属性名 / enum / 多选数组）由 seek 的 schema 决定。fallback 是给"连 handler 都没有"的客户端兜底，不是替代。
 
-**客户端现状（2026-11-27 复核实测，写下来免得下次重查）**：
+**客户端现状（2026-12-18 复核实测，写下来免得下次重查）**：
 
-- **Paseo 0.17.4 不申报，而且没有 handler——「配置里补 capability」这条路是死的**。两条事实都是读它的打包产物 `app.asar` 得到的：(a) 客户端能力基线是写死的常量 `BASE_ACP_CLIENT_CAPABILITIES = {fs:{readTextFile:false,writeTextFile:false},terminal:true}`，无 elicitation；(b) 它的 ACP session 客户端类只实现 `requestPermission` / `sessionUpdate` / `readTextFile` / `writeTextFile` / `createTerminal` / `terminalOutput` / `waitForTerminalExit` / `releaseTerminal` / `killTerminal`——**没有 `createElicitation`**（该类 ±20KB 区域内 `elicitation` 字样 0 命中；SDK 侧只有 agent 用来发送的 `Client.createElicitation`）。
-- **所以「在 `~/.paseo/config.json` 的 seek provider 里补 `clientCapabilities.elicitation.form`」不要做。** 声明确实能到线上（`ACPProviderOptionsSchema` 是 `.passthrough()`，provider 的 `providerOptions.clientCapabilities ?? this.clientCapabilities` 会覆盖基线），但服务端没有 handler，请求只会拿到 `-32601`；`acp_askuser.go` 判成 `Cancelled`，模型读到的是「用户跳过了这个问题」——而**不申报**时它会走上面那条 request_permission fallback，得到真答案。声明一个没有 handler 的能力，等于把一条能用的路换成一条死路。
-- 因此**在双路落地前，本机 Paseo 车道从未真正跑起来过一次 ask_user**：`/tmp/seek-acp.log`（345 MB / 10170 次真实握手）里 seek→client 的 `elicitation/create` 是 0 帧——那段历史正是本卡（c_7bqiq5）存在的原因。
+- **Paseo 仍不申报 `elicitation`——它现在跑的是"内置通用 acp provider"这条线**。0.21.5 实测：`/tmp/seek-acp.log` 当日**全部**真实握手（15/15，`clientInfo.version="0.21.5"`）的 `clientCapabilities` 都是 `{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":true}`，seek→client 的 `elicitation/create` **0 帧**。依据是读 `app.asar`：(a) 能力基线 `BASE_ACP_CLIENT_CAPABILITIES` 在 `@getpaseo/server/dist/server/server/agent/providers/acp-agent.js`，该文件 `createElicitation` 0 命中（客户端对象只有 `requestPermission` / `sessionUpdate` / 读写文件 / 终端那几个方法）；(b) `provider-registry.js` 的 `addDerivedProviders` 对 `override.extends === "acp"` 走 `createBaseClient` → `new GenericACPAgentClient(...)`，确认解析终点就是 (a) 那个类。
+- **Paseo 0.21 另有一条把 elicitation 真做完的线，seek 走不到**：`@getpaseo/plugin/dist/server/acp-internal/connection.js` 硬编码 `clientCapabilities:{elicitation:{form:{}}}`，并自带 `AcpFormElicitation`（建卡、`minItems`/`required`/`default`/`_other` 配对都在 `…/acp-internal/elicitation.js`）。它挂在插件 SDK 的 `runAcpProvider(options)`（`…/plugin/dist/server/acp.js`）；而 `~/.paseo/config.json` 里 seek 是 `"extends":"acp"` → `GenericACPAgentClient` → 上面那条内置 provider → 无 elicitation。哪天下沉到内置 provider（或 seek 改挂插件）多选才会真的到人面前——seek 现在发的 `array`+`items.anyOf` 正是它 `readMultiSelectOptions` 认的第一个分支（顺序 `anyOf`→`oneOf`→`enum`），人话标签能直接落进它画的卡。
+- **「在 `~/.paseo/config.json` 的 seek provider 里补 `clientCapabilities.elicitation.form`」不要做——而且现在连塞都塞不进去**。`ACPProviderOptionsSchema`（`…/providers/acp-options.js`）的 `clientCapabilities` 内层是普通 `z.object`（不是 `looseObject`），未知键被 strip；只有**外层** `.passthrough()` 放过未知的顶层键。zod 4.6.7 实测：`{clientCapabilities:{terminal:true,elicitation:{form:{}}}}` → `{clientCapabilities:{terminal:true}}`（旧版本节写的「声明确实能到线上」是错的，已按实测改）。退一步说，就算某天塞进去了也没用：内置 provider 没有 handler，请求只会拿 `-32601`，`acp_askuser.go` 把它读成「用户跳过了这个问题」——**而申报不了时它会走上面那条 request_permission fallback，拿到真答案**。声明一个没有 handler 的能力，等于把一条能用的路换成一条死路。
 - **zcode bridge 已实现同一条判断**（`zcode-acp-server/dist/server.js:1313` 的 `supportsElicitationForm()`，注释自述"When true, AskUserQuestion / ExitPlanMode can use the richer elicitation/create form UI; otherwise they fall back to session/request_permission"）——它和我们走的是同一条双路：有表单用表单，没有就退 request_permission。真 Zed 依旧走表单，行为不变。
 - **Paseo 里活着的那条通道就是 `session/request_permission`**（它的客户端实现了 `requestPermission`；`isACPChooserRequest(options)` 专门判「同种 allow 重复出现」并把 `toolCall.content` 当题干渲染，正是给 chooser 形态准备的）。这就是上面那条 fallback 的实证依据——不是推测，是它自己的代码在等这种形状。
 
@@ -480,7 +480,7 @@ acp: mcp closed 1 server(s)
 
 **一句话**：客户端申报 `clientCapabilities.terminal:true` → 前台 bash 的执行交给客户端的终端（`terminal/*` 五方法），卡片嵌真终端流；不申报、平台做不到环境等价、或任何一步失败 → 回本地执行，模型侧结果逐字节不变。
 
-**能力闸（两道，缺一不外委）**：① `internal/acp/terminal.go` 的 `ClientCapabilities.SupportsTerminal()`——`terminal:true` 且 `_meta.terminal_output` 未显式关。Paseo 0.19.1 的基线 `BASE_ACP_CLIENT_CAPABILITIES` 恒含 `terminal:true`（2026-12-06 核对 `app.asar`），所以它天然过这一道。② 平台闸（`cmd/seek/acp_terminal.go` 的 `terminalEnvPath`）——能找到 `env` 才启用；Windows / 无 `env` 的环境打印 `acp: terminal channel not used on this platform: …` 并全程本地跑，理由见下面「环境等价」。都过时 `initialize` 打印 `acp: terminal channel enabled (client advertises terminal)`。
+**能力闸（两道，缺一不外委）**：① `internal/acp/terminal.go` 的 `ClientCapabilities.SupportsTerminal()`——`terminal:true` 且 `_meta.terminal_output` 未显式关。Paseo 的基线 `BASE_ACP_CLIENT_CAPABILITIES` 恒含 `terminal:true`（2026-12-18 核对 0.21.5 `app.asar`，与 §5.7 同一次读数），所以它天然过这一道。② 平台闸（`cmd/seek/acp_terminal.go` 的 `terminalEnvPath`）——能找到 `env` 才启用；Windows / 无 `env` 的环境打印 `acp: terminal channel not used on this platform: …` 并全程本地跑，理由见下面「环境等价」。都过时 `initialize` 打印 `acp: terminal channel enabled (client advertises terminal)`。
 
 **请求序列（seek → 客户端，全部复用 `Server.Call` 的 id/超时通道）**：
 
@@ -508,7 +508,7 @@ acp: mcp closed 1 server(s)
 
 **车道闸**：runner 只在 `runACP`（`main.go` 的 `acpLane == true`）里装。TUI / print / rpc / benchmark / goal 车道 `terminals` 为 nil、`goalBash` 无 runner——零行为变化。`--no-save` 下照常（terminal 通道不依赖 store）。
 
-**环境等价（2026-12-06 返工，用户拍板「修复」）**：客户端终端是 agent 进程的**兄弟进程**，由客户端**自己的进程环境**起（Paseo 0.19.1 `createTerminal` 把 `launchEnv` + 请求的 `env` 叠在 daemon 环境上），而 `terminal/create` 的 `env` 只能追加、不能删除——首轮直接交 `/bin/sh -c`，等于把客户端环境里的 `DEEPSEEK_API_KEY` / `GH_TOKEN` 原样交给模型选的命令。现在外委的 argv 是 `<env 绝对路径> -i -- KEY=VAL … /bin/sh -c <原命令>`：`-i` 从空环境起步，后面那串正是本地路径会用的 `childenv.Sanitized(bash_env_passthrough…)`（bash 工具经 `RunnerRequest.Env` 把清单交给 runner，契约是「让命令看到的环境恰好是它，否则不接」）。所以**被擦除的不可见、passthrough 白名单照常可见、连只存在于客户端那边的变量也不可见**——测试断言的是两个路径 `env | sort` 的输出逐字节相同。做不到等价就不外委、回本地：Windows（cmd.exe 无 `env -i`，按名 `set VAR=` 删除需要 seek 看不到的客户端变量表）、找不到 `env`、`Env` 未声明或含非法 UTF-8（JSON 传输会改写）。残余面：擦除后的环境值要过一趟 wire（`terminal/create` 的 args），客户端若 trace 级记录请求帧就会落盘——里面只可能有 passthrough 白名单里的凭证，而那些本来就是特意放给命令看的。客户端可随时用 `_meta.{"terminal_output":false}` 关掉整条通道。
+**环境等价（2026-12-06 返工，用户拍板「修复」）**：客户端终端是 agent 进程的**兄弟进程**，由客户端**自己的进程环境**起（Paseo `createTerminal` 把 `launchEnv` + 请求的 `env` 叠在 daemon 环境上；2026-12-18 在 0.21.5 上复核，行为同 0.19.1），而 `terminal/create` 的 `env` 只能追加、不能删除——首轮直接交 `/bin/sh -c`，等于把客户端环境里的 `DEEPSEEK_API_KEY` / `GH_TOKEN` 原样交给模型选的命令。现在外委的 argv 是 `<env 绝对路径> -i -- KEY=VAL … /bin/sh -c <原命令>`：`-i` 从空环境起步，后面那串正是本地路径会用的 `childenv.Sanitized(bash_env_passthrough…)`（bash 工具经 `RunnerRequest.Env` 把清单交给 runner，契约是「让命令看到的环境恰好是它，否则不接」）。所以**被擦除的不可见、passthrough 白名单照常可见、连只存在于客户端那边的变量也不可见**——测试断言的是两个路径 `env | sort` 的输出逐字节相同。做不到等价就不外委、回本地：Windows（cmd.exe 无 `env -i`，按名 `set VAR=` 删除需要 seek 看不到的客户端变量表）、找不到 `env`、`Env` 未声明或含非法 UTF-8（JSON 传输会改写）。残余面：擦除后的环境值要过一趟 wire（`terminal/create` 的 args），客户端若 trace 级记录请求帧就会落盘——里面只可能有 passthrough 白名单里的凭证，而那些本来就是特意放给命令看的。客户端可随时用 `_meta.{"terminal_output":false}` 关掉整条通道。
 
 ---
 

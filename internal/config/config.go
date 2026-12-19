@@ -197,6 +197,32 @@ type Config struct {
 	// (cmd/seek translates it) so the config package doesn't drag the
 	// autopilot dependency tree into every consumer.
 	RemoteGuard *RemoteGuardConfig `json:"remote_guard,omitempty"`
+
+	// Sandbox is the `sandbox` section: the OS-level jail (v7 柱 O,
+	// internal/sandbox) on the yolo lane. Nil/absent = OFF, which is the
+	// shipped default — every config written before it existed keeps
+	// today's behaviour (only autopilot's subagents are confined).
+	// Read ONCE at startup like every other standing posture; the
+	// platform check that goes with it (failIfUnavailable) is
+	// cmd/seek's job because internal/config must not know about
+	// sandbox.Available (card c_5hdekz).
+	Sandbox *SandboxConfig `json:"sandbox,omitempty"`
+}
+
+// SandboxConfig is the `sandbox` section (card c_5hdekz):
+//
+//	"sandbox": {"enabled": true}
+//
+// `enabled` confines the yolo lane's bash to the project root (kernel
+// jail: writes outside it are denied; reads are NOT restricted — the read
+// side is a separate piece of work). Enabling it is also a PROMISE: a
+// host with no supported jail (Windows, a kernel without Landlock) fails
+// startup instead of running unconfined — the same
+// failIfUnavailable semantics Claude Code's sandbox settings carry. A
+// silent degrade would leave the user believing a boundary exists that
+// does not.
+type SandboxConfig struct {
+	Enabled bool `json:"enabled,omitempty"`
 }
 
 // RemoteGuardConfig is the `remote_guard` section (card c_wi7hzl):
@@ -376,6 +402,17 @@ type ServeConfig struct {
 // Nil-safe: no serve section = the safe default (false).
 func (c Config) ServeYolo() bool {
 	return c.Serve != nil && c.Serve.Yolo
+}
+
+// SandboxEnabled reports whether the `sandbox` section turned the OS jail
+// on. Nil-safe and default OFF: an old config with no sandbox key keeps
+// the historical posture (no confinement) — the jail is opt-in because a
+// host without a working backend, or a workflow that legitimately writes
+// outside the project (a side-by-side checkout), would otherwise start
+// failing at the first `touch ../x`. One reader so the default lives in
+// one place.
+func (c Config) SandboxEnabled() bool {
+	return c.Sandbox != nil && c.Sandbox.Enabled
 }
 
 // ModelOr returns the configured default model id, or def when the

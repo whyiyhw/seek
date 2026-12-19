@@ -60,6 +60,7 @@ API 密钥的查找优先级从高到低：
 | `serve.projects` | array | 会话可绑定的候选项目目录（须为存在的绝对路径）。**写后需重启 `seek serve`** | 可写 · restart |
 | `serve.project_roots` | array | `fs/list` 目录浏览的可达根集合（见 §3 末节 /bind 浏览器）；写口**不覆盖**此键 | 只读 |
 | `remote_guard` | object | No-remote 守卫的按车道开关 + 追加正则（`lanes` / `append`；缺省 = 车道默认：acp 不拦，goal/autopilot 拦）。见下节「No-remote 守卫」| 只读 |
+| `sandbox` | object | OS 沙箱段（`enabled`；缺省 = 关）。`true` → **yolo 车道的 bash** 被内核 jail 到 project root（只挡写，读/网络不动）；本机无后端时**启动即失败**（failIfUnavailable）。判定按 LIVE preference，`/yolo` 一开下一条命令就受约束。见 [guide-sandbox.md](guide-sandbox.md) §4 | 只读 |
 
 ---
 

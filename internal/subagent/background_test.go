@@ -354,14 +354,23 @@ func TestSpawnBackground_TurnCtxCancelDoesNotKillChild(t *testing.T) {
 	}
 
 	// Session dies; child cancels and writes its terminal event.
+	//
+	// Wait on the EVENT, not on ActiveCount: runAndFinish deletes the
+	// child from m.active BEFORE classifying the outcome and appending
+	// the terminal index event, so ActiveCount()==0 says nothing about
+	// the event having landed (macOS CI hit exactly this).
 	sessionCancel()
-	waitFor(t, 5*time.Second, func() bool { return mgr.ActiveCount() == 0 })
-	for _, e := range indexEvents(t, mgr) {
-		if e.Kind == "failed" && e.SubSid == res.SubSid && e.Reason == "canceled" {
-			return
+	waitFor(t, 5*time.Second, func() bool {
+		for _, e := range indexEvents(t, mgr) {
+			if e.Kind == "failed" && e.SubSid == res.SubSid && e.Reason == "canceled" {
+				return true
+			}
 		}
+		return false
+	})
+	if mgr.ActiveCount() != 0 {
+		t.Errorf("ActiveCount after session cancel = %d, want 0", mgr.ActiveCount())
 	}
-	t.Fatal("no failed reason=canceled event after session ctx cancel")
 }
 
 // TestSpawnBackground_SharedCapacityGate: background and sync spawns

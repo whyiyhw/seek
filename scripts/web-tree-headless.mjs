@@ -116,6 +116,37 @@ async function evalJS(expr) {
   }
   return r.result.value;
 }
+// 非 Runtime 域的 CDP 调用（Input.dispatchKeyEvent / Emulation…）：真按键走这一条，
+// JS 合成的 keydown 不触发浏览器的 Tab 焦点移动，测不出「Tab 到不到」。
+async function call(method, params = {}) {
+  const r = await new Promise((res, rej) => {
+    const id = ++seq;
+    pending.set(id, { res, rej });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+  if (r && r.exceptionDetails) throw new Error('cdp ' + method + ' failed');
+  return r;
+}
+const KEYS = {
+  Tab: { key: 'Tab', code: 'Tab', vk: 9 },
+  Enter: { key: 'Enter', code: 'Enter', vk: 13, text: '\r' },
+  ArrowRight: { key: 'ArrowRight', code: 'ArrowRight', vk: 39 },
+};
+async function press(name, { shift = false } = {}) {
+  const k = KEYS[name];
+  if (!k) throw new Error('unknown key ' + name);
+  const modifiers = shift ? 8 : 0;
+  await call('Input.dispatchKeyEvent', {
+    type: k.text ? 'keyDown' : 'rawKeyDown',
+    key: k.key, code: k.code,
+    windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk,
+    modifiers, ...(k.text ? { text: k.text } : {}),
+  });
+  await call('Input.dispatchKeyEvent', {
+    type: 'keyUp', key: k.key, code: k.code,
+    windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk, modifiers,
+  });
+}
 const send = text => evalJS(
   `fetch(q('/msg'), { method: 'POST',
      headers: { 'Content-Type': 'application/json', 'X-Seek-Conversation': CONV },
@@ -271,8 +302,8 @@ try {
   const openDetail = async () => {
     await evalJS(`[...document.querySelectorAll('#hist .tcall')][0].click(),'ok'`);
     return evalJS(`(() => {
-      const d = [...document.querySelectorAll('#hist .tcall')][0]
-        .nextElementSibling;
+      const row = [...document.querySelectorAll('#hist .tcall')][0];
+      const d = row.nextElementSibling;
       return {
         hidden: d.hidden,
         labels: [...d.querySelectorAll('.tlabel')].map(l => l.textContent),
@@ -280,6 +311,11 @@ try {
           len: p.textContent.length, txt: p.textContent,
         })),
         ncopies: d.querySelectorAll('.tcopy').length,
+        // 可访问树读回：展开态是按钮的「值」（c_tbg7zi）。
+        expanded: row.getAttribute('aria-expanded'),
+        controls: row.getAttribute('aria-controls'),
+        controlsHit: !!row.getAttribute('aria-controls')
+          && document.getElementById(row.getAttribute('aria-controls')) === d,
       };
     })()`);
   };
@@ -292,6 +328,8 @@ try {
     `len=${d1.pres[1].len}`);
   ck('截断：标签带「共 5008 字符」规模', d1.labels.some(l => l.includes('共 5008 字符')),
     JSON.stringify(d1.labels));
+  ck('可访问树：展开后 aria-expanded=true，aria-controls 指向那块 .tdetail',
+    d1.expanded === 'true' && d1.controlsHit, JSON.stringify([d1.expanded, d1.controls]));
 
   // 复制全文：两条路径（clipboard API / execCommand 兜底）都把整串交给
   // 剪贴板层——钩子 __copySink 记录实际递交的文本（headless 无剪贴板
@@ -321,6 +359,64 @@ try {
   const hidden = await evalJS(`[...document.querySelectorAll('#hist .tcall')][0]
     .nextElementSibling.hidden`);
   ck('收起：再点行面板隐藏', hidden === true, `got ${hidden}`);
+
+  // ---- 景 B2：对话区三处语义缺口（c_tbg7zi）----
+  // ① 可访问树已经在上面的展开断言里读回；②③ 要真键盘与真可访问属性，
+  // JS 合成的事件不触发浏览器自己的 Tab 焦点移动，所以走 CDP 真按键。
+  ck('#hist 带 role=log + aria-live=polite（新消息能被播报）',
+    await evalJS(`(() => { const h = document.getElementById('hist'); return h.getAttribute('role') === 'log' && h.getAttribute('aria-live') === 'polite'; })()`), '');
+
+  // ② 纯文本消息的「复制全文」必须只用 Tab 就到得了。夹具里 mi=5（「读完了。」）
+  // 只有一段 <p> 与这颗钮——.turn-meta 若用 display:none / visibility:hidden 藏，
+  // 它没有任何可聚焦后代，键盘永远唤不出（2.1.1）。
+  await evalJS(`document.querySelectorAll('#hist .tcall')[0].focus(), 'ok'`);
+  await press('Tab');
+  await press('Tab');
+  const tab2 = await evalJS(`(() => {
+    const a = document.activeElement;
+    if (!a || !a.classList.contains('tcopy')) return { hit: false, tag: a && a.tagName, cls: a && a.className };
+    const msg = a.closest('.msg');
+    const focusables = [...msg.querySelectorAll('button, a[href], input, select, textarea, [tabindex]')];
+    return {
+      hit: true,
+      mi: msg && msg.dataset.mi,
+      txt: (msg.querySelector('.txt') || {}).textContent || '',
+      onlyFocusable: focusables.length === 1,
+      opacity: getComputedStyle(msg.querySelector('.turn-meta')).opacity,
+    };
+  })()`);
+  ck('Tab 只按两次就落到纯文本消息的「复制全文」（2.1.1）',
+    tab2.hit && tab2.onlyFocusable && (tab2.txt || '').includes('读完了'),
+    JSON.stringify(tab2));
+  ck('聚焦时 .turn-meta 现身（opacity=1）', tab2.hit && tab2.opacity === '1', JSON.stringify(tab2));
+
+  // ⑤ 横向溢出的表进 Tab 序、键盘可滚：390px 下塞一张宽表，Tab 进去 → → 键滚。
+  await call('Emulation.setDeviceMetricsOverride',
+    { width: 390, height: 700, deviceScaleFactor: 2, mobile: true });
+  await delay(150);
+  await evalJS(`appendMsg({ role: 'assistant', content: '宽表夹具：\\n\\n| 模块 | 待办数 | 最近提交 |\\n| --- | ---: | --- |\\n| billing/invoice | 2 | 3f2a9c1d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071 |\\n| billing/refund | 1 | 9d8c7b6a5f4e3d2c1b0a998877665544332211fedc' }), 'ok'`);
+  await delay(400);
+  const tbl = await evalJS(`(() => {
+    const w = [...document.querySelectorAll('#hist .md-tbl')].at(-1);
+    if (!w) return { found: false };
+    const r = { found: true, sw: w.scrollWidth, cw: w.clientWidth,
+                tab: w.getAttribute('tabindex'), sl: w.scrollLeft };
+    w.focus();
+    return { ...r, focused: document.activeElement === w };
+  })()`);
+  ck('溢出的表进 Tab 序（tabindex=0）', tbl.found && tbl.sw > tbl.cw && tbl.tab === '0',
+    JSON.stringify(tbl));
+  await press('ArrowRight');
+  await press('ArrowRight');
+  await delay(120);
+  const scrolled = await evalJS(`(() => {
+    const w = [...document.querySelectorAll('#hist .md-tbl')].at(-1);
+    return { sl: w ? w.scrollLeft : -1, l: w ? w.classList.contains('md-scroll-l') : false };
+  })()`);
+  ck('键盘 → 键能滚横滚区（右缘渐隐随之让位）',
+    scrolled.sl > 0 && scrolled.l, JSON.stringify(scrolled));
+  await call('Emulation.clearDeviceMetricsOverride');
+  await delay(150);
 } catch (e) { ck('景 B 会话调用树', false, e.message); await dump(); }
 
 // ---- 景 C：渲染兜底（不白屏）----

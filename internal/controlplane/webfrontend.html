@@ -216,6 +216,9 @@
   .md-tbl.md-scroll-l.md-scroll-r {
     -webkit-mask-image: linear-gradient(to right, transparent, rgba(0,0,0,1) 28px, rgba(0,0,0,1) calc(100% - 28px), transparent);
     mask-image: linear-gradient(to right, transparent, rgba(0,0,0,1) 28px, rgba(0,0,0,1) calc(100% - 28px), transparent); }
+  /* 可聚焦的横滚区要有可见焦点（2.4.13：2px 面积）：mdHint 只给溢出的表 tabindex=0，
+     键盘 Tab 进来后 ←/→ 就能读到右缘被渐隐的那几列（c_tbg7zi）。 */
+  .md-tbl:focus-visible { outline: 2px solid var(--seek-line-focus); outline-offset: 1px; }
  
   .msg h1, #ag-last h1, #mem-content h1 {
     font-size: 21px; line-height: 30px; font-weight: 700; margin: 10px 0 4px; }
@@ -232,9 +235,14 @@
     list-style-position: outside; }
   .msg a, #ag-last a, #mem-content a { color: var(--seek-link); }
 
-  .turn-meta { display: none; position: absolute; right: 0; top: -16px;
+  /* 整轮「复制全文」的载体（c_tbg7zi）：默认 display:flex + opacity:0——元素仍在 Tab 序里。
+     display:none 与 visibility:hidden 都把它移出 Tab 序（纯文本消息没有任何可聚焦后代，
+     键盘就永远唤不出它，2.1.1）；悬停 / :focus-within 只把透明度拨到 1。隐形态吃
+     pointer-events，免得 top:-16px 的那一条盖住上一行正文的点击；显形后才接指针。 */
+  .turn-meta { display: flex; opacity: 0; pointer-events: none;
+               position: absolute; right: 0; top: -16px;
                gap: 8px; color: var(--seek-fg-dim); font-size: 13px; }
-  .msg:hover > .turn-meta, .msg:focus-within > .turn-meta { display: flex; }
+  .msg:hover > .turn-meta, .msg:focus-within > .turn-meta { opacity: 1; pointer-events: auto; }
   .turn-meta .tcopy { padding: 0 8px; font-size: 12px; }
   .msg.streaming > .txt:last-child::after {
     content: '▍'; color: var(--seek-fg-dim); animation: caret 1s steps(1) infinite;
@@ -733,6 +741,9 @@
   body.chat-empty-on #conv-head { position: absolute; top: 0; left: 0; right: 0; }
   body.chat-empty-on #list { flex: 0 0 auto; }
   body.chat-empty-on #composer-meta { display: none; }   /* 空态无计量，别垫高 */
+  /* 空态没有「末尾」可到。:not(.viewing) 不能省——看历史时实时列表空着、本类仍挂，
+     翻页脚（加载更多）得留。JS 侧根因修复在 viewLive / closePanes（c_qy37cr）。 */
+  body.chat-empty-on:not(.viewing) #hist-foot { display: none; }
  
   body.chat-empty-on form { margin-bottom: 64px; }
  
@@ -1100,7 +1111,7 @@
     </div>
     <div id="list"></div>
     
-    <div id="hist" hidden></div>
+    <div id="hist" role="log" aria-live="polite" hidden></div>
     <div id="hist-foot" hidden></div>
     <div id="fresh-hero" hidden>
       
@@ -1160,7 +1171,7 @@
         <div class="ch-r">
           <input id="hk-filter" type="search" autocomplete="off"
                  placeholder="按 hook 名过滤…" aria-label="按 hook 名过滤审计行">
-          <button id="hk-pause" type="button" title="暂停/恢复实时追加（暂停期间仍积累，恢复时补齐）" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-pause"/></svg><span>暂停</span></button>
+          <button id="hk-pause" type="button" title="暂停/恢复实时追加（暂停期间仍积累，恢复时补齐）" aria-label="暂停实时追加" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-pause"/></svg><span>暂停</span></button>
           <span class="cnt" id="hk-cnt" title="显示行数"></span>
           <button class="btn-icon pane-x" type="button" data-pane="hooks" title="返回对话" aria-label="返回对话"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
         </div>
@@ -1481,6 +1492,10 @@ function mdCols(host) {
 function mdHint(w) {
   w.classList.toggle('md-scroll-r', w.scrollWidth - w.clientWidth - w.scrollLeft > 1);
   w.classList.toggle('md-scroll-l', w.scrollLeft > 1);
+  // 横向溢出才把表进 Tab 序（c_tbg7zi）：div 的横滚没有键盘入口，右缘那一列只能
+  // 用鼠标拖滚动条；不溢出的表不进——桌面上十几张表不该白占十几站。
+  if (w.scrollWidth - w.clientWidth > 1) w.tabIndex = 0;
+  else if (w.hasAttribute('tabindex')) w.removeAttribute('tabindex');
 }
 function mdHintAll() {
   for (const w of document.querySelectorAll('.md-tbl')) mdHint(w);
@@ -3409,7 +3424,10 @@ function viewLive() {
   sel = null;
   viewSid = null;
   cancelFresh();
+  // #hist 退场必须带上它的翻页脚：只退 #hist，上一个会话的「— 已到末尾 —」/「加载更多」
+  // 会留在实时面底下（c_qy37cr；closePanes 是另一条退场路径，同理）。
   sessMsgs.hidden = true;    // #hist 退场
+  sessFoot.hidden = true;
   document.body.classList.remove('viewing');
   markCur();
   renderConvHead();
@@ -3538,6 +3556,7 @@ function histTurn(m, mi) {
   }
 }
 
+let detailSeq = 0;   // .tdetail 的 id 序号——aria-controls 要指到一个真实 id（c_tbg7zi）
 function callNode(tc) {
   const fn = (tc && typeof tc === 'object' && tc.function) || {};
   const id = (tc && tc.id) || '';
@@ -3560,12 +3579,20 @@ function callNode(tc) {
   rs.className = 'rs';
   row.replaceChildren(iconEl('check'), nm, sm, rs);
 
+  // 展开态是按钮的「值」（4.1.2）：.tdetail.hidden 与 aria-expanded 只有一个写点
+  // setExpanded，初值也经它落——两个属性分开写就是状态与面板能漂开的那种形状。
   const detail = document.createElement('div');
   detail.className = 'tdetail';
-  detail.hidden = true;
+  detail.id = 'tdetail-' + (++detailSeq);
+  row.setAttribute('aria-controls', detail.id);
+  const setExpanded = on => {
+    detail.hidden = !on;
+    row.setAttribute('aria-expanded', on ? 'true' : 'false');
+  };
+  setExpanded(false);
   row.addEventListener('click', () => {
-    if (detail.hidden) { buildTreeDetail(detail, id, args); detail.hidden = false; }
-    else detail.hidden = true;
+    if (detail.hidden) buildTreeDetail(detail, id, args);
+    setExpanded(detail.hidden);
   });
 
   const frag = document.createDocumentFragment();
@@ -3726,6 +3753,7 @@ function closePanes() {
   viewSid = null;
   sel = null;
   sessMsgs.hidden = true;
+  sessFoot.hidden = true;   // 翻页脚随 #hist 退场（见 viewLive）
   if (wasViewing) markCur();   // 侧栏高亮与会话头回到实时口径
   renderSend();
 }
@@ -4088,12 +4116,17 @@ hkPauseBtn.addEventListener('click', () => {
     setBtn(hkPauseBtn, 'pause', '暂停');
     hkPauseBtn.classList.remove('held');
     hkPauseBtn.setAttribute('aria-pressed', 'false');
+    // ≤480px 把文字 span 设成 display:none 之后，名字只能来自 aria-label——它得跟着
+    // 可见文字/状态走（暂停时这颗钮的意思是「恢复」）。不从内容取名：display:none 的
+    // 子节点不进可访问名计算（c_tbg7zi）。
+    hkPauseBtn.setAttribute('aria-label', '暂停实时追加');
     hkRender(true);  // 恢复：补齐到最新并回贴底
   } else {
     hkFreeze = hkRows.slice();
     setBtn(hkPauseBtn, 'play', '恢复');
     hkPauseBtn.classList.add('held');
     hkPauseBtn.setAttribute('aria-pressed', 'true');
+    hkPauseBtn.setAttribute('aria-label', '恢复实时追加');
     hkUpdateCnt();
   }
 });

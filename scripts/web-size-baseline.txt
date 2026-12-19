@@ -181,7 +181,7 @@
 #  主会话在主检出重跑 gate 自会落回该值。
 #  本次同时结清 ①+② 而非只抬 ①：合并闸是绝对字节数对 pin，留着 ② 不抬则闸
 #  恒红且无从 --force 之外落地（先例 c_vxh4ro 一次吸收 62 提交漂移，同姿势）。
-23315359
+23353711
 # 2026-12-03 c_tlkp4n 向下棘轮：−106288B（DELTA-added，32140336 → 32034048）。
 # 同路径非 -trimpath 实测（linux/amd64 CGO_ENABLED=0，本 worktree）：
 # 32228037B → 32121749B（−106288B）；-trimpath 交叉核：32150971B → 32048371B
@@ -372,3 +372,31 @@
 # 与 main+本改动各构建一次（linux/amd64 CGO_ENABLED=0，非 -trimpath）：
 # 23461630B → 23512104B = +50,474B。抬 pin 后本分支 over 196,745B（预算 204,800B），
 # 与 main 今日同口径 196,745B 同水位。不吸收 main 侧既有未棘轮漂移（谁长谁棘轮）。
+# 2026-12-18 fix(web) c_qy37cr 翻页脚随 hist 退场（本卡 delta +4144B，只按 delta 抬 pin）：
+# 页面源净 +608B（webfrontend.html 230735→231343B：viewLive / closePanes 各一行
+# sessFoot.hidden = true + 兜底规则 body.chat-empty-on:not(.viewing) #hist-foot + 注释），
+# 无新 Go。口径：等长短路径（/tmp/qy-gate/{base,feat}）git archive HEAD 3c268ada 对
+# 本卡工作树各构建一次（linux/amd64 CGO_ENABLED=0，非 -trimpath）：23513080B →
+# 23517224B = +4,144B；-trimpath 交叉核 23455198B → 23459350B = +4,152B（两口径同量级）。
+# 源 +608B 换来构建体 +4144B 是 embed 段的 4KB 台阶（同 c_d7mcbr 记过的量级），不是
+# 记账错误。抬 pin 只认本卡 delta（23315359 → 23319503）：本分支 over 197,721B（预算
+# 204,800B），与 main 今日同口径 197,721B 同水位。不吸收既有未棘轮漂移（谁长谁棘轮）。
+# 长路径 worktree 本地跑 web-gate 会多量出 ~12.8KB 路径 skew（本 worktree 实测
+# 23530056B），判据以短路径 / CI 读数为准。
+# 2026-12-18 feat(sandbox) c_5hdekz 把 OS 沙箱接到 yolo 车道（本卡 delta +8851B，
+# 只按 delta 抬 pin）：页面源零改动（无 html/static 变更），增量全在 Go 侧（
+# internal/config 三项开关 + internal/tools/bash 的 gate 与 platform 断言）。
+# 口径：等长短路径（/tmp/wg-mb 与 /tmp/wg-feat）git archive 3c268ada（merge-base）
+# 对本分支各构建一次（linux/amd64 CGO_ENABLED=0，非 -trimpath）：23508608B →
+# 23517459B = +8,851B。抬 pin（23319503 → 23328354）后本分支 over 202,164B
+# （预算 204,800B），与 main 今日同口径 201,873B 同水位。不吸收 main 侧既有未棘轮
+# 漂移（c_tbg7zi 的增量自己没棘轮，谁长谁棘轮）。长路径 worktree 本地跑 web-gate
+# 会多量出 ~12.8KB 路径 skew，判据以短路径 / CI 读数为准。
+# 2026-12-18 feat(hooks) c_ueixka 声明式 [deny] 段（本卡 delta +25357B，只按 delta
+# 抬 pin）：页面源零改动，增量全在 Go 侧（internal/hooks/deny.go 编译声明式规则 +
+# hooksconfig 的 [deny] 解析 + hookscli/trust 接线）。
+# 口径：等长短路径（/tmp/wg-mb 本卡 merge-base 3c268ada 与 /tmp/wg-ue 本分支）各
+# 构建一次（linux/amd64 CGO_ENABLED=0，非 -trimpath）：23508608B → 23533965B =
+# +25,357B。抬 pin（23328354 → 23353711）后本分支 over 195,762B（预算 204,800B），
+# 与 main 今日同口径 193,393B 同水位。不吸收 main 侧既有未棘轮漂移（谁长谁棘轮）。
+# 长路径 worktree 本地跑 web-gate 会多量出 ~12.8KB 路径 skew，判据以短路径 / CI 读数为准。

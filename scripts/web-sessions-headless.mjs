@@ -17,7 +17,8 @@
 //   搜索     → 输入 tiny：列表只剩短会话；清空恢复
 //   收起记忆 → 点折叠钮：侧栏成 56px 图标轨（W6-8）；刷新后仍收起；展开后刷新仍展开
 //   新建     → 点 ＋新建：发出 /new 同款指令（未绑定时得未绑定提示）
-//   回聊天   → 💬 聊天：聊天面/输入框原样可见（侧栏是加法，零回归）
+//   回聊天   → 💬 聊天：聊天面/输入框原样可见（侧栏是加法，零回归）；翻页脚随
+//              #hist 退场（viewLive / 面板关回两条路径；c_qy37cr）
 //
 // 用法：node scripts/web-sessions-headless.mjs <页面URL> <长会话sid> <短会话sid>
 //       [--chrome <chrome 可执行文件>]（默认 CHROME env 或 macOS 标准位）
@@ -180,6 +181,7 @@ const snapshot = () => evalJS(`(() => {
       || document.getElementById('hist').childElementCount,
     foot: document.getElementById('hist-foot').textContent,
     footBtn: !!document.querySelector('#hist-foot button'),
+    footShown: vis(document.getElementById('hist-foot')),   // 翻页脚真显示与否（hidden 容器里按钮/文字照样读得到）
     chatText: document.getElementById('list').textContent,
     firstMsg: (b => b ? b.className + '|' + b.textContent : '')(document.querySelector('#hist .msg')),
     lastMsg: [...document.querySelectorAll('#hist .msg')].at(-1)?.textContent || '',
@@ -565,6 +567,31 @@ try {
   const cur7 = s.rows.filter(r => r.cur);
   ck('回实时后恰一条高亮（当前项=绑定会话，W6-5 语义）',
     cur7.length === 1, JSON.stringify(cur7.map(r => r.sid)));
+  // 7b（c_qy37cr）：翻页脚是 #hist 的附属，#hist 退场它必须跟着退——两条退场路径
+  // （viewLive / closePanes）过去都只藏 #hist，上一个会话的「— 已到末尾 —」留在
+  // 实时面底下。刷新到「已绑定 + 实时列表空」态再测：此刻 chat-empty-on 挂着，
+  // 看历史时翻页脚必须仍可见（兜底规则 body.chat-empty-on:not(.viewing) 的护栏）。
+  await evalJS('location.reload(), "ok"');
+  await delay(500);
+  await waitReady('景 7b 刷新后');
+  await until('刷新后侧栏列表', s => s.rows.length >= SESS_PAGE, 10000);
+  const emptyOn = await evalJS(`document.body.classList.contains('chat-empty-on')`);
+  ck('7b 前置：已绑定 + 实时列表空（chat-empty-on 在场）', emptyOn, '');
+  await clickRow(LONG_SID);
+  const v7 = await until('看历史（空态类仍挂）', s => s.detail && s.nmsgs === 50, 8000);
+  ck('7b 看历史时翻页脚在场（加载更多可见——护栏 :not(.viewing) 不能丢）',
+    v7.footShown && v7.footBtn, `foot="${v7.foot}" shown=${v7.footShown}`);
+  await evalJS('viewLive()');
+  const l7 = await until('viewLive 回实时面', s => !s.detail, 5000);
+  ck('7b viewLive 回实时面：翻页脚不显示（c_qy37cr）', !l7.footShown, `foot="${l7.foot}" shown=${l7.footShown}`);
+  await clickRow(LONG_SID);
+  await until('再看历史', s => s.detail && s.nmsgs === 50, 8000);
+  await clickSel('#stat-btn');                      // 看历史态开面板（togglePane 先走 closePanes）
+  await untilEv('统计面板开', () => evalJS(`document.body.classList.contains('stat-view')`), 5000);
+  await clickSel('#stat-btn');                      // 再点一下收回 = 回实时面
+  const p7 = await until('面板关回实时面', s => !s.detail && s.chatShown && s.formShown, 5000);
+  ck('7b 面板开再关回实时面（closePanes 路径）：翻页脚不显示（c_qy37cr）',
+    !p7.footShown, `foot="${p7.foot}" shown=${p7.footShown}`);
 } catch (e) { ck('回聊天', false, e.message); await dump(); }
 
 console.log(fails.length ? `\n${fails.length} 项断言失败` : '\n全部断言通过（W5 c_txz6vz 会话侧栏无头验收）');

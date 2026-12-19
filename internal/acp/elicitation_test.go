@@ -178,6 +178,53 @@ func TestCreateElicitationParams_WireShape(t *testing.T) {
 	}
 }
 
+// TestElicitationItems_BranchExclusion pins the wire form of the two
+// MultiSelectItems branches: the TITLED one (`anyOf`) carries no `type` at
+// all, the UNTITLED one (`type`+`enum`) carries no `anyOf` (c_w5afz4).
+//
+// The "no type" half is load-bearing, and NOT because a stray tag would be
+// rejected — on 1.9.0/1.4.0 it is not. `""` is not the tag "string", so those
+// unions hand the payload to MultiSelectItems' third branch, the
+// forward-compatibility catch-all `{type: string; [k]: unknown}`, where `anyOf`
+// stays RAW and unvalidated and the titled branch is never consulted (they
+// accept `{anyOf:"garbage", type:""}`). 0.22.1 has no catch-all: it strips the
+// tag and lands in titled. Same bytes, different meaning per client — so the
+// only safe wire form is the ABSENT key, which is what this test pins.
+func TestElicitationItems_BranchExclusion(t *testing.T) {
+	titled, err := json.Marshal(ElicitationItems{AnyOf: []EnumOption{{Const: "a", Title: "A"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titledMap map[string]any
+	if err := json.Unmarshal(titled, &titledMap); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := titledMap["type"]; ok {
+		t.Errorf("titled items must not carry a type key: %s", titled)
+	}
+	if _, ok := titledMap["enum"]; ok {
+		t.Errorf("titled items must not carry an enum key: %s", titled)
+	}
+	if _, ok := titledMap["anyOf"]; !ok {
+		t.Errorf("titled items must carry anyOf: %s", titled)
+	}
+
+	untitled, err := json.Marshal(ElicitationItems{Type: "string", Enum: []string{"a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var untitledMap map[string]any
+	if err := json.Unmarshal(untitled, &untitledMap); err != nil {
+		t.Fatal(err)
+	}
+	if untitledMap["type"] != "string" {
+		t.Errorf("untitled items must still spell type:string: %s", untitled)
+	}
+	if _, ok := untitledMap["anyOf"]; ok {
+		t.Errorf("untitled items must not carry anyOf: %s", untitled)
+	}
+}
+
 // TestMethodElicitationCreate pins the wire method string. The SDK's
 // CLIENT_METHODS constant is "elicitation/create" — a typo here is a
 // -32601 nobody sees until a user asks a question.
