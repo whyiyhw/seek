@@ -142,6 +142,82 @@ func TestRead_SmallFileReadWhole(t *testing.T) {
 	}
 }
 
+// I2 must not override an EXPLICIT limit: a small file (<= 32 KiB) read
+// with limit=N returns exactly N lines, carries a TRUNCATED notice, and
+// does NOT vouch for the file (the model asked for a window, the write
+// guard must not treat it as a full read). Omitted limit still reads whole.
+// Measured 2026-12-18/19: 532 of 1,115 reads (48%) got more lines than
+// the caller asked for because the whole-read path ignored a given limit.
+func TestRead_SmallFileExplicitLimitIsHonored(t *testing.T) {
+	tool, obs, dir := testObservedTool(t)
+	p := writeLines(t, dir, 150) // small: well under the 32 KiB whole-read threshold
+
+	// Explicit limit: honored even on a small file.
+	out, err := tool.Execute(context.Background(), mustArgs(t, map[string]any{"path": p, "limit": 10}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "10 lines emitted") {
+		t.Errorf("explicit limit=10 on a small file must emit 10 lines (not the whole file):\n%s", headerOf(out))
+	}
+	if !strings.Contains(out, "TRUNCATED") {
+		t.Errorf("explicit limit=10 on a 150-line file must carry TRUNCATED:\n%s", headerOf(out))
+	}
+	if strings.Contains(out, "line011") {
+		t.Errorf("explicit limit=10 leaked line 11+:\n%s", headerOf(out))
+	}
+	if got := obs.Check(p); got != fsobserve.StatusUnseen {
+		t.Errorf("a windowed read of a small file must not vouch for it (I3): Check = %v, want StatusUnseen", got)
+	}
+
+	// A limit large enough to cover the whole file still reaches EOF and
+	// vouches for it (the caller saw every line; nothing was truncated).
+	out, err = tool.Execute(context.Background(), mustArgs(t, map[string]any{"path": p, "limit": 200}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "150 lines emitted") || !strings.Contains(out, ", EOF at line 150") {
+		t.Errorf("limit=200 on a 150-line file reaches EOF as a full read:\n%s", headerOf(out))
+	}
+	if got := obs.Check(p); got != fsobserve.StatusOK {
+		t.Errorf("limit=200 covering the whole file should vouch for it: Check = %v, want StatusOK", got)
+	}
+
+	// Omitted limit: small file still comes back whole (I2 unchanged).
+	out, err = tool.Execute(context.Background(), mustArgs(t, map[string]any{"path": p}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "150 lines emitted") || strings.Contains(out, "TRUNCATED") {
+		t.Errorf("omitted limit must read a small file whole, no TRUNCATED (I2):\n%s", headerOf(out))
+	}
+}
+
+// I3 — integration: after a windowed read of a SMALL file, a whole-file
+// write is refused (the whole-read shortcut must not mask a partial read).
+func TestWrite_SmallFilePartialReadDenied_Integration(t *testing.T) {
+	dir := t.TempDir()
+	p, err := permission.New(dir, permission.PrefYolo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs := fsobserve.New()
+	r := New(p).WithObserver(obs)
+	w := write.New(p).WithObserver(obs)
+	target := writeLines(t, dir, 150)
+
+	if _, err := r.Execute(context.Background(), mustArgs(t, map[string]any{"path": target, "limit": 10})); err != nil {
+		t.Fatal(err)
+	}
+	_, werr := w.Execute(context.Background(), mustArgs(t, map[string]any{"path": target, "content": "clobbered"}))
+	if werr == nil || !strings.Contains(werr.Error(), "write refused") {
+		t.Fatalf("whole-file write after a PARTIAL read of a small file must be refused (I3); err = %v", werr)
+	}
+	if got, _ := os.ReadFile(target); strings.HasPrefix(string(got), "clobbered") {
+		t.Error("file was modified despite the refusal")
+	}
+}
+
 // I4 — a 2 MiB single line must not hard-fail the read (baseline: scan
 // token-too-long error); it is elided in-band and the result stays
 // within the byte cap.

@@ -446,7 +446,8 @@ type ReadConfig struct {
 	// MaxLimit caps one read call's emitted lines (default 200).
 	MaxLimit int `json:"max_limit,omitempty"`
 	// WholeReadBytes: regular files at or below this size are emitted
-	// whole in one call regardless of limit (default 16 KiB).
+	// whole in one call when limit is omitted; an explicit limit is always
+	// honored (default 32 KiB).
 	WholeReadBytes int `json:"whole_read_bytes,omitempty"`
 	// ViewImages: on a vision model, read shows an image file to the
 	// model (docs/prd/feature-read-vision.md). Pointer so absent means
