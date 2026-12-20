@@ -26,6 +26,7 @@ var messagesEn = map[string]string{
 	// update_agent.go — planned stop notices after the turn footer.
 	"view.budget.token":     "  ■ token budget reached — session paused (raise --max-total-tokens to continue)",
 	"view.budget.wallclock": "  ■ wall-clock limit reached — session paused (raise --max-wall-clock to continue)",
+	"view.budget.maxturns":  "  ■ turn limit reached — session paused (raise --max-turns to continue)",
 
 	// view.go — popup menu footer hints.
 	"menu.hint.simple": "  ↑/↓ navigate · Enter accept · Esc cancel",

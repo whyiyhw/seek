@@ -21,6 +21,7 @@ func TestApplyAgentEvent_AgentEndBudgetNotice(t *testing.T) {
 	}{
 		{"token budget", agent.FinishTokenBudget, "view.budget.token"},
 		{"wall clock", agent.FinishWallClock, "view.budget.wallclock"},
+		{"max turns", agent.FinishMaxTurns, "view.budget.maxturns"},
 		{"normal stop", "stop", ""},
 		{"max_tokens", "max_tokens", ""},
 		{"empty", "", ""},

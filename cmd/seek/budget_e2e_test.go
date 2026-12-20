@@ -204,3 +204,47 @@ func TestBudgetE2E_PrintLaneAnnouncesStopOnStderr(t *testing.T) {
 		t.Errorf("stderr missing the [budget] stop notice:\n%s", stderr)
 	}
 }
+
+// TestBudgetE2E_MaxTurnsStopsLoop: --max-turns is the third round-level
+// bound. The looping backend keeps asking for tools; with --max-turns 2
+// the print lane stops after 2 model turns with agent_end.finish_reason=
+// max_turns (not the last tool turn's upstream "tool_calls"), no error
+// line, exit 0, and the human print lane says why on stderr.
+func TestBudgetE2E_MaxTurnsStopsLoop(t *testing.T) {
+	workDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workDir, "note.txt"), []byte("hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := newBudgetLoopBackend(t)
+	stdout, stderr, code := budgetRun(t, b.srv.URL, workDir, true, "--max-turns", "2")
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	lines := jsonLinesOf(t, stdout)
+	var end *jsonLine
+	for i := range lines {
+		switch lines[i].Type {
+		case "agent_end":
+			end = &lines[i]
+		case "error":
+			t.Fatalf("a MaxTurns stop is planned, not an error: %+v", lines[i])
+		}
+	}
+	if end == nil {
+		t.Fatalf("no agent_end in output:\n%s", stdout)
+	}
+	if end.FinishReason != "max_turns" {
+		t.Errorf("agent_end.finish_reason = %q, want max_turns", end.FinishReason)
+	}
+	if got := b.count(); got != 2 {
+		t.Errorf("backend requests = %d, want 2 (--max-turns 2)", got)
+	}
+
+	_, stderr, code = budgetRun(t, b.srv.URL, workDir, false, "--max-turns", "2")
+	if code != 0 {
+		t.Fatalf("print exit = %d, want 0\nstderr:\n%s", code, stderr)
+	}
+	if !strings.Contains(stderr, "[budget]") || !strings.Contains(stderr, "turn limit reached") {
+		t.Errorf("stderr missing the [budget] max-turns notice:\n%s", stderr)
+	}
+}

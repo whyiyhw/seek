@@ -214,6 +214,33 @@ func TestACPBackend_Prompt_TerminationFixtures(t *testing.T) {
 			wantResp:     acp.StopCancelled,
 		},
 		{
+			// Round-level turn bound exhausted: every iteration ends in a
+			// tool round, so the loop falls off MaxTurns without a final
+			// answer. The frame names the bound (max_turns), the spec
+			// response answers max_turn_requests, and a visible notice
+			// chunk precedes the frame so a client that folds every
+			// non-cancelled stopReason into "turn completed" still shows
+			// the human why it stopped.
+			name: "max turns",
+			serve: func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				io.WriteString(w, strings.Join([]string{
+					`data: {"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"mt1","type":"function","function":{"name":"read","arguments":"{\"path\":\"x\"}"}}]}}]}`,
+					``,
+					`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+					``,
+					`data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}`,
+					``,
+					`data: [DONE]`,
+					``,
+				}, "\n"))
+			},
+			cfg:          func(c *agent.Config) { c.MaxTurns = 2 },
+			wantFrame:    acp.TurnStopUpdate{StopReason: acp.FrameStopMaxTurns, FinishReason: agent.FinishMaxTurns},
+			wantDetailIn: "turn limit reached",
+			wantResp:     acp.StopMaxTurnRequests,
+		},
+		{
 			name: "internal error",
 			serve: func(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "upstream exploded", http.StatusInternalServerError)
@@ -292,5 +319,117 @@ func TestACPBackend_Prompt_EmptyPromptTerminates(t *testing.T) {
 	frame := lastStopFrame(t, ups)
 	if frame.StopReason != acp.FrameStopEndTurn {
 		t.Fatalf("frame = %+v, want end_turn", frame)
+	}
+}
+
+// TestACPBackend_Prompt_MaxTurnsNoticePrecedesFrame: the max_turns stop
+// carries one visible notice (agent_message_chunk with its own messageId,
+// rendered as a separate assistant message by clients that ignore the
+// _seek_turn_stop extension) placed after the last tool update and BEFORE
+// the termination frame — the frame stays the final update ahead of the
+// response. The notice says which bound was hit and that the next prompt
+// continues.
+func TestACPBackend_Prompt_MaxTurnsNoticePrecedesFrame(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, strings.Join([]string{
+			`data: {"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"mt1","type":"function","function":{"name":"read","arguments":"{\"path\":\"x\"}"}}]}}]}`,
+			``,
+			`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+			``,
+			`data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}`,
+			``,
+			`data: [DONE]`,
+			``,
+		}, "\n"))
+	}))
+	defer srv.Close()
+	b := stopTestBackendCfg(t, srv.URL, func(c *agent.Config) { c.MaxTurns = 3 })
+
+	var ups []acp.SessionUpdate
+	res, err := b.Prompt(context.Background(), acp.PromptParams{
+		SessionID: "maxturns-notice",
+		Prompt:    []acp.ContentBlock{{Type: "text", Text: "go"}},
+	}, func(u acp.SessionUpdate) { ups = append(ups, u) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StopReason != acp.StopMaxTurnRequests {
+		t.Fatalf("response stopReason = %q, want %q", res.StopReason, acp.StopMaxTurnRequests)
+	}
+	// Find the notice chunk and its position: must be the last
+	// non-termination update.
+	noticeIdx := -1
+	var text, msgID string
+	for i, u := range ups {
+		m, ok := u.Update.(map[string]any)
+		if !ok || m["sessionUpdate"] != "agent_message_chunk" {
+			continue
+		}
+		// the model streamed no text (tool calls only), so the only
+		// agent_message_chunk is the notice.
+		noticeIdx = i
+		msgID, _ = m["messageId"].(string)
+		if c, ok := m["content"].(map[string]any); ok {
+			text, _ = c["text"].(string)
+		}
+	}
+	if noticeIdx == -1 {
+		t.Fatalf("no visible max_turns notice chunk in updates: %+v", ups)
+	}
+	if msgID == "" {
+		t.Errorf("notice chunk must carry its own messageId (a separate assistant message, not glued onto the answer)")
+	}
+	if !strings.Contains(text, "max_turns=3") || !strings.Contains(text, "continues") {
+		t.Errorf("notice text = %q, want it to name the bound (max_turns=3) and say the next message continues", text)
+	}
+	frame := lastStopFrame(t, ups) // also asserts the frame is the last update
+	if noticeIdx != len(ups)-2 {
+		t.Errorf("notice at index %d, want %d (immediately before the termination frame at the end)", noticeIdx, len(ups)-2)
+	}
+	if frame.StopReason != acp.FrameStopMaxTurns {
+		t.Errorf("frame stopReason = %q, want %q", frame.StopReason, acp.FrameStopMaxTurns)
+	}
+	if !strings.Contains(frame.Detail, "max_turns=3") {
+		t.Errorf("frame detail = %q, want it to name max_turns=3", frame.Detail)
+	}
+}
+
+// TestACPBackend_Prompt_MaxTurnsNoticeUniqueMessageIDs: two consecutive
+// max-turns stops in one backend mint distinct messageIds, so the second
+// notice renders as its own message instead of appending to the first.
+func TestACPBackend_Prompt_MaxTurnsNoticeUniqueMessageIDs(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, strings.Join([]string{
+			`data: {"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"mt1","type":"function","function":{"name":"read","arguments":"{\"path\":\"x\"}"}}]}}]}`,
+			``,
+			`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+			``,
+			`data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}`,
+			``,
+			`data: [DONE]`,
+			``,
+		}, "\n"))
+	}))
+	defer srv.Close()
+	b := stopTestBackendCfg(t, srv.URL, func(c *agent.Config) { c.MaxTurns = 1 })
+	run := func() string {
+		var id string
+		if _, err := b.Prompt(context.Background(), acp.PromptParams{
+			SessionID: "maxturns-ids",
+			Prompt:    []acp.ContentBlock{{Type: "text", Text: "go"}},
+		}, func(u acp.SessionUpdate) {
+			if m, ok := u.Update.(map[string]any); ok && m["sessionUpdate"] == "agent_message_chunk" {
+				id, _ = m["messageId"].(string)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	first, second := run(), run()
+	if first == "" || second == "" || first == second {
+		t.Errorf("notice messageIds = %q, %q — want two distinct non-empty ids", first, second)
 	}
 }

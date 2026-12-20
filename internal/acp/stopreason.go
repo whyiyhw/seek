@@ -34,23 +34,26 @@ import (
 // get a response stopReason at all: they ride the JSON-RPC error
 // channel (-32000 + message), which is the spec's error surface.
 const (
-	StopEndTurn   = "end_turn"   // model finished responding
-	StopMaxTokens = "max_tokens" // token limit cut the response (finish_reason=length family)
-	StopRefusal   = "refusal"    // model declined (safety filter)
-	StopCancelled = "cancelled"  // client cancelled the turn
+	StopEndTurn         = "end_turn"          // model finished responding
+	StopMaxTokens       = "max_tokens"        // token limit cut the response (finish_reason=length family)
+	StopMaxTurnRequests = "max_turn_requests" // the agent's own turn bound cut the round (seek MaxTurns)
+	StopRefusal         = "refusal"           // model declined (safety filter)
+	StopCancelled       = "cancelled"         // client cancelled the turn
 )
 
 // Frame stopReason values — the seek-side enum carried on the
 // _seek_turn_stop termination frame. Superset of the response enum's
-// reachable values plus the five states only the frame can name:
+// reachable values plus the states only the frame can name:
 // silent_timeout (upstream went quiet and the HTTP deadline fired),
 // internal_error (anything else that killed the turn), injected
 // (this session/prompt's text was folded into a turn that was already
 // running — the prompt never produced a turn of its own, so the
 // response is the spec's end_turn while this frame carries the truth
 // the spec enum has no value for; see Prompt's mid-turn injection
-// branch), token_budget (the round hit its cumulative token bound) and
-// wall_clock (the round hit its wall-clock bound).
+// branch), token_budget (the round hit its cumulative token bound),
+// wall_clock (the round hit its wall-clock bound) and max_turns (the
+// round burned every iteration of Config.MaxTurns without the model
+// settling on a final answer).
 const (
 	FrameStopEndTurn       = "end_turn"
 	FrameStopMaxTokens     = "max_tokens"
@@ -70,6 +73,12 @@ const (
 	// cancelled (the spec enum has no timeout/abort value, the same
 	// mapping the silent-timeout fixture uses).
 	FrameStopWallClock = "wall_clock"
+	// FrameStopMaxTurns names a round stopped by the agent's own turn
+	// bound (pkg/agent FinishMaxTurns — every iteration of
+	// Config.MaxTurns ended in a tool round or a continuation, so the
+	// model never settled on a final answer). The response answers the
+	// spec's own max_turn_requests, which names exactly this stop.
+	FrameStopMaxTurns = "max_turns"
 )
 
 // TurnStopSessionUpdate is the sessionUpdate tag of the termination
@@ -125,11 +134,13 @@ func isRefusalFinish(finish string) bool {
 // the spec's session/prompt response stopReason. Anything not a
 // truncation or a refusal — "stop", "", Anthropic's "end_turn" /
 // "stop_sequence", the empty-retry placeholder's forced "stop" — is an
-// end_turn. The two seek-side round-level stops map to their nearest
+// end_turn. The three seek-side round-level stops map to their nearest
 // spec value: a cumulative token budget to max_tokens (it was a token
 // limit that cut the round), a wall-clock bound to cancelled (the spec
 // enum has no timeout value — the same mapping the silent-timeout
-// fixture uses). The frame keeps the exact lexical value.
+// fixture uses), and the turn bound to max_turn_requests (the spec's
+// own "agent exceeded its max requests" value). The frame keeps the
+// exact lexical value.
 func ResponseStopReason(finish string) string {
 	switch {
 	case IsLengthFinish(finish), finish == FrameStopTokenBudget:
@@ -138,6 +149,8 @@ func ResponseStopReason(finish string) string {
 		return StopRefusal
 	case finish == FrameStopWallClock:
 		return StopCancelled
+	case finish == FrameStopMaxTurns:
+		return StopMaxTurnRequests
 	default:
 		return StopEndTurn
 	}
@@ -156,6 +169,8 @@ func FrameStopFromFinish(finish string) string {
 		return FrameStopTokenBudget
 	case finish == FrameStopWallClock:
 		return FrameStopWallClock
+	case finish == FrameStopMaxTurns:
+		return FrameStopMaxTurns
 	default:
 		return FrameStopEndTurn
 	}

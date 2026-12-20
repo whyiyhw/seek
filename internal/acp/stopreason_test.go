@@ -45,11 +45,12 @@ func TestResponseStopReason(t *testing.T) {
 	}
 }
 
-// TestRoundStopReasons: the two seek-side round-level stops (token budget,
-// wall clock) stay outside the spec's response enum except at the nearest
-// honest value — max_tokens / cancelled — while the termination frame
-// carries the exact lexical value (so a client can tell a budget stop from
-// a truncated answer, and a wall-clock stop from a user cancel).
+// TestRoundStopReasons: the seek-side round-level stops (token budget,
+// wall clock, max turns) stay outside the spec's response enum except at
+// the nearest honest value — max_tokens / cancelled / max_turn_requests —
+// while the termination frame carries the exact lexical value (so a client
+// can tell a budget stop from a truncated answer, a wall-clock stop from a
+// user cancel, and a turn-bound stop from a completed answer).
 func TestRoundStopReasons(t *testing.T) {
 	cases := []struct {
 		finish       string
@@ -58,6 +59,9 @@ func TestRoundStopReasons(t *testing.T) {
 	}{
 		{"token_budget", StopMaxTokens, FrameStopTokenBudget},
 		{"wall_clock", StopCancelled, FrameStopWallClock},
+		// max_turn_requests is the spec's own value for "the agent hit
+		// its request/turn bound" — the turn bound maps to it directly.
+		{"max_turns", StopMaxTurnRequests, FrameStopMaxTurns},
 	}
 	for _, c := range cases {
 		if got := ResponseStopReason(c.finish); got != c.wantResponse {
@@ -66,6 +70,9 @@ func TestRoundStopReasons(t *testing.T) {
 		if got := FrameStopFromFinish(c.finish); got != c.wantFrame {
 			t.Errorf("FrameStopFromFinish(%q) = %q, want %q", c.finish, got, c.wantFrame)
 		}
+	}
+	if StopMaxTurnRequests != "max_turn_requests" {
+		t.Errorf("StopMaxTurnRequests = %q, want the spec's max_turn_requests", StopMaxTurnRequests)
 	}
 }
 

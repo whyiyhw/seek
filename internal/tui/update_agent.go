@@ -715,6 +715,8 @@ func (m *Model) applyAgentEvent(ev agent.Event) []tea.Cmd {
 			cmds = append(cmds, m.appendHistory(styleMuted.Render(i18n.T("view.budget.token"))))
 		case agent.FinishWallClock:
 			cmds = append(cmds, m.appendHistory(styleMuted.Render(i18n.T("view.budget.wallclock"))))
+		case agent.FinishMaxTurns:
+			cmds = append(cmds, m.appendHistory(styleMuted.Render(i18n.T("view.budget.maxturns"))))
 		}
 		m.midTurnStart = time.Time{}
 

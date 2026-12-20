@@ -986,6 +986,11 @@ func run() error {
 		if e, ok := acpEffortFromEnv(os.Getenv); ok {
 			sessionEffort, effortSet = e, true
 		}
+		// Same reason: the turn bound's knob on this lane is env
+		// (acp_maxturns.go). Unset keeps the --max-turns default (200).
+		if n, ok := acpMaxTurnsFromEnv(os.Getenv); ok {
+			*maxTurns = n
+		}
 	}
 	tracker := cache.New()
 
@@ -2871,6 +2876,8 @@ func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, mode
 				fmt.Fprintf(os.Stderr, "\n\x1b[33m[budget] \x1b[0mstopped: cumulative token budget reached (--max-total-tokens to raise)\n")
 			case agent.FinishWallClock:
 				fmt.Fprintf(os.Stderr, "\n\x1b[33m[budget] \x1b[0mstopped: wall-clock limit reached (--max-wall-clock to raise)\n")
+			case agent.FinishMaxTurns:
+				fmt.Fprintf(os.Stderr, "\n\x1b[33m[budget] \x1b[0mstopped: turn limit reached (--max-turns to raise; %d turns)\n", e.Turns)
 			}
 
 		case agent.ModelMigrated:
@@ -2999,7 +3006,7 @@ type jsonLine struct {
 	//
 	// agent_end: the round's overall outcome (AgentEnd.Finish) — the
 	// final turn's upstream finish_reason, or a seek-side planned stop:
-	// "token_budget" / "wall_clock" when a round-level bound stopped the
+	// "token_budget" / "wall_clock" / "max_turns" when a round-level bound stopped the
 	// loop. Absent when the prompt was cancelled mid-turn.
 	FinishReason string `json:"finish_reason,omitempty"`
 	// agent_end only
@@ -3079,7 +3086,7 @@ func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model
 		turns     int
 		toolCalls int
 		// finish is the round's overall outcome from AgentEnd.Finish:
-		// an upstream finish_reason, or "token_budget" / "wall_clock"
+		// an upstream finish_reason, or "token_budget" / "wall_clock" / "max_turns"
 		// when a round-level bound stopped the loop. Rides agent_end.
 		finish string
 	)
@@ -3569,6 +3576,9 @@ type acpBackend struct {
 	// is the same "between turns" boundary the transport already
 	// enforces for set_config_option / set_mode / load.
 	mu sync.Mutex // guards sessions + installed + turnSlot + the live session slot's field accesses (short sections only)
+	// noticeSeq mints the messageId of each visible stop notice
+	// (acp_maxturns.go) so successive notices never share an id.
+	noticeSeq int
 	// The slot invariant (why mu reaches into b.sess, which the turn
 	// side already serialises via the gate): session/new is dispatched
 	// INLINE in the read loop without the turn gate, so its reads of
@@ -4759,6 +4769,7 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 		pendingErr error
 		finish     string // AgentEnd.Finish — the final turn's upstream finish reason
 		sawEnd     bool
+		turnCount  int            // completed model turns in this prompt (FinishMaxTurns notice)
 		lastUsage  deepseek.Usage // the last TurnEnd's usage — the auto-compact reading
 		// midTurnArchive carries a mid-turn compaction's archive id from
 		// its CompactCommit to its CompactEnd notice; midTurnCompactID is
@@ -4852,6 +4863,7 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 		// atomic rewrite, so saving on every delta would rewrite the
 		// file hundreds of times a turn.
 		if e, ok := ev.(agent.TurnEnd); ok {
+			turnCount++
 			// Context-window frame (c_uzlczr): one usage_update per
 			// completed model turn, carrying used/size in the ACP shape
 			// plus seek's percent/severity (and the threshold marker at
@@ -4934,6 +4946,18 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 			turnStop(acp.FrameStopCancelled, "client cancelled the turn", "")
 		}
 		return acp.PromptResult{StopReason: acp.StopCancelled}, nil
+	case sawEnd && finish == acp.FrameStopMaxTurns:
+		// Turn bound exhausted (pkg/agent FinishMaxTurns): a planned
+		// stop, not an error — the transcript is legal and the next
+		// prompt continues from it. The frame carries max_turns and
+		// the response answers the spec's max_turn_requests, but
+		// clients that fold every non-cancelled stopReason into
+		// "turn completed" and drop the _seek_turn_stop extension
+		// would show a finished-looking turn that just stopped — so a
+		// visible notice goes out first (acp_maxturns.go).
+		b.maxTurnsNotice(p.SessionID, turnCount, b.ag.MaxTurns(), sendU)
+		turnStop(acp.FrameStopMaxTurns, maxTurnsDetail(turnCount, b.ag.MaxTurns()), finish)
+		return acp.PromptResult{StopReason: acp.StopMaxTurnRequests}, nil
 	case notice != "":
 		// finish_reason=length family: the turn COMPLETED (partial
 		// answer delivered, transcript saved) — the truncation is

@@ -116,9 +116,12 @@ func TestPrompt_AgentEndFinishCarriesSecondTierVocabulary(t *testing.T) {
 // (card c_jxwsfz) — a turn whose only content is the in-band placeholder
 // marker reports FinishEmptyResponse on TurnEnd while AgentEnd.Finish keeps
 // the upstream vocabulary ("stop"), so the ACP stopReason mapping and the
-// hooks' PostTurn contract are untouched.
+// hooks' PostTurn contract are untouched. MaxTurns is 2 so the placeholder's
+// self-heal continuation can actually run: with MaxTurns=1 the loop would be
+// cut by the bound before the second call (Finish would be max_turns, and
+// rightly so — the model never answered).
 func TestPrompt_PlaceholderTurnCarriesEmptyFinish(t *testing.T) {
-	srv := sseServer(t,
+	placeholderSSE := strings.Join([]string{
 		// reasoning streamed, then the response ends with no content: the
 		// reasoning-only shape the card reproduces with a small max-tokens.
 		`data: {"choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"thinking..."}}]}`,
@@ -129,12 +132,23 @@ func TestPrompt_PlaceholderTurnCarriesEmptyFinish(t *testing.T) {
 		``,
 		`data: [DONE]`,
 		``,
-	)
+	}, "\n")
+	answerSSE := strings.Join([]string{
+		`data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"recovered"}}]}`,
+		``,
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+		``,
+		`data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}`,
+		``,
+		`data: [DONE]`,
+		``,
+	}, "\n")
+	srv := newScriptServer(t, placeholderSSE, answerSSE)
 	ag, err := New(Config{
 		Client:       deepseek.New(deepseek.WithAPIKey("t"), deepseek.WithBaseURL(srv.URL)),
 		Model:        deepseek.ModelV41Flash,
 		SystemPrompt: "sys",
-		MaxTurns:     1,
+		MaxTurns:     2,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -153,11 +167,11 @@ func TestPrompt_PlaceholderTurnCarriesEmptyFinish(t *testing.T) {
 			end = e
 		}
 	}
-	if len(turnEnds) != 1 {
-		t.Fatalf("TurnEnd count = %d, want 1: %+v", len(turnEnds), turnEnds)
+	if len(turnEnds) != 2 {
+		t.Fatalf("TurnEnd count = %d, want 2: %+v", len(turnEnds), turnEnds)
 	}
 	if turnEnds[0].Finish != FinishEmptyResponse {
-		t.Errorf("TurnEnd.Finish = %q, want %q", turnEnds[0].Finish, FinishEmptyResponse)
+		t.Errorf("TurnEnd[0].Finish = %q, want %q", turnEnds[0].Finish, FinishEmptyResponse)
 	}
 	if end.Finish != "stop" {
 		t.Errorf("AgentEnd.Finish = %q, want the upstream %q (agent-level vocabulary unchanged)", end.Finish, "stop")
@@ -656,5 +670,111 @@ func TestNew_RoundBoundDefaults(t *testing.T) {
 	}
 	if ag2.cfg.MaxTotalTokens != 7 || ag2.cfg.MaxWallClock != time.Second {
 		t.Errorf("explicit bounds overridden: %d / %s", ag2.cfg.MaxTotalTokens, ag2.cfg.MaxWallClock)
+	}
+}
+
+// TestPrompt_MaxTurnsExhaustedReportsFinish: when every iteration of
+// Config.MaxTurns ends in a tool round (or a continuation) and the loop
+// falls off the end, the round was CUT by the bound. AgentEnd.Finish must
+// say FinishMaxTurns — not the last tool turn's upstream "tool_calls",
+// which made a cut round indistinguishable from a finished one on every
+// consumer that classifies by Finish (ACP stopReason, --json agent_end,
+// TUI/print notices). No ErrorEvent: a planned stop, history stays legal.
+func TestPrompt_MaxTurnsExhaustedReportsFinish(t *testing.T) {
+	srv := newScriptServer(t,
+		budgetToolTurnSSE("c1", 10, 5),
+		budgetToolTurnSSE("c2", 10, 5),
+		budgetTextTurnSSE("must not be requested", 1, 1),
+	)
+	rec := &recordingHook{}
+	hreg := hooks.NewRegistry()
+	hreg.Register(rec)
+	ag, err := New(Config{
+		Client:       deepseek.New(deepseek.WithAPIKey("t"), deepseek.WithBaseURL(srv.URL)),
+		Model:        deepseek.ModelV41Flash,
+		SystemPrompt: "sys",
+		Tools:        tools.New().Add(&stubTool{name: "read", schema: `{"type":"object"}`, reply: "x"}),
+		MaxTurns:     2,
+		Hooks:        hreg,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := collectRound(context.Background(), ag, "loop")
+	if len(r.errs) > 0 {
+		t.Fatalf("a MaxTurns stop must not emit ErrorEvent: %v", r.errs)
+	}
+	if !r.sawEnd {
+		t.Fatal("no AgentEnd")
+	}
+	if r.end.Finish != FinishMaxTurns {
+		t.Fatalf("AgentEnd.Finish = %q, want %q (the bound that cut the round, not the last tool turn's tool_calls)", r.end.Finish, FinishMaxTurns)
+	}
+	if r.end.Turns != 2 || r.end.ToolCalls != 2 {
+		t.Errorf("AgentEnd = turns %d / toolcalls %d, want 2/2", r.end.Turns, r.end.ToolCalls)
+	}
+	if len(r.turnEnds) != 2 {
+		t.Fatalf("TurnEnd count = %d, want 2 (both tool turns settled)", len(r.turnEnds))
+	}
+	for i, te := range r.turnEnds {
+		if te.Finish != "tool_calls" {
+			t.Errorf("TurnEnd[%d].Finish = %q, want the upstream per-turn tool_calls", i, te.Finish)
+		}
+	}
+	if got := srv.count(); got != 2 {
+		t.Errorf("model requests = %d, want 2 (MaxTurns is the bound)", got)
+	}
+	assertNoOrphanToolCalls(t, ag.Messages())
+	// The Stop hook and AgentEnd.Finish tell one story.
+	if stops := stopEntries(rec); len(stops) != 1 || stops[0] != "stop:turns=2:finish=max_turns" {
+		t.Errorf("Stop hook = %v, want one stop:turns=2:finish=max_turns", stops)
+	}
+	if got := ag.MaxTurns(); got != 2 {
+		t.Errorf("MaxTurns() = %d, want 2", got)
+	}
+}
+
+// TestPrompt_MaxTurnsFinalAnswerSettles: a model that settles on the LAST
+// allowed iteration produced the answer — AgentEnd.Finish is its own
+// "stop", not max_turns. Only falling off the end without settling is a
+// bound stop.
+func TestPrompt_MaxTurnsFinalAnswerSettles(t *testing.T) {
+	srv := newScriptServer(t,
+		budgetToolTurnSSE("c1", 10, 5),
+		budgetTextTurnSSE("the answer", 20, 4),
+		budgetTextTurnSSE("must not be requested", 1, 1),
+	)
+	ag, err := New(Config{
+		Client:       deepseek.New(deepseek.WithAPIKey("t"), deepseek.WithBaseURL(srv.URL)),
+		Model:        deepseek.ModelV41Flash,
+		SystemPrompt: "sys",
+		Tools:        tools.New().Add(&stubTool{name: "read", schema: `{"type":"object"}`, reply: "x"}),
+		MaxTurns:     2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := collectRound(context.Background(), ag, "answer")
+	if len(r.errs) > 0 {
+		t.Fatalf("unexpected ErrorEvent: %v", r.errs)
+	}
+	if !r.sawEnd || r.end.Finish != "stop" {
+		t.Fatalf("AgentEnd = %+v, want Finish stop (the answer settled on the last allowed turn)", r.end)
+	}
+	if r.end.Turns != 2 {
+		t.Errorf("Turns = %d, want 2", r.end.Turns)
+	}
+}
+
+// TestNew_MaxTurnsFillsDefault: MaxTurns() reports the effective bound —
+// the built-in 200 when Config.MaxTurns was <= 0.
+func TestNew_MaxTurnsFillsDefault(t *testing.T) {
+	prov := &fakeUsageProvider{}
+	ag, err := New(Config{Provider: prov, Model: "glm-5.3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ag.MaxTurns(); got != 200 {
+		t.Errorf("default MaxTurns() = %d, want 200", got)
 	}
 }
