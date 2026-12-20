@@ -320,8 +320,8 @@ func TestACPBackend_MultiSession_FourAxesIndependent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.ConfigOptions) != 1 || res.ConfigOptions[0].CurrentValue != "glm:glm-5.3" {
-		t.Fatalf("set_config response = %+v, want B's pick echoed", res.ConfigOptions)
+	if len(res.ConfigOptions) != 2 || res.ConfigOptions[0].CurrentValue != "glm:glm-5.3" || res.ConfigOptions[1].ID != acpContextConfigID {
+		t.Fatalf("set_config response = %+v, want B's pick echoed (glm: model + context, no effort)", res.ConfigOptions)
 	}
 	if got := b.ag.Model(); got != deepseek.ModelV41Flash {
 		t.Fatalf("agent model after a backgrounded session's pick = %q, want A's lane untouched", got)

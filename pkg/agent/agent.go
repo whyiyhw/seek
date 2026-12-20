@@ -67,15 +67,19 @@ type Config struct {
 
 	AutoContinue bool // if true, inject autoContinueText on text-only turns so the model resumes mid-task without user input
 
-	// Effort, when non-empty, overrides the per-request
-	// reasoning_effort sent to DeepSeek and force-enables Thinking
-	// regardless of ShouldEnableThinking(Model). Values: "" (no
-	// override) | "low" | "high" | "max". Sourced from the session
-	// header so a /effort selection persists across resume (the CLI's
-	// --effort can set "low", which the TUI picker doesn't offer —
-	// card c_trrsn7). Only honoured on the DeepSeek path
-	// (Client != nil) — second-tier providers expose their own
-	// thinking knobs out of band.
+	// Effort, when non-empty, is the per-request reasoning effort ("low" |
+	// "high" | "max"; "" = no override). Sourced from the session header
+	// so a /effort selection persists across resume (the CLI's --effort
+	// can set "low", which the TUI picker doesn't offer — card c_trrsn7).
+	// What each lane does with it:
+	//   - DeepSeek path (Client != nil): sent as reasoning_effort and
+	//     force-enables Thinking regardless of ShouldEnableThinking(Model).
+	//   - second-tier path (Provider != nil): forwarded as
+	//     llm.ChatRequest.ReasoningEffort; whether it reaches the wire is
+	//     the adapter's choice. The OpenCode Go lane's client opts in
+	//     (its gateway accepts the key); every other adapter ignores it,
+	//     so their request bytes are unchanged. Anthropic / Gemini keep
+	//     their own thinking knobs out of band.
 	Effort string
 
 	// Temperature, when non-nil, is the sampling temperature on every
@@ -1931,7 +1935,12 @@ func (a *Agent) runTurnLLM(ctx context.Context, out chan<- Event) (deepseek.Mess
 		// temperature knob, forwarded on every second-tier lane too.
 		// nil = key absent = the pre-knob bytes.
 		Temperature: a.cfg.Temperature,
-		SessionID:   a.sessionID(),
+		// Same discipline for the effort pick. "" is the common
+		// default (no override) and stays absent on every wire; an
+		// adapter whose endpoint does not take the key drops it
+		// (openai.Client forwards it only when opted in).
+		ReasoningEffort: a.cfg.Effort,
+		SessionID:       a.sessionID(),
 	}
 
 	stream, err := a.cfg.Provider.ChatStream(ctx, req)

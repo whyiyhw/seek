@@ -12,13 +12,16 @@ package main
 // turnMaxTokens). Messages, system prompt and tool schemas are untouched,
 // so no prompt byte moves and nothing in history is rewritten.
 //
-// Per-lane policy: shown on the DeepSeek lane only. On every second-tier
-// lane the effort value reaches no reasoning parameter (pkg/llm has none)
-// and only nudges the derived completion cap — a "thinking level" picker
-// there would be a control that does nothing visible, so it is hidden and
-// a set request for it is rejected. Model rows of those lanes carry
-// `_meta.supportsReasoningEffort=false` so Paseo hides its per-model
-// thinking picker too.
+// Per-lane policy: shown on the lanes whose wire takes a reasoning effort —
+// the first-class DeepSeek lane and the OpenCode Go lane (its gateway
+// accepts `reasoning_effort` verbatim on every Chat-Completions pool model,
+// probed 2026-12-20, and the openai client there opts into forwarding it).
+// On every other second-tier lane the effort value reaches no reasoning
+// parameter and only nudges the derived completion cap — a "thinking
+// level" picker there would be a control that does nothing visible, so it
+// is hidden and a set request for it is rejected. Model rows of those
+// lanes carry `_meta.supportsReasoningEffort=false` so Paseo hides its
+// per-model thinking picker too.
 
 import (
 	"fmt"
@@ -129,10 +132,19 @@ func (b *acpBackend) acpSessionLane(st *acpSession) string {
 	return ""
 }
 
+// acpEffortLane reports whether a lane's wire takes a reasoning effort
+// (acp_effort.go's policy): the DeepSeek first-class lane and the OpenCode
+// Go gateway lane. Both forward the session's effort pick to the request
+// (pkg/agent's runTurnDeepSeek / runTurnLLM → openai client opted in).
+func acpEffortLane(lane string) bool {
+	return lane == "deepseek" || lane == modelcap.LaneOpenCode
+}
+
 // effortOptionFor is the effort select for st, or ok=false when it is not
-// served (non-DeepSeek lane, or an effort the select cannot show).
+// served (a lane without a reasoning parameter, or an effort the select
+// cannot show).
 func (b *acpBackend) effortOptionFor(st *acpSession) (acp.ConfigOption, bool) {
-	if st == nil || b.acpSessionLane(st) != "deepseek" {
+	if st == nil || !acpEffortLane(b.acpSessionLane(st)) {
 		return acp.ConfigOption{}, false
 	}
 	return acpEffortOption(st.effort)
@@ -145,7 +157,7 @@ func (b *acpBackend) effortOptionFor(st *acpSession) (acp.ConfigOption, bool) {
 // the transcript header (saveTurn re-reads the agent's value anyway).
 func (b *acpBackend) setEffort(st *acpSession, installed bool, value string) (acp.SetConfigOptionResult, error) {
 	if _, ok := b.effortOptionFor(st); !ok {
-		return acp.SetConfigOptionResult{}, fmt.Errorf("effort is not available on this session's lane (%q) — only the DeepSeek lane takes a reasoning effort", b.acpSessionLane(st))
+		return acp.SetConfigOptionResult{}, fmt.Errorf("effort is not available on this session's lane (%q) — only the DeepSeek lanes (deepseek, opencode) take a reasoning effort", b.acpSessionLane(st))
 	}
 	effort, ok := acpEffortFromValue(value)
 	if !ok {
@@ -164,10 +176,10 @@ func (b *acpBackend) setEffort(st *acpSession, installed bool, value string) (ac
 
 // acpModelRowMeta marks a model row whose lane takes no reasoning effort
 // (Paseo: ACPModelReasoningSchema.supportsReasoningEffort=false hides the
-// per-model thinking picker). DeepSeek rows carry none and inherit the
-// session's thought_level option.
+// per-model thinking picker). Rows on the effort-capable lanes carry none
+// and inherit the session's thought_level option (acpEffortLane).
 func acpModelRowMeta(lane string) map[string]any {
-	if lane == "deepseek" {
+	if acpEffortLane(lane) {
 		return nil
 	}
 	return map[string]any{"supportsReasoningEffort": false}

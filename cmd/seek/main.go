@@ -3534,6 +3534,9 @@ type acpBackend struct {
 	// process default (SEEK_ACP_EFFORT, else the built-in "max") read off
 	// the agent at lane start (acp_effort.go).
 	effortDefault string
+	// contextDefault is the context-length select value every new session
+	// starts at: SEEK_ACP_CONTEXT else "default" (acp_context.go).
+	contextDefault string
 	// restorePlan reseeds the process-level plan tool (and the bridge's
 	// approval mode) from a transcript — the TUI resume fold, run on
 	// session/load and on a session switch so plan(start|complete) acts on
@@ -3636,6 +3639,9 @@ type acpSession struct {
 	// effort is this session's reasoning effort ("" | high | max — the
 	// agent's vocabulary), served as the effort select (acp_effort.go).
 	effort string
+	// context is this session's context-length select value (default |
+	// 300k), served as the context select (acp_context.go).
+	context string
 	// title is the last title announced via session_info_update — a
 	// send-dedupe cache, not state (the title itself is derived from the
 	// transcript every time; acp_commands.go announceTitle).
@@ -3823,6 +3829,7 @@ func (b *acpBackend) NewSession(p acp.NewSessionParams) (acp.NewSessionResult, e
 		workflow:  permission.WorkflowNone,
 		menuValue: b.menuValue(),
 		effort:    b.effortDefault,
+		context:   b.contextDefaultValue(),
 	}
 	// The session-slot block runs under mu, together with the table
 	// insert: session/new is served inline in the read loop WITHOUT the
@@ -3848,6 +3855,7 @@ func (b *acpBackend) NewSession(p acp.NewSessionParams) (acp.NewSessionResult, e
 			// recorded state.
 			b.sess.CWD = anchor.Abs
 			b.sess.Effort = st.effort
+			b.sess.ContextBudget = st.context
 			c := *b.sess
 			st.sess = &c
 			st.id = anchor.Name
@@ -3865,6 +3873,7 @@ func (b *acpBackend) NewSession(p acp.NewSessionParams) (acp.NewSessionResult, e
 			// The process default, not the installed session's pick: an
 			// effort chosen in one panel must not leak into the next.
 			fresh.Effort = st.effort
+			fresh.ContextBudget = st.context
 			st.sess = fresh
 			st.id = fresh.ID
 		}
@@ -3962,6 +3971,8 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 		effort = loaded.Effort
 	}
 	loaded.Effort = effort
+	loaded.ContextBudget = b.loadedContextValue(loaded.ContextBudget)
+	ctxValue := loaded.ContextBudget
 	loadedCopy := *loaded // the table entry's private object (slot swaps must not clobber it)
 	workflow, grants, denials := b.loadPermissionAxes(loaded.ID)
 	st := &acpSession{
@@ -3974,6 +3985,7 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 		modeLabel: acpWorkflowLabel(workflow),
 		menuValue: b.menuValue(),
 		effort:    effort,
+		context:   ctxValue,
 	}
 	if v := b.menuValueForModel(loaded.Model); v != "" {
 		st.menuValue = v
@@ -3988,6 +4000,7 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 	originalID := loaded.ID
 	b.ag.Reset(loaded.Messages)
 	b.ag.SetEffort(effort)
+	b.armMidTurnCompact()
 	// The loaded session's own permission axes, not whatever the
 	// previously installed session left on the shared policy (activate's
 	// install order: SetWorkflow clears, then this session's lists replay).
@@ -4077,6 +4090,8 @@ func (b *acpBackend) loadDetached(p acp.LoadSessionParams, loaded *session.Sessi
 	if loaded.Effort != "" {
 		effort = loaded.Effort
 	}
+	ctxValue := b.loadedContextValue(loaded.ContextBudget)
+	loaded.ContextBudget = ctxValue
 	loadedCopy := *loaded
 	loadedCopy.CWD = abs
 	loadedCopy.Effort = effort
@@ -4087,6 +4102,7 @@ func (b *acpBackend) loadDetached(p acp.LoadSessionParams, loaded *session.Sessi
 		workflow:  permission.WorkflowNone, // never the installed session's (c_zovzdr)
 		menuValue: b.menuValue(),
 		effort:    effort,
+		context:   ctxValue,
 		cwdGone:   true,
 	}
 	if v := b.menuValueForModel(loaded.Model); v != "" {
@@ -4220,19 +4236,24 @@ func (b *acpBackend) menuValueForModel(model string) string {
 //
 // The effort select (acp_effort.go) is appended per session when its lane
 // takes one — so a session's option set may change shape across a model
-// switch; set_config_option echoes the full set either way.
+// switch; set_config_option echoes the full set either way. The context
+// select (acp_context.go) is appended on every lane, after it.
 func (b *acpBackend) menuFor(st *acpSession) []acp.ConfigOption {
 	effort, hasEffort := b.effortOptionFor(st)
-	if len(b.menu) == 0 && !hasEffort {
+	contextOpt, hasContext := b.contextOptionFor(st)
+	if len(b.menu) == 0 && !hasEffort && !hasContext {
 		return b.menu
 	}
-	menu := make([]acp.ConfigOption, len(b.menu), len(b.menu)+1)
+	menu := make([]acp.ConfigOption, len(b.menu), len(b.menu)+2)
 	copy(menu, b.menu)
 	if len(menu) > 0 && st != nil && st.menuValue != "" {
 		menu[0].CurrentValue = st.menuValue
 	}
 	if hasEffort {
 		menu = append(menu, effort)
+	}
+	if hasContext {
+		menu = append(menu, contextOpt)
 	}
 	return menu
 }
@@ -4259,8 +4280,11 @@ func (b *acpBackend) SetConfigOption(p acp.SetConfigOptionParams) (acp.SetConfig
 	if p.ConfigID == acpEffortConfigID {
 		return b.setEffort(st, installed, p.Value)
 	}
+	if p.ConfigID == acpContextConfigID {
+		return b.setContext(st, installed, p.Value)
+	}
 	if p.ConfigID != "model" {
-		return acp.SetConfigOptionResult{}, fmt.Errorf("unknown config id %q (served: \"model\", \"effort\")", p.ConfigID)
+		return acp.SetConfigOptionResult{}, fmt.Errorf("unknown config id %q (served: \"model\", \"effort\", \"context\")", p.ConfigID)
 	}
 	if len(b.menu) == 0 || b.menu[0].ID != "model" {
 		return acp.SetConfigOptionResult{}, fmt.Errorf("model selection unavailable on this session (no model menu was served)")
@@ -4837,7 +4861,7 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 			// the frame and immediately asks for more sees the meter
 			// move first; both are on the same goroutine, so the wire
 			// order is deterministic.
-			for _, u := range b.ctxMeter.update(p.SessionID, b.ag.Model(), e.Usage) {
+			for _, u := range b.ctxMeter.updateWindow(p.SessionID, acpEffectiveWindow(st, b.ag.Model()), e.Usage) {
 				sendU(u)
 			}
 			lastUsage = e.Usage
@@ -4966,6 +4990,7 @@ func (b *acpBackend) activate(st *acpSession) error {
 	}
 	b.ag.SetModeLabel(st.modeLabel)
 	b.ag.SetEffort(st.effort)
+	b.armMidTurnCompact()
 	var history []deepseek.Message
 	if st.sess != nil {
 		if err := b.applyLane(st.sess.Model); err != nil {
@@ -5703,12 +5728,15 @@ func runACP(ctx context.Context, o acpOptions) error {
 		// The lane's starting effort (SEEK_ACP_EFFORT already folded into
 		// the agent at startup); every new session begins here.
 		effortDefault: o.ag.Effort(),
-		restorePlan:   o.restorePlan,
-		planReset:     o.planReset,
-		startDir:      startDir,
-		imageLoad:     o.imageLoad,
-		autoCompactAt: o.autoCompactAt,
-		hooks:         o.hooks,
+		// The lane's starting context-length select value
+		// (SEEK_ACP_CONTEXT else "default", acp_context.go).
+		contextDefault: acpContextDefaultFromEnv(os.Getenv),
+		restorePlan:    o.restorePlan,
+		planReset:      o.planReset,
+		startDir:       startDir,
+		imageLoad:      o.imageLoad,
+		autoCompactAt:  o.autoCompactAt,
+		hooks:          o.hooks,
 	}
 	b.armMidTurnCompact()
 	if o.planHook != nil {
@@ -6290,6 +6318,12 @@ func newOpenCodeOAuthProvider(cfg config.Config, baseURLFlag string) (llm.Provid
 		return nil, fmt.Errorf("stored login has no workspace — re-run `seek auth opencode`")
 	}
 	c := compatible.New("", opencodeEndpoint(cfg, baseURLFlag), "OpenCode")
+	// The Go gateway takes reasoning_effort verbatim for every pool model
+	// (probed 2026-12-20: low/high/max on deepseek-v4.1-flash and friends
+	// answer 200 with reasoning_content), so the lane forwards the
+	// session's effort pick — the TUI /effort and the ACP thought_level
+	// select both ride this one field (acp_effort.go).
+	c.SetReasoningEffort(true)
 	c.SetHeader("x-org-id", cred.OrgID)
 	c.SetTokenSource(func(ctx context.Context) (string, error) {
 		token, _, err := opencodeauth.Token(ctx, opencodeauth.New())
@@ -6319,7 +6353,11 @@ func opencodeEndpoint(cfg config.Config, baseURLFlag string) string {
 // reach opencodeEndpoint through here, so a proxy / mirror override
 // can't apply to a parent and miss its children.
 func newOpenCodeProvider(cfg config.Config, apiKey, baseURLFlag string) llm.Provider {
-	return compatible.New(apiKey, opencodeEndpoint(cfg, baseURLFlag), "OpenCode")
+	c := compatible.New(apiKey, opencodeEndpoint(cfg, baseURLFlag), "OpenCode")
+	// Same opt-in as the OAuth constructor above: the Go gateway accepts
+	// reasoning_effort verbatim, the lane forwards the session's pick.
+	c.SetReasoningEffort(true)
+	return c
 }
 
 // opendesignBaseURL is the default endpoint for --provider=opendesign:

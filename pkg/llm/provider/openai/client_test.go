@@ -780,6 +780,67 @@ func TestChatStream_TemperatureWire(t *testing.T) {
 	}
 }
 
+// TestChatStream_ReasoningEffortWire pins the reasoning_effort knob on
+// the OpenAI-compatible wire (the OpenCode Go lane's opt-in):
+//
+//   - client not opted in → the key is ABSENT even when the request
+//     carries an effort (OpenAI / GLM / OpenDesign bytes untouched);
+//   - opted in, empty → ABSENT (byte-identical to the pre-knob body);
+//   - opted in, "high" → the key is APPENDED after temperature, never
+//     reordering the existing keys.
+func TestChatStream_ReasoningEffortWire(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		optIn  bool
+		effort string
+		want   string
+	}{
+		{
+			name:   "not opted in → no key",
+			effort: "high",
+			want: `{"model":"m","messages":[{"role":"user","content":"hi"}],"stream":true,` +
+				`"stream_options":{"include_usage":true}}`,
+		},
+		{
+			name:   "opted in, empty → no key",
+			optIn:  true,
+			effort: "",
+			want: `{"model":"m","messages":[{"role":"user","content":"hi"}],"stream":true,` +
+				`"stream_options":{"include_usage":true}}`,
+		},
+		{
+			name:   "opted in, high → key appended",
+			optIn:  true,
+			effort: "high",
+			want: `{"model":"m","messages":[{"role":"user","content":"hi"}],"stream":true,` +
+				`"stream_options":{"include_usage":true},"reasoning_effort":"high"}`,
+		},
+	} {
+		var body []byte
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ = io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+		}))
+		client := NewCompatible("k", srv.URL)
+		if c.optIn {
+			client.SetReasoningEffort(true)
+		}
+		ch, err := client.ChatStream(context.Background(), llm.ChatRequest{
+			Model: "m", Messages: []llm.Message{{Role: "user", Content: "hi"}}, ReasoningEffort: c.effort,
+		})
+		if err != nil {
+			srv.Close()
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		drain(ch)
+		srv.Close()
+		if string(body) != c.want {
+			t.Errorf("%s: wire bytes drifted\n got %s\nwant %s", c.name, body, c.want)
+		}
+	}
+}
+
 // --- retry / mid-stream-break coverage (card c_koutux) -----------------
 //
 // The transport shapes below are the ones an HTTP/2 stream reset

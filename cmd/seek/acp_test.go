@@ -775,9 +775,10 @@ func TestACPBackend_NewSessionServesMenu(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Model select first, then (DeepSeek lane) the effort select.
-	if len(res.ConfigOptions) != 2 || res.ConfigOptions[0].ID != "model" || res.ConfigOptions[1].ID != acpEffortConfigID {
-		t.Fatalf("session/new must carry the model menu (C) + effort select: %+v", res.ConfigOptions)
+	// Model select first, then (DeepSeek lane) the effort select, then the
+	// context-length select (every lane).
+	if len(res.ConfigOptions) != 3 || res.ConfigOptions[0].ID != "model" || res.ConfigOptions[1].ID != acpEffortConfigID || res.ConfigOptions[2].ID != acpContextConfigID {
+		t.Fatalf("session/new must carry the model menu (C) + effort + context select: %+v", res.ConfigOptions)
 	}
 	if res.ConfigOptions[0].CurrentValue != "deepseek:deepseek-flash" {
 		t.Fatalf("currentValue = %q, want the startup lane", res.ConfigOptions[0].CurrentValue)
@@ -801,8 +802,8 @@ func TestACPBackend_SetConfigOption_SwitchesLane(t *testing.T) {
 	if got := b.ag.Model(); got != "glm-5.3" {
 		t.Fatalf("agent model = %q, want glm-5.3 (the lane must actually swap)", got)
 	}
-	if len(res.ConfigOptions) != 1 || res.ConfigOptions[0].CurrentValue != "glm:glm-5.3" {
-		t.Fatalf("response must echo the full menu with the new current: %+v", res.ConfigOptions)
+	if len(res.ConfigOptions) != 2 || res.ConfigOptions[0].CurrentValue != "glm:glm-5.3" || res.ConfigOptions[1].ID != acpContextConfigID {
+		t.Fatalf("response must echo the full menu with the new current (glm carries no effort, only context): %+v", res.ConfigOptions)
 	}
 
 	// And back: switching is repeatable, both directions.
