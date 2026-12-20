@@ -627,7 +627,9 @@ new_rc=$?
 # bash_cd_prefix_calls / parallel_turns（40 会话基线，见 eval/README.md
 # 指标表与 docs/pitfalls/eval/ 的同名坑条）；2026-11-22 第一批**删除**：
 # think_calls（think 工具退役，c_cs4dw6）——锚侧历史 blob 仍带该键，
-# 同款规则剥其默认 0 值，删除才不破字节等价。
+# 同款规则剥其默认 0 值，删除才不破字节等价。2026-12-19 又加三键：
+# empty_response_turns / webfetch_calls / webfetch_blocked（空补全
+# 分类 + webfetch SSRF 门指标，lane 自测同批同款）。
 norm() {
   sed -E \
     -e "s|$tmp/$1|ROOT|g" \
@@ -641,7 +643,10 @@ norm() {
     -e 's|,"references_calls":0||g' \
     -e 's|,"bash_grep_calls":0||g' \
     -e 's|,"bash_cd_prefix_calls":0||g' \
-    -e 's|,"parallel_turns":0||g'
+    -e 's|,"parallel_turns":0||g' \
+    -e 's|,"empty_response_turns":0||g' \
+    -e 's|,"webfetch_calls":0||g' \
+    -e 's|,"webfetch_blocked":0||g'
 }
 for side in old new; do
   set -- "$tmp/$side/eval/results/"*.jsonl

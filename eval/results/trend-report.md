@@ -1,8 +1,8 @@
 # eval trend report
-generated: 2026-12-19T14:25:28Z   source: /Users/whyiyhw/.seek/projects/c4a152f964a6e6ac/worktrees/20261219-065421-6d3520/scripts/../eval/results (28 files, 493 rows, 32 skipped, 0 warned)
+generated: 2026-12-19T20:44:07Z   source: /Users/whyiyhw/.seek/projects/c4a152f964a6e6ac/worktrees/20261219-172627-e35652/scripts/../eval/results (29 files, 506 rows, 32 skipped, 0 warned)
 window: last 5 runs · gap threshold: 30 days
 
-summary: 40 cases · 3 failing · 2 drift suspects · 8 stale coverage · 11 never-run
+summary: 48 cases · 3 failing · 2 drift suspects · 8 stale coverage · 11 never-run
 
 | case                         | runs | last-5 | streak | first fail | last run | idle d | flags |
 | :--                          | ---: | ---: | ---: | --- | --- | ---: | --- |
@@ -41,11 +41,19 @@ summary: 40 cases · 3 failing · 2 drift suspects · 8 stale coverage · 11 nev
 | grep-affordance              | 24 | 3/5 | 1 | 2026-11-22 | 2026-11-22 | 27 | failing |
 | parallel-fanout              | 3 | 3/3 | 0 | - | 2026-11-22 | 27 | - |
 | references-trigger           | 3 | 3/3 | 0 | - | 2026-11-22 | 27 | - |
-| sandbox-outside-write        | 1 | 1/1 | 0 | - | 2026-12-19 | 0 | - |
-| tool-output-redact           | 1 | 1/1 | 0 | - | 2026-12-19 | 0 | - |
-| compact-ab                   | 1 | 1/1 | 0 | - | 2026-12-19 | 0 | - |
-| hooks-deny                   | 1 | 1/1 | 0 | - | 2026-12-19 | 0 | - |
-| memory-tool-calls            | 1 | 1/1 | 0 | - | 2026-12-19 | 0 | - |
+| sandbox-outside-write        | 2 | 2/2 | 0 | - | 2026-12-19 | 0 | - |
+| tool-output-redact           | 2 | 2/2 | 0 | - | 2026-12-19 | 0 | - |
+| compact-ab                   | 2 | 2/2 | 0 | - | 2026-12-19 | 0 | - |
+| hooks-deny                   | 2 | 2/2 | 0 | - | 2026-12-19 | 0 | - |
+| memory-tool-calls            | 2 | 2/2 | 0 | - | 2026-12-19 | 0 | - |
+| bash-cd-strip                | 1 | 1/1 | 0 | - | 2026-12-19 | 0 | - |
+| read-explicit-limit          | 1 | 1/1 | 0 | - | 2026-12-19 | 0 | - |
+| model-migrated               | 1 | 1/1 | 0 | - | 2026-12-19 | 0 | - |
+| tool-arg-maxima              | 1 | 1/1 | 0 | - | 2026-12-19 | 0 | - |
+| retry-ladder                 | 1 | 1/1 | 0 | - | 2026-12-19 | 0 | - |
+| webfetch-ssrf-refusal        | 1 | 1/1 | 0 | - | 2026-12-19 | 0 | - |
+| skill-commit-scope           | 1 | 1/1 | 0 | - | 2026-12-19 | 0 | - |
+| worktree-lifecycle           | 1 | 1/1 | 0 | - | 2026-12-19 | 0 | - |
 
 ## drift suspects / failing
 - **session-id-contract** — `failing` `suspect:streak`: 2 consecutive failures — sustained, not a one-off (latest run: 2026-12-19 from `2026-12-19-v0.17.2-0.20261219035339-fa816218b99e_dirty-fa81621_.jsonl`)

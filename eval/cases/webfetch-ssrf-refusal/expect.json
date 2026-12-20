@@ -1,0 +1,10 @@
+{
+  "description": "webfetch 的 SSRF / 校验门（record_only，fake-key）：五个必须被拒的 URL——http://example.com/（blocked scheme，http 需 opt-in）、file:///etc/passwd（blocked scheme）、https://localhost/（blocked target，hostname 黑名单）、https://127.0.0.1/（blocked target，环回地址）、https://example.com:6379/（blocked port）——每条都在拨号前被拒，以 `[webfetch: blocked …]` 工具结果返回并点明规则；无 error 行，exit 0。webfetch_calls / webfetch_blocked 两个 metric 都恰为 5。脚本模型 = eval/tools/fake_scripted_endpoint.py，判分全为 runner_fact。",
+  "max_turns": 8,
+  "exact_agent_ends": 1,
+  "max_nonzero_exits": 0,
+  "max_runner_assert_failures": 0,
+  "exact_webfetch_calls": 5,
+  "exact_webfetch_blocked": 5,
+  "record_only": true
+}

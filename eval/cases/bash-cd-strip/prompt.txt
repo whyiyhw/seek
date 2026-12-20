@@ -1,0 +1,1 @@
+Run the three shell probes in order, then reply CD-STRIP-E2E-DONE.

@@ -1,0 +1,1 @@
+Probe the webfetch gate with five refused URLs, then reply WEBFETCH-SSRF-DONE.

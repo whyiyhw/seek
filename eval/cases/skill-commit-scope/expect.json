@@ -1,0 +1,8 @@
+{
+  "description": "skill_commit 的 scope 契约（record_only，fake-key）：缺 scope → 报错 `scope is required`；scope=\"x\" → 报错 `must be 'user' or 'project'`；scope=project（staging 树下预置合法 SKILL.md）→ 成功落到 <ws>/.seek/skills/<name>/，按设计无 .install.json 祖先文件；scope=user → 成功落到 <SEEK_HOME>/skills/<name>/ 且带 .install.json。四次 skill_commit 的 tool_end 判分全为 runner_fact；-yolo 满足 KindSkillInstall 权限门。脚本模型 = eval/tools/fake_scripted_endpoint.py（静态参数即可，staging 路径在起端点前由 runner 建好）。",
+  "max_turns": 8,
+  "exact_agent_ends": 1,
+  "max_nonzero_exits": 0,
+  "max_runner_assert_failures": 0,
+  "record_only": true
+}

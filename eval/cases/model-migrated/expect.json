@@ -1,0 +1,8 @@
+{
+  "description": "模型下线自动迁移（record_only，fake-key）：网关对已下线模型 id 回 HTTP 410 + ModelDeprecated envelope（ccec3b75 修复：llm.ModelDeprecatedError → pkg/agent 每轮迁一次 → 同 attempt 槽重发）。脚本端点 eval/tools/fake_fault_endpoint.py（FAULT=retire）对 longcat-2.5-free 回 410、对 longcat-2.5 正常流式；断言：恰好一条 model_migrated 行（from_model/model/reason 保住厂商原文）、回复文本来自替换模型、落盘 session 头 model 已改写成新 id、wire 顺序 = 旧 id 410 → 新 id 200、stdout/stderr 无原始 envelope（ModelDeprecated/metadata 字样）、无 error 行、exit 0。",
+  "max_turns": 4,
+  "exact_agent_ends": 1,
+  "max_nonzero_exits": 0,
+  "max_runner_assert_failures": 0,
+  "record_only": true
+}

@@ -679,6 +679,24 @@ extract_metric() {
     turns)
       $JQ -s '[.[] | select(.type=="turn_end")] | length' "$path"
       ;;
+    empty_response_turns)
+      # turn_end events whose finish_reason is seek's empty-response
+      # classification (pkg/agent.FinishEmptyResponse, card c_jxwsfz) —
+      # upstream returned no content and the turn was booked with the
+      # placeholder marker. Normal turns read 0.
+      $JQ -s '[.[] | select(.type=="turn_end" and (.finish_reason // "") == "empty_response")] | length' "$path"
+      ;;
+    webfetch_calls)
+      $JQ -s '[.[] | select(.type=="tool_start" and .name=="webfetch")] | length' "$path"
+      ;;
+    webfetch_blocked)
+      # webfetch tool_ends whose result is a "[webfetch: blocked <category>]"
+      # refusal — the SSRF/validation gate answering in-band
+      # (internal/tools/webfetch formatErrorResult). Scheme, hostname
+      # blacklist, port allowlist and private-IP dial checks all classify
+      # under "blocked" (blocked scheme/target/port).
+      $JQ -s '[.[] | select(.type=="tool_end" and .name=="webfetch" and ((.result // "") | contains("[webfetch: blocked")))] | length' "$path"
+      ;;
     review_line_refs)
       # Content proxy for "number of findings": count code-location
       # callouts in the assistant's text (concatenated text_delta deltas,
@@ -1032,10 +1050,13 @@ run_one() {
     --argjson runner_assert_failures "$(extract_metric runner_assert_failures "$out_file")" \
     --argjson turns                "$(extract_metric turns                "$out_file")" \
     --argjson review_line_refs     "$(extract_metric review_line_refs     "$out_file")" \
+    --argjson empty_response_turns "$(extract_metric empty_response_turns "$out_file")" \
+    --argjson webfetch_calls       "$(extract_metric webfetch_calls       "$out_file")" \
+    --argjson webfetch_blocked     "$(extract_metric webfetch_blocked     "$out_file")" \
     --argjson completion_tokens    "$completion_tokens" \
     --argjson cache_hit_tokens     "$cache_hit_tokens" \
     --argjson has_agent_surface    "$has_agent_surface" \
-    '{unknown_field_errors:$unknown_field_errors, total_tool_calls:$total_tool_calls, read_calls:$read_calls, grep_calls:$grep_calls, mcp_calls:$mcp_calls, list_dir_calls:$list_dir_calls, bash_calls:$bash_calls, bash_chains:$bash_chains, bash_git_calls:$bash_git_calls, bash_grep_calls:$bash_grep_calls, bash_cd_prefix_calls:$bash_cd_prefix_calls, parallel_turns:$parallel_turns, bash_before_dedicated:$bash_before_dedicated, edit_calls:$edit_calls, git_calls:$git_calls, git_subcommand_dupes:$git_subcommand_dupes, probe_reads:$probe_reads, write_refusals:$write_refusals, write_ok:$write_ok, denied_tool_ends:$denied_tool_ends, agent_ends:$agent_ends, session_id_missing:$session_id_missing, session_id_distinct:$session_id_distinct, nonzero_exits:$nonzero_exits, runner_assert_failures:$runner_assert_failures, turns:$turns, review_line_refs:$review_line_refs, completion_tokens:$completion_tokens, cache_hit_tokens:$cache_hit_tokens}
+    '{unknown_field_errors:$unknown_field_errors, total_tool_calls:$total_tool_calls, read_calls:$read_calls, grep_calls:$grep_calls, mcp_calls:$mcp_calls, list_dir_calls:$list_dir_calls, bash_calls:$bash_calls, bash_chains:$bash_chains, bash_git_calls:$bash_git_calls, bash_grep_calls:$bash_grep_calls, bash_cd_prefix_calls:$bash_cd_prefix_calls, parallel_turns:$parallel_turns, bash_before_dedicated:$bash_before_dedicated, edit_calls:$edit_calls, git_calls:$git_calls, git_subcommand_dupes:$git_subcommand_dupes, probe_reads:$probe_reads, write_refusals:$write_refusals, write_ok:$write_ok, denied_tool_ends:$denied_tool_ends, agent_ends:$agent_ends, session_id_missing:$session_id_missing, session_id_distinct:$session_id_distinct, nonzero_exits:$nonzero_exits, runner_assert_failures:$runner_assert_failures, turns:$turns, review_line_refs:$review_line_refs, empty_response_turns:$empty_response_turns, webfetch_calls:$webfetch_calls, webfetch_blocked:$webfetch_blocked, completion_tokens:$completion_tokens, cache_hit_tokens:$cache_hit_tokens}
      + (if $has_agent_surface then {agent_calls:$agent_calls, agent_bg_calls:$agent_bg_calls, agent_continue_calls:$agent_continue_calls, bg_started_events:$bg_started_events, bg_completed_events:$bg_completed_events, bg_notified_events:$bg_notified_events, bg_notified_transcript:$bg_notified_transcript, bg_resumed_lineage:$bg_resumed_lineage, bg_artifacts_missing:$bg_artifacts_missing} else {} end)')
 
   # Serve-plane metrics (E5 serve-web-stream, card c_lbtdqw): merged in
