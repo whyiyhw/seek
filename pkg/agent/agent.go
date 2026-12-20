@@ -45,7 +45,27 @@ type Config struct {
 	Tools        *tools.Registry // optional — nil means no tools
 	MaxTurns     int             // safety bound; defaults to 200
 	MaxTokens    int             // completion token cap per call; 0 → defaultMaxTokens
-	AutoContinue bool            // if true, inject autoContinueText on text-only turns so the model resumes mid-task without user input
+	// MaxTotalTokens caps the CUMULATIVE tokens one Prompt round may
+	// spend (sum of every turn's usage). <= 0 → the built-in safety
+	// default (defaultMaxTotalTokens). Checked at the turn boundary —
+	// after a tool round's results are committed and before the next
+	// model call is paid for — so a stop never leaves an assistant
+	// tool_calls message without its tool results (that would poison
+	// every later request), and a final answer turn that happens to
+	// cross the line still settles normally. The stop is planned, not
+	// an error: AgentEnd.Finish is FinishTokenBudget and no ErrorEvent
+	// fires.
+	MaxTotalTokens int
+	// MaxWallClock caps the wall-clock duration of one Prompt round.
+	// <= 0 → the built-in safety default (defaultMaxWallClock). A
+	// deadline is derived from the caller's ctx so an in-flight model
+	// call is bounded, and the turn boundary stops the loop before the
+	// next one. A stop from this deadline reports AgentEnd.Finish =
+	// FinishWallClock; a caller-side expiry (Esc, an outer driver
+	// deadline) still takes the canceled path.
+	MaxWallClock time.Duration
+
+	AutoContinue bool // if true, inject autoContinueText on text-only turns so the model resumes mid-task without user input
 
 	// Effort, when non-empty, overrides the per-request
 	// reasoning_effort sent to DeepSeek and force-enables Thinking
@@ -219,6 +239,20 @@ type Config struct {
 const (
 	defaultMaxTokens   = 16384
 	effortMaxMaxTokens = 65536
+)
+
+// Round-level safety bounds (Config.MaxTotalTokens / Config.MaxWallClock).
+// A round is one Prompt() call — an agent can chain tool turns there for
+// a long time with only MaxTurns as a backstop, and the measured tail
+// (2026-12) is expensive: of ~1085 recent sessions the 95th-percentile
+// round burned ~25M tokens and the worst ~177M. The defaults sit far
+// above healthy work (>=100M fired on ~1-2 sessions in two months) so
+// they act as a brake on runaways, not a working budget; callers that
+// want a real budget pass an explicit value (cmd/seek --max-total-tokens
+// / --max-wall-clock).
+const (
+	defaultMaxTotalTokens = 100_000_000   // ~100M cumulative tokens per Prompt round
+	defaultMaxWallClock   = 2 * time.Hour // per Prompt round, model + tools
 )
 
 // Agent holds the persistent state for one conversation. It is NOT safe for
@@ -503,6 +537,14 @@ func New(cfg Config) (*Agent, error) {
 	if cfg.MaxTurns <= 0 {
 		cfg.MaxTurns = 200
 	}
+	// Round-level safety bounds: <= 0 means the built-in default, the
+	// same fill rule MaxTurns above uses.
+	if cfg.MaxTotalTokens <= 0 {
+		cfg.MaxTotalTokens = defaultMaxTotalTokens
+	}
+	if cfg.MaxWallClock <= 0 {
+		cfg.MaxWallClock = defaultMaxWallClock
+	}
 	// Record explicitness BEFORE the default fill — an explicit
 	// --max-tokens must keep winning over the effort linkage in
 	// turnMaxTokens.
@@ -776,6 +818,9 @@ func (a *Agent) Prompt(ctx context.Context, userText string, images ...deepseek.
 // only one variadic, so the sibling is the non-breaking shape).
 func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deepseek.ImagePart, files []deepseek.FilePart) <-chan Event {
 	out := make(chan Event, 32)
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
 	// Mark the round in flight BEFORE spawning, so a QueueUserMessage
 	// racing this call lands in this round or is rejected — it can never
@@ -787,6 +832,19 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 		// Clears the in-flight flag so a late QueueUserMessage reports
 		// false instead of queueing into a dead round.
 		defer a.endTurnSession()
+		// Round-level wall-clock bound (Config.MaxWallClock): derive a
+		// deadline from the caller's ctx so an in-flight model call is
+		// cut at the bound, and wallClockHit can tell OUR deadline
+		// (FinishWallClock, a planned stop) from the caller's own
+		// cancellation (the canceled path below). New fills <=0 with
+		// defaultMaxWallClock.
+		callerCtx := ctx
+		roundCtx, cancelRound := context.WithTimeout(callerCtx, a.cfg.MaxWallClock)
+		defer cancelRound()
+		ctx = roundCtx
+		wallClockHit := func() bool {
+			return roundCtx.Err() != nil && callerCtx.Err() == nil
+		}
 		// Stop observer (feature-orchestration D15): fires ONCE per
 		// Prompt() round after the reply fully settles — final answer,
 		// max turns, ctx cancel, or fatal error. Distinct granularity
@@ -895,6 +953,20 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 		)
 
 		for turn := 0; turn < a.cfg.MaxTurns; turn++ {
+			// Round-level bounds, checked at the turn boundary before
+			// the next model call is paid for: cumulative usage reached
+			// Config.MaxTotalTokens, or the wall-clock deadline passed.
+			// A planned stop (no ErrorEvent) whose Finish names the
+			// bound; the turns that already settled keep their TurnEnd.
+			// Checked here so the placeholder / auto-continue / injected
+			// continuations are bounded too, not only tool rounds.
+			if turn > 0 {
+				if reason := a.roundStopReason(totalUsage, wallClockHit()); reason != "" {
+					stopFinish = reason
+					out <- AgentEnd{Usage: totalUsage, Turns: turns, ToolCalls: totalToolCalls, Finish: reason}
+					return
+				}
+			}
 			turns = turn + 1
 			// Mid-turn injection drain (inject.go). Turn 0 is the user's
 			// own prompt, so nothing injected may preempt it; every later
@@ -1108,6 +1180,16 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				// by tool messages". Drop the turn entirely and let
 				// the user continue from the prior valid state.
 				if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+					// Our own round deadline (not the caller's ctx) cut
+					// the in-flight model call: that is the planned
+					// wall-clock stop, not a user cancel. wallClockHit
+					// is true only when the caller's ctx is still live,
+					// so an external deadline keeps the canceled path.
+					if wallClockHit() {
+						stopFinish = FinishWallClock
+						out <- AgentEnd{Usage: totalUsage, Turns: turns - 1, ToolCalls: totalToolCalls, Finish: FinishWallClock}
+						return
+					}
 					stopFinish = "canceled"
 					out <- AgentEnd{Usage: totalUsage, Turns: turns - 1, ToolCalls: totalToolCalls}
 					return
@@ -1412,6 +1494,16 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 			// so a queued human message lands after the compacted tail
 			// instead of being summarised away.
 			a.midTurnAfterToolRound(ctx, out, mt, turn, usage, batch)
+			// Same round-bound check right after a tool round: the
+			// results are committed above, so stopping here never
+			// leaves an assistant tool_calls message without its tool
+			// results — and it also covers the final MaxTurns
+			// iteration, which has no next top-of-loop check.
+			if reason := a.roundStopReason(totalUsage, wallClockHit()); reason != "" {
+				stopFinish = reason
+				out <- AgentEnd{Usage: totalUsage, Turns: turns, ToolCalls: totalToolCalls, Finish: reason}
+				return
+			}
 		}
 
 		out <- AgentEnd{Usage: totalUsage, Turns: turns, ToolCalls: totalToolCalls, Finish: lastFinish}
@@ -2163,4 +2255,29 @@ func sumUsage(a, b deepseek.Usage) deepseek.Usage {
 		PromptCacheHitTokens:  a.PromptCacheHitTokens + b.PromptCacheHitTokens,
 		PromptCacheMissTokens: a.PromptCacheMissTokens + b.PromptCacheMissTokens,
 	}
+}
+
+// roundStopReason reports the round-level bound a Prompt round has
+// reached, or "" when the loop may continue. Checked at turn boundaries
+// only: a bound stops the NEXT model call, it never interrupts a turn's
+// settled accounting.
+func (a *Agent) roundStopReason(total deepseek.Usage, wallClockHit bool) string {
+	if a.cfg.MaxTotalTokens > 0 && usageTokens(total) >= a.cfg.MaxTotalTokens {
+		return FinishTokenBudget
+	}
+	if wallClockHit {
+		return FinishWallClock
+	}
+	return ""
+}
+
+// usageTokens is the token count Config.MaxTotalTokens is compared
+// against. TotalTokens is the wire's own sum; a lane that reports the
+// two halves but leaves TotalTokens zero still counts, so the budget
+// can never be silently bypassed by a partial usage struct.
+func usageTokens(u deepseek.Usage) int {
+	if n := u.PromptTokens + u.CompletionTokens; n > u.TotalTokens {
+		return n
+	}
+	return u.TotalTokens
 }

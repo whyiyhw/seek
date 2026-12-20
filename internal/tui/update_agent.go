@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/whyiyhw/seek/internal/compact"
+	"github.com/whyiyhw/seek/internal/i18n"
 	"github.com/whyiyhw/seek/internal/pricing"
 	"github.com/whyiyhw/seek/internal/session"
 	"github.com/whyiyhw/seek/internal/suggester"
@@ -709,6 +710,12 @@ func (m *Model) applyAgentEvent(ev agent.Event) []tea.Cmd {
 		// Stats footer at turn boundary — gives the user visible
 		// "checkpoints" in history for long sessions.
 		cmds = append(cmds, m.appendHistory(m.renderTurnFooter()))
+		switch e.Finish {
+		case agent.FinishTokenBudget:
+			cmds = append(cmds, m.appendHistory(styleMuted.Render(i18n.T("view.budget.token"))))
+		case agent.FinishWallClock:
+			cmds = append(cmds, m.appendHistory(styleMuted.Render(i18n.T("view.budget.wallclock"))))
+		}
 
 	case agent.ErrorEvent:
 		m.lastErr = e.Err

@@ -45,6 +45,12 @@ Optional seek-specific fields:
 - **`guard`** (bool, default false) — put this server's tool calls through seek's permission gate (`permission.KindMCP`). A tool whose MCP annotations declare `readOnlyHint: true` is treated as read-only (no prompt; allowed in plan-analyze); every other tool asks in Ask mode, is denied under `--deny` / plan-analyze, and is allowed under `--yolo`. Servers without `guard` keep the historical ungated behaviour, so existing rosters are unchanged.
 - **`hint`** (string) — replaces seek's built-in guidance for this server in the system-prompt MCP section (see [Prompt integration](#prompt-integration)).
 
+## Result size and repeat guard
+
+One MCP tool result is bounded to 32 KiB. A longer text result keeps the head (first 8 KiB) and the tail, with an elision marker between them naming how much was cut and suggesting a narrower call — so the model still sees the end of a list or the tail of a log. The clamp is applied when the result is written into the transcript (never to a message already sent), and every MCP server goes through it, including client-declared ones under `seek acp`.
+
+MCP tools also carry the session repeat-call guard: when the same tool is called with identical arguments three times (then five, then eight) the result gains a `[repeat-guard]` nudge — the same decorator the built-in tools use. Error results get the nudge too.
+
 ## Images from MCP tools
 
 MCP `image` content blocks (base64 `data` + `mimeType`) returned by a tool are passed through the same read-vision pipeline as `read` on an image file: the image is fitted (long edge 1568 px, ≤ 2 MiB), stored as an asset, and attached to the model on the next user message with an `[image: mcp:<server>/<tool> — from <tool> <callID>, …]` marker. Non-vision models get an `[image not attached: …]` status line instead. Text-only results are byte-identical to before. The read-vision session budget applies (20 images / 32 MiB; `/compact` re-folds it).

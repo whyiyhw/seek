@@ -71,7 +71,7 @@ seek 出现在 **Agent 面板**里，不在 Extensions：
 - ✅ **子代理过程实时可见**（2026-11-26）：同步 subagent 的文字进展与工具步骤（`→ read` / `→ grep` 等）经 `agent_thought_chunk` 流到客户端的可折叠思考区，每行带 `[<sub-sid>]` 前缀以便并发子代理可分辨；最终汇总仍落在 `agent` 工具卡片的 `rawOutput`。**只覆盖同步子代理**——后台子代理的生命周期在父回合之后，结果仍走下一轮的 `<context>` 通知。这是标准 ACP v1 帧，不是 paseo 私有 subagent 卡片（那条通道属于 OMP provider，acp 型 provider 够不到）。
 - ✅ **真实编辑工作区**：seek 直接改你打开的项目文件（实测在 `.gitignore` 加了一行成功）。
 - ✅ **取消**：Zed 中断一轮 → seek 收到 `session/cancel`，干净停。
-- ✅ **终止可观测**（2026-11-21，c_vfgeam）：每轮 `session/prompt` 结束时，seek 在响应帧**之前**发一条结构化终止通知，`stopReason` 七值枚举（六值终态 + `injected` 轮内输入，见 §5.8）+ 可读 detail + 原始 `finishReason`——断流/静默死亡不再无声，见 §4.1。
+- ✅ **终止可观测**（2026-11-21，c_vfgeam）：每轮 `session/prompt` 结束时，seek 在响应帧**之前**发一条结构化终止通知，`stopReason` 九值枚举（八值终态 + `injected` 轮内输入，见 §5.8）+ 可读 detail + 原始 `finishReason`——断流/静默死亡不再无声，见 §4.1。
 - ✅ **上下文余量上报（2026-11-21，卡 c_uzlczr）**：每个完成的模型回合通过 `session/update` 发一帧 ACP 的 `usage_update`，客户端据此显示余量条/百分比。字段是**协议自己的**（[RFC/RFD "Session Context Size and Cost"](https://agentclientprotocol.com/rfds/session-usage)）：`used`（当前上下文占用量）+ `size`（该模型窗口大小），余量与百分比由客户端自己算（`size - used` / `used/size`）。seek 额外把 `percent` / `severity` 放在协议预留的 `_meta.seek.ctx` 里，近阈值那一帧再多 `alert` + 一句 `notice`（详见 §5.6）。数字口径与 TUI 状态栏 `formatBudget`、Web 顶栏 ctxmeter **同源**：占用 = **末个回合**的 prompt+completion（累计值会随历史逐轮重发二次膨胀），窗口 = `internal/budget.Limit(model)`，阈值 = `budget.Classify` 的 0.60/0.75。零新数据源、零新表。
 - ✅ **bash 走客户端终端（2026-12-04，卡 c_jvz5cu）**：客户端申报 `clientCapabilities.terminal:true` 时，前台的 bash 命令**交给客户端自己的终端**执行（`terminal/create` → `terminal/wait_for_exit` → `terminal/output` → `terminal/release`），卡片里带协议的 `{type:"terminal",terminalId}` 内容块——Paseo/Zed 因此渲染真终端流而不是一段纯文本；退出码/输出仍进模型侧工具结果，且与本地执行**逐字节同形**。命令看到的环境也与本地相同（`env -i` 重建擦除后的清单；平台做不到就回本地——2026-12-06 返工）。不申报 / create 失败（如 -32601）→ 该会话熔断回本地，回合不失败（§5.9）。
 
@@ -94,7 +94,7 @@ seek 出现在 **Agent 面板**里，不在 Extensions：
 }}}
 ```
 
-`stopReason` 枚举（七值：下面六值是终态，`injected` 是轮内输入，见 §5.8）：
+`stopReason` 枚举（九值：下面八值是终态，`injected` 是轮内输入，见 §5.8）：
 
 | 值 | 含义 | 典型来源 |
 |---|---|---|
@@ -104,6 +104,8 @@ seek 出现在 **Agent 面板**里，不在 Extensions：
 | `silent_timeout` | 静默超时 | 上游停更、HTTP 5 分钟 deadline 兜底炸出（`context deadline exceeded` / net timeout）；或 driver 侧给回合设的期限先到 |
 | `cancelled` | 客户端取消 | `session/cancel` / ctx cancel |
 | `internal_error` | 内部错误 | API 报错、流解码失败、**已恢复的 panic**（栈在 detail 里） |
+| `token_budget` | 回合累计 token 上限 | `pkg/agent` 的 `MaxTotalTokens`（`--max-total-tokens`，默认 100M）在 turn 边界主动停止；不是错误。响应 `stopReason` 答 `max_tokens`（规范枚举没有预算值） |
+| `wall_clock` | 回合墙钟上限 | `pkg/agent` 的 `MaxWallClock`（`--max-wall-clock`，默认 2h）到点切断进行中的调用或在 turn 边界停止；不是错误。响应 `stopReason` 答 `cancelled`（规范枚举没有超时值） |
 | `injected` | 轮内输入被采纳 | 同 session 第二条 `session/prompt` 在回合中到达，文本并入正在跑的那轮；响应是规范自己的 `end_turn`，本帧是唯一判别（§5.8） |
 
 `injected` 与「每轮恰一条帧」不冲突：它所属的那条 `session/prompt` **没有**产生自己的轮次，帧挂在它自己的响应之前，和该轮真正的终止帧是两条请求各一条。

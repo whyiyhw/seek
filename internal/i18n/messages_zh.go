@@ -21,6 +21,9 @@ var messagesZh = map[string]string{
 	"view.queue.queued":    "↰ 已排队：",
 	"view.queue.injected":  "⤵ 已在下一个边界插入：",
 
+	"view.budget.token":     "  ■ 已达 token 预算上限 —— 会话暂停（可调大 --max-total-tokens 后继续）",
+	"view.budget.wallclock": "  ■ 已达墙钟时长上限 —— 会话暂停（可调大 --max-wall-clock 后继续）",
+
 	"menu.hint.simple": "  ↑/↓ 移动 · Enter 采纳 · Esc 取消",
 	"menu.hint.toggle": "  ↑/↓ 移动 · Space 勾选 · Enter 确认 · Esc 取消",
 

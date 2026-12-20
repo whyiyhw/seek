@@ -42,14 +42,15 @@ const (
 
 // Frame stopReason values — the seek-side enum carried on the
 // _seek_turn_stop termination frame. Superset of the response enum's
-// reachable values plus the three states only the frame can name:
+// reachable values plus the five states only the frame can name:
 // silent_timeout (upstream went quiet and the HTTP deadline fired),
-// internal_error (anything else that killed the turn), and injected
+// internal_error (anything else that killed the turn), injected
 // (this session/prompt's text was folded into a turn that was already
 // running — the prompt never produced a turn of its own, so the
 // response is the spec's end_turn while this frame carries the truth
 // the spec enum has no value for; see Prompt's mid-turn injection
-// branch).
+// branch), token_budget (the round hit its cumulative token bound) and
+// wall_clock (the round hit its wall-clock bound).
 const (
 	FrameStopEndTurn       = "end_turn"
 	FrameStopMaxTokens     = "max_tokens"
@@ -58,6 +59,17 @@ const (
 	FrameStopCancelled     = "cancelled"
 	FrameStopInternalError = "internal_error"
 	FrameStopInjected      = "injected"
+	// FrameStopTokenBudget names a round stopped by the agent's own
+	// cumulative token budget (pkg/agent FinishTokenBudget). The spec
+	// response enum has no budget value — the response answers
+	// max_tokens, the nearest honest spec stop, while the frame carries
+	// the lexical truth.
+	FrameStopTokenBudget = "token_budget"
+	// FrameStopWallClock names a round stopped by the agent's own
+	// wall-clock bound (pkg/agent FinishWallClock). The response answers
+	// cancelled (the spec enum has no timeout/abort value, the same
+	// mapping the silent-timeout fixture uses).
+	FrameStopWallClock = "wall_clock"
 )
 
 // TurnStopSessionUpdate is the sessionUpdate tag of the termination
@@ -113,13 +125,19 @@ func isRefusalFinish(finish string) bool {
 // the spec's session/prompt response stopReason. Anything not a
 // truncation or a refusal — "stop", "", Anthropic's "end_turn" /
 // "stop_sequence", the empty-retry placeholder's forced "stop" — is an
-// end_turn.
+// end_turn. The two seek-side round-level stops map to their nearest
+// spec value: a cumulative token budget to max_tokens (it was a token
+// limit that cut the round), a wall-clock bound to cancelled (the spec
+// enum has no timeout value — the same mapping the silent-timeout
+// fixture uses). The frame keeps the exact lexical value.
 func ResponseStopReason(finish string) string {
 	switch {
-	case IsLengthFinish(finish):
+	case IsLengthFinish(finish), finish == FrameStopTokenBudget:
 		return StopMaxTokens
 	case isRefusalFinish(finish):
 		return StopRefusal
+	case finish == FrameStopWallClock:
+		return StopCancelled
 	default:
 		return StopEndTurn
 	}
@@ -134,6 +152,10 @@ func FrameStopFromFinish(finish string) string {
 		return FrameStopMaxTokens
 	case isRefusalFinish(finish):
 		return FrameStopRefusal
+	case finish == FrameStopTokenBudget:
+		return FrameStopTokenBudget
+	case finish == FrameStopWallClock:
+		return FrameStopWallClock
 	default:
 		return FrameStopEndTurn
 	}

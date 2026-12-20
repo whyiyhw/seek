@@ -115,7 +115,7 @@ command = "date -u +%FT%TZ >> /tmp/seek-turns"
 | `SEEK_TOOL_EXIT_OK` | `"1"` 工具无错 / `"0"` 出错 | `post_tool` |
 | `SEEK_SUBAGENT_SID` / `_TYPE` / `_DESC` | 子代理 id / 类型 / 描述 | `subagent_start` / `subagent_stop` |
 | `SEEK_SUBAGENT_STATUS` / `_TURNS` / `_TOKENS` | `completed` / `failed` / `killed` / `orphaned`；回合数；prompt+completion token 和 | `subagent_stop` |
-| `SEEK_STOP_TURNS` / `SEEK_STOP_FINISH` | 本回合 model turn 数；`stop` / `length` / `canceled` / `error` / `max_turns` | `stop` |
+| `SEEK_STOP_TURNS` / `SEEK_STOP_FINISH` | 本回合 model turn 数；`stop` / `length` / `canceled` / `error` / `max_turns` / `token_budget` / `wall_clock`（后两个是回合级安全上限的主动停止，不是错误） | `stop` |
 | `SEEK_COMPACT_TRIGGER` | `manual` / `auto` | `pre_compact` |
 | `SEEK_NOTIFY_KIND` / `SEEK_NOTIFY_TITLE` | `os` / `ask_user`；通知标题 | `notification` |
 

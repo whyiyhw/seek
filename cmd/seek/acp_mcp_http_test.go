@@ -302,6 +302,36 @@ func TestACPMCP_HTTPServerErrorsAreToolErrors(t *testing.T) {
 	}
 }
 
+// Client-declared MCP tools get the session repeat-call guard: three
+// identical calls in a row carry the [repeat-guard] nudge (the same
+// decorator the mcp.json roster wears, wrapped in startACPMCP).
+func TestACPMCP_ClientDeclaredToolsCarryRepeatGuard(t *testing.T) {
+	f := newFakeHTTPMCP(t)
+	reg := tools.New()
+	b := &acpBackend{reg: reg}
+	b.connectMCP([]acp.MCPServer{f.decl("paseo")})
+	t.Cleanup(func() { _ = b.closeMCP() })
+
+	args := json.RawMessage(`{"msg":"same"}`)
+	var last string
+	for i := range 3 {
+		out, err := reg.Dispatch(context.Background(), "mcp__paseo__echo", args)
+		if err != nil {
+			t.Fatalf("call %d: %v", i+1, err)
+		}
+		last = out
+		if i < 2 && strings.Contains(out, "[repeat-guard]") {
+			t.Fatalf("call %d nudged early: %q", i+1, out)
+		}
+	}
+	if !strings.Contains(last, "paseo-echo:same") {
+		t.Errorf("third call result = %q, want the echoed value preserved alongside the nudge", last)
+	}
+	if !strings.Contains(last, "[repeat-guard]") {
+		t.Errorf("third identical call = %q, want the [repeat-guard] nudge", last)
+	}
+}
+
 // Session end must release the http client's connection pool: repeated
 // connect/close cycles may not accumulate goroutines (each client owns
 // its transport, whose idle conns Close drops).

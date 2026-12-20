@@ -23,6 +23,10 @@ var messagesEn = map[string]string{
 	// to end. Distinct word so the user can tell the two apart.
 	"view.queue.injected": "⤵ inserted at next boundary: ",
 
+	// update_agent.go — planned stop notices after the turn footer.
+	"view.budget.token":     "  ■ token budget reached — session paused (raise --max-total-tokens to continue)",
+	"view.budget.wallclock": "  ■ wall-clock limit reached — session paused (raise --max-wall-clock to continue)",
+
 	// view.go — popup menu footer hints.
 	"menu.hint.simple": "  ↑/↓ navigate · Enter accept · Esc cancel",
 	"menu.hint.toggle": "  ↑/↓ navigate · Space toggle · Enter confirm · Esc cancel",

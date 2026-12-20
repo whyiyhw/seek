@@ -26,11 +26,23 @@ import (
 // is not what these fixtures assert).
 func stopTestBackend(t *testing.T, srvURL string) *acpBackend {
 	t.Helper()
-	ag, err := agent.New(agent.Config{
+	return stopTestBackendCfg(t, srvURL, nil)
+}
+
+// stopTestBackendCfg is stopTestBackend with an optional Config tweak —
+// the round-level bound fixtures (MaxTotalTokens / MaxWallClock) set
+// their bound here without changing the shared helper's signature.
+func stopTestBackendCfg(t *testing.T, srvURL string, tweak func(*agent.Config)) *acpBackend {
+	t.Helper()
+	cfg := agent.Config{
 		Client:       deepseek.New(deepseek.WithAPIKey("t"), deepseek.WithBaseURL(srvURL)),
 		Model:        deepseek.ModelV41Flash,
 		SystemPrompt: "sys",
-	})
+	}
+	if tweak != nil {
+		tweak(&cfg)
+	}
+	ag, err := agent.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,6 +57,8 @@ type stopFixture struct {
 	serve func(w http.ResponseWriter, r *http.Request)
 	// ctx builds the turn's context (nil → background + cancel hook).
 	ctx func(t *testing.T, cancelled *bool) context.Context
+	// cfg optionally tweaks the agent.Config (round-level bound fixtures).
+	cfg func(*agent.Config)
 
 	wantFrame    acp.TurnStopUpdate // StopReason + FinishReason (+ Detail substring)
 	wantDetailIn string
@@ -160,6 +174,46 @@ func TestACPBackend_Prompt_TerminationFixtures(t *testing.T) {
 			wantResp:  acp.StopCancelled,
 		},
 		{
+			// Round-level cumulative token bound: turn 1 spends 13 tokens
+			// against a 10-token budget → the loop stops at the turn
+			// boundary. The frame carries the lexical truth (token_budget);
+			// the spec response enum answers max_tokens.
+			name: "token budget",
+			serve: func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				io.WriteString(w, strings.Join([]string{
+					`data: {"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"tb1","type":"function","function":{"name":"read","arguments":"{\"path\":\"x\"}"}}]}}]}`,
+					``,
+					`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+					``,
+					`data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}`,
+					``,
+					`data: [DONE]`,
+					``,
+				}, "\n"))
+			},
+			cfg:          func(c *agent.Config) { c.MaxTotalTokens = 10 },
+			wantFrame:    acp.TurnStopUpdate{StopReason: acp.FrameStopTokenBudget, FinishReason: agent.FinishTokenBudget},
+			wantDetailIn: "finish_reason=token_budget",
+			wantResp:     acp.StopMaxTokens,
+		},
+		{
+			// Round-level wall-clock bound cuts the in-flight call: the
+			// caller's ctx is live, so this is the planned wall_clock stop,
+			// not the client-cancel or silent-timeout path.
+			name: "wall clock",
+			serve: func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				io.WriteString(w, `data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"slow"}}]}`+"\n\n")
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+			},
+			cfg:          func(c *agent.Config) { c.MaxWallClock = 80 * time.Millisecond },
+			wantFrame:    acp.TurnStopUpdate{StopReason: acp.FrameStopWallClock, FinishReason: agent.FinishWallClock},
+			wantDetailIn: "finish_reason=wall_clock",
+			wantResp:     acp.StopCancelled,
+		},
+		{
 			name: "internal error",
 			serve: func(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "upstream exploded", http.StatusInternalServerError)
@@ -173,7 +227,7 @@ func TestACPBackend_Prompt_TerminationFixtures(t *testing.T) {
 		t.Run(fx.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(fx.serve))
 			defer srv.Close()
-			b := stopTestBackend(t, srv.URL)
+			b := stopTestBackendCfg(t, srv.URL, fx.cfg)
 
 			ctx := context.Background()
 			cancelled := false

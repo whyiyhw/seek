@@ -40,6 +40,23 @@ type TurnStart struct{ Index int }
 // text.
 const FinishEmptyResponse = "empty_response"
 
+// seek-side round-level finish classifications (AgentEnd.Finish only —
+// never a TurnEnd value, since a turn that settles is an upstream
+// event). Both mark a PLANNED stop at a turn boundary, not an error:
+// no ErrorEvent fires, the transcript is legal and saved, and sending
+// another prompt continues the conversation.
+
+// FinishTokenBudget: the round's cumulative usage reached
+// Config.MaxTotalTokens. Vocabulary follows internal/goal's StopBudget
+// ("token_budget"). Wire format: `--json` surfaces it as
+// agent_end.finish_reason.
+const FinishTokenBudget = "token_budget"
+
+// FinishWallClock: the round ran past Config.MaxWallClock (either an
+// in-flight model call was cut by the derived deadline, or the turn
+// boundary saw the deadline passed).
+const FinishWallClock = "wall_clock"
+
 // TurnEnd terminates a turn after the LLM response (and any tool calls)
 // have settled. Usage is just this turn's; sum yourself if you want total.
 type TurnEnd struct {

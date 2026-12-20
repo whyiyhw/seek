@@ -48,6 +48,8 @@ func TestRebuildAgentConfigCarriesEveryField(t *testing.T) {
 			f.SetString("x-" + sf.Name)
 		case reflect.Int:
 			f.SetInt(7)
+		case reflect.Int64: // e.g. time.Duration fields (MaxWallClock)
+			f.SetInt(7)
 		case reflect.Bool:
 			f.SetBool(true)
 		case reflect.Pointer:

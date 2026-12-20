@@ -81,6 +81,12 @@ func (b *Bridge) Execute(ctx context.Context, raw json.RawMessage) (string, erro
 		return "", fmt.Errorf("mcptool %s: %w", b.effectName, err)
 	}
 	text := result.TextContent()
+	// MCP servers are the one tool family with no output bound of their
+	// own: a search tool's result can be megabytes, and whatever comes
+	// back enters history forever (every later request re-sends it).
+	// clampResult keeps the head and the TAIL — the model's useful
+	// detail is as often at the end of a listing as at the start.
+	text = clampResult(text)
 	if result.IsError {
 		return "", fmt.Errorf("mcptool %s: tool error: %s", b.effectName, text)
 	}
@@ -89,6 +95,29 @@ func (b *Bridge) Execute(ctx context.Context, raw json.RawMessage) (string, erro
 		return fmt.Sprintf("mcptool %s: (empty response)", b.effectName), nil
 	}
 	return text, nil
+}
+
+const (
+	// maxResultBytes bounds one MCP text result. Same 32 KiB budget as
+	// the bash tool's captured output.
+	maxResultBytes = 32 * 1024
+	// resultHeadBytes is how much of the START is kept; the rest goes to
+	// the tail (see tools.ClampMiddle for why the split favours the tail).
+	resultHeadBytes = 8 * 1024
+)
+
+// resultElisionMarker is spliced between the kept head and tail. Wire-
+// visible to the model; it says explicitly that the tail survived.
+const resultElisionMarker = "\n\n... [%d KiB elided from the middle of the MCP result — the head and the TAIL below are intact; call again with narrower arguments or a filter to see the elided span] ...\n\n"
+
+// clampResult bounds an MCP text result to maxResultBytes, keeping both
+// ends. Under-budget text is returned byte-identical.
+func clampResult(text string) string {
+	clamped, elided := tools.ClampMiddle([]byte(text), maxResultBytes, resultHeadBytes, resultElisionMarker)
+	if elided <= 0 {
+		return text
+	}
+	return string(clamped)
 }
 
 // offerImages hands MCP image content blocks to the read-vision sink

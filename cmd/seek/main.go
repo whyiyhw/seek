@@ -430,6 +430,8 @@ func run() error {
 		model         = flag.String("model", "", "model id; absent → the config file's `model`, then the provider default (deepseek-flash for DeepSeek, etc.)")
 		maxTurns      = flag.Int("max-turns", 200, "safety bound on agent loop iterations")
 		maxTokens     = flag.Int("max-tokens", 0, "completion token cap per call; 0 → effort-linked default (16k; 64k under /effort max), clamped to the model's own output ceiling")
+		maxTotalToks  = flag.Int("max-total-tokens", 0, "safety bound on cumulative tokens spent in one prompt round (all turns summed); 0 → built-in default (100M). A planned stop: exits cleanly with finish_reason=token_budget and no error event")
+		maxWallClock  = flag.Duration("max-wall-clock", 0, "safety bound on the wall-clock duration of one prompt round (e.g. 2h, 90m); 0 → built-in default (2h). A planned stop: finish_reason=wall_clock, no error event")
 		autoContinue  = flag.Bool("auto-continue", false, "inject an '[auto-continue]' nudge on text-only turns so the model resumes mid-task without user input")
 		effortFlag    = flag.String("effort", "", "reasoning effort for this session: off | low | high | max; absent keeps the built-in default (max). 'max' also raises the derived completion cap to 64k (clamped to the model); an explicit --max-tokens still wins")
 		temperature   = flag.String("temperature", "", "sampling temperature, 0..2 (e.g. 0 for the judge lane's determinism pin). Absent → the config file's `temperature`; unset in both = the provider's own default and NO temperature key on the wire, i.e. byte-identical to a pre-knob request (prefix-cache discipline)")
@@ -515,6 +517,16 @@ func run() error {
 	temperatureValue, err := parseTemperatureFlag(*temperature)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "seek:", err)
+		return errFlagUsage
+	}
+	// Round-level safety bounds: 0 = built-in default; a negative value
+	// is a usage error (exit 2) like every other malformed flag.
+	if *maxTotalToks < 0 {
+		fmt.Fprintln(os.Stderr, "seek: --max-total-tokens must be >= 0 (0 = built-in default)")
+		return errFlagUsage
+	}
+	if *maxWallClock < 0 {
+		fmt.Fprintln(os.Stderr, "seek: --max-wall-clock must be >= 0 (0 = built-in default)")
 		return errFlagUsage
 	}
 	// File-level defaults (config `model` / `temperature`), read once
@@ -1420,7 +1432,7 @@ func run() error {
 			fmt.Fprintln(os.Stderr, "mcp:", e)
 		}
 		for _, b := range lr.Bridges {
-			reg.Add(b)
+			reg.Add(guarded(b))
 		}
 		if len(lr.Bridges) > 0 {
 			mcpSection = mcpSectionFromBridges(lr.Bridges, mcpCfg)
@@ -1926,6 +1938,8 @@ func run() error {
 		Tools:           reg,
 		MaxTokens:       *maxTokens,
 		MaxTurns:        *maxTurns,
+		MaxTotalTokens:  *maxTotalToks,
+		MaxWallClock:    *maxWallClock,
 		AutoContinue:    *autoContinue,
 		InitialMessages: initialMsgs,
 		Hooks:           hooksReg,
@@ -2281,6 +2295,7 @@ func run() error {
 			// start like every other standing posture (acp_compact.go).
 			autoCompactAt: acpAutoCompactAt(),
 			hooks:         hooksReg,
+			repeats:       repeats,
 		})
 	}
 
@@ -2818,6 +2833,15 @@ func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, mode
 
 		case agent.AgentEnd:
 			// turns/toolCalls already accumulated via TurnEnd above.
+			// A planned round-level stop (token budget / wall clock)
+			// still settles cleanly here; say so on stderr so the
+			// human reader knows the answer is not finished.
+			switch e.Finish {
+			case agent.FinishTokenBudget:
+				fmt.Fprintf(os.Stderr, "\n\x1b[33m[budget] \x1b[0mstopped: cumulative token budget reached (--max-total-tokens to raise)\n")
+			case agent.FinishWallClock:
+				fmt.Fprintf(os.Stderr, "\n\x1b[33m[budget] \x1b[0mstopped: wall-clock limit reached (--max-wall-clock to raise)\n")
+			}
 
 		case agent.ModelMigrated:
 			// The provider retired this session's model (HTTP 410) and the
@@ -2897,7 +2921,10 @@ func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, mode
 //	                   in-band placeholder marker — card c_jxwsfz)
 //	agent_end        — run complete; cumulative stats; session_id if saved
 //	                   (after a process-end auto-compact this names the CHILD
-//	                   session — the snapshot is on the compact line)
+//	                   session — the snapshot is on the compact line);
+//	                   finish_reason is the round outcome (final turn's
+//	                   upstream finish_reason, or "token_budget" /
+//	                   "wall_clock" when a round-level bound stopped it)
 //	compact          — process-end auto-compaction ran (trigger/session ids +
 //	                   the summariser's own usage); card c_to53xf, additive
 //	error            — fatal error; message is the error string
@@ -2933,12 +2960,17 @@ type jsonLine struct {
 	CompletionTokens int `json:"completion_tokens,omitempty"`
 	CacheHitTokens   int `json:"cache_hit_tokens,omitempty"`
 	ToolCalls        int `json:"tool_calls,omitempty"`
-	// turn_end only: how this turn actually ended. Normally the upstream
+	// turn_end: how this turn actually ended. Normally the upstream
 	// finish_reason ("stop"/"tool_calls"/"length"/"refusal"/…);
 	// "empty_response" when the upstream produced no content and the turn
 	// was booked with the in-band placeholder marker (card c_jxwsfz) —
 	// the machine-checkable signal that a `text_delta` carrying Chinese
 	// marker prose is NOT an answer. Absent (omitted) on every other line.
+	//
+	// agent_end: the round's overall outcome (AgentEnd.Finish) — the
+	// final turn's upstream finish_reason, or a seek-side planned stop:
+	// "token_budget" / "wall_clock" when a round-level bound stopped the
+	// loop. Absent when the prompt was cancelled mid-turn.
 	FinishReason string `json:"finish_reason,omitempty"`
 	// agent_end only
 	Turns     int    `json:"turns,omitempty"`
@@ -3012,6 +3044,10 @@ func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model
 	var (
 		turns     int
 		toolCalls int
+		// finish is the round's overall outcome from AgentEnd.Finish:
+		// an upstream finish_reason, or "token_budget" / "wall_clock"
+		// when a round-level bound stopped the loop. Rides agent_end.
+		finish string
 	)
 
 	saveTurn := func() {
@@ -3084,6 +3120,15 @@ func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model
 			})
 			saveTurn()
 
+		case agent.AgentEnd:
+			// The round's overall outcome: the final turn's upstream
+			// finish_reason, or a seek-side planned stop — "token_budget"
+			// / "wall_clock" when a round-level bound (Config.
+			// MaxTotalTokens / MaxWallClock, wired from --max-total-tokens
+			// / --max-wall-clock) stopped the loop. Additive to the
+			// jsonLine contract; emitted on agent_end below.
+			finish = e.Finish
+
 		case agent.ModelMigrated:
 			// The provider retired this run's model (HTTP 410) and the agent
 			// re-issued the turn on the id the gateway named. Additive
@@ -3137,6 +3182,7 @@ func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model
 		PromptTokens:     c.PromptTokens,
 		CompletionTokens: c.CompletionTokens,
 		CacheHitTokens:   c.PromptCacheHitTokens,
+		FinishReason:     finish,
 	}
 	if activeSession != nil {
 		end.SessionID = activeSession.ID
@@ -3370,6 +3416,11 @@ type acpBackend struct {
 	// the real lane — runACP gets the same registry agent.New was built
 	// with; nil only in tests that do not exercise passthrough.
 	reg *tools.Registry
+	// repeats is the session's repeat-call guard (main.go's `repeats`),
+	// wrapped around every client-declared MCP tool connected via
+	// session/new (see startACPMCP). nil in tests → connectMCP builds a
+	// private one.
+	repeats *tools.RepeatGuard
 	// mcp is the connected passthrough roster (nil = none declared).
 	// Owned by the backend because it outlives a single session/new:
 	// children are closed when the roster is replaced or the transport
@@ -5513,6 +5564,10 @@ type acpOptions struct {
 	// autoCompactAt / hooks: see the acpBackend fields of the same names.
 	autoCompactAt func(model string) int
 	hooks         *hooks.Registry
+	// repeats is the session's repeat-call guard, handed to the backend
+	// so client-declared MCP tools connected in session/new are wrapped
+	// like the startup roster's (acpBackend.repeats).
+	repeats *tools.RepeatGuard
 }
 
 // runACP serves the Agent Client Protocol over stdio (v7 柱 P) so any ACP
@@ -5558,7 +5613,11 @@ func runACP(ctx context.Context, o acpOptions) error {
 		policy: o.policy,
 		menu:   o.menu,
 		reg:    o.reg,
-		runCtx: ctx,
+		// The same repeat-call guard the startup registry was built
+		// with (main.go's `repeats`): client-declared MCP tools get it
+		// too (startACPMCP).
+		repeats: o.repeats,
+		runCtx:  ctx,
 		// Same construction path as the startup lane: buildProvider owns
 		// key resolution and per-provider endpoints; "" baseURL keeps the
 		// pinned defaults (a passthrough --base-url can't reach this

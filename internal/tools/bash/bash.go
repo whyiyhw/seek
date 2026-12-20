@@ -72,49 +72,7 @@ const elisionMarker = "\n\n... [%d KiB elided from the middle of the output — 
 // tail carries the outcome. Both cuts land on line boundaries so neither
 // end starts or stops mid-line.
 func clampOutput(out []byte) (clamped []byte, elidedBytes int) {
-	if len(out) <= maxOutputBytes {
-		return out, 0
-	}
-
-	// Reserve room for the marker itself so the result stays within
-	// budget even after splicing (worst-case KiB count is 6 digits for
-	// any output a shell can realistically produce; pad generously).
-	markerBudget := len(fmt.Sprintf(elisionMarker, 999999))
-
-	head := headOutputBytes
-	tail := maxOutputBytes - head - markerBudget
-	if tail < 0 {
-		// Degenerate config (marker larger than the budget). Fall back to
-		// tail-only: the verdict matters more than the preamble.
-		head, tail = 0, maxOutputBytes
-	}
-
-	// Extend the head back to the last newline inside its window so the
-	// kept prefix ends on a complete line.
-	if head > 0 {
-		if nl := bytes.LastIndexByte(out[:head], '\n'); nl >= 0 {
-			head = nl + 1
-		}
-	}
-	// Pull the tail start forward to just after the first newline in its
-	// window so the kept suffix begins on a complete line.
-	tailStart := max(len(out)-tail, head)
-	if nl := bytes.IndexByte(out[tailStart:], '\n'); nl >= 0 && tailStart+nl+1 < len(out) {
-		tailStart += nl + 1
-	}
-
-	elided := tailStart - head
-	if elided <= 0 {
-		// Line-boundary adjustment consumed the gap; nothing to elide.
-		return out, 0
-	}
-
-	var b bytes.Buffer
-	b.Grow(head + markerBudget + (len(out) - tailStart))
-	b.Write(out[:head])
-	fmt.Fprintf(&b, elisionMarker, (elided+1023)/1024)
-	b.Write(out[tailStart:])
-	return b.Bytes(), elided
+	return tools.ClampMiddle(out, maxOutputBytes, headOutputBytes, elisionMarker)
 }
 
 var errKillWaitGrace = errors.New("bash: process did not exit after kill")

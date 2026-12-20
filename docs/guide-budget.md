@@ -121,6 +121,23 @@ seek 维护了一份各模型的上下文窗口大小硬编码表（来源：各
 
 ---
 
+## 2.6 回合级安全上限 / Round-level safety bounds
+
+上下文预算（上一节）管的是**单个请求**塞不下；还有一个失控方向是**一个回合里无限转**——模型反复调工具，每轮都重发历史，一圈下来烧掉几百万 token。`pkg/agent` 的 `Config` 有两个回合级上限，`cmd/seek` 把它们接到旗标上：
+
+| 字段 | 旗标 | 默认 | 语义 |
+|---|---|---|---|
+| `MaxTotalTokens` | `--max-total-tokens <n>` | `100M` | 一个 `Prompt()` 回合内**所有 turn 的 usage 累计**上限 |
+| `MaxWallClock` | `--max-wall-clock <dur>` | `2h` | 一个 `Prompt()` 回合的墙钟上限（含模型调用与工具执行） |
+
+- **`<= 0` 用默认**（0 是「没设」；旗标校验把负值当用法错误，exit 2）。
+- **计划停止，不是错误**：不产生 `error` 事件，`--json` 的 `agent_end.finish_reason` 是 `token_budget` / `wall_clock`，进程 exit 0；人类 print 车道在 stderr 打一行 `[budget]`。
+- **在 turn 边界判定**（工具结果已提交、下一次模型调用之前），所以停下来时历史里不会留下没有结果的 `assistant.tool_calls`；最后一轮正好是最终答案、跨线也照常落定。墙钟上限另有一层 deadline 会切断进行中的模型调用。
+- 上限默认值远高于正常任务（2026-12 实测 ~1085 会话里 100M 只在约 5 个会话触发），定位是**失控刹车**，不是日常工作预算——调用方想要真预算就显式传值。
+- ACP 车道：`_seek_turn_stop` 帧的 `stopReason` 保留 `token_budget` / `wall_clock`，响应枚举分别落到规范的 `max_tokens` / `cancelled`（[guide-zed.md](guide-zed.md) §4.1）。
+
+---
+
 ## 3. 如何查看当前使用量
 
 ```bash

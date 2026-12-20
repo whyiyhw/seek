@@ -11,9 +11,8 @@ import (
 
 // stopreason_test.go pins the termination vocabulary (c_vfgeam): the
 // response enum stays inside the ACP spec's documented values, the
-// frame enum adds the two seek-only states, and the classifiers map
-// every finish/error shape the agent can produce onto exactly one of
-// them.
+// frame enum adds the seek-only states, and the classifiers map every
+// finish/error shape the agent can produce onto exactly one of them.
 
 func TestResponseStopReason(t *testing.T) {
 	cases := []struct {
@@ -42,6 +41,30 @@ func TestResponseStopReason(t *testing.T) {
 		}
 		if got := FrameStopFromFinish(c.finish); got != c.want {
 			t.Errorf("FrameStopFromFinish(%q) = %q, want %q (frame mirrors response on non-error exits)", c.finish, got, c.want)
+		}
+	}
+}
+
+// TestRoundStopReasons: the two seek-side round-level stops (token budget,
+// wall clock) stay outside the spec's response enum except at the nearest
+// honest value — max_tokens / cancelled — while the termination frame
+// carries the exact lexical value (so a client can tell a budget stop from
+// a truncated answer, and a wall-clock stop from a user cancel).
+func TestRoundStopReasons(t *testing.T) {
+	cases := []struct {
+		finish       string
+		wantResponse string
+		wantFrame    string
+	}{
+		{"token_budget", StopMaxTokens, FrameStopTokenBudget},
+		{"wall_clock", StopCancelled, FrameStopWallClock},
+	}
+	for _, c := range cases {
+		if got := ResponseStopReason(c.finish); got != c.wantResponse {
+			t.Errorf("ResponseStopReason(%q) = %q, want %q", c.finish, got, c.wantResponse)
+		}
+		if got := FrameStopFromFinish(c.finish); got != c.wantFrame {
+			t.Errorf("FrameStopFromFinish(%q) = %q, want %q", c.finish, got, c.wantFrame)
 		}
 	}
 }

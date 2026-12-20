@@ -101,6 +101,15 @@ func (b *acpBackend) connectMCP(decl []acp.MCPServer) {
 		fmt.Fprintln(os.Stderr, "acp: mcp: roster ignored — this session's first turn already froze its tool list, so the declared servers could not reach the model (restart seek acp to get them)")
 		return
 	}
+	// Same repeat-call guard the mcp.json roster gets (main.go's
+	// `guarded`): an MCP tool re-issued with identical arguments is
+	// exactly the expensive loop the guard was built for. Lazily built
+	// with askTools=true (the ACP lane mounts the picker tools) when
+	// the backend was constructed without one — tests.
+	guard := b.repeats
+	if guard == nil {
+		guard = tools.NewRepeatGuard()
+	}
 	// The children are bound to the transport's own lifecycle ctx: if the
 	// process is signalled or the lane tears down without reaching the
 	// defer, ctx cancellation still KILLS every child (exec.CommandContext),
@@ -108,7 +117,7 @@ func (b *acpBackend) connectMCP(decl []acp.MCPServer) {
 	// still Close's job — a cancelled child the process never waits for is
 	// a zombie until seek exits, not a live orphan. Close is the normal
 	// path; this is the belt to its braces.
-	b.mcp = startACPMCP(b.lifecycleCtx(), b.reg, servers)
+	b.mcp = startACPMCP(b.lifecycleCtx(), b.reg, servers, guard)
 }
 
 // lifecycleCtx is the ctx new MCP children are bound to: the ACP lane's
@@ -138,11 +147,15 @@ func (b *acpBackend) closeMCP() error {
 // server that will not start is a config problem, and session/new must
 // still give the client a working conversation (same non-fatal posture
 // as mcp.json's startup load).
-func startACPMCP(ctx context.Context, reg *tools.Registry, roster []acp.MCPTarget) *acpMCP {
+func startACPMCP(ctx context.Context, reg *tools.Registry, roster []acp.MCPTarget, guard *tools.RepeatGuard) *acpMCP {
 	m := &acpMCP{servers: roster}
 	if reg == nil || len(roster) == 0 {
 		return m
 	}
+	if guard == nil {
+		guard = tools.NewRepeatGuard()
+	}
+	guardT := func(t tools.Tool) tools.Tool { return tools.WithRepeatGuard(t, guard) }
 	cfg := make(map[string]mcptool.ServerConfig, len(roster))
 	for _, s := range roster {
 		if _, dup := cfg[s.Name]; dup {
@@ -186,7 +199,7 @@ func startACPMCP(ctx context.Context, reg *tools.Registry, roster []acp.MCPTarge
 			fmt.Fprintf(os.Stderr, "acp: mcp tool %q skipped: name already registered\n", b.Name())
 			continue
 		}
-		reg.Add(b)
+		reg.Add(guardT(b))
 		m.tools = append(m.tools, b.Name())
 		registered++
 	}

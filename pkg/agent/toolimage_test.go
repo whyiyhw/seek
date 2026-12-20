@@ -61,6 +61,13 @@ func (s *scriptServer) body(i int) []byte {
 	return s.bodies[i]
 }
 
+// count is how many requests reached the server so far.
+func (s *scriptServer) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.bodies)
+}
+
 func toolCallsSSE(calls ...call) string {
 	var tcs []string
 	for i, c := range calls {

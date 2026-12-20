@@ -196,6 +196,97 @@ func TestBridge_Execute_ContextCancelled(t *testing.T) {
 	}
 }
 
+// TestBridge_Execute_ClampsOversizedResultMiddle: an MCP result over the
+// 32 KiB budget keeps BOTH ends (the head 8 KiB and the tail), carries the
+// elision marker saying the tail survived, and stays within maxResultBytes.
+func TestBridge_Execute_ClampsOversizedResultMiddle(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("HEAD_SENTINEL\n")
+	for b.Len() < maxResultBytes*3 {
+		b.WriteString("filler listing row that is not the interesting part\n")
+	}
+	b.WriteString("TAIL_SENTINEL\n")
+	huge := b.String()
+
+	def := mcp.ToolDef{Name: "search", InputSchema: json.RawMessage(`{"type":"object"}`)}
+	bridge := newBridgeClient(t, def, "srv__search", func(_ string, _ map[string]any) mcp.CallToolResult {
+		return mcp.CallToolResult{Content: []mcp.ContentBlock{{Type: "text", Text: huge}}}
+	})
+
+	got, err := bridge.Execute(context.Background(), json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if len(got) > maxResultBytes {
+		t.Errorf("len = %d, want <= %d", len(got), maxResultBytes)
+	}
+	if !strings.HasPrefix(got, "HEAD_SENTINEL\n") {
+		t.Errorf("head sentinel missing: %q", got[:60])
+	}
+	if !strings.HasSuffix(got, "TAIL_SENTINEL\n") {
+		t.Errorf("tail sentinel missing: %q", got[max(0, len(got)-60):])
+	}
+	if !strings.Contains(got, "elided from the middle of the MCP result") {
+		t.Error("elision marker missing — the model must be told the tail is intact")
+	}
+	if !strings.Contains(got, "KiB elided") {
+		t.Errorf("marker did not render the KiB figure: %q", got)
+	}
+}
+
+// An under-budget result is byte-identical to what the server returned —
+// the clamp is invisible until the budget is reached.
+func TestBridge_Execute_UnderBudgetResultIsByteIdentical(t *testing.T) {
+	small := "line one\nline two\n" + strings.Repeat("x", 1000)
+	def := mcp.ToolDef{Name: "search", InputSchema: json.RawMessage(`{"type":"object"}`)}
+	bridge := newBridgeClient(t, def, "srv__search", func(_ string, _ map[string]any) mcp.CallToolResult {
+		return mcp.CallToolResult{Content: []mcp.ContentBlock{{Type: "text", Text: small}}}
+	})
+	got, err := bridge.Execute(context.Background(), json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got != small {
+		t.Errorf("under-budget result changed: len %d vs %d", len(got), len(small))
+	}
+}
+
+// Exactly at the budget: untouched (len <= maxResultBytes is the fast path).
+func TestBridge_Execute_AtBudgetIsByteIdentical(t *testing.T) {
+	exact := strings.Repeat("a", maxResultBytes)
+	def := mcp.ToolDef{Name: "search", InputSchema: json.RawMessage(`{"type":"object"}`)}
+	bridge := newBridgeClient(t, def, "srv__search", func(_ string, _ map[string]any) mcp.CallToolResult {
+		return mcp.CallToolResult{Content: []mcp.ContentBlock{{Type: "text", Text: exact}}}
+	})
+	got, err := bridge.Execute(context.Background(), json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got != exact {
+		t.Errorf("at-budget result changed: len %d vs %d", len(got), len(exact))
+	}
+}
+
+// An IsError result is still clamped: a failing server can return a huge
+// diagnostic too.
+func TestBridge_Execute_ErrorResultAlsoClamped(t *testing.T) {
+	huge := "ERR_HEAD\n" + strings.Repeat("noise line\n", maxResultBytes/5) + "ERR_TAIL\n"
+	def := mcp.ToolDef{Name: "search", InputSchema: json.RawMessage(`{"type":"object"}`)}
+	bridge := newBridgeClient(t, def, "srv__search", func(_ string, _ map[string]any) mcp.CallToolResult {
+		return mcp.CallToolResult{IsError: true, Content: []mcp.ContentBlock{{Type: "text", Text: huge}}}
+	})
+	_, err := bridge.Execute(context.Background(), json.RawMessage(`{}`))
+	if err == nil {
+		t.Fatal("expected error for IsError=true result")
+	}
+	if len(err.Error()) > maxResultBytes+len("mcptool srv__search: tool error: ") {
+		t.Errorf("error text not clamped: %d bytes", len(err.Error()))
+	}
+	if !strings.HasPrefix(err.Error(), "mcptool srv__search: tool error: ERR_HEAD\n") || !strings.HasSuffix(err.Error(), "ERR_TAIL\n") {
+		t.Errorf("error text lost an end: %.80q … %.40q", err.Error(), err.Error()[max(0, len(err.Error())-40):])
+	}
+}
+
 func TestBridge_NameDescriptionSchema(t *testing.T) {
 	schema := json.RawMessage(`{"type":"object"}`)
 	def := mcp.ToolDef{Name: "tool", Description: "does things", InputSchema: schema}
