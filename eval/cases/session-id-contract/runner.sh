@@ -11,26 +11,31 @@
 # asserts agent_ends=2, session_id_missing=0, session_id_distinct=1.
 #
 # SEEK_HOME points at an isolated temp dir so the runs never touch the
-# real ~/.seek/sessions/. The user's config.json is copied in because
-# auth lives there (DEEPSEEK_API_KEY is not exported in this
-# environment); the copy sits under gitignored eval/tmp/ and teardown.sh
-# removes it.
+# real ~/.seek/sessions/. Credentials come from run.sh's sandbox
+# $SEEK_HOME via eval/tools/lane-auth-seed.sh: the sandbox config.json
+# (opendesign keys, lane presets) and, on the opencode lane, the seeded
+# opencode-auth.json copy — never the real ~/.seek. The provider lane is
+# forwarded from run.sh (${SEEK_EVAL_PROVIDER_ARGS-}) so a lane switch
+# reaches this runner's own invocations too. The copy sits under
+# gitignored eval/tmp/ and teardown.sh removes it.
 #
 # Env contract (eval/run.sh): SEEK_EVAL_BINARY, SEEK_EVAL_REPO_ROOT,
-# SEEK_EVAL_PROMPT_FILE, SEEK_EVAL_MAX_TURNS.
+# SEEK_EVAL_PROMPT_FILE, SEEK_EVAL_MAX_TURNS, SEEK_EVAL_PROVIDER_ARGS.
 set -u
+
+. "$SEEK_EVAL_REPO_ROOT/eval/tools/lane-auth-seed.sh"
 
 scratch="$SEEK_EVAL_REPO_ROOT/eval/tmp/session-id-contract"
 home_dir="$scratch/home"
 rm -rf "$scratch"
 mkdir -p "$home_dir"
-cp "$HOME/.seek/config.json" "$home_dir/config.json" 2>/dev/null || true
+lane_auth_seed "$home_dir"
 
 prompt=$(cat "$SEEK_EVAL_PROMPT_FILE")
 run1=$(mktemp)
 run2=$(mktemp)
 
-SEEK_HOME="$home_dir" "$SEEK_EVAL_BINARY" \
+SEEK_HOME="$home_dir" "$SEEK_EVAL_BINARY" ${SEEK_EVAL_PROVIDER_ARGS-} \
   -max-turns "$SEEK_EVAL_MAX_TURNS" -json -p "$prompt" > "$run1" 2>/dev/null
 rc1=$?
 
@@ -38,7 +43,7 @@ sid=$(jq -rs 'map(select(.type=="agent_end")) | .[0].session_id // empty' "$run1
 
 rc2=0
 if [[ -n "$sid" ]]; then
-  SEEK_HOME="$home_dir" "$SEEK_EVAL_BINARY" \
+  SEEK_HOME="$home_dir" "$SEEK_EVAL_BINARY" ${SEEK_EVAL_PROVIDER_ARGS-} \
     -resume "$sid" -max-turns "$SEEK_EVAL_MAX_TURNS" -json -p "$prompt" > "$run2" 2>/dev/null
   rc2=$?
 else

@@ -1,0 +1,5 @@
+{"schema_version": 3, "id": "20261120-100000-meta", "created_at": "2026-11-20T10:00:00.000000Z", "model": "deepseek-v4-flash", "cwd": "/tmp/fixture", "system_prompt": "fixture", "turns": 2, "tool_calls": 1, "usage": {"prompt_tokens": 1000, "completion_tokens": 20, "total_tokens": 1020, "prompt_cache_hit_tokens": 900, "prompt_cache_miss_tokens": 100}}
+{"role": "user", "content": "go"}
+{"role": "assistant", "content": null, "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{\"path\":\"/f/a.md\"}"}}]}
+{"role": "tool", "tool_call_id": "c1", "content": "ok"}
+{"role": "assistant", "content": "done"}

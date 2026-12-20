@@ -22,9 +22,11 @@
 #
 # Arm isolation: each arm gets its own scratch SEEK_HOME under
 # eval/tmp/mcp-semble-routing/<arm>/ so ONLY the mcp.json wiring
-# differs between arms. Auth is copied from the real
-# ~/.seek/config.json (DEEPSEEK_API_KEY is not exported in this
-# environment — session-id-contract runner precedent). Invocation
+# differs between arms. Credentials/config are seeded from run.sh's
+# sandbox $SEEK_HOME via eval/tools/lane-auth-seed.sh (never the real
+# ~/.seek), and the provider lane is forwarded from run.sh
+# (${SEEK_EVAL_PROVIDER_ARGS-}) so a lane switch reaches the arm's own
+# invocation. Invocation
 # flags mirror the default harness (-yolo -no-save) so rows stay
 # comparable with the rest of the suite; the process exit code
 # surfaces through a runner_fact line (nonzero_exits metric).
@@ -44,9 +46,8 @@ scratch="$SEEK_EVAL_REPO_ROOT/eval/tmp/mcp-semble-routing/$arm"
 home_dir="$scratch/home"
 rm -rf "$scratch"
 mkdir -p "$home_dir"
-cp "$HOME/.seek/config.json" "$home_dir/config.json" 2>/dev/null || {
-  echo "mcp-arm-runner: no ~/.seek/config.json to copy auth from — run will fail on API errors" >&2
-}
+. "$SEEK_EVAL_REPO_ROOT/eval/tools/lane-auth-seed.sh"
+lane_auth_seed "$home_dir"
 
 if [[ "$arm" != "a1" ]]; then
   # Same semble entry for both MCP arms (PRD §三 Phase 0 shape,
@@ -86,7 +87,8 @@ fi
 prompt=$(cat "$SEEK_EVAL_PROMPT_FILE")
 out=$(mktemp)
 SEEK_HOME="$home_dir" "$SEEK_EVAL_BINARY" \
-  -yolo -no-save -max-turns "$SEEK_EVAL_MAX_TURNS" -json -p "$prompt" \
+  -yolo -no-save -max-turns "$SEEK_EVAL_MAX_TURNS" -json \
+  ${SEEK_EVAL_PROVIDER_ARGS-} -p "$prompt" \
   > "$out" 2>/dev/null
 rc=$?
 

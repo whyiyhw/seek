@@ -51,16 +51,17 @@
 # SEEK_EVAL_PROMPT_FILE, SEEK_EVAL_MAX_TURNS; the provider lane rides
 # ${SEEK_EVAL_PROVIDER_ARGS-} (word-split flag list, empty = none).
 # SEEK_HOME points at an isolated scratch (wiped per round) so nothing
-# touches the real ~/.seek; config.json is copied in as the auth
-# fallback for key-in-config setups (same tradeoff as session-id-
-# contract's runner — the sandbox is gitignored eval/tmp).
+# touches the real ~/.seek; credentials are seeded from run.sh's sandbox
+# by eval/tools/lane-auth-seed.sh (sandbox config.json +, on the opencode
+# lane with no OPENCODE_API_KEY, the sandbox opencode-auth.json at 0600).
 set -u
 
 scratch="$SEEK_EVAL_REPO_ROOT/eval/tmp/subagent-bg-resume"
 home_dir="$scratch/home"
 rm -rf "$scratch"
 mkdir -p "$home_dir"
-cp "$HOME/.seek/config.json" "$home_dir/config.json" 2>/dev/null || true
+. "$SEEK_EVAL_REPO_ROOT/eval/tools/lane-auth-seed.sh"
+lane_auth_seed "$home_dir"
 
 prompt1=$(cat "$SEEK_EVAL_PROMPT_FILE")
 run1=$(mktemp)
@@ -192,3 +193,5 @@ printf '{"type":"runner_fact","check":"bg_resumed_lineage","value":%d}\n' "$bg_r
 printf '{"type":"runner_fact","check":"bg_artifacts_missing","value":%d}\n' "$bg_artifacts_missing"
 
 rm -f "$run1" "$run2"
+# The seeded sandbox credential copy must not outlive the run.
+rm -f "$home_dir/opencode-auth.json"

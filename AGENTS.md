@@ -32,7 +32,7 @@ When exploring code, follow this order — skipping steps costs tokens and break
 
 1. **grep first** — find exact file + line before reading anything.
 2. **read(offset=N) second** — read only the relevant window, not the whole file.
-3. `read`'s `limit` defaults to 200 (values above error; files ≤ 32 KiB always come back whole).
+3. `read`'s `limit` defaults to 200 (values above error; an explicit limit is always honored; files ≤ 32 KiB come back whole only when limit is omitted).
 4. `grep` caps at 20 matches by default (`max_matches` can be raised, but rarely should be).
 
 Never page through a whole file to answer what grep can answer — cache cost: "Token & prefix-cache constraints", below.

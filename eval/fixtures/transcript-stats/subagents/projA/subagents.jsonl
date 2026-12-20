@@ -1,0 +1,17 @@
+{"event":"started","sub_sid":"sub-1","ts":"2026-11-20T10:00:00Z","parent_sid":"parent-1","type":"general-purpose","description":"completed run"}
+{"event":"completed","sub_sid":"sub-1","ts":"2026-11-20T10:01:00Z","tokens":{"prompt":100,"completion":10,"cache_hit":80}}
+{"event":"started","sub_sid":"sub-2","ts":"2026-11-20T10:02:00Z","parent_sid":"parent-1","type":"explore","description":"rate limited"}
+{"event":"failed","sub_sid":"sub-2","ts":"2026-11-20T10:02:05Z","reason":"spawn_error","cause":"rate_limit"}
+{"event":"started","sub_sid":"sub-3","ts":"2026-11-20T10:03:00Z","parent_sid":"parent-1","type":"explore","description":"legacy spawn error without cause"}
+{"event":"failed","sub_sid":"sub-3","ts":"2026-11-20T10:03:05Z","reason":"spawn_error"}
+{"event":"started","sub_sid":"sub-4","ts":"2026-11-20T10:04:00Z","parent_sid":"parent-1","type":"general-purpose","description":"cancelled"}
+{"event":"failed","sub_sid":"sub-4","ts":"2026-11-20T10:04:05Z","reason":"canceled"}
+{"event":"started","sub_sid":"sub-5","ts":"2026-11-20T10:05:00Z","parent_sid":"parent-1","type":"general-purpose","description":"orphaned then completed"}
+{"event":"orphaned","sub_sid":"sub-5","ts":"2026-11-20T10:05:10Z"}
+{"event":"completed","sub_sid":"sub-5","ts":"2026-11-20T10:06:00Z","tokens":{"prompt":200,"completion":20,"cache_hit":150}}
+{"event":"started","sub_sid":"sub-6","ts":"2026-11-20T10:07:00Z","parent_sid":"parent-1","type":"general-purpose","description":"still active","background":true}
+{"event":"notified","sub_sid":"sub-6","ts":"2026-11-20T10:07:30Z"}
+not-json
+{"event":"started","sub_sid":"sub-7","ts":"2026-11-20T10:08:00Z","parent_sid":"parent-1","type":"general-purpose","description":"background completed"}
+{"event":"completed","sub_sid":"sub-7","ts":"2026-11-20T10:08:10Z","tokens":{"prompt":50,"completion":5,"cache_hit":40}}
+{"event":"notified","sub_sid":"sub-7","ts":"2026-11-20T10:09:00Z"}

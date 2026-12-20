@@ -2565,6 +2565,13 @@ func run() error {
 		return clipimage.Grab(gctx, clipimage.Options{Command: cmd, CacheDir: dir})
 	}
 
+	// Mid-turn compaction (compact_midturn.go): the TUI answers the
+	// CompactStart / CompactCommit / CompactEnd handshake
+	// (internal/tui/midturn.go), so its agent is armed here — and again in
+	// RebuildAgent below, because the setter's field is deliberately not a
+	// Config field and rebuildAgentConfig does not carry it.
+	armLaneMidTurnCompact(ag, store, *noSave, autoCompactAt)
+
 	return tui.Run(tui.Options{
 		Agent:                 ag,
 		Tracker:               tracker,
@@ -2653,6 +2660,9 @@ func run() error {
 			// Rebuilt system prompt already has the correct mode
 			// label — clear per-message reminder.
 			ag.SetModeLabel("")
+			// A rebuilt agent starts unarmed (the setter is not a
+			// Config field); arm it before the TUI can dispatch a turn.
+			armLaneMidTurnCompact(newAg, store, *noSave, autoCompactAt)
 			return newAg, nil
 		},
 		SetModel: func(m string) { sessionModel = m },
@@ -2760,6 +2770,10 @@ func stdinIsPiped() bool {
 // The session is saved after every TurnEnd so a crash or interrupt
 // mid-run preserves progress up to the last completed turn.
 func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model string, yolo, plan bool, text string, images []deepseek.ImagePart, files []deepseek.FilePart, activeSession *session.Session, store *session.Store, ec endCompact) error {
+	// Mid-turn compaction (compact_midturn.go): this loop answers the
+	// CompactStart / CompactCommit / CompactEnd handshake below, so the
+	// agent may compact inside the round and keep going on the forked child.
+	armLaneMidTurnCompact(ag, store, ec.noSave, ec.threshold)
 	tier := pricing.CurrentTier(time.Now())
 	nextTier, nextAt := pricing.NextTransition(time.Now())
 	fmt.Fprintf(os.Stderr, "\x1b[2mtier: %s → next %s at %s\x1b[0m\n",
@@ -2830,6 +2844,22 @@ func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, mode
 			turns++
 			toolCalls += e.ToolCalls
 			saveTurn()
+
+		case agent.CompactStart:
+			midTurnStart(ctx, ec.hooks, e)
+
+		case agent.CompactCommit:
+			if child, rep := midTurnCommit(ctx, ag, store, tracker, model, activeSession, e); child != nil {
+				activeSession = child
+				// The child is a fresh session bucket (Session.Fork zeroed
+				// its counters): pre-compact work is history, not credit —
+				// same reset the TUI does at commit.
+				turns, toolCalls = 0, 0
+				noticeMidTurnCompact(rep)
+			}
+
+		case agent.CompactEnd:
+			midTurnEnd(ctx, e)
 
 		case agent.AgentEnd:
 			// turns/toolCalls already accumulated via TurnEnd above.
@@ -3024,6 +3054,10 @@ type jsonLine struct {
 // an event line — and withdraws any still-pending card when the run
 // ends so the browser never keeps a throwaway prompt up.
 func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model string, yolo, plan bool, text string, images []deepseek.ImagePart, files []deepseek.FilePart, activeSession *session.Session, store *session.Store, approval *approvalRelay, ec endCompact) error {
+	// Mid-turn compaction (compact_midturn.go): this loop answers the
+	// CompactStart / CompactCommit / CompactEnd handshake below, so the
+	// agent may compact inside the round and keep going on the forked child.
+	armLaneMidTurnCompact(ag, store, ec.noSave, ec.threshold)
 	enc := json.NewEncoder(os.Stdout)
 
 	// One mutex for every write to stdout: json.Encoder is not safe for
@@ -3128,6 +3162,30 @@ func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model
 			// / --max-wall-clock) stopped the loop. Additive to the
 			// jsonLine contract; emitted on agent_end below.
 			finish = e.Finish
+
+		case agent.CompactStart:
+			midTurnStart(ctx, ec.hooks, e)
+
+		case agent.CompactCommit:
+			if child, rep := midTurnCommit(ctx, ag, store, tracker, model, activeSession, e); child != nil {
+				activeSession = child
+				// The child is a fresh session bucket (Session.Fork zeroed
+				// its counters): pre-compact work is history, not credit —
+				// same reset the TUI does at commit.
+				turns, toolCalls = 0, 0
+				noticeMidTurnCompact(rep)
+				emit(jsonLine{
+					Type:             "compact",
+					Trigger:          "auto",
+					PromptTokens:     rep.PromptTokens,
+					CompletionTokens: rep.CompletionTokens,
+					SessionID:        rep.ChildID,
+					SnapshotID:       rep.SnapshotID,
+				})
+			}
+
+		case agent.CompactEnd:
+			midTurnEnd(ctx, e)
 
 		case agent.ModelMigrated:
 			// The provider retired this run's model (HTTP 410) and the agent

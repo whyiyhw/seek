@@ -19,6 +19,11 @@
 //     InPlaceMidTurn (midturn.go), whose history also carries the request
 //     in flight, the plan state and the last tool round so the turn keeps
 //     running on it.
+//   - the TUI and the print/json lane, also in the MIDDLE of a turn
+//     (cmd/seek's midTurnCommit / internal/tui's handleMidTurnCompactCommit)
+//     — through ForkSnapshotMidTurn: the full history stays in the parent
+//     session and the round continues on the forked child, the same shape
+//     as a turn-end compaction.
 //
 // Why one package instead of a copy per lane: two things here are
 // load-bearing and drift silently when duplicated —
@@ -154,8 +159,16 @@ func ForkSnapshot(parent *session.Session, store *session.Store, ag History, sum
 	if err := Usable(summary); err != nil {
 		return nil, err
 	}
+	return forkSnapshot(parent, store, ag, ag.Messages(), Bootstrap(summary), fill, afterFork)
+}
 
-	parent.Messages = ag.Messages()
+// forkSnapshot is the write sequence ForkSnapshot and ForkSnapshotMidTurn
+// share — kept in one place because its ORDER is the load-bearing part
+// (package doc): snapshot the full history under the parent id, fork,
+// reset the agent onto next, save the child. history is what gets
+// archived (the caller captured it BEFORE any validation-free write).
+func forkSnapshot(parent *session.Session, store *session.Store, ag History, history, next []deepseek.Message, fill Fill, afterFork func(*session.Session)) (*session.Session, error) {
+	parent.Messages = history
 	if fill != nil {
 		fill(parent)
 	}
@@ -170,8 +183,8 @@ func ForkSnapshot(parent *session.Session, store *session.Store, ag History, sum
 		afterFork(child)
 	}
 
-	ag.Reset(Bootstrap(summary))
-	// The CHILD transcript carries the bootstrap pair only — no system line.
+	ag.Reset(next)
+	// The CHILD transcript carries the compacted head only — no system line.
 	// The system prompt's one authority is the header's SystemPrompt field
 	// (Agent.Reset / agent.New both re-prepend it in memory, and a resume of a
 	// stored system message is skipped anyway). Keeping a second copy on disk

@@ -60,15 +60,28 @@ parse_entries() {
                title = $0; sub(/^### /, "", title)
                saw = why = fix = lesson = refs = ""; score = 0
                low = tolower(title)
+               # Section prior: some sections are MODEL-FACING by construction
+               # (the agent loop, the API wire, the eval harness, the prompt
+               # section). A Go-language or web-render entry there is still
+               # mostly a code bug — the prior is small on purpose.
+               if (cat == "agent-loop") score += 2
+               else if (cat == "deepseek-api") score += 1
+               else if (cat == "eval") score += 1
+               else if (cat == "mcp-prompt-section") score += 2
+               # Title signals (English + Chinese — the ledger is bilingual).
                if (low ~ /the model/) score += 3
                if (low ~ /llm/) score += 2
+               if (low ~ /模型/) score += 2
+               if (low ~ /(工具调用|tool.?call)/) score += 2
                next }
     title == "" { next }
     {
       low = tolower($0)
-      # Behavioural signals: does the FIX/LESSON talk about the model,
-      # its tool calls, or the instruction surfaces (description/schema/
-      # prompt) rather than only about Go code?
+      # Behavioural signals: does the entry talk about the model, its tool
+      # calls, or the instruction surfaces (description/schema/prompt) rather
+      # than only about Go code? English terms first, then the same families
+      # in Chinese (the ledger is bilingual; the single-file-era list only
+      # knew English, which left ~60% of Chinese entries at score 0).
       if (low ~ /tool description/) score += 3
       if (low ~ /description/) score += 1
       if (low ~ /schema/) score += 2
@@ -79,6 +92,19 @@ parse_entries() {
       if (low ~ /context (budget|window|fill)/) score += 2
       if (low ~ /retry/) score += 1
       if (low ~ /turn[s]? /) score += 1
+      if (low ~ /compact/) score += 2
+      if (low ~ /hallucinat/) score += 2
+      if (low ~ /refus/) score += 1
+      # Chinese behavioural vocabulary.
+      if (low ~ /模型/) score += 2
+      if (low ~ /工具描述/) score += 3
+      if (low ~ /工具调用/) score += 2
+      if (low ~ /提示词/) score += 2
+      if (low ~ /上下文/) score += 1
+      if (low ~ /重试/) score += 1
+      if (low ~ /指令/) score += 1
+      if (low ~ /摘要/) score += 1
+      if (low ~ /(轮|回合)/) score += 1
     }
     /^- \*\*Saw\*\*: /    { saw = $0;    sub(/^- \*\*Saw\*\*: /, "", saw); gsub(/\t/, " ", saw); next }
     /^- \*\*Why\*\*: /    { why = $0;    sub(/^- \*\*Why\*\*: /, "", why); gsub(/\t/, " ", why); next }

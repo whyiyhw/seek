@@ -78,9 +78,39 @@ compact 链的实体召回（同一段，回答「摘要丢没丢关键信息」
                       链走过救援」无法从落盘数据机械判定。报告改为逐链打印
                       parent_bytes，让人直接看出溢出量级。
 
+usage（header 累计，deepseek.Usage 同名五键）
+    usage           取自每个会话头部的 usage 累计块（session.Save 落盘）。
+                    prompt_tokens / completion_tokens / prompt_cache_hit_tokens /
+                    prompt_cache_miss_tokens 五个键按会话求和。缺失或全 0 =
+                    未计量（老会话 / 启动即退），**不进计量会话数**。
+    cache_hit_rate   Σ hit / (Σ hit + Σ miss) —— 与 deepseek.Usage.HitRatio
+                    同式（不是 hit/prompt_tokens 的近似）。同时按 model×月份
+                    分组给，防止 5 月 v0.x 的量把当月比率淹没。
+
+空会话（transcript 里 tool_calls 总数为 0）
+    empty_sessions   tool_calls=0 的会话单独计数，**不混进分布均值**——
+                    header 的 tool_calls 字段在部分车道不更新，所以以
+                    transcript 实解析的调用数为准。再按是否出现过 assistant
+                    消息拆：no_assistant（只有 user/system，启动即退）vs
+                    assistant_no_tools（回了话但没调工具）。
+    nonempty_calls_per_session  分布表同时给全部会话与非空会话两行 tool_calls。
+
+subagent（<projects>/../projects 下的 */subagents.jsonl，可选）
+    projects         扫到的 subagents.jsonl 文件数；没有文件时整段为 0。
+    sub_sids         按 sub_sid 折叠后的会话数（success_rate 的分母）。
+    states           终态计数：completed / failed / killed / orphaned /
+                     promoted / active（只有 started、尚未收尾）。
+                     notified 只是注解，不改变状态。
+    failed_reasons   failed 事件按 reason 拆（canceled / timeout /
+                     spawn_error …）。
+    failed_causes    spawn_error 再按 cause 拆（rate_limit / upstream /
+                     route_mismatch …；新事件才写 cause，老事件记 "(unset)"）。
+    tokens           completed 事件的 tokens 求和（prompt/completion/cache_hit）。
+
 用法
     scripts/transcript-stats                        # 扫 $SEEK_HOME/sessions 或 ~/.seek/sessions
     scripts/transcript-stats --sessions-dir DIR     # 参数化数据源（fixture / 归档用）
+    scripts/transcript-stats --projects-dir DIR     # subagents.jsonl 所在目录（默认 sessions 同级 projects/）
     scripts/transcript-stats --json OUT.json        # 同一份指标另存机器可读
     scripts/transcript-stats --selftest             # fixture 断言（不碰真实数据）
     scripts/transcript-stats --read-key-mode path-only|naive-bucket   # 反例诊断
@@ -175,6 +205,7 @@ def load_sessions(paths):
         content_bytes = 0
         head_text = None
         has_attachment = False
+        has_assistant = False
         with fh:
             for i, line in enumerate(fh):
                 line = line.strip()
@@ -205,6 +236,8 @@ def load_sessions(paths):
                         head_text = c if isinstance(c, str) else ""
                 if isinstance(c, str) and any(mk in c for mk in ATTACHMENT_MARKERS):
                     has_attachment = True
+                if obj.get("role") == "assistant":
+                    has_assistant = True
                 for tc in obj.get("tool_calls") or []:
                     fn = (tc or {}).get("function") or {}
                     name = fn.get("name")
@@ -222,8 +255,122 @@ def load_sessions(paths):
         sessions.append({"file": path, "header": header, "calls": calls,
                          "content_bytes": content_bytes, "head_text": head,
                          "head_raw": head_raw,
-                         "head_bytes": len(head), "has_attachment": has_attachment})
+                         "head_bytes": len(head), "has_attachment": has_attachment,
+                         "has_assistant": has_assistant})
     return sessions, skipped, malformed
+
+
+USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens",
+              "prompt_cache_hit_tokens", "prompt_cache_miss_tokens")
+
+
+def _usage_of(header):
+    """header['usage'] → 五个 int（缺失/非 int 记 0，bool 不算 int）。
+
+    返回 None 当该会话根本没有可用的计量（无 usage 块，或 prompt_tokens
+    与 hit+miss 全 0）——「未计量」必须与「计量为 0」分开，否则老会话会
+    把 cache_hit_rate 的分母往下拉。
+    """
+    u = header.get("usage")
+    if not isinstance(u, dict):
+        return None
+    out = {}
+    for k in USAGE_KEYS:
+        v = u.get(k)
+        out[k] = v if isinstance(v, int) and not isinstance(v, bool) else 0
+    if out["prompt_tokens"] == 0 and out["prompt_cache_hit_tokens"] == 0 \
+            and out["prompt_cache_miss_tokens"] == 0:
+        return None
+    return out
+
+
+def default_projects_dir(sessions_dir):
+    """subagents.jsonl 所在目录：与 sessions 同级的 projects/（或 $SEEK_HOME/projects）。"""
+    return os.path.join(os.path.dirname(os.path.abspath(sessions_dir)), "projects")
+
+
+def load_subagent_index(projects_dir):
+    """读 */subagents.jsonl → (events_list, files, malformed)。
+
+    每个事件 dict 至少带 event 与 sub_sid；坏行计入 malformed 不中断。
+    只读（'r'），不写任何东西。
+    """
+    events, files, malformed = [], 0, 0
+    if not projects_dir or not os.path.isdir(projects_dir):
+        return events, files, malformed
+    paths = sorted(glob.glob(os.path.join(projects_dir, "*", "subagents.jsonl")))
+    files = len(paths)
+    for path in paths:
+        try:
+            fh = open(path, "r", encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        with fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except ValueError:
+                    malformed += 1
+                    continue
+                if not isinstance(obj, dict) or not obj.get("event") or not obj.get("sub_sid"):
+                    malformed += 1
+                    continue
+                events.append(obj)
+    return events, files, malformed
+
+
+def analyse_subagents(events, files=0, malformed=0):
+    """按 sub_sid 折叠 subagents.jsonl → 状态计数 / 失败原因 / token 汇总。
+
+    折叠口径与 internal/subagent/index.go 的 foldEvents 一致：终态取
+    **最后**出现的终态事件（completed/failed/killed/orphaned/promoted；
+    实测有 orphaned→completed 的补写），notified 只是注解不改状态；没有
+    终态 = active。
+    """
+    states = {"completed": 0, "failed": 0, "killed": 0, "orphaned": 0,
+              "promoted": 0, "active": 0}
+    reasons, causes = {}, {}
+    tokens = {"prompt": 0, "completion": 0, "cache_hit": 0}
+    by_sid = {}
+    for e in events:
+        sid = e["sub_sid"]
+        st = by_sid.setdefault(sid, {"final": None, "notified": False})
+        k = e.get("event")
+        if k == "notified":
+            st["notified"] = True
+        elif k in states and k != "active":
+            st["final"] = k
+            st["last"] = e
+    for st in by_sid.values():
+        k = st["final"] or "active"
+        states[k] += 1
+        e = st.get("last") or {}
+        if k == "failed":
+            r = e.get("reason") or "(unset)"
+            reasons[r] = reasons.get(r, 0) + 1
+            if r == "spawn_error":
+                c = e.get("cause") or "(unset)"
+                causes[c] = causes.get(c, 0) + 1
+        if k == "completed" and isinstance(e.get("tokens"), dict):
+            for tk in tokens:
+                v = e["tokens"].get(tk)
+                if isinstance(v, int) and not isinstance(v, bool):
+                    tokens[tk] += v
+    total = len(by_sid)
+    done = states["completed"]
+    return {
+        "projects": files,
+        "malformed_lines": malformed,
+        "sub_sids": total,
+        "states": states,
+        "success_rate": round(_pct(done, total), 2),
+        "failed_reasons": reasons,
+        "failed_causes": causes,
+        "tokens": tokens,
+    }
 
 
 # ---------------------------------------------------------------- 口径
@@ -276,7 +423,8 @@ def offset_of(args):
 def _new_group(model, month):
     return {"model": model, "month": month, "sessions": 0, "calls": 0,
             "dup_extra": 0, "dup_repeated": 0, "read_calls": 0,
-            "reread_extra": 0, "reread_files": 0, "paginated_files": 0}
+            "reread_extra": 0, "reread_files": 0, "paginated_files": 0,
+            "usage_sessions": 0, "usage": {k: 0 for k in USAGE_KEYS}}
 
 
 def _read_files_of(calls, mode):
@@ -550,7 +698,8 @@ def analyse_chains(sessions, read_key_mode="auto", window=CHAIN_WINDOW_CALLS):
     }
 
 
-def analyse(sessions, skipped, malformed, read_key_mode="auto"):
+def analyse(sessions, skipped, malformed, read_key_mode="auto",
+            subagent_events=None, subagent_files=0, subagent_malformed=0):
     total_calls = 0
     tool_totals, tool_dup_extra, tool_dup_rep = {}, {}, {}
     dup_extra = dup_repeated = 0
@@ -559,9 +708,12 @@ def analyse(sessions, skipped, malformed, read_key_mode="auto"):
     reread_extra = reread_files = paginated_files = 0
     step_counts = {}
     schema_versions, model_counts = {}, {}
-    turns, calls_per_session = [], []
+    turns, calls_per_session, nonempty_calls = [], [], []
     group = {}
     sessions_with_dup = sessions_with_reread = 0
+    usage_totals = {k: 0 for k in USAGE_KEYS}
+    usage_sessions = 0
+    empty = {"sessions": 0, "no_assistant": 0, "assistant_no_tools": 0}
 
     for sess in sessions:
         header = sess["header"]
@@ -575,11 +727,31 @@ def analyse(sessions, skipped, malformed, read_key_mode="auto"):
         if isinstance(header.get("turns"), int):
             turns.append(header["turns"])
         calls_per_session.append(len(calls))
+        if calls:
+            nonempty_calls.append(len(calls))
+        else:
+            # tool_calls=0 的会话单独计数，不混进均值（否则 900+ 个空壳把
+            # 「每会话打了多少调用」拖到没有意义）。以 transcript 实解析
+            # 为准，不依赖 header 的 tool_calls 字段（部分车道不更新它）。
+            empty["sessions"] += 1
+            if sess.get("has_assistant"):
+                empty["assistant_no_tools"] += 1
+            else:
+                empty["no_assistant"] += 1
         total_calls += len(calls)
 
         g = group.setdefault((model, month), _new_group(model, month))
         g["sessions"] += 1
         g["calls"] += len(calls)
+
+        # ---- header 累计 usage（cache hit / miss / completion）
+        u = _usage_of(header)
+        if u is not None:
+            usage_sessions += 1
+            for k in USAGE_KEYS:
+                usage_totals[k] += u[k]
+                g["usage"][k] += u[k]
+            g["usage_sessions"] += 1
 
         # ---- 完全重复指纹（同会话内 name + arguments 逐字节相同）
         fps = {}
@@ -676,8 +848,20 @@ def analyse(sessions, skipped, malformed, read_key_mode="auto"):
             "reread_rate": round(_pct(g["reread_extra"], g["read_calls"]), 2),
             "reread_files": g["reread_files"],
             "pagination_share": round(_pct(g["paginated_files"], g["reread_files"]), 2),
+            "usage_sessions": g["usage_sessions"],
+            "cache_hit_rate": round(_pct(g["usage"]["prompt_cache_hit_tokens"],
+                                         g["usage"]["prompt_cache_hit_tokens"]
+                                         + g["usage"]["prompt_cache_miss_tokens"]), 2),
+            "usage": g["usage"],
         })
 
+    hit = usage_totals["prompt_cache_hit_tokens"]
+    miss = usage_totals["prompt_cache_miss_tokens"]
+    usage = dict(usage_totals)
+    usage["sessions"] = usage_sessions
+    usage["cache_hit_rate"] = round(_pct(hit, hit + miss), 2)
+
+    sv_events = subagent_events or []
     return {
         "read_key_mode": read_key_mode,
         "sessions": len(sessions),
@@ -692,6 +876,10 @@ def analyse(sessions, skipped, malformed, read_key_mode="auto"):
         "models": model_counts,
         "turns": dist(turns),
         "calls_per_session": dist(calls_per_session),
+        "nonempty_calls_per_session": dist(nonempty_calls),
+        "empty_sessions": empty,
+        "usage": usage,
+        "subagents": analyse_subagents(sv_events, subagent_files, subagent_malformed),
         "tools": tools,
         "dup": {"calls": total_calls, "extra": dup_extra, "repeated": dup_repeated,
                 "extra_rate": round(_pct(dup_extra, total_calls), 2),
@@ -728,7 +916,8 @@ def render(res, top_n=5):
     w("")
     w("| 指标 | n | min | p50 | p90 | max | mean | sum |")
     w("|---|---|---|---|---|---|---|---|")
-    for label, key in (("turns", "turns"), ("tool_calls", "calls_per_session")):
+    for label, key in (("turns", "turns"), ("tool_calls", "calls_per_session"),
+                       ("tool_calls（非空会话）", "nonempty_calls_per_session")):
         d = res[key]
         if not d.get("n"):
             w("| %s | 0 | - | - | - | - | - | - |" % label)
@@ -736,6 +925,56 @@ def render(res, top_n=5):
         w("| %s | %d | %d | %d | %d | %d | %s | %d |"
           % (label, d["n"], d["min"], d["p50"], d["p90"], d["max"], d["mean"], d["sum"]))
     w("")
+    e = res["empty_sessions"]
+    w("空会话（tool_calls=0）：%d / %d 个会话（无 assistant 消息 %d，有 assistant 但没调工具 %d）；"
+      "均值看上一行「非空会话」。"
+      % (e["sessions"], res["sessions"], e["no_assistant"], e["assistant_no_tools"]))
+    w("")
+    u = res["usage"]
+    w("## usage（header 累计：cache hit / miss / completion）")
+    w("")
+    w("| 指标 | 值 |")
+    w("|---|---|")
+    w("| 计量会话数（header 有非零 usage） | %d / %d |" % (u["sessions"], res["sessions"]))
+    w("| prompt_tokens | %d |" % u["prompt_tokens"])
+    w("| prompt_cache_hit_tokens | %d |" % u["prompt_cache_hit_tokens"])
+    w("| prompt_cache_miss_tokens | %d |" % u["prompt_cache_miss_tokens"])
+    w("| completion_tokens | %d |" % u["completion_tokens"])
+    w("| **cache 命中率** = hit / (hit+miss) | **%.2f%%** |" % u["cache_hit_rate"])
+    w("")
+    w("## subagent 统计（projects/*/subagents.jsonl，可选）")
+    w("")
+    sa = res["subagents"]
+    if not sa["sub_sids"]:
+        w("本次扫描没有 subagents.jsonl 或其中没有任何 started 事件——subagent 段为空。")
+        w("")
+    else:
+        st = sa["states"]
+        w("| 指标 | 值 |")
+        w("|---|---|")
+        w("| 索引文件数（subagents.jsonl） | %d |" % sa["projects"])
+        w("| 坏行（malformed） | %d |" % sa["malformed_lines"])
+        w("| sub_sid 总数（按 sub_sid 折叠） | %d |" % sa["sub_sids"])
+        w("| completed / failed / killed / orphaned / promoted / active | %d / %d / %d / %d / %d / %d |"
+          % (st["completed"], st["failed"], st["killed"], st["orphaned"],
+             st["promoted"], st["active"]))
+        w("| **成功率** = completed / sub_sids | **%.2f%%** |" % sa["success_rate"])
+        tok = sa["tokens"]
+        w("| completed tokens（prompt / completion / cache_hit） | %d / %d / %d |"
+          % (tok["prompt"], tok["completion"], tok["cache_hit"]))
+        w("")
+        if sa["failed_reasons"]:
+            w("| failed reason | 次数 |")
+            w("|---|---|")
+            for k, n in sorted(sa["failed_reasons"].items(), key=lambda kv: (-kv[1], kv[0])):
+                w("| %s | %d |" % (k, n))
+            w("")
+        if sa["failed_causes"]:
+            w("| spawn_error cause | 次数 |")
+            w("|---|---|")
+            for k, n in sorted(sa["failed_causes"].items(), key=lambda kv: (-kv[1], kv[0])):
+                w("| %s | %d |" % (k, n))
+            w("")
     w("## 工具名分布 + 完全重复指纹（同会话内 name+arguments 逐字节相同）")
     w("")
     w("| 工具 | calls | share% | dup_extra | dup_extra% | dup_repeated | dup_repeated% |")
@@ -791,6 +1030,18 @@ def render(res, top_n=5):
           % (g["model"], g["month"], g["sessions"], g["calls"], g["dup_extra_rate"],
              g["dup_repeated_rate"], g["read_calls"], g["reread_rate"],
              g["pagination_share"]))
+    w("")
+    w("usage 按 model × 月份（计量会话数 / hit / miss / completion / 命中率）：")
+    w("")
+    w("| model | month | usage_sessions | hit | miss | completion | cache_hit% |")
+    w("|---|---|---|---|---|---|---|")
+    for g in res["groups"]:
+        if not g["usage_sessions"]:
+            continue
+        w("| %s | %s | %d | %d | %d | %d | %.2f |"
+          % (g["model"], g["month"], g["usage_sessions"],
+             g["usage"]["prompt_cache_hit_tokens"], g["usage"]["prompt_cache_miss_tokens"],
+             g["usage"]["completion_tokens"], g["cache_hit_rate"]))
     w("")
     w("schema_version 分布：%s" % json.dumps(res["schema_versions"], sort_keys=True))
     w("")
@@ -1116,6 +1367,73 @@ def _selftest():
         else:
             print("selftest: SKIP compact 链断言（缺 compact-chain fixture 目录）")
 
+        # --- usage / 空会话 / subagent（独立子目录，四形态断言不受影响）
+        ue_dir = os.path.join(FIXTURE_DIR, "usage-empty")
+        if os.path.isdir(ue_dir):
+            upaths = sorted(glob.glob(os.path.join(ue_dir, "*.jsonl")))
+            usess, uskip, umal = load_sessions(upaths)
+            ures = analyse(usess, uskip, umal)
+            check("usage.sessions.total", ures["sessions"], 4)
+            check("usage.sessions.metered", ures["usage"]["sessions"], 2)
+            check("usage.prompt", ures["usage"]["prompt_tokens"], 1500)
+            check("usage.hit", ures["usage"]["prompt_cache_hit_tokens"], 1000)
+            check("usage.miss", ures["usage"]["prompt_cache_miss_tokens"], 500)
+            check("usage.completion", ures["usage"]["completion_tokens"], 25)
+            checkf("usage.cache_hit_rate", ures["usage"]["cache_hit_rate"], 66.67)
+            # 按 model×月份分组命中率要分开（flash 900/1000=90%，
+            # pro 100/500=20%），不能被总量加权抹平。
+            ug = {g["model"]: g for g in ures["groups"]}
+            checkf("usage.group.flash", ug["deepseek-v4-flash"]["cache_hit_rate"], 90.0)
+            checkf("usage.group.pro", ug["deepseek-v4-pro"]["cache_hit_rate"], 20.0)
+            # 空会话：2 个（1 个无 assistant、1 个有 assistant 没调工具），
+            # 不进非空均值（非空 2 个会话各 1 次调用 → mean 1.0，而全量 mean 0.5）。
+            check("empty.sessions", ures["empty_sessions"]["sessions"], 2)
+            check("empty.no_assistant", ures["empty_sessions"]["no_assistant"], 1)
+            check("empty.assistant_no_tools", ures["empty_sessions"]["assistant_no_tools"], 1)
+            check("nonempty.n", ures["nonempty_calls_per_session"]["n"], 2)
+            checkf("nonempty.mean", ures["nonempty_calls_per_session"]["mean"], 1.0)
+            checkf("all.mean", ures["calls_per_session"]["mean"], 0.5)
+            utext = render(ures)
+            if "cache 命中率" not in utext or "66.67%" not in utext:
+                fails.append("render: usage 段缺命中率")
+            if "subagents.jsonl" not in utext:
+                fails.append("render: 无 subagent 样本时缺空态说明")
+        else:
+            print("selftest: SKIP usage/空会话断言（缺 usage-empty fixture）")
+
+        sa_dir = os.path.join(FIXTURE_DIR, "subagents")
+        if os.path.isdir(sa_dir):
+            sev, sfiles, smal = load_subagent_index(sa_dir)
+            check("subagent.files", sfiles, 2)
+            check("subagent.malformed", smal, 1)
+            sa = analyse_subagents(sev, sfiles, smal)
+            check("subagent.sub_sids", sa["sub_sids"], 8)
+            check("subagent.states", sa["states"],
+                  {"completed": 3, "failed": 4, "killed": 0, "orphaned": 0,
+                   "promoted": 0, "active": 1})
+            checkf("subagent.success_rate", sa["success_rate"], 37.5)
+            check("subagent.failed_reasons", sa["failed_reasons"],
+                  {"spawn_error": 3, "canceled": 1})
+            check("subagent.failed_causes", sa["failed_causes"],
+                  {"rate_limit": 1, "(unset)": 1, "route_mismatch": 1})
+            check("subagent.tokens", sa["tokens"],
+                  {"prompt": 350, "completion": 35, "cache_hit": 270})
+            # 经 analyse 透传 + render 出表（端到端：不是只测纯函数）。
+            sres = analyse(usess, uskip, umal, subagent_events=sev,
+                           subagent_files=sfiles, subagent_malformed=smal)
+            check("subagent.through_analyse", sres["subagents"]["sub_sids"], 8)
+            stext = render(sres)
+            if "subagent 统计" not in stext or "spawn_error cause" not in stext:
+                fails.append("render: subagent 样本输出缺段或 cause 表")
+            if "37.50%" not in stext:
+                fails.append("render: subagent 样本缺成功率")
+            # 空态：没有事件时不是 nil / 崩，而是全 0。
+            empty_sa = analyse_subagents([], 0, 0)
+            check("subagent.empty.sub_sids", empty_sa["sub_sids"], 0)
+            check("subagent.empty.success_rate", empty_sa["success_rate"], 0.0)
+        else:
+            print("selftest: SKIP subagent 断言（缺 subagents fixture）")
+
         # --- 基线报告与快照 JSON 一致（报告引用的四个数字可机械复算）。
         #     只在本仓有该批文件时检查；缺失则 SKIP（不阻塞 fixture 断言）。
         repo = os.path.dirname(os.path.dirname(FIXTURE_DIR))
@@ -1170,6 +1488,8 @@ def main(argv):
         description="离线分析 seek session transcript 的行为形状（只读）")
     ap.add_argument("--sessions-dir", default=None,
                     help="transcript 目录（默认 $SEEK_HOME/sessions 或 ~/.seek/sessions）")
+    ap.add_argument("--projects-dir", default=None,
+                    help="projects 目录（含 */subagents.jsonl；默认 sessions 同级 projects/）")
     ap.add_argument("--json", default=None, help="把同一份指标写到该文件")
     ap.add_argument("--top", type=int, default=5, help="工具/步长表行数（默认 5）")
     ap.add_argument("--read-key-mode", default="auto", choices=READ_KEY_MODES,
@@ -1187,7 +1507,10 @@ def main(argv):
         return 2
     paths = sorted(glob.glob(os.path.join(sdir, "*.jsonl")))
     sessions, skipped, malformed = load_sessions(paths)
-    res = analyse(sessions, skipped, malformed, read_key_mode=args.read_key_mode)
+    pdir = args.projects_dir or default_projects_dir(sdir)
+    ev, pfiles, pmal = load_subagent_index(pdir)
+    res = analyse(sessions, skipped, malformed, read_key_mode=args.read_key_mode,
+                  subagent_events=ev, subagent_files=pfiles, subagent_malformed=pmal)
     sys.stdout.write(render(res, top_n=args.top) + "\n")
     if args.json:
         with open(args.json, "w", encoding="utf-8") as fh:
