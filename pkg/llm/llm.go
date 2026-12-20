@@ -51,6 +51,23 @@ type ChatRequest struct {
 	// silently clamped value.
 	Temperature *float64
 
+	// ReasoningEffort, when non-empty, is the reasoning effort level for
+	// this request ("low" | "high" | "max" on the OpenCode Go gateway;
+	// "off" is the caller's word for "no override" and arrives here as
+	// ""). Empty omits the key, keeping every request that does not set
+	// it byte-identical to its pre-knob shape (prefix-cache contract).
+	//
+	// Only the OpenAI-compatible adapter forwards it, and only when the
+	// client was built with ReasoningEffort enabled — the OpenCode Go
+	// lane's wires (deepseek-v4.1-flash, glm-5.3, …) all publish
+	// `capabilities.reasoning.effort` and the gateway accepts
+	// `reasoning_effort` verbatim (probed 2026-12-20: off/low/medium/
+	// high/max all answer 200 with reasoning_content on the pool models).
+	// The first-class DeepSeek lane does not use this field: it has its
+	// own ChatRequest.ReasoningEffort and Thinking toggle, and
+	// pkg/deepseek must not learn about pkg/llm.
+	ReasoningEffort string
+
 	// SessionID, when non-empty, identifies the conversation this
 	// request belongs to. The openai client sends it as an
 	// x-opencode-session header — the OpenCode Go lane's client

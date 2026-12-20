@@ -57,6 +57,14 @@ type Client struct {
 	// means retry.Default; constructors set it explicitly so a test can
 	// pin a schedule (Base/Jitter must be exact to measure a gap).
 	policy retry.Policy
+	// reasoningEffort opts this client into forwarding
+	// ChatRequest.ReasoningEffort as the wire's reasoning_effort key. Off
+	// by default: only a lane whose endpoint is KNOWN to take the key
+	// turns it on (the OpenCode Go constructors in cmd/seek), so every
+	// other openai-compatible caller (OpenAI, GLM, --provider=compatible)
+	// keeps sending its pre-knob bytes untouched even when the agent
+	// carries an effort value. Set before the first request.
+	reasoningEffort bool
 }
 
 // newHTTPClient builds the client every constructor uses. The transport
@@ -111,6 +119,13 @@ func (c *Client) SetHeader(key, value string) {
 	c.headers[key] = value
 }
 
+// SetReasoningEffort opts the client into forwarding
+// ChatRequest.ReasoningEffort as the wire's reasoning_effort key (see the
+// field comment). Call before the first request.
+func (c *Client) SetReasoningEffort(on bool) {
+	c.reasoningEffort = on
+}
+
 // Name satisfies llm.Provider.
 func (c *Client) Name() string { return "OpenAI" }
 
@@ -127,6 +142,12 @@ type openAIRequest struct {
 	// different wires: nil omits the key, keeping text-only requests
 	// byte-identical to their pre-knob form (prefix-cache contract).
 	Temperature *float64 `json:"temperature,omitempty"`
+	// ReasoningEffort rides the wire only when the client opted in (see
+	// Client.SetReasoningEffort) and the request carries one; empty is
+	// omitted, so a caller that never sets it sends the pre-knob bytes.
+	// Placed after Temperature so an effort-bearing body appends one key
+	// and never reorders the existing ones.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 type streamOptions struct {
@@ -407,12 +428,17 @@ func (c *Client) newLadder() *retry.Ladder {
 // once a 2xx is in hand the outcome — including a mid-stream break — is
 // carried by the channel's terminal event.
 func (c *Client) ChatStream(ctx context.Context, req llm.ChatRequest) (<-chan llm.Event, error) {
+	effort := ""
+	if c.reasoningEffort {
+		effort = req.ReasoningEffort
+	}
 	buf, err := json.Marshal(openAIRequest{
 		Model: req.Model, Messages: convertMessages(req.Messages),
 		MaxTokens: req.MaxTokens, Tools: convertTools(req.Tools),
-		Temperature:   req.Temperature,
-		Stream:        true,
-		StreamOptions: &streamOptions{IncludeUsage: true},
+		Temperature:     req.Temperature,
+		ReasoningEffort: effort,
+		Stream:          true,
+		StreamOptions:   &streamOptions{IncludeUsage: true},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("openai: encode request: %w", err)

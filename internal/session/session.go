@@ -96,6 +96,13 @@ type Session struct {
 	// future sessions; omitempty keeps the JSONL header tidy for the
 	// common no-override case.
 	Effort string `json:"effort,omitempty"`
+	// ContextBudget is the ACP lane's context-length select value
+	// (acp_context.go): "default" | "300k" | "" (a transcript written
+	// before the select existed — loads at the process default
+	// SEEK_ACP_CONTEXT, else "default"). A client-side budget only: the
+	// request bytes are untouched; it caps the meter window and the
+	// auto-compact trigger. Additive like Effort — schema stays 3.
+	ContextBudget string `json:"context_budget,omitempty"`
 	// Tools records the sorted tool-name set this session runs with
 	// (v8·T1 `-tools` whitelist; the full default registry when the
 	// flag is absent). Additive like Effort — sessions written before

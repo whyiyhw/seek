@@ -40,6 +40,13 @@ func (c *Client) SetTokenSource(fn func(ctx context.Context) (string, error)) {
 // OpenCode gateway needs x-org-id next to an OAuth bearer).
 func (c *Client) SetHeader(key, value string) { c.inner.SetHeader(key, value) }
 
+// SetReasoningEffort opts the client into forwarding
+// llm.ChatRequest.ReasoningEffort as the wire's reasoning_effort key. Only
+// the OpenCode Go lane turns it on (its gateway publishes
+// capabilities.reasoning.effort and accepts the key); GLM / OpenDesign /
+// generic compatible endpoints keep the key absent.
+func (c *Client) SetReasoningEffort(on bool) { c.inner.SetReasoningEffort(on) }
+
 // ChatStream satisfies llm.Provider — delegates directly.
 func (c *Client) ChatStream(ctx context.Context, req llm.ChatRequest) (<-chan llm.Event, error) {
 	return c.inner.ChatStream(ctx, req)

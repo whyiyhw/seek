@@ -159,7 +159,7 @@ func (b *acpBackend) maybeAutoCompact(ctx context.Context, sessionID string, las
 		return
 	}
 	used := last.PromptTokens + last.CompletionTokens
-	at := b.autoCompactAt(b.ag.Model())
+	at := b.acpAutoCompactAtFor(b.currentSession())(b.ag.Model())
 	if at <= 0 || used < at {
 		return
 	}
@@ -232,7 +232,15 @@ func (b *acpBackend) warnCompact(sessionID, compactID string, sendU func(acp.Ses
 // handshake (runACP, runPrint/runJSON, tui.Run). Off without a store
 // (--no-save: no archive, no way back) or without a configured trigger.
 func (b *acpBackend) armMidTurnCompact() {
-	armLaneMidTurnCompact(b.ag, b.store, false, b.autoCompactAt)
+	if b.autoCompactAt == nil {
+		return
+	}
+	// The trigger is resolved against the INSTALLED session's context
+	// budget at each judgement (acp_context.go) — b.installed moves with
+	// switches and setContext re-arms, so the closure reads it live.
+	armLaneMidTurnCompact(b.ag, b.store, false, func(model string) int {
+		return b.acpAutoCompactAtFor(b.currentSession())(model)
+	})
 }
 
 // startMidTurnCompact answers agent.CompactStart: PreCompact fires before
@@ -327,7 +335,7 @@ func (b *acpBackend) endMidTurnCompact(ctx context.Context, sessionID, compactID
 		b.compactNotice(sessionID, compactID, acp.CompactionFailed, "Auto-compact failed mid-task; continuing without compaction.", sendU)
 		return
 	}
-	for _, u := range b.ctxMeter.update(sessionID, b.ag.Model(), deepseek.Usage{PromptTokens: e.Estimate}) {
+	for _, u := range b.ctxMeter.updateWindow(sessionID, acpEffectiveWindow(b.currentSession(), b.ag.Model()), deepseek.Usage{PromptTokens: e.Estimate}) {
 		sendU(u)
 	}
 	b.compactNotice(sessionID, compactID, acp.CompactionCompleted, fmt.Sprintf("Context compacted — continuing the task. Full history archived as session %s.", archiveID), sendU)

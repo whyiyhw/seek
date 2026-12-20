@@ -48,17 +48,26 @@ type acpCtxMeter struct {
 // unknown model is NOT silent — budget.Limit falls back to
 // budget.Default, so a client still gets a usable meter.
 func (m *acpCtxMeter) update(sessionID, model string, u deepseek.Usage) []acp.SessionUpdate {
-	size := budget.Limit(model)
+	return m.updateWindow(sessionID, budget.Limit(model), u)
+}
+
+// updateWindow is update against an explicit window size (the session's
+// effective context budget, acpEffectiveWindow — the model's limit capped
+// by the context-length select). When size is budget.Limit(model) the
+// numbers are identical to update's: same fractions (budget.WarnFraction /
+// budget.CriticalFraction), same truncation.
+func (m *acpCtxMeter) updateWindow(sessionID string, size int, u deepseek.Usage) []acp.SessionUpdate {
 	if size <= 0 {
 		return nil
 	}
 	used := u.PromptTokens + u.CompletionTokens
-	percent := int(budget.Fraction(model, used) * 100)
+	percent := int(float64(used) / float64(size) * 100)
 	sev := acp.CtxSeverityOK
-	switch budget.Classify(model, used) {
-	case budget.SeverityCritical:
+	frac := float64(used) / float64(size)
+	switch {
+	case frac >= budget.CriticalFraction:
 		sev = acp.CtxSeverityCritical
-	case budget.SeverityWarn:
+	case frac >= budget.WarnFraction:
 		sev = acp.CtxSeverityWarn
 	}
 	out := []acp.SessionUpdate{acp.UsageUpdate(sessionID, used, size, percent, sev, false)}

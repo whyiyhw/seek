@@ -163,7 +163,7 @@ func TestACPBackend_Effort_SetEchoAndLanes(t *testing.T) {
 	if b.ag.Effort() != "high" {
 		t.Fatalf("agent effort = %q, want high", b.ag.Effort())
 	}
-	if len(res.ConfigOptions) != 2 || res.ConfigOptions[0].CurrentValue != "deepseek:deepseek-flash" || res.ConfigOptions[1].CurrentValue != "high" {
+	if len(res.ConfigOptions) != 3 || res.ConfigOptions[0].CurrentValue != "deepseek:deepseek-flash" || res.ConfigOptions[1].CurrentValue != "high" || res.ConfigOptions[2].ID != acpContextConfigID {
 		t.Fatalf("echo must be the FULL set with the new value: %+v", res.ConfigOptions)
 	}
 
@@ -180,8 +180,8 @@ func TestACPBackend_Effort_SetEchoAndLanes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := optionByID(res.ConfigOptions, "effort"); ok || len(res.ConfigOptions) != 1 {
-		t.Fatalf("glm lane must not serve effort: %+v", res.ConfigOptions)
+	if _, ok := optionByID(res.ConfigOptions, "effort"); ok || len(res.ConfigOptions) != 2 {
+		t.Fatalf("glm lane must not serve effort (only model + context): %+v", res.ConfigOptions)
 	}
 	if _, err := b.SetConfigOption(acp.SetConfigOptionParams{SessionID: "sess-1", ConfigID: "effort", Value: "max"}); err == nil || !strings.Contains(err.Error(), "lane") {
 		t.Fatalf("effort on glm must be refused naming the lane, got %v", err)
@@ -196,14 +196,17 @@ func TestACPBackend_Effort_SetEchoAndLanes(t *testing.T) {
 	}
 }
 
-// TestACPModelMenu_RowMeta: second-tier rows say "no reasoning effort" in
-// _meta (Paseo hides its per-model thinking picker on them); DeepSeek rows
-// carry none and inherit the session's thought_level option.
+// TestACPModelMenu_RowMeta: lanes without a reasoning parameter say "no
+// reasoning effort" in _meta (Paseo hides its per-model thinking picker on
+// them); rows on the effort-capable lanes (deepseek, opencode) carry none
+// and inherit the session's thought_level option.
 func TestACPModelMenu_RowMeta(t *testing.T) {
-	if m := acpModelRowMeta("deepseek"); m != nil {
-		t.Fatalf("deepseek row meta = %v, want none", m)
+	for _, lane := range []string{"deepseek", "opencode"} {
+		if m := acpModelRowMeta(lane); m != nil {
+			t.Fatalf("%s row meta = %v, want none", lane, m)
+		}
 	}
-	for _, lane := range []string{"glm", "opencode", "anthropic"} {
+	for _, lane := range []string{"glm", "anthropic", "opendesign"} {
 		if m := acpModelRowMeta(lane); m["supportsReasoningEffort"] != false {
 			t.Fatalf("%s row meta = %v", lane, m)
 		}
