@@ -20,7 +20,8 @@
 #      bash_grep_calls / bash_cd_prefix_calls / parallel_turns（40 会话
 #      基线指标，ablate 同批同款）。2026-11-22 第一批**删除**：think_calls
 #      （think 工具退役，c_cs4dw6）——锚侧 blob 带该键、现侧不带，同规则
-#      剥默认 0 值。
+#      剥默认 0 值。2026-12-19：empty_response_turns / webfetch_calls /
+#      webfetch_blocked（空补全分类 + webfetch SSRF 门指标，ablate 同批同款）。
 #   ② --lane 只跑名单内用例：判定行与结果行的用例集合 == 名单、顺序 ==
 #      名单顺序（含 # 整行注释、行尾注释、缩进、空行的解析）；名单外
 #      用例零出现；stdout 有 lane 头行。
@@ -127,7 +128,10 @@ norm() { # norm SUBDIR —— 只动「同一脚本连跑两次也会变」的�
     -e 's|,"references_calls":0||g' \
     -e 's|,"bash_grep_calls":0||g' \
     -e 's|,"bash_cd_prefix_calls":0||g' \
-    -e 's|,"parallel_turns":0||g'
+    -e 's|,"parallel_turns":0||g' \
+    -e 's|,"empty_response_turns":0||g' \
+    -e 's|,"webfetch_calls":0||g' \
+    -e 's|,"webfetch_blocked":0||g'
 }
 for side in old new; do
   set -- "$tmp/$side/eval/results/"*.jsonl

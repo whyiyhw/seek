@@ -1,0 +1,8 @@
+{
+  "description": "schema maxima 的运行时兜底（4e632855）：模型无视 schema 上限时每个工具都报清楚的错误而不是静默夹取——read offset=1000001 → exceeds maximum (1000000)；read limit=201 → exceeds maximum (200)；git args 33 个 → too many args (got 33, max 32)；edit expected_replacements=1001 → exceeds maximum (1000)；memory_remember 11 个 tag → too many tags (got 11, max 10)。五个调用都应是 tool_end error（不是崩溃、不是成功结果）。脚本模型 = eval/tools/fake_scripted_endpoint.py，判分全为 runner_fact。",
+  "max_turns": 8,
+  "exact_agent_ends": 1,
+  "max_nonzero_exits": 0,
+  "max_runner_assert_failures": 0,
+  "record_only": true
+}

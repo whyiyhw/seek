@@ -1,0 +1,1 @@
+Read the top of the fixture file, then read the whole file.

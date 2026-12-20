@@ -1,0 +1,8 @@
+{
+  "description": "传输层重试阶梯（record_only，fake-key）：pkg/retry 的 Default 阶梯 + openai client 共用 attempt 池（7ddf271f）。脚本端点 eval/tools/fake_fault_endpoint.py（FAULT=transient）首条 POST 注入一次断流，之后正常流式。两臂：open 臂在状态行前断开 → openStream 重开；body 臂发完 SSE 头就断开、零事件 → pumpStream 重开。每臂断言：轮次存活（recovered 文本 + finish_reason=stop + agent_end）、wire 恰 2 条 POST、SEEK_LLM_TRACE=1 的 stderr 恰一条 `[llm-trace] retry` 且臂名对（open / reopen）、exit 0、无 error 行。",
+  "max_turns": 4,
+  "exact_agent_ends": 2,
+  "max_nonzero_exits": 0,
+  "max_runner_assert_failures": 0,
+  "record_only": true
+}

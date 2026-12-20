@@ -1,0 +1,8 @@
+{
+  "description": "read 在 ≤32 KiB 小文件上显式传 limit 必须被尊重（2026-12-19 修复，5aa7a46d）：150 行小文件先 limit=10 → 只回 10 行、带 TRUNCATED 续读提示、不出现 line011；再 limit=200 → 150 行 + EOF at line 150、无 TRUNCATED。此前整读快路径丢弃显式 limit：实测 48% 的 read 返回行数超过请求，读输出 3.56 MB 超出请求窗口。脚本模型 = eval/tools/fake_scripted_endpoint.py，判分全为 runner_fact。",
+  "max_turns": 5,
+  "exact_agent_ends": 1,
+  "max_nonzero_exits": 0,
+  "max_runner_assert_failures": 0,
+  "record_only": true
+}

@@ -1,0 +1,1 @@
+Call skill_commit four times with the staged fixtures: missing scope, an invalid scope, project scope, and user scope.

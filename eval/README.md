@@ -168,7 +168,13 @@ the same tool), which brings the live set to 31. Four later additions
 day): `memory-tool-calls` and the three feature cases
 `sandbox-outside-write`, `tool-output-redact`, `hooks-deny` (fake-key
 runner cases; first rows for `compact-ab` as well). The 2026-12-19 rows
-are the fake-key verification run of `--lane fakekey` (below).
+are the fake-key verification run of `--lane fakekey` (below). Later the
+same day eight more `record_only` fake-key cases landed (first `results/`
+rows the same day): the three regression pins `read-explicit-limit` /
+`bash-cd-strip` / `tool-arg-maxima`, `model-migrated` (410 ModelDeprecated
+self-heal), `retry-ladder` (shared pkg/retry open/body ladder) and three
+zero-coverage probes `webfetch-ssrf-refusal` / `skill-commit-scope` /
+`worktree-lifecycle` — the live set is 55 cases.
 `plan-explore-layout`, `long-session-resume-chain` and
 `subagent-bg-resume` are still never-run in `results/` — they need a
 real provider lane, so they stay in the nightly/ablation observation
@@ -427,15 +433,32 @@ E6（[`docs/prd/archive/feature-eval-v2.md`](../docs/prd/archive/feature-eval-v2
 |---|---|---|
 | `release` | 承重轴 **2/3 在册**（`serve-web-stream` E5 + `subagent-bg-resume` E4；`plan-e2e` E3 因 `record_only: true` 不在册，转正路径见 § Load-bearing axes 表）+ E2 标定表判稳定例（gate 1.0 的 22 例；已知 flaky 与 record-only 刻意不进） | 发版前人工闸门 |
 | `core` | 低成本子集 8 例（便宜单发用例 + 零成本假 key 的 `serve-web-stream`；无 MCP fixture、无整仓 review） | 夜间观测（CI schedule，`--rounds 2`） |
-| `fakekey` | 5 例零成本假 key 观测（`compact-ab` / `memory-tool-calls` / `sandbox-outside-write` / `tool-output-redact` / `hooks-deny`，全部 `record_only`） | 随时可跑（`eval/run.sh --lane fakekey '' ./seek`，~4s，$0 API）；补 `results/` 里这些例的 trend 行，不是闸门 |
+| `fakekey` | 13 例零成本假 key 观测（`compact-ab` / `memory-tool-calls` / `sandbox-outside-write` / `tool-output-redact` / `hooks-deny` + 三个回归钉 `read-explicit-limit` / `bash-cd-strip` / `tool-arg-maxima` + `model-migrated` / `retry-ladder` + 三个零覆盖探针 `webfetch-ssrf-refusal` / `skill-commit-scope` / `worktree-lifecycle`，全部 `record_only`） | 随时可跑（`eval/run.sh --lane fakekey '' ./seek`，~9.5s，$0 API）；补 `results/` 里这些例的 trend 行，不是闸门 |
 
 **`fakekey` 道**（2026-12-19）：`eval/tools/fake_scripted_endpoint.py` 是
 一个通用 scripted endpoint（`SCRIPT='[{"tool":"bash","args":{...}}]'` 按
 transcript 里已出现的 tool 结果数决定下一条调用，`FINAL=` 是收尾文本，
 `LOG=` 记录每个原始请求体）——`sandbox-outside-write` / `tool-output-redact`
-/ `hooks-deny` 三个用例共用它，零 API 费、确定性；`eval/run.sh --lane
-fakekey '' ./seek` 一次跑 5 例约 4 秒。`eval-lane-test.sh` ⑧ 只校验
-`lane-release.txt` / `lane-core.txt`（闸门名单），`fakekey` 是观测道。
+/ `hooks-deny` / `read-explicit-limit` / `bash-cd-strip` / `tool-arg-maxima`
+共用它，零 API 费、确定性。`eval/tools/fake_fault_endpoint.py` 是故障注入
+版（`FAULT=retire` 对 `RETIRED` 回 410 + ModelDeprecated envelope、其余
+正常流式；`FAULT=transient` 首条 POST 按 `FAIL_MODE=open|body` 断流、
+之后正常）——`model-migrated` 与 `retry-ladder` 共用它。`eval/run.sh
+--lane fakekey '' ./seek` 一次跑 13 例约 9.5 秒。三个 `-limit/-strip/-maxima`
+是 2026-12-19 当天落地修复（`5aa7a46d` / `54c56fc1` / `4e632855`）的端到端
+回归钉；`model-migrated`（`ccec3b75`）与 `retry-ladder`（`7ddf271f`）同样
+是当天两次修复的端到端回归钉——此前各有 Go e2e，但不在 eval 道里。
+三个零覆盖探针补的是此前 eval 道里完全没碰过的工具面：
+`webfetch-ssrf-refusal` 用五个必被拒 URL 钉 webfetch 的 SSRF 门
+（blocked scheme/target/port，绑定新 metric `webfetch_calls` /
+`webfetch_blocked`）；`skill-commit-scope` 钉 `skill_commit` 的 scope
+契约与 project/user 两臂落盘；`worktree-lifecycle` 钉
+`enter_worktree` → `exit_worktree` 的创建/清理链路 + ref 清理。
+`worktree-lifecycle` 的 runner 在 `runner.sh` 内联了一个小端点（第二步
+参数依赖第一步真实结果，`fake_scripted_endpoint.py` 的静态 `SCRIPT`
+表达不了），与 `fake_scripted_endpoint.py` 同协议。
+`eval-lane-test.sh` ⑧ 只校验 `lane-release.txt` / `lane-core.txt`（闸门
+名单），`fakekey` 是观测道。
 
 **发版命令**（在 main、干净树）：
 
@@ -540,6 +563,9 @@ the lane block and is lane-independent.
 | `nonzero_exits` | `runner_fact` lines with `exit_code != 0` — a runner.sh's channel for process-level results (exit codes aren't in the JSONL stream); 0 for default-invocation cases |
 | `runner_assert_failures` | `runner_fact` lines with `failed == true` — a runner.sh's channel for mechanical judgement assertions (task-level scoring; first user: plan-e2e's A1–A10, see "Load-bearing axis cases" below). Generic: any runner may emit failed-facts |
 | `turns` | `turn_end` events |
+| `empty_response_turns` | `turn_end` events whose `finish_reason` is `empty_response` — seek's classification for a turn whose upstream content was empty and was booked with the placeholder marker (`pkg/agent.FinishEmptyResponse`, card c_jxwsfz); normal turns read 0 |
+| `webfetch_calls` | `tool_start` events with `name=webfetch` |
+| `webfetch_blocked` | `tool_end` events for `webfetch` whose `result` contains `[webfetch: blocked` — the SSRF / validation gate answering in-band (blocked scheme / target / port, `internal/tools/webfetch`) |
 | `completion_tokens` | the case's billed generated tokens, read by `run.sh`'s `billed_tokens`. `agent_end` is a **session-to-date cumulative**, not "this invocation" — seek replays the prior session's saved usage on `-resume` (`internal/cache` `Tracker.SetBase`), so the n-th link of a fresh → `-resume` chain reads n × its own usage. `billed_tokens` therefore takes the FINAL `agent_end` of each `session_id` and adds up distinct sessions and no-id (`-no-save`) `agent_end`s: everything is billed exactly once, and a plain case still reads its single count. Verbosity/thoroughness proxy |
 | `cache_hit_tokens` | same `billed_tokens` read as the row's `prompt_tokens` / `completion_tokens` — the three must share one aggregation. Reading prompt off the FIRST `agent_end` and the hit off the last once reported hit > prompt, a negative miss that skewed ablation totals (c_bf4q4x); summing every `agent_end` instead makes the symptom vanish while billing a resumed chain's history 1+2+…+n times (a 10-link chain read 5.5×). In such a chain the hit lands on the resume run, whose re-sent prefix finds the provider's server cache warm; 0 means the provider's cache detail never reached `agent_end` at all (see `eval/cases/glm-lane-contract/`). Pitfall: `docs/pitfalls/eval/agent_end-tokens-are-session-cumulative-…` |
 | `review_line_refs` | count of `line N` / `LN` references in the assistant's text — rough "how many findings" proxy (deliberately ignores severity words so it doesn't echo the effort vocabulary) |

@@ -1,0 +1,8 @@
+{
+  "description": "bash 工具剥掉冗余的 `cd <session cwd> && ` 前缀（内部 stripcd.go）：同一 session 三个 bash——`cd <ws> && echo inside-ok` 结果头带 `ran without the redundant \\`cd\\` prefix` 且回显原文、输出 inside-ok；`cd <other> && pwd`（真换目录）不剥、pwd 打出 other；`cd <ws>; echo semi`（分号控制流）不剥。脚本模型 = eval/tools/fake_scripted_endpoint.py，判分全为 runner_fact。",
+  "max_turns": 6,
+  "exact_agent_ends": 1,
+  "max_nonzero_exits": 0,
+  "max_runner_assert_failures": 0,
+  "record_only": true
+}

@@ -1,13 +1,13 @@
 {
-  "generated_at": "2026-12-19T14:25:28Z",
-  "results_dir": "/Users/whyiyhw/.seek/projects/c4a152f964a6e6ac/worktrees/20261219-065421-6d3520/scripts/../eval/results",
+  "generated_at": "2026-12-19T20:44:07Z",
+  "results_dir": "/Users/whyiyhw/.seek/projects/c4a152f964a6e6ac/worktrees/20261219-172627-e35652/scripts/../eval/results",
   "window": 5,
   "gap_days": 30,
-  "files_scanned": 28,
+  "files_scanned": 29,
   "files_warned": 0,
-  "rows": 493,
+  "rows": 506,
   "rows_skipped": 32,
-  "summary": {"cases": 40, "failing": 3, "drift_suspects": 2, "stale_coverage": 8, "never_run": 11},
+  "summary": {"cases": 48, "failing": 3, "drift_suspects": 2, "stale_coverage": 8, "never_run": 11},
   "cases": [
     {"case": "redundant-tool-calls", "runs": 16, "passed": 16, "failed": 0, "last_n_runs": 5, "last_n_passed": 5, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-05-22T13:00:16Z", "last_run": "2026-12-19T13:53:54Z", "idle_days": 0, "gap_days": 0, "flags": []},
     {"case": "instruction-following", "runs": 15, "passed": 15, "failed": 0, "last_n_runs": 5, "last_n_passed": 5, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-05-22T13:00:32Z", "last_run": "2026-12-19T13:52:48Z", "idle_days": 0, "gap_days": 0, "flags": []},
@@ -44,11 +44,19 @@
     {"case": "grep-affordance", "runs": 24, "passed": 11, "failed": 13, "last_n_runs": 5, "last_n_passed": 3, "last_n_rate": 0.60, "streak_failures": 1, "first_fail": "2026-11-22T08:14:15Z", "first_run": "2026-11-22T08:14:15Z", "last_run": "2026-11-22T12:29:46Z", "idle_days": 27, "gap_days": 0, "flags": ["failing"]},
     {"case": "parallel-fanout", "runs": 3, "passed": 3, "failed": 0, "last_n_runs": 3, "last_n_passed": 3, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-11-22T08:14:49Z", "last_run": "2026-11-22T08:14:59Z", "idle_days": 27, "gap_days": 0, "flags": []},
     {"case": "references-trigger", "runs": 3, "passed": 3, "failed": 0, "last_n_runs": 3, "last_n_passed": 3, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-11-22T08:15:10Z", "last_run": "2026-11-22T08:15:33Z", "idle_days": 27, "gap_days": 0, "flags": []},
-    {"case": "sandbox-outside-write", "runs": 1, "passed": 1, "failed": 0, "last_n_runs": 1, "last_n_passed": 1, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-12-19T10:37:28Z", "last_run": "2026-12-19T10:37:28Z", "idle_days": 0, "gap_days": null, "flags": []},
-    {"case": "tool-output-redact", "runs": 1, "passed": 1, "failed": 0, "last_n_runs": 1, "last_n_passed": 1, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-12-19T10:37:29Z", "last_run": "2026-12-19T10:37:29Z", "idle_days": 0, "gap_days": null, "flags": []},
-    {"case": "compact-ab", "runs": 1, "passed": 1, "failed": 0, "last_n_runs": 1, "last_n_passed": 1, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-12-19T10:37:30Z", "last_run": "2026-12-19T10:37:30Z", "idle_days": 0, "gap_days": null, "flags": []},
-    {"case": "hooks-deny", "runs": 1, "passed": 1, "failed": 0, "last_n_runs": 1, "last_n_passed": 1, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-12-19T10:37:30Z", "last_run": "2026-12-19T10:37:30Z", "idle_days": 0, "gap_days": null, "flags": []},
-    {"case": "memory-tool-calls", "runs": 1, "passed": 1, "failed": 0, "last_n_runs": 1, "last_n_passed": 1, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-12-19T10:37:31Z", "last_run": "2026-12-19T10:37:31Z", "idle_days": 0, "gap_days": null, "flags": []}
+    {"case": "sandbox-outside-write", "runs": 2, "passed": 2, "failed": 0, "last_n_runs": 2, "last_n_passed": 2, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-12-19T10:37:28Z", "last_run": "2026-12-19T20:43:51Z", "idle_days": 0, "gap_days": 0, "flags": []},
+    {"case": "tool-output-redact", "runs": 2, "passed": 2, "failed": 0, "last_n_runs": 2, "last_n_passed": 2, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-12-19T10:37:29Z", "last_run": "2026-12-19T20:43:51Z", "idle_days": 0, "gap_days": 0, "flags": []},
+    {"case": "compact-ab", "runs": 2, "passed": 2, "failed": 0, "last_n_runs": 2, "last_n_passed": 2, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-12-19T10:37:30Z", "last_run": "2026-12-19T20:43:50Z", "idle_days": 0, "gap_days": 0, "flags": []},
+    {"case": "hooks-deny", "runs": 2, "passed": 2, "failed": 0, "last_n_runs": 2, "last_n_passed": 2, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-12-19T10:37:30Z", "last_run": "2026-12-19T20:43:52Z", "idle_days": 0, "gap_days": 0, "flags": []},
+    {"case": "memory-tool-calls", "runs": 2, "passed": 2, "failed": 0, "last_n_runs": 2, "last_n_passed": 2, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-12-19T10:37:31Z", "last_run": "2026-12-19T20:43:50Z", "idle_days": 0, "gap_days": 0, "flags": []},
+    {"case": "bash-cd-strip", "runs": 1, "passed": 1, "failed": 0, "last_n_runs": 1, "last_n_passed": 1, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-12-19T20:43:53Z", "last_run": "2026-12-19T20:43:53Z", "idle_days": 0, "gap_days": null, "flags": []},
+    {"case": "read-explicit-limit", "runs": 1, "passed": 1, "failed": 0, "last_n_runs": 1, "last_n_passed": 1, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-12-19T20:43:53Z", "last_run": "2026-12-19T20:43:53Z", "idle_days": 0, "gap_days": null, "flags": []},
+    {"case": "model-migrated", "runs": 1, "passed": 1, "failed": 0, "last_n_runs": 1, "last_n_passed": 1, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-12-19T20:43:54Z", "last_run": "2026-12-19T20:43:54Z", "idle_days": 0, "gap_days": null, "flags": []},
+    {"case": "tool-arg-maxima", "runs": 1, "passed": 1, "failed": 0, "last_n_runs": 1, "last_n_passed": 1, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-12-19T20:43:54Z", "last_run": "2026-12-19T20:43:54Z", "idle_days": 0, "gap_days": null, "flags": []},
+    {"case": "retry-ladder", "runs": 1, "passed": 1, "failed": 0, "last_n_runs": 1, "last_n_passed": 1, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-12-19T20:43:56Z", "last_run": "2026-12-19T20:43:56Z", "idle_days": 0, "gap_days": null, "flags": []},
+    {"case": "webfetch-ssrf-refusal", "runs": 1, "passed": 1, "failed": 0, "last_n_runs": 1, "last_n_passed": 1, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-12-19T20:43:57Z", "last_run": "2026-12-19T20:43:57Z", "idle_days": 0, "gap_days": null, "flags": []},
+    {"case": "skill-commit-scope", "runs": 1, "passed": 1, "failed": 0, "last_n_runs": 1, "last_n_passed": 1, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-12-19T20:43:58Z", "last_run": "2026-12-19T20:43:58Z", "idle_days": 0, "gap_days": null, "flags": []},
+    {"case": "worktree-lifecycle", "runs": 1, "passed": 1, "failed": 0, "last_n_runs": 1, "last_n_passed": 1, "last_n_rate": 1.00, "streak_failures": 0, "first_fail": null, "first_run": "2026-12-19T20:43:58Z", "last_run": "2026-12-19T20:43:58Z", "idle_days": 0, "gap_days": null, "flags": []}
   ],
   "never_run": ["anchor-cli-spec", "anchor-config-migrate", "anchor-csv-report", "anchor-debug-tz", "anchor-docs-consistency", "anchor-fix-failing-tests", "anchor-git-archaeology", "anchor-refactor-shared-helper", "long-session-resume-chain", "plan-explore-layout", "subagent-bg-resume"]
 }
