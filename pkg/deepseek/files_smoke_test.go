@@ -15,12 +15,16 @@ package deepseek_test
 //	set -a && . ./.env && set +a
 //	go test ./pkg/deepseek/ -run TestFiles_RealAPI -v
 //
-// Expected spend: one 2-page parse (¥1.5/千页 → ≈¥0.003) plus three
-// short chat calls (well under ¥0.05 at list price).
+// Expected spend: two 2-page parses (≈¥0.003 each: the explicit upload
+// and the send-path lazy upload) plus five short chat calls (well under
+// ¥0.05 at list price). A parse gap adds one fresh upload + one short
+// chat — askLaunchCode allows exactly one re-upload, and only when the
+// fresh parse is materially fuller.
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -154,6 +158,84 @@ func truncate(s string, n int) string {
 	return s
 }
 
+// launchCode is the fact from page one of smokePDF that the model can
+// only answer by reading the parsed document.
+const launchCode = "KESTREL-7781"
+
+// launchAsk is one attempt at the "read the launch code out of the
+// document" question: the lazily-uploaded part it sent, the question
+// message that carried it, the reply and usage it reported, and the
+// assistant message history will replay.
+type launchAsk struct {
+	part  deepseek.FilePart
+	q     deepseek.Message
+	reply string
+	usage deepseek.Usage
+	msg   deepseek.Message
+}
+
+// reading is one attempt's line for failure messages.
+func (a launchAsk) reading() string {
+	return fmt.Sprintf("upload=%s prompt=%d reply=%q", a.part.FileID, a.usage.PromptTokens, truncate(a.reply, 40))
+}
+
+func readings(attempts []launchAsk) string {
+	parts := make([]string, len(attempts))
+	for i, a := range attempts {
+		parts[i] = fmt.Sprintf("attempt %d: %s", i+1, a.reading())
+	}
+	return strings.Join(parts, "; ")
+}
+
+// askLaunchCode runs ask (a fresh lazy upload + the launch-code
+// question) and tolerates ONLY the known parse-completeness gap: the
+// first upload's parsed document came back short, so the model answered
+// without the code. One fresh re-upload is then allowed, and it counts
+// only if (a) its prompt is materially heavier — evidence the document
+// really got fuller — and (b) its reply carries the code. Anything else
+// is a hard failure: a same-weight miss is not the parse gap (a real
+// reference failure, or a model flake), and a fuller prompt that still
+// misses is a real failure. The attempts made are returned either way
+// so the caller can log their readings.
+func askLaunchCode(ask func() (launchAsk, error)) (launchAsk, []launchAsk, error) {
+	first, err := ask()
+	if err != nil {
+		return launchAsk{}, nil, fmt.Errorf("doc #1: %w", err)
+	}
+	attempts := []launchAsk{first}
+	if strings.Contains(first.reply, launchCode) {
+		return first, attempts, nil
+	}
+
+	next, err := ask()
+	if err != nil {
+		return launchAsk{}, attempts, fmt.Errorf("doc #1 re-ask after the parse gap: %w (%s)", err, readings(attempts))
+	}
+	attempts = append(attempts, next)
+	if !promptGotFuller(first.usage.PromptTokens, next.usage.PromptTokens) {
+		return launchAsk{}, attempts, fmt.Errorf(
+			"doc #1: the fresh upload is no heavier than the failed one (%d → %d prompt tokens) — "+
+				"not the known parse gap: %s",
+			first.usage.PromptTokens, next.usage.PromptTokens, readings(attempts))
+	}
+	if !strings.Contains(next.reply, launchCode) {
+		return launchAsk{}, attempts, fmt.Errorf(
+			"doc #1: the fresh upload was fuller (%d → %d prompt tokens) but reply %q still lacks %s: %s",
+			first.usage.PromptTokens, next.usage.PromptTokens, truncate(next.reply, 40), launchCode, readings(attempts))
+	}
+	return next, attempts, nil
+}
+
+// promptGotFuller reports whether a fresh lazy upload's prompt is
+// materially heavier than the failed attempt's — the parse-gap signature
+// (live 2026-12-20: 1031 → 1941 tokens, +88%, half the document missing;
+// 2026-11-18: 1079 → 1941). A quarter more is well clear of tokenizer
+// noise and still catches a half-document gap; an unchanged weight means
+// the document was already there and the miss is something else.
+func promptGotFuller(prev, next int) bool {
+	return prev > 0 && next >= prev+prev/4
+}
+
 // TestFiles_RealAPI_UploadReferenceResumeCache is the card's real-API
 // acceptance, in four phases:
 //
@@ -209,48 +291,77 @@ func TestFiles_RealAPI_UploadReferenceResumeCache(t *testing.T) {
 	// upload failed, say) is lazily uploaded by ResolveFiles against the
 	// REAL client — this is the station every agent turn goes through,
 	// not a hand-built part. Costs one more parse (≈¥0.003).
-	resolver := deepseek.NewFileResolver(func(string) ([]byte, error) { return pdf, nil }, c)
-	resolved := deepseek.ResolveFiles(ctx, []deepseek.Message{{
-		Role:    deepseek.RoleUser,
-		Content: "warm-up",
-		Files:   []deepseek.FilePart{{Asset: "seek-f4-smoke.pdf", Purpose: deepseek.PurposeTextRecognition}},
-	}}, resolver)
-	if len(resolved[0].Files) != 1 || resolved[0].Files[0].FileID == "" {
-		t.Fatalf("send-path lazy upload did not produce a file_id: %+v", resolved[0])
-	}
-	docPart := resolved[0].Files[0]
-	t.Logf("send-path lazy upload: id=%s (asset %q — the same bytes, a second parse)",
-		docPart.FileID, docPart.Asset)
+	//
+	// Each attempt builds its OWN resolver: the resolver caches one upload
+	// per (asset, purpose), so reusing it would replay the same file_id —
+	// the opposite of the fresh parse a parse-gap retry needs.
 	sys := deepseek.Message{Role: deepseek.RoleSystem, Content: smokeSystemPrompt}
-	q1 := deepseek.Message{
-		Role:    deepseek.RoleUser,
-		Content: "文档里 Zephyr-42 任务的发射代码是什么？只回答代码本身。",
-		Files:   []deepseek.FilePart{docPart},
+	lazyUpload := func() (deepseek.FilePart, error) {
+		resolver := deepseek.NewFileResolver(func(string) ([]byte, error) { return pdf, nil }, c)
+		resolved := deepseek.ResolveFiles(ctx, []deepseek.Message{{
+			Role:    deepseek.RoleUser,
+			Content: "warm-up",
+			Files:   []deepseek.FilePart{{Asset: "seek-f4-smoke.pdf", Purpose: deepseek.PurposeTextRecognition}},
+		}}, resolver)
+		if len(resolved[0].Files) != 1 || resolved[0].Files[0].FileID == "" {
+			return deepseek.FilePart{}, fmt.Errorf("send-path lazy upload did not produce a file_id: %+v", resolved[0])
+		}
+		return resolved[0].Files[0], nil
 	}
 
 	// ---- 2. reference: the answer exists only in the document ----
-	resp1, err := c.Chat(ctx, &deepseek.ChatRequest{
-		Model:    deepseek.ModelV41Flash,
-		Messages: []deepseek.Message{sys, q1},
-		Thinking: &deepseek.ThinkingMode{Type: "disabled"}, // short answers; the cache reading is thinking-independent
+	// askLaunchCode absorbs ONLY the known parse-completeness gap (the
+	// fresh upload's document weighs ~half, docs/pitfalls "同一份 PDF 的
+	// 两次上传"): a miss at a short prompt is re-asked once the fresh
+	// upload's prompt is materially heavier. See askLaunchCode.
+	cur, attempts, err := askLaunchCode(func() (launchAsk, error) {
+		part, err := lazyUpload()
+		if err != nil {
+			return launchAsk{}, err
+		}
+		t.Logf("send-path lazy upload: id=%s (asset %q — the same bytes, a second parse)",
+			part.FileID, part.Asset)
+		q := deepseek.Message{
+			Role:    deepseek.RoleUser,
+			Content: "文档里 Zephyr-42 任务的发射代码是什么？只回答代码本身。",
+			Files:   []deepseek.FilePart{part},
+		}
+		resp, err := c.Chat(ctx, &deepseek.ChatRequest{
+			Model:    deepseek.ModelV41Flash,
+			Messages: []deepseek.Message{sys, q},
+			Thinking: &deepseek.ThinkingMode{Type: "disabled"}, // short answers; the cache reading is thinking-independent
+		})
+		if err != nil {
+			return launchAsk{part: part}, fmt.Errorf("chat with document: %w", err)
+		}
+		if len(resp.Choices) == 0 {
+			return launchAsk{part: part}, errors.New("chat returned no choices")
+		}
+		msg := resp.Choices[0].Message
+		return launchAsk{part: part, q: q, reply: msg.Content, usage: resp.Usage, msg: msg}, nil
 	})
+	for i, a := range attempts {
+		label := "doc #1"
+		if i > 0 {
+			label = fmt.Sprintf("doc #1 retry %d", i)
+		}
+		round := chatRound{label: label, usage: a.usage, reply: a.reply}
+		round.log(t)
+	}
 	if err != nil {
-		t.Fatalf("chat with document: %v", err)
+		// The readings above are the evidence; this is the verdict.
+		t.Fatalf("%v", err)
 	}
-	if len(resp1.Choices) == 0 {
-		t.Fatal("chat returned no choices")
+	if len(attempts) > 1 {
+		t.Logf("parse gap: the first upload's document (%d prompt tokens) came back without %s; "+
+			"a fresh upload (%d tokens) answered — known upstream behaviour, see docs/pitfalls "+
+			"\"同一份 PDF 的两次上传\"", attempts[0].usage.PromptTokens, launchCode,
+			cur.usage.PromptTokens)
 	}
-	reply1 := resp1.Choices[0].Message.Content
-	round1 := chatRound{label: "doc #1", usage: resp1.Usage, reply: reply1}
-	round1.log(t)
-	if !strings.Contains(reply1, "KESTREL-7781") {
-		t.Fatalf("reply %q does not carry the document's launch code — the model did not read the parsed document", reply1)
-	}
-
 	// ---- 4a. cache: request #2 replays request #1's prefix ----
 	// StripReasoningContent mirrors the agent's send station: a prior
 	// reasoning_content, however empty here, must never be echoed back.
-	docHistory := deepseek.StripReasoningContent([]deepseek.Message{sys, q1, resp1.Choices[0].Message})
+	docHistory := deepseek.StripReasoningContent([]deepseek.Message{sys, cur.q, cur.msg})
 	q2 := deepseek.Message{Role: deepseek.RoleUser, Content: "文档里指定的备用频段是多少？只回答频率本身。"}
 	resp2, err := c.Chat(ctx, &deepseek.ChatRequest{
 		Model:    deepseek.ModelV41Flash,
@@ -305,9 +416,9 @@ func TestFiles_RealAPI_UploadReferenceResumeCache(t *testing.T) {
 
 	// The document's token weight is the file arm's prompt advantage
 	// over the control at call #1 (same system prompt, same shape).
-	docTokens := round1.usage.PromptTokens - ctrl1.usage.PromptTokens
+	docTokens := cur.usage.PromptTokens - ctrl1.usage.PromptTokens
 	t.Logf("document token weight ≈ %d (file arm %d vs control %d)",
-		docTokens, round1.usage.PromptTokens, ctrl1.usage.PromptTokens)
+		docTokens, cur.usage.PromptTokens, ctrl1.usage.PromptTokens)
 
 	if round2.usage.PromptCacheHitTokens == 0 {
 		t.Errorf("doc arm call #2: prompt_cache_hit_tokens = 0 — the file_id request did not reuse the prefix at all")
@@ -345,8 +456,8 @@ func TestFiles_RealAPI_UploadReferenceResumeCache(t *testing.T) {
 	if len(reloaded) != 3 {
 		t.Fatalf("reloaded %d messages, want 3: %s", len(reloaded), raw)
 	}
-	if got := reloaded[1].Files; len(got) != 1 || got[0] != docPart {
-		t.Fatalf("file part did not survive the round-trip: %+v (want %+v)", got, docPart)
+	if got := reloaded[1].Files; len(got) != 1 || got[0] != cur.part {
+		t.Fatalf("file part did not survive the round-trip: %+v (want %+v)", got, cur.part)
 	}
 	resp3, err := c.Chat(ctx, &deepseek.ChatRequest{
 		Model: deepseek.ModelV41Flash,
