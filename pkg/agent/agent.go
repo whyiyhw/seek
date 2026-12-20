@@ -354,6 +354,13 @@ func (a *Agent) Effort() string {
 	return a.cfg.Effort
 }
 
+// MaxTurns returns the effective agent-loop turn bound (the filled default
+// when Config.MaxTurns was <= 0). Read by stop notices that name the bound
+// the round hit.
+func (a *Agent) MaxTurns() int {
+	return a.cfg.MaxTurns
+}
+
 // turnMaxTokens returns the completion cap for a turn request — the ONE
 // authority, for BOTH lanes. It used to be DeepSeek-only: runTurnLLM read
 // cfg.MaxTokens directly, so `/effort max` never raised the second-tier
@@ -941,6 +948,12 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 			// reason out of the loop for AgentEnd.Finish (turn-local
 			// `finish` goes out of scope each iteration).
 			lastFinish string
+			// settled is set at the settle point (a turn that produced no
+			// tool calls and is about to return). When the loop falls off
+			// MaxTurns without it, the round did NOT settle on a model
+			// answer — AgentEnd.Finish is FinishMaxTurns, never the last
+			// tool turn's upstream "tool_calls".
+			settled bool
 			// emptyPlaceholders counts CONSECUTIVE turns that closed with
 			// emptyResponseMarker. Any turn that produces real content
 			// resets it (see the reset below the retry loop).
@@ -1390,6 +1403,7 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				if stopFinish == "" {
 					stopFinish = "stop"
 				}
+				settled = true
 				break
 			}
 
@@ -1510,7 +1524,20 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 			}
 		}
 
-		out <- AgentEnd{Usage: totalUsage, Turns: turns, ToolCalls: totalToolCalls, Finish: lastFinish}
+		// Loop exit. A round that settled (break at the settle point)
+		// reports the model's own finish. Falling off the end without
+		// settling means every one of the MaxTurns iterations ended in a
+		// tool round or a continuation: the round was CUT by MaxTurns, so
+		// Finish names that bound (same vocabulary the Stop hook reports)
+		// instead of passing the last tool turn's "tool_calls" off as if
+		// the model had answered. Same FinishMaxTurns default stopFinish
+		// was seeded with — both surfaces tell one story.
+		fin := lastFinish
+		if !settled {
+			fin = FinishMaxTurns
+			stopFinish = FinishMaxTurns
+		}
+		out <- AgentEnd{Usage: totalUsage, Turns: turns, ToolCalls: totalToolCalls, Finish: fin}
 	}()
 
 	return out

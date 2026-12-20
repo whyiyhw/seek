@@ -68,7 +68,7 @@ seek --provider <name>      # Override provider (deepseek/anthropic/openai/gemin
 seek --base-url <url>       # Endpoint override (always for --provider=compatible; configurable default for glm/opencode/opendesign)
 seek --effort off|low|high|max   # Reasoning effort for this session (default: max; `none` = alias of off). `off` = no reasoning_effort override and the 16k completion cap; `low` is the cheapest documented reasoning rung (batch/judge lane); `max` raises the derived cap to 64k (clamped to the model). An explicit --max-tokens still wins
 seek --temperature <0..2>   # Sampling temperature (absent = provider default, NO key on the wire). 0 is the determinism pin the judge lane wants
-seek --max-turns <n>        # Safety bound on agent-loop iterations (default 200)
+seek --max-turns <n>        # Safety bound on agent-loop iterations (default 200). A planned stop: finish_reason=max_turns when every iteration ended in a tool round, no error event, exit 0 (ACP lane: env SEEK_ACP_MAX_TURNS)
 seek --max-total-tokens <n> # Safety bound on cumulative tokens one prompt round may spend (0 = default 100M). A planned stop: finish_reason=token_budget, no error event, exit 0
 seek --max-wall-clock <dur> # Safety bound on wall-clock duration of one prompt round (0 = default 2h, e.g. 90m). A planned stop: finish_reason=wall_clock, no error event, exit 0
 seek --auto-continue        # Inject an '[auto-continue]' nudge on text-only turns so the model resumes mid-task without user input
@@ -105,7 +105,7 @@ seek --version              # Print version and exit
 | `tool_start` / `tool_delta` / `tool_end` | `id`, `name`, `args` / `delta` / `result` \| `error`, `bytes` | Tool lifecycle |
 | `tool_image` | `id`, `name`, `path`, `attached`, `asset`, `width`, `height`, `bytes` \| `reason` | read-vision verdict on an image a tool read: `attached:true` when it rides the next request, else `reason` ([guide-vision.md](guide-vision.md)). `tool_end` is unchanged |
 | `turn_end` | `index`, `prompt_tokens`, `completion_tokens`, `cache_hit_tokens`, `tool_calls`, `finish_reason` | One LLM call settled |
-| `agent_end` | `turns`, `tool_calls`, token totals, `session_id`, `finish_reason` | Run complete. `finish_reason` is the round's overall outcome — the final turn's upstream finish reason, or `token_budget` / `wall_clock` when a round-level bound (`--max-total-tokens` / `--max-wall-clock`) stopped the loop (planned stop: no `error` line, exit 0) |
+| `agent_end` | `turns`, `tool_calls`, token totals, `session_id`, `finish_reason` | Run complete. `finish_reason` is the round's overall outcome — the final turn's upstream finish reason, or `token_budget` / `wall_clock` / `max_turns` when a round-level bound (`--max-total-tokens` / `--max-wall-clock` / `--max-turns`) stopped the loop (planned stop: no `error` line, exit 0) |
 | `compact` | `trigger`, `prompt_tokens`, `completion_tokens`, `session_id`, `snapshot_id` | Process-end auto-compaction ran (`auto_compact` crossed at process end). `session_id` names the forked **child** the conversation continues on; `snapshot_id` holds the full pre-compact history. Additive — the stream's outcome is still `agent_end` |
 | `error` | `error` | Fatal error |
 | `approval_request` / `approval_cancel` | `req_id`, `kind`, `summary`, `command`, `diff` | `--approval-stdin` only |
@@ -197,7 +197,7 @@ seek judge help                     # the full contract
 | `SEEK_MEMORY_BASE_URL` / `SEEK_MEMORY_MODEL` | Background memory lane (dream / distill / skill-distill) endpoint + model; default is the OpenDesign gateway with `deepseek-v4.1-flash-eco`. See [guide-config.md](guide-config.md) §3「后台记忆车道」 |
 | `SEEK_GUIDANCE=0` | Opt out of turn-boundary guidance hints (retry-loop / failure-run). On by default |
 | `SEEK_AUTOPILOT_ALLOW_METERED` | Approver name that unlocks metered-key usage for cron-fired autopilot; unset = refuse (unattended runs ride subscription lanes) |
-| `SEEK_ACP_*` | ACP lane knobs (`SEEK_ACP_YOLO` / `SEEK_ACP_PROVIDER` / `SEEK_ACP_MODEL` / `SEEK_ACP_PERMISSION_TIMEOUT` / `SEEK_ACP_ASK_TIMEOUT` / `SEEK_ACP_LOG`) — see [guide-zed.md](guide-zed.md) §5 |
+| `SEEK_ACP_*` | ACP lane knobs (`SEEK_ACP_YOLO` / `SEEK_ACP_PROVIDER` / `SEEK_ACP_MODEL` / `SEEK_ACP_PERMISSION_TIMEOUT` / `SEEK_ACP_ASK_TIMEOUT` / `SEEK_ACP_MAX_TURNS` / `SEEK_ACP_LOG`) — see [guide-zed.md](guide-zed.md) §5 |
 | `SEEK_REMOTE_GUARD` | One-launch override of the no-remote guard's per-lane switches: `<lane>=<on\|off>`, comma-separated (e.g. `acp=on,autopilot=off`). Beats `remote_guard.lanes` in config.json; see [guide-config.md](guide-config.md)「No-remote 守卫」 |
 | `SEEK_HOME` | Override `~/.seek/` location |
 | `SEEK_WEBFETCH_ALLOW_HTTP=1` | Allow http:// URLs in webfetch (dev only) |

@@ -18,7 +18,10 @@ type AgentEnd struct {
 	// Finish is the upstream finish_reason of the FINAL completed turn
 	// ("stop" / "length" / "max_tokens" / "refusal" / "content_filter"
 	// / …; lane-normalised vocabulary, never the "stream_error:" /
-	// "decode_error:" prefixes). It is the typed signal consumers use
+	// "decode_error:" prefixes), or one of the seek-side round-level
+	// classifications below (FinishTokenBudget, FinishWallClock,
+	// FinishMaxTurns) when the loop stopped on a bound rather than on a
+	// model answer. It is the typed signal consumers use
 	// to classify HOW the conversation ended — the ACP backend maps it
 	// onto the protocol's stopReason (max_tokens for the
 	// finish_reason=length family) instead of string-matching notice
@@ -42,7 +45,7 @@ const FinishEmptyResponse = "empty_response"
 
 // seek-side round-level finish classifications (AgentEnd.Finish only —
 // never a TurnEnd value, since a turn that settles is an upstream
-// event). Both mark a PLANNED stop at a turn boundary, not an error:
+// event). Each marks a PLANNED stop at a turn boundary, not an error:
 // no ErrorEvent fires, the transcript is legal and saved, and sending
 // another prompt continues the conversation.
 
@@ -56,6 +59,14 @@ const FinishTokenBudget = "token_budget"
 // in-flight model call was cut by the derived deadline, or the turn
 // boundary saw the deadline passed).
 const FinishWallClock = "wall_clock"
+
+// FinishMaxTurns: the round exhausted Config.MaxTurns without the model
+// settling on a final answer (every iteration ended in a tool round or a
+// continuation). Same vocabulary the Stop hook already reported
+// ("max_turns"); AgentEnd.Finish used to leak the last tool turn's
+// upstream "tool_calls" here, which made a cut round look like a
+// finished one on every surface that classified by Finish.
+const FinishMaxTurns = "max_turns"
 
 // TurnEnd terminates a turn after the LLM response (and any tool calls)
 // have settled. Usage is just this turn's; sum yourself if you want total.
