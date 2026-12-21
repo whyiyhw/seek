@@ -1014,6 +1014,18 @@
     .hk-row { flex-wrap: wrap; }
     .hk-row .hk-ev { flex: 0 1 auto; min-width: 0; overflow: hidden;
                      text-overflow: ellipsis; }
+    /* 折出来的续行曾比下一条还远（c_6iuinc）：上面的 gap 同时管列距和行距，折出的
+       第二行吃到 10px，而相邻 .hk-row 之间零间距——390px 实测同条两行相距 29px、
+       邻条只隔 19px，「bash · 120ms · exit0」读成下一条的开头。行距归零，条间补 8px
+       （19 对 27）。续行缩进 2ch 做悬挂：缩进写在行容器上，首项时间戳用等值负 margin
+       把首行拉回左缘——CSS 选不中「折到第二行的项」，这样写不用 JS；两值须相等，
+       差多少首行就错位多少。折行判定不变（负 margin 抵掉 padding，首行可用宽度照旧）。
+       不用一个时间戳宽：390px 下内容宽 302px，缩进 101px 后事件名与裁决尾同行折下
+       的那行（277px）两段都被截成省略号，c_lf2qrc 刚救回的可读性又丢回去；真实
+       裁决尾 11–14 字符，2ch 够读成续行又不挤它。只进窄屏块：桌面 nowrap 不折行。 */
+    .hk-row { row-gap: 0; padding-left: 2ch; }
+    .hk-row .hk-ts { margin-left: -2ch; }
+    .hk-row + .hk-row { margin-top: 8px; }
    
     .msg.user .bub { max-width: 94%; }
    

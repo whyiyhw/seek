@@ -1087,6 +1087,80 @@ func TestWeb_PageHooksAuditRowMobile(t *testing.T) {
 	}
 }
 
+// TestWeb_PageHooksAuditRowGrouping pins the c_6iuinc 390px card, the follow-up
+// to the wrap c_lf2qrc added: once the row wraps, the wrapped line inherits
+// the base `gap: 10px` as ROW spacing while adjacent .hk-row siblings have
+// none. Measured at 390px before the fix: a row's own two lines sat 29px
+// apart, the next row's first line only 19px below — the verdict tail read as
+// the start of the next entry (结构即信息: same-entry lines must be closer than
+// neighbours). After: 19 vs 27.
+//
+// Three narrow-only rules, pinned INSIDE the breakpoint block: row-gap 0, 8px
+// between rows, and the continuation indent written as a pair — padding on the
+// row, an equal negative margin on the first item (the timestamp) pulling line
+// 1 back to the left edge. CSS cannot select "the item that wrapped", so the
+// pair is the whole trick and its two lengths MUST stay equal (③): drift by
+// N and every first line's timestamp column shifts by N.
+func TestWeb_PageHooksAuditRowGrouping(t *testing.T) {
+	page := string(webPage)
+	narrow, err := cssBlockAt(page, "@media (max-width: 480px)")
+	if err != nil {
+		t.Fatalf("page shape changed: %v", err)
+	}
+	// ① the spacing rules live in the breakpoint block, ② exactly once in the
+	// page: a second copy in the base would space or indent desktop rows that
+	// never wrap.
+	for _, r := range []string{
+		".hk-row { row-gap: 0; padding-left: 2ch; }",
+		".hk-row .hk-ts { margin-left: -2ch; }",
+		".hk-row + .hk-row { margin-top: 8px; }",
+	} {
+		if !strings.Contains(narrow, r) {
+			t.Errorf("≤480px block lost %q — the wrapped line drifts back out of its own entry (c_6iuinc)", r)
+		}
+		if n := strings.Count(page, r); n != 1 {
+			t.Errorf("rule %q appears %d times, want exactly once — a copy outside the breakpoint changes desktop rows (c_6iuinc)", r, n)
+		}
+	}
+	if ts := cssRuleAt(page, ".hk-row .hk-ts {"); strings.Contains(ts, "margin-left") {
+		t.Errorf("base .hk-ts gained a negative margin — desktop timestamps leave the left edge (c_6iuinc): %q", ts)
+	}
+	// ③ the indent pair is one length written twice; read it back rather than
+	// trusting the two literals of ① to have been retuned together.
+	pad := auditIndentREs[0].FindStringSubmatch(narrow)
+	pull := auditIndentREs[1].FindStringSubmatch(narrow)
+	if pad == nil || pull == nil {
+		t.Fatalf("≤480px block lost half of the continuation indent pair (pad=%v pull=%v) — the wrapped line is back under the timestamps, or line 1 is indented (c_6iuinc)", pad, pull)
+	}
+	if pad[1] != pull[1] {
+		t.Errorf("continuation indent drifted: row padding-left %q vs timestamp margin-left -%q — every first line shifts by the difference (c_6iuinc)", pad[1], pull[1])
+	}
+	// ④ the pair is written in `ch`, which resolves against each element's OWN
+	// font: equal literals stay equal in px only while .hk-row and .hk-ts share
+	// one. A font declaration on either selector is the one way ③ stays green
+	// while the columns drift.
+	for _, re := range auditFontREs {
+		if m := re.FindString(page); m != "" {
+			t.Errorf("audit row selector carries a font declaration %q — the ch indent pair now resolves against different fonts and ③ can no longer vouch for it (c_6iuinc)", m)
+		}
+	}
+}
+
+// auditIndentREs read the two halves of the audit row's continuation indent
+// off the breakpoint block: the row's padding-left, then the timestamp's
+// negative margin-left. auditFontREs match a font shorthand/family/size
+// declaration inside any .hk-row {…} / .hk-ts {…} rule — the properties that
+// would make the two `ch` lengths resolve differently.
+var auditIndentREs = []*regexp.Regexp{
+	regexp.MustCompile(`\.hk-row \{[^{}]*\bpadding-left:\s*([^;}]+);`),
+	regexp.MustCompile(`\.hk-row \.hk-ts \{ margin-left:\s*-([^;}]+);`),
+}
+
+var auditFontREs = []*regexp.Regexp{
+	regexp.MustCompile(`\.hk-row \{[^{}]*\bfont(?:-family|-size)?\s*:`),
+	regexp.MustCompile(`\.hk-ts \{[^{}]*\bfont(?:-family|-size)?\s*:`),
+}
+
 // TestWeb_PageHooksAuditColorRoles pins c_ugz7n7 / c_25qyta (re-cut of
 // the 2026-11-30 approval that never landed): the audit row used to paint
 // .hk-hook green (--seek-ok) and .hk-ev amber (--seek-warn) unconditionally,
