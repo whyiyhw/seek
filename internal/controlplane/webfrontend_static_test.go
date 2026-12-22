@@ -29,7 +29,7 @@ import (
 // updates this pin IN THE SAME COMMIT:
 //
 //	shasum -a 256 internal/controlplane/webfrontend.html
-const webPageSHA256 = "73cf6850fe61e40ddb5e97123a9fb8da0c8c26fdc494c953542582e0fe83cbcf"
+const webPageSHA256 = "3af70d88ab19325e857f15d473a218ac5ef57132e5ab7d1b22b69d9c2a760958"
 
 func TestWeb_AssetHashPinned(t *testing.T) {
 	sum := sha256.Sum256(webPage)
@@ -530,6 +530,125 @@ func cssSlashCommentProblems(page []byte) []string {
 	return problems
 }
 
+// cssShadowTokenHint rides the box-shadow token group's failure lines.
+const cssShadowTokenHint = "var(--seek-shadow) 的值是整段阴影（0 4px 14px rgba(…)），只能 box-shadow: var(--seek-shadow) 独占一个 box-shadow 值；写成 0 4px 14px var(--seek-shadow) 展开后长度组多一组，计算值阶段整条声明失效、box-shadow 回到 none（卡 c_qda7cc）"
+
+// cssShadowVarRE matches the whole-shadow token's opening only: the name must
+// end at `)` or `,` so var(--seek-shadow-pop) is a different token.
+var cssShadowVarRE = regexp.MustCompile(`var\(\s*--seek-shadow\s*[,)]`)
+
+// cssShadowTokenProblems: --seek-shadow holds a COMPLETE shadow (lengths +
+// colour) and var() substitution splices it verbatim, so
+// `box-shadow: 0 4px 14px var(--seek-shadow)` expands to six tokens where
+// box-shadow takes 2–4 lengths. That is invalid at computed-value time — the
+// declaration falls back to box-shadow: none — and nothing errors: go test
+// and every headless suite stay green, only the rendered overlay loses its
+// shadow (card c_qda7cc: #approvals is a fixed card stack; .apcard shipped
+// this in both themes). The rule pinned here: every use of var(--seek-shadow)
+// must be the ENTIRE value of a box-shadow declaration. Comments and quoted
+// strings are blanked in place first, so prose naming the token neither
+// trips nor hides a real use.
+func cssShadowTokenProblems(page []byte) []string {
+	s := bytes.Index(page, []byte("<style>"))
+	e := bytes.Index(page, []byte("</style>"))
+	if s < 0 || e < s {
+		return []string{"<style> 块不在场或未闭合——box-shadow token 守卫无从运行"}
+	}
+	head := s + len("<style>")
+	css := append([]byte{}, page[head:e]...)
+	for _, re := range []*regexp.Regexp{
+		regexp.MustCompile(`(?s)/\*.*?\*/`),                       // comments
+		regexp.MustCompile(`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'`), // strings
+	} {
+		for _, m := range re.FindAllIndex(css, -1) {
+			for i := m[0]; i < m[1]; i++ {
+				if css[i] != '\n' {
+					css[i] = ' '
+				}
+			}
+		}
+	}
+	var problems []string
+	for _, m := range cssShadowVarRE.FindAllIndex(css, -1) {
+		if css[m[1]-1] != ')' {
+			continue // var(--seek-shadow, fallback) — not the bare token
+		}
+		tok := strings.TrimSpace(string(css[m[0]:m[1]]))
+		// Enclosing declaration: back to the nearest ; { } and forward to the
+		// nearest ; or }.
+		start := m[0]
+		for start > 0 && css[start-1] != ';' && css[start-1] != '{' && css[start-1] != '}' {
+			start--
+		}
+		colon := bytes.IndexByte(css[start:m[0]], ':')
+		if colon < 0 {
+			continue
+		}
+		prop := strings.ToLower(strings.TrimSpace(string(css[start : start+colon])))
+		end := m[1]
+		for end < len(css) && css[end] != ';' && css[end] != '}' {
+			end++
+		}
+		val := strings.Join(strings.Fields(string(css[start+colon+1:end])), " ")
+		bare := strings.TrimSpace(strings.TrimSuffix(val, "!important"))
+		if prop == "box-shadow" && bare == strings.Join(strings.Fields(tok), " ") {
+			continue // the token alone (trailing !important is still the whole value)
+		}
+		line := bytes.Count(page[:head+start], []byte("\n")) + 1
+		problems = append(problems, fmt.Sprintf("<style> 第 %d 行 %s: %s —— var(--seek-shadow) 没有独占 box-shadow 值：%s", line, prop, val, cssShadowTokenHint))
+	}
+	return problems
+}
+
+// TestWeb_StructureGuardDetectsShadowTokenMiscount: the c_qda7cc replica.
+// Writing the lengths of the shadow in FRONT of the whole-shadow token —
+// the shape .apcard shipped with in both themes — must go red naming the
+// declaration, and the legal spellings (the token alone, another token that
+// merely shares the prefix, prose in a comment) must stay green.
+func TestWeb_StructureGuardDetectsShadowTokenMiscount(t *testing.T) {
+	t.Run("lengths + token (the incident shape)", func(t *testing.T) {
+		corrupt := bytes.Replace(webPage, []byte("box-shadow: var(--seek-shadow); }"), []byte("box-shadow: 0 4px 14px var(--seek-shadow); }"), 1)
+		if bytes.Equal(corrupt, webPage) {
+			t.Fatal("锚点漂了：页面上找不到 box-shadow: var(--seek-shadow) 的正确写法")
+		}
+		probs := cssShadowTokenProblems(corrupt)
+		joined := strings.Join(probs, "\n")
+		if len(probs) != 1 || !strings.Contains(joined, "box-shadow: 0 4px 14px var(--seek-shadow)") {
+			t.Errorf("应恰报 1 条并点名那条声明，得 %d 条：%s", len(probs), joined)
+		}
+		at := bytes.Index(corrupt, []byte("0 4px 14px var(--seek-shadow)"))
+		want := fmt.Sprintf("第 %d 行", bytes.Count(corrupt[:at], []byte("\n"))+1)
+		if !strings.Contains(joined, want) {
+			t.Errorf("失败信息应指到真实行号 %s，得：%s", want, joined)
+		}
+	})
+	around := func(extra string) []byte {
+		return bytes.Replace(webPage, []byte("</style>"), []byte(extra+"\n</style>"), 1)
+	}
+	for _, bad := range []string{
+		`a { box-shadow: 0 4px 14px var(--seek-shadow); }`,      // the incident
+		`a { box-shadow: inset 0 0 0 1px var(--seek-shadow); }`, // prefixed keyword too
+		`a { box-shadow: var(--seek-shadow), 0 1px 2px red; }`,  // not alone in the list
+		`a { text-shadow: var(--seek-shadow); }`,                // wrong property
+	} {
+		if probs := cssShadowTokenProblems(around(bad)); len(probs) == 0 {
+			t.Errorf("var(--seek-shadow) 未独占 box-shadow 值却未检出：%s", bad)
+		}
+	}
+	for _, legal := range []string{
+		`a { box-shadow: var(--seek-shadow); }`,
+		`a { box-shadow: var(--seek-shadow) !important; }`,                   // still the whole value
+		`a { box-shadow: var(--seek-shadow-pop); }`,                          // prefix-sharing token is another token
+		`a { box-shadow: inset 0 0 0 1px var(--seek-cta); }`,                 // token nests inside another value
+		"/* never write 0 4px 14px var(--seek-shadow) */\na { color: red; }", // prose in a comment
+		`a::before { content: "var(--seek-shadow)"; }`,                       // inside a string
+	} {
+		if probs := cssShadowTokenProblems(around(legal)); len(probs) > 0 {
+			t.Errorf("合法用法被误报：%s → %s", legal, strings.Join(probs, "; "))
+		}
+	}
+}
+
 // TestWeb_PageStructureGuard is the GOOD state: the embedded page
 // as shipped satisfies every group. The paired Detect* tests
 // prove each group goes red on constructed corruption — two states
@@ -543,6 +662,7 @@ func TestWeb_PageStructureGuard(t *testing.T) {
 		{"id-uniqueness", idUniquenessProblems},
 		{"key-components", keyComponentProblems},
 		{"css-comment-syntax", cssSlashCommentProblems},
+		{"css-shadow-token", cssShadowTokenProblems},
 	} {
 		if probs := g.check(webPage); len(probs) > 0 {
 			t.Errorf("结构守卫 %s 组对当前页面报红（好样本应绿）：%s", g.name, strings.Join(probs, "; "))
