@@ -6,6 +6,13 @@ package main
 // prove the wiring (main.go) honours it — including the startup line
 // that tells a user their ~/AGENTS.md is out of scope, and the fact
 // that no home-level file ever reaches the system prompt.
+//
+// These cases are also the subject of scripts/projectmd-scope-mutation-test.sh:
+// that script rebuilds the PRE-FIX loader and wiring and asserts the two
+// boundary cases go red while the RepoRootFileWins control stays green, so
+// "this test would have caught the regression" is checked mechanically
+// instead of once by hand. Change a test name or a fixture here and that
+// script's expected-fail list must change with it.
 
 import (
 	"bytes"
