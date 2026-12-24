@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/whyiyhw/seek/internal/paths"
 	"github.com/whyiyhw/seek/internal/rpc"
 )
 
@@ -90,6 +91,31 @@ func TestProjectGet(t *testing.T) {
 	}
 	if beta := res.(projectGetResult); beta.AgentsMDPath != "" || beta.HooksTOMLPath != "" {
 		t.Errorf("beta optional paths = %q %q, want absent", beta.AgentsMDPath, beta.HooksTOMLPath)
+	}
+
+	// A project whose recorded root is a SUBDIRECTORY of a working tree
+	// must report the file a session started there would inject — the
+	// repo root's AGENTS.md — not "" from a bare Stat at its own root.
+	// (The old code answered "" here while the prompt carried the file.)
+	subRoot := filepath.Join(env.betaRoot, "src")
+	if err := os.MkdirAll(filepath.Join(env.betaRoot, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(subRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repoMD := filepath.Join(env.betaRoot, "AGENTS.md")
+	if err := os.WriteFile(repoMD, []byte("# beta repo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	subID := paths.ProjectID(subRoot)
+	writeProjectFixture(t, env.home, subID, subRoot, fixtureTime)
+	res, err = env.reg.Dispatch(context.Background(), "project/get", json.RawMessage(fmt.Sprintf(`{"project_id":%q}`, subID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.(projectGetResult); got.AgentsMDPath != repoMD {
+		t.Errorf("subdirectory project agents_md_path = %q, want the repo root's %q", got.AgentsMDPath, repoMD)
 	}
 
 	// hooks.toml appears once it exists on disk.

@@ -11,7 +11,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -151,8 +150,15 @@ func (p *Projects) get(ctx context.Context, params json.RawMessage) (any, error)
 	// appear. Stat failures other than existence are ignored: an
 	// unreadable root must not fail the metadata read.
 	if proj.AbsPath != "" {
-		if _, err := os.Stat(filepath.Join(proj.AbsPath, projectmd.Filename)); err == nil {
-			res.AgentsMDPath = filepath.Join(proj.AbsPath, projectmd.Filename)
+		// Ask the loader rather than Stat <root>/AGENTS.md: agents_md_path
+		// must name the file a session started HERE would inject, and its
+		// scope (repo root, never home) is projectmd's rule, not a second
+		// Stat to keep in step. A bare Stat answered "" for a project
+		// recorded at a subdirectory of a working tree, while that
+		// session's prompt carried the repo root's file. The read is
+		// bounded (64 KB) and only this introspection method pays it.
+		if pm, err := projectmd.Load(proj.AbsPath); err == nil && pm.Path != "" {
+			res.AgentsMDPath = pm.Path
 		}
 		hooks := paths.ProjectHooksToml(proj.AbsPath)
 		if _, err := os.Stat(hooks); err == nil {

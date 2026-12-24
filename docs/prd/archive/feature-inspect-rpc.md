@@ -61,7 +61,7 @@ seek 长期路线图（用户口述）：**未来要做应用**——桌面 / �
 | `memory/get` | `{project_id?, name}` | `{name, kind, body, mtime, links: [...]}` | 完整 markdown body。✅W4.3（body→content；links 无对应不造） |
 | `memory/projects` | — | `[{project_id, root, last_active_at}]` | 跨项目 memory 入口枚举。✅W4.3（newest-LastSeen 序） |
 | `project/list` | — | `[{project_id, root, sessions: int, memories: int}]` | 已知项目枚举（`~/.seek/projects/`）。✅W4.3 |
-| `project/get` | `{project_id}` | `{root, agents_md_path?, hooks_toml_path?, ...}` | 单项目元数据。✅W4.3 |
+| `project/get` | `{project_id}` | `{root, agents_md_path?, hooks_toml_path?, ...}` | 单项目元数据。✅W4.3（**agents_md_path 由 `projectmd.Load(root)` 现算**，2026-12-24：原实现只 Stat `<root>/AGENTS.md`，项目根记在子目录时答 `""` 而该处会话的 prompt 里其实有 repo 根的 AGENTS.md） |
 | `hooks/list` | `{project_id?}` | `[{name, event, command, source}]` | 已配置 hooks（解析 hooks.toml）。✅W4.6（project+user 合并按 dispatch 序；不跑 trust gate / bash -n，静态跳过经 audit 呈现；tool/timeout_ms） |
 | `hooks/audit/tail` | `{from_ts?, follow?: bool, project_id?}` | `[{ts, event, tool, ...}]` *或*流式 | 非 follow 一次返回。✅W4.6 一次性口径（follow:true → -32602 明拒；limit 默认 100/上限 1000 tail；project_id 经 session header CWD 归属）。**follow 面已交付（2026-11-20，W5 c_xz2bey）：`GET /events?topic=hooks`，帧=审计行 verbatim；follow:true 改指路该 topic，§6 #6/#7 收口** |
 | `stats/cache` | `{sid?}` | `cache.Tracker.Cumulative() 全字段` | sid 缺省 = 当前 session。✅W4.3（口径改盘侧：header cumulative Usage + hit_ratio；缺省 = 最新 session） |

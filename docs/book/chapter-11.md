@@ -323,11 +323,12 @@ func loadEmbedded(set *Set) (int, []error) {
 ```go
 // internal/projectmd/projectmd.go
 const Filename = "AGENTS.md"
+const gitMarker = ".git"    // 项目根的标记；到它就停
 const maxAscend = 5
 const maxBytes  = 64 * 1024
 ```
 
-启动时从 cwd 向上找 `AGENTS.md`，找到第一个就停，最多向上爬 5 层。文件内容 ≤ 64 KB 全注入，超出截断。
+启动时从 cwd 向上找 `AGENTS.md`，找到第一个就停，最多 5 层，且不越过所在项目的根、不进入 `~`。文件内容 ≤ 64 KB 全注入，超出截断。
 
 注入点是 system prompt 的尾部：
 
@@ -368,24 +369,27 @@ seek 只读 `AGENTS.md`，不读 `CLAUDE.md` / `.cursorrules`，是有意的：
 
 这是一个"少做事，做对"的设计姿态。
 
-### 向上爬到根目录
+### 向上爬，但只在项目里
 
 ```go
-for i := 0; i < maxAscend; i++ {
+// 先定边界：cwd 之上最近的 .git（目录或文件）就是项目根
+limit := projectLimit(start, home)   // 扫到 home 即止；没 marker 就没有根
+for range maxAscend {
     candidate := filepath.Join(dir, Filename)
     data, err := os.ReadFile(candidate)
-    if err == nil {
-        return shape(candidate, data), nil
-    }
+    if err == nil { return shape(candidate, data), nil }
+    if limit != "" && sameDir(dir, limit) { break }  // 越过项目根 = 别人的项目
     parent := filepath.Dir(dir)
-    if parent == dir { break }   // 到文件系统根
+    if parent == dir { break }                       // 到文件系统根
     dir = parent
 }
 ```
 
-如果用户在 `<repo>/src/auth/internal/jwt/` 下启动 seek，向上爬 5 层到 `<repo>`，找到 `AGENTS.md`——和在 repo 根目录启动效果一样。
+如果用户在 `<repo>/src/auth/internal/jwt/` 下启动 seek，向上爬到 `<repo>`（`.git` 所在），找到 `AGENTS.md`——和在 repo 根目录启动效果一样。
 
-为什么限 5 层？让 seek 不会在深嵌套路径下扫到文件系统根。理论上更深一点也行，但 5 层覆盖了 99% 的真实项目结构，再深的项目极少见。
+但爬取多了两道**对象边界**：到了 `.git` 就停，父目录的 `AGENTS.md` 属于别人；`~` 不搜不越（就算 `~` 是个 dotfiles 仓库），被拒的 `~/AGENTS.md` 会在启动时点出来并指向 `~/.seek/soul.md`——跨项目的规矩那是唯一的位置，它有 token 上限、也有唯一写入者。没有 `.git` 的普通目录维持原规则（5 层内最近者胜）；人就坐在 `~` 里时，那份文件是 cwd 自己的，照读。路径比较用解析后的物理路径，否则 macOS 上 `/tmp` 与 `/private/tmp` 会把 home 停步绕过去。
+
+为什么还要限 5 层？边界之外再兜一层，避免深路径下的长 fd 链。5 层覆盖 99% 的真实项目结构。
 
 ### 64 KB 截断
 

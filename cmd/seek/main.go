@@ -994,7 +994,8 @@ func run() error {
 	}
 	tracker := cache.New()
 
-	// Project-level AGENTS.md, if present. Walks up from cwd. Failures
+	// Project-level AGENTS.md, if present. Confined to the working
+	// directory's own project (up to the working-tree root). Failures
 	// (permission denied on a real file) are reported but non-fatal —
 	// the rest of seek still works without project instructions.
 	// --isolated subsumes --no-project-md: one switch, one audit point.
@@ -1003,6 +1004,17 @@ func run() error {
 		pm, perr := projectmd.Load(cwd)
 		if perr != nil {
 			fmt.Fprintln(os.Stderr, "project-md:", perr)
+		}
+		if pm.Skipped != "" {
+			// A home-level AGENTS.md is out of scope by design; say so
+			// rather than let a user wonder why their file does nothing.
+			// ~/.seek/soul.md is where cross-project rules live.
+			hint := "~/.seek/soul.md"
+			if soul, serr := paths.Soul(); serr == nil {
+				hint = soul
+			}
+			fmt.Fprintf(os.Stderr, "project-md: ignoring %s (home is not a project; cross-project rules belong in %s)\n",
+				pm.Skipped, hint)
 		}
 		projMD = pm
 	}
