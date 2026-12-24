@@ -77,6 +77,12 @@ seek memory archive <name> --reason "..."
 | M Archive | `~/.seek/projects/<project-hash>/archived.jsonl` | JSONL, stale entries moved here |
 | M Index | Injected into system prompt at session start | Generated from `memory.jsonl`, inactive entries excluded |
 
+## Where cross-project rules go (`~/AGENTS.md` is not one)
+
+`AGENTS.md` is **project-scoped**: seek reads it from the working directory or, with a `.git` entry above, up to that working-tree root — never past it, and never by climbing into `~` (a dotfiles repo at home does not make home a project). Running *in* home is not climbing into it, so `~/AGENTS.md` is read then as the cwd's own file, like anywhere else.
+
+A cross-project rule dropped in `~/AGENTS.md` therefore does nothing from every other directory, and seek says so at startup (`project-md: ignoring ...`) rather than leaving it silently inert. The supported place is the L layer below: it has a token budget (~450 for the injected `## Stable` section) and exactly one writer, `seek -dream`.
+
 ## Forgetting (decay-score GC)
 
 M entries have a decay score that drops with time and low recall activity. The GC pass runs at session start:
