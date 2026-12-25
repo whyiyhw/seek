@@ -480,6 +480,8 @@ acp: mcp closed 1 server(s)
 
 **与打断的区别**：客户端若先发 `session/cancel` 再发新 prompt（Zed 的常见做法），那是**它自己的选择**——seek 老实停在 `cancelled`。轮内输入只在客户端**不** cancel、直接发第二条 prompt 时生效。
 
+**客户端侧先要申报**（2026-12-25 实测，getpaseo/paseo#14774）：Paseo 只有在 provider 注册里声明 `acpOptions.deferTurnOnRunningTools` 时才协商出 `prompt.steer`（`packages/plugin/src/server/acp.ts` 与 `acp-internal/connection.ts` 的 supported 列表都由这个字段派生），随后才把用户那第二条消息以 `delivery:"steer"` 发出来（`steerPendingPrompt` 再放宽到「两条 prompt 同时在飞」）；不声明时它的 daemon 走「interrupt 一次 + 收到新 prompt」——线上就是「follow-up 把正在跑的轮次打断」。本机插件线路（`~/.paseo/local-plugins/seek-provider/index.server.ts`）现在只传 `perModelThinkingOptions`，所以这条通道在 Paseo 侧是关的，seek 侧再完备也用不上。config-only 的 `extends:"acp"` provider 是另一套通用客户端，它没有 steer 方法，仅给配置 schema 加键不会生效。seek 这一半由真二进制 e2e 钉住（`cmd/seek/acp_steer_e2e_test.go`）：跟随 prompt 的应答先于原轮响应、`injected` 帧先于自己的响应、原轮仍 `end_turn` 且下一次请求在工具结果之后带上注入文本、`session/cancel` 仍打中原来那一轮而队列里的文本随轮次作废。
+
 ---
 
 ### 5.9 bash 走客户端终端 / Terminal channel（卡 c_jvz5cu）
