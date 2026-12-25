@@ -480,6 +480,8 @@ acp: mcp closed 1 server(s)
 
 **与打断的区别**：客户端若先发 `session/cancel` 再发新 prompt（Zed 的常见做法），那是**它自己的选择**——seek 老实停在 `cancelled`。轮内输入只在客户端**不** cancel、直接发第二条 prompt 时生效。
 
+**客户端侧先要申报**（2026-12-25 实测，getpaseo/paseo#14774）：Paseo 只有在 provider 注册里声明 `acpOptions.deferTurnOnRunningTools` 时才协商出 `prompt.steer`（`packages/plugin/src/server/acp.ts` 与 `acp-internal/connection.ts` 的 supported 列表都由这个字段派生），随后才把用户那第二条消息以 `delivery:"steer"` 发出来（`steerPendingPrompt` 再放宽到「两条 prompt 同时在飞」）；不声明时它的 daemon 走「interrupt 一次 + 收到新 prompt」——线上就是「follow-up 把正在跑的轮次打断」。本机插件线路（`~/.paseo/local-plugins/seek-provider/index.server.ts`）现在只传 `perModelThinkingOptions`，所以这条通道在 Paseo 侧是关的，seek 侧再完备也用不上。config-only 的 `extends:"acp"` provider 是另一套通用客户端，它没有 steer 方法，仅给配置 schema 加键不会生效。seek 这一半由真二进制 e2e 钉住（`cmd/seek/acp_steer_e2e_test.go`）：跟随 prompt 的应答先于原轮响应、`injected` 帧先于自己的响应、原轮仍 `end_turn` 且下一次请求在工具结果之后带上注入文本、`session/cancel` 仍打中原来那一轮而队列里的文本随轮次作废。
+
 ---
 
 ### 5.9 bash 走客户端终端 / Terminal channel（卡 c_jvz5cu）
@@ -511,6 +513,8 @@ acp: mcp closed 1 server(s)
 **模型侧无感**：只有「前台 + runner 提供 + 未挂 OS sandbox」才外委；deny 守卫 / 权限 / 参数校验 / 后台任务分支**一律本地跑**。结果字符串由**同一个 formatter**（`bash.go` 的 `formatResult`）产出（`$ cmd` + `(exit=N, elapsed=…)` + output + hint + sandbox 段），所以本地和终端两条路逐字节同形——唯 `elapsed` 是真实时钟。
 
 **熔断（永久，按会话）**：`terminal/create` 任何失败（-32601 / 超时 / 断线 / 别的客户端错误）→ stderr 一行 `acp: terminal channel disabled for this session: …`，此后该会话每个 bash 都本地跑，回合绝不失败。**create 成功之后不再允许回退本地**——命令已经在客户端跑起来了，再本地跑一次就是重复执行副作用；后续步骤（wait/output/kill）尽力而为，runner 仍报 handled。（平台闸不触发熔断：没有 `env` 是平台限制不是客户端故障。）
+
+**Paseo 插件线路这一道闸过不去（2026-12-25 复核，c_zo7iao）**：本机 seek 挂的是插件线路（§5.7 末），它的 `initialize` 手写 `clientCapabilities:{elicitation:{form:{}}}`——`terminal` 与 `session.compaction` 都不在线上，于是终端车道与压缩标记车道在这条线路上**结构性不可达**（17/17 真实握手 `terminal/*` 0 帧、`compaction_update` 0 帧，压缩提示退化成可见的 `agent_message_chunk`）。已并入上游 getpaseo/paseo#14774；装上新版后跑一轮含 bash 与一次压缩的会话，用 `bash scripts/acp-paseo-capability-check.sh <SEEK_ACP_LOG>` 判（三项：握手带 `terminal`+`session.compaction`、`terminal/*` ≥1 帧、`compaction_update` ≥1 帧）。注意只补申报不补 handler 更糟：内嵌 SDK 对无 handler 的请求回 `{result:null}` 而非 -32601，seek 读成 `no terminalId` 当场熔断回本地。
 
 **车道闸**：runner 只在 `runACP`（`main.go` 的 `acpLane == true`）里装。TUI / print / rpc / benchmark / goal 车道 `terminals` 为 nil、`goalBash` 无 runner——零行为变化。`--no-save` 下照常（terminal 通道不依赖 store）。
 
