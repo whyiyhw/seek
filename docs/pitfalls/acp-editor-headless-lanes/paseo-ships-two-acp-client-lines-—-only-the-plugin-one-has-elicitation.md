@@ -1,6 +1,6 @@
 ### Paseo 两条 ACP 线路：能力按「线路 + 注册行」协商，且必须与 handler 成对
 - **Saw**: 内置线有 `terminal:true` 无 elicitation；插件线 `connection.js:501` 手写 `{elicitation:{form:{}}}`，把前者整张丢掉（stable 与 nightly 同）——17/17 握手全是这一个字面量，`terminal/*`、`compaction_update` 各 0 帧。`prompt.steer` 同理：0.22.4 有 `deferTurnOnRunningTools` 无 `steerPendingPrompt`；`steer()` 硬要 `active.deferred`，而 seek 的 `tool_call` 轮末前就关账，follow-up 恒走 `interrupt()`（实测 steer 在原轮响应后 3 ms 才发第二帧）。
-- **Why**: 两条线各手写一张表，而申报须与 handler 成对——内嵌 SDK 对无 handler 的 request 回 `{result:null}`（非 -32601），`ParseCreateTerminalResult` 读成 `no terminalId` 即熔断回本地；插件线有 `compaction_update` handler、无 terminal 五方法。`prompt.steer` 只由注册行 `deferTurnOnRunningTools` 派生（`acp.ts:153`），未协商即替换非叠加。
+- **Why**: 两条线各手写一张表，而申报须与 handler 成对——内嵌 SDK 对无 handler 的 request 回 `{result:null}`（非 -32601），`ParseCreateTerminalResult` 读成 `no terminalId` 即熔断回本地；插件线有 `compaction_update` handler、无 terminal 五方法。`prompt.steer` 只由注册行 `deferTurnOnRunningTools` 派生，未协商即替换非叠加。
 - **Fix**: seek 走本地插件 `runAcpProvider`，provider 配置只留 `{label,env}`；报上游 #14774，回归闸 `scripts/acp-paseo-capability-check.sh`。**暂不**加 `deferTurnOnRunningTools`——0.22.4 上加了只把干净排队换成「失败一次再替换」（§5.8）；注入/cancel 由 `acp_steer_e2e_test.go` 钉住。
 - **Lesson**: 三问：config 到哪条线、协商表由哪个注册字段派生、**已发布 bundle** 有没有那段。源码有实现 ≠ 机器上那个版本有；能力与 handler 不成对时补申报比不申报更糟。
 - **Refs**: getpaseo/paseo#14774, `docs/guide-zed.md` §5.7 §5.8 §5.9, `docs/evidence/c_zo7iao/evidence.md`, `scripts/acp-paseo-capability-check.sh`, `cmd/seek/acp_steer_e2e_test.go`, `cmd/seek/acp_terminal.go`, c_7bqiq5 c_zo7iao
