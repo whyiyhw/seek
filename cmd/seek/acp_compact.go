@@ -145,6 +145,91 @@ func (b *acpBackend) compactNotice(sessionID, compactID, status, text string, se
 	}})
 }
 
+// compactRun is one compaction attempt's wording plus its audit label.
+// Every surface the attempt speaks through takes its text from here, so the
+// turn-end judgement and the in-band "/compact" verb cannot drift apart —
+// they also share ONE implementation (compactNow, card c_bhoej5).
+type compactRun struct {
+	// status is the PreCompact trigger and the stderr label ("auto" /
+	// "manual"); hooks and operators match on it.
+	status string
+	// start is the in_progress notice.
+	start string
+	// done is the completed notice; one %s — the archive id.
+	done string
+	// fail is the failed notice.
+	fail string
+}
+
+// autoCompactRun is the wording of the turn-end judgement firing.
+func autoCompactRun(used, at int) compactRun {
+	return compactRun{
+		status: "auto",
+		start:  fmt.Sprintf("Context reached %d tokens (auto-compact at %d). The answer above is complete; summarising the conversation for your next message (usually under a minute)…", used, at),
+		done:   "Context compacted. This turn is finished — nothing was interrupted and nothing will auto-resume; your next message continues from the summary. Full history archived as session %s.",
+		fail:   "Auto-compact failed. This turn is finished; your next message continues the conversation unchanged.",
+	}
+}
+
+// compactNow summarises the live history and swaps it for the bootstrap pair
+// in place, synchronously — the ONE implementation behind both maybeAutoCompact
+// and runCompactCommand. It reports every outcome through the notice channel
+// (in_progress → completed / failed / cancelled) and returns the reason when
+// nothing was rewritten, so each caller words its own verdict. Callers have
+// already established the prerequisites (store, live session, history length).
+func (b *acpBackend) compactNow(ctx context.Context, sessionID string, run compactRun, sendU func(acp.SessionUpdate)) error {
+	id := b.newCompactID(sessionID)
+	b.setCompacting(true)
+	defer b.setCompacting(false)
+	b.compactNotice(sessionID, id, acp.CompactionInProgress, run.start, sendU)
+	b.hooks.NotifyPreCompact(ctx, hooks.PreCompactEvent{Trigger: run.status})
+
+	sumCtx, cancel := context.WithTimeout(ctx, summariseCeiling)
+	defer cancel()
+	summary, usage, err := b.ag.Summarise(sumCtx)
+	if ctx.Err() != nil { // the user cancelled while the summary was in flight
+		fmt.Fprintf(os.Stderr, "acp: %s compaction cancelled with the turn (session left unchanged)\n", run.status)
+		b.compactNotice(sessionID, id, acp.CompactionCancelled, "", sendU)
+		return ctx.Err()
+	}
+	if err != nil {
+		b.warnCompact(sessionID, id, run, sendU, err)
+		return err
+	}
+
+	// Work on a copy of the slot, then write back ONLY the fields the
+	// compaction owns, under mu. session/new runs in the read loop without
+	// the turn gate (see the acpBackend.mu invariant): a FIRST session/new
+	// landing while InPlace does its I/O writes the slot's CWD / Effort, and
+	// a whole-struct write-back would silently undo that.
+	b.mu.Lock()
+	live := *b.sess
+	b.mu.Unlock()
+	live.Model = b.ag.Model()
+	live.Effort = b.ag.Effort()
+	archive, err := compact.InPlace(&live, b.store, b.ag, summary)
+	if archive == nil {
+		b.warnCompact(sessionID, id, run, sendU, err)
+		return err
+	}
+	b.mu.Lock()
+	b.sess.Messages = live.Messages
+	b.sess.ParentID = live.ParentID
+	b.sess.Title = live.Title
+	b.sess.Turns, b.sess.ToolCalls, b.sess.Usage = live.Turns, live.ToolCalls, live.Usage
+	b.mu.Unlock()
+	// The meter's crossing memory belongs to the history that was just
+	// replaced; the compacted session's next crossing must alert again.
+	b.ctxMeter.reset()
+	if err != nil { // archive safe, live file stale until the next save
+		fmt.Fprintf(os.Stderr, "acp: warning: %v\n", err)
+	}
+	fmt.Fprintf(os.Stderr, "acp: compacted session %s: full history archived as %s (%d prompt + %d completion tokens)\n",
+		live.ID, archive.ID, usage.PromptTokens, usage.CompletionTokens)
+	b.compactNotice(sessionID, id, acp.CompactionCompleted, fmt.Sprintf(run.done, archive.ID), sendU)
+	return nil
+}
+
 // maybeAutoCompact judges the configured trigger against last (the final
 // TurnEnd usage of the prompt that just completed) and, when it fires,
 // compacts the live session in place. Callers invoke it only on a turn
@@ -166,62 +251,15 @@ func (b *acpBackend) maybeAutoCompact(ctx context.Context, sessionID string, las
 	if len(b.ag.Messages()) <= 2 { // [system, one user msg]: nothing to summarise
 		return
 	}
-
-	id := b.newCompactID(sessionID)
-	b.compactNotice(sessionID, id, acp.CompactionInProgress, fmt.Sprintf("Context reached %d tokens (auto-compact at %d). The answer above is complete; summarising the conversation for your next message (usually under a minute)…", used, at), sendU)
-	b.hooks.NotifyPreCompact(ctx, hooks.PreCompactEvent{Trigger: "auto"})
-
-	sumCtx, cancel := context.WithTimeout(ctx, summariseCeiling)
-	defer cancel()
-	summary, usage, err := b.ag.Summarise(sumCtx)
-	if ctx.Err() != nil { // the user cancelled while the summary was in flight
-		fmt.Fprintf(os.Stderr, "acp: auto-compact cancelled with the turn (session left unchanged)\n")
-		b.compactNotice(sessionID, id, acp.CompactionCancelled, "", sendU)
-		return
-	}
-	if err != nil {
-		b.warnCompact(sessionID, id, sendU, err)
-		return
-	}
-
-	// Work on a copy of the slot, then write back ONLY the fields the
-	// compaction owns, under mu. session/new runs in the read loop without
-	// the turn gate (see the acpBackend.mu invariant): a FIRST session/new
-	// landing while InPlace does its I/O writes the slot's CWD / Effort, and
-	// a whole-struct write-back would silently undo that.
-	b.mu.Lock()
-	live := *b.sess
-	b.mu.Unlock()
-	live.Model = b.ag.Model()
-	live.Effort = b.ag.Effort()
-	archive, err := compact.InPlace(&live, b.store, b.ag, summary)
-	if archive == nil {
-		b.warnCompact(sessionID, id, sendU, err)
-		return
-	}
-	b.mu.Lock()
-	b.sess.Messages = live.Messages
-	b.sess.ParentID = live.ParentID
-	b.sess.Title = live.Title
-	b.sess.Turns, b.sess.ToolCalls, b.sess.Usage = live.Turns, live.ToolCalls, live.Usage
-	b.mu.Unlock()
-	// The meter's crossing memory belongs to the history that was just
-	// replaced; the compacted session's next crossing must alert again.
-	b.ctxMeter.reset()
-	if err != nil { // archive safe, live file stale until the next save
-		fmt.Fprintf(os.Stderr, "acp: warning: %v\n", err)
-	}
-	fmt.Fprintf(os.Stderr, "acp: compacted session %s: full history archived as %s (%d prompt + %d completion tokens)\n",
-		live.ID, archive.ID, usage.PromptTokens, usage.CompletionTokens)
-	b.compactNotice(sessionID, id, acp.CompactionCompleted, fmt.Sprintf("Context compacted. This turn is finished — nothing was interrupted and nothing will auto-resume; your next message continues from the summary. Full history archived as session %s.", archive.ID), sendU)
+	b.compactNow(ctx, sessionID, autoCompactRun(used, at), sendU)
 }
 
 // warnCompact reports a failed attempt on stderr and, briefly, to the
 // client. The session was left unchanged; the next completed turn judges
 // the trigger again.
-func (b *acpBackend) warnCompact(sessionID, compactID string, sendU func(acp.SessionUpdate), err error) {
-	fmt.Fprintf(os.Stderr, "acp: warning: auto-compact failed (session left unchanged): %v\n", err)
-	b.compactNotice(sessionID, compactID, acp.CompactionFailed, "Auto-compact failed. This turn is finished; your next message continues the conversation unchanged.", sendU)
+func (b *acpBackend) warnCompact(sessionID, compactID string, run compactRun, sendU func(acp.SessionUpdate), err error) {
+	fmt.Fprintf(os.Stderr, "acp: warning: %s compaction failed (session left unchanged): %v\n", run.status, err)
+	b.compactNotice(sessionID, compactID, acp.CompactionFailed, run.fail, sendU)
 }
 
 // armMidTurnCompact switches mid-turn compaction on for the ACP lane. It is

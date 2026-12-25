@@ -3591,6 +3591,10 @@ type acpBackend struct {
 	// noticeSeq mints the messageId of each visible stop notice
 	// (acp_maxturns.go) so successive notices never share an id.
 	noticeSeq int
+	// compacting records that a compaction is summarising right now. Read by
+	// the mid-turn "/compact" refusal (acp_compact_cmd.go) on the read loop
+	// while the turn goroutine writes it — hence mu, not the gate.
+	compacting bool
 	// The slot invariant (why mu reaches into b.sess, which the turn
 	// side already serialises via the gate): session/new is dispatched
 	// INLINE in the read loop without the turn gate, so its reads of
@@ -4723,6 +4727,12 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 	// anchored at session/new (D-1) so this is the project root.
 	cwd, _ := os.Getwd()
 	text, images, files := buildACPPromptText(ctx, b.ag.Model(), resourceCwd(st, cwd), p, b.route, b.froute)
+	// A builtin lane verb ("/compact") is answered by the lane itself: it
+	// never becomes a model turn (acp_compact_cmd.go, card c_bhoej5).
+	if acpBuiltinCommand(text) {
+		turnStop(acp.FrameStopEndTurn, b.runCompactCommand(ctx, p.SessionID, images, files, sendU), "")
+		return acp.PromptResult{StopReason: acp.StopEndTurn}, nil
+	}
 	// An advertised skill command ("/<skill> task") becomes the TUI's
 	// /skill use text; anything else passes through byte-for-byte.
 	text = acpExpandSkillCommand(text, b.skills)
@@ -5137,6 +5147,17 @@ func (b *acpBackend) PromptDuringTurn(_ context.Context, p acp.PromptParams, sen
 		}
 	}
 	text, scan := joinACPSegments(segs, nil)
+	// A builtin lane verb arriving mid-turn is declined loudly: compaction
+	// rewrites the transcript, and a running turn owns it until it ends
+	// (acp_compact_cmd.go). The visible notice carries the reason; the error
+	// makes the transport answer its between-turns rejection, so no
+	// "injected" frame is ever sent for a prompt that was not injected.
+	if acpBuiltinCommand(text) {
+		stderr, notice := b.midTurnCompactRefusal()
+		fmt.Fprintf(os.Stderr, "acp: /compact declined mid-turn: %s\n", stderr)
+		b.compactVerbNotice(p.SessionID, notice, sendU)
+		return acp.PromptResult{}, errCompactMidTurn
+	}
 	text = acpExpandSkillCommand(text, b.skills)
 	if refs := filerefs.Detect(scan); len(refs) > 0 {
 		return acp.PromptResult{}, fmt.Errorf("mid-turn injection: prompt references %s — documents need a full turn (send it between turns)", refs[0])

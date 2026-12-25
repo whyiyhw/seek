@@ -1276,9 +1276,16 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 			// Surface a visible notice when the completion was cut by
 			// the token limit so the user knows the response is
 			// incomplete rather than seeing a silent truncation.
+			//
+			// The wording names no command (card c_bhoej5): every lane
+			// renders this text, and the one it used to name — /compact —
+			// exists in the TUI only. On the ACP lane that advice pointed
+			// at a verb the client never advertised, while the user's
+			// context sat at 100%. Two moves are lawful everywhere: ask
+			// for a continuation, or start a fresh conversation.
 			if finish == "length" {
 				out <- ErrorEvent{Err: fmt.Errorf(
-					"agent: response truncated (finish_reason=length, max_tokens=%d) — use /compact to free context or ask me to continue",
+					"agent: response truncated (finish_reason=length, max_tokens=%d) — the answer above is incomplete; say \"continue\" to carry on from here, or start a new conversation if the context is full",
 					a.turnMaxTokens())}
 			}
 

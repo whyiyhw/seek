@@ -89,7 +89,7 @@ seek 出现在 **Agent 面板**里，不在 Extensions：
 {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"…","update":{
   "sessionUpdate":"_seek_turn_stop",
   "stopReason":"max_tokens",
-  "detail":"agent: response truncated (finish_reason=length, max_tokens=8192) — use /compact to free context or ask me to continue",
+  "detail":"agent: response truncated (finish_reason=length, max_tokens=8192) — the answer above is incomplete; say \"continue\" to carry on from here, or start a new conversation if the context is full",
   "finishReason":"length"
 }}}
 ```
@@ -237,16 +237,17 @@ wire 形状与参照实现出处：[`docs/prd/archive/feature-paseo-provider.md`
 **计划 / 命令 / 标题三种只走 wire 的通知**（c_zbxkgu，均不改任何 LLM 请求字节）：
 
 - **`plan`**：propose 被批准、`plan(start|complete|skip)` 每次改动、提案被取消，都发一条整表 `plan` 更新（`entries[{content, priority:"medium", status}]`，客户端整表替换）。`skipped` 协议里没有，映射成 `completed` 并在文字后缀 ` (skipped)`；取消 = `entries:[]`。`session/load` 在历史回放**之后**补一条按 transcript 折叠出的当前计划（与 TUI resume 同一个 fold），同时把进程级 plan 工具按该 transcript 重新播种——多会话切换时也一样，否则后续 `plan()` 会改到别的会话的计划上。Paseo 把它渲染成 todo 列表。
-- **`available_commands_update`**：`session/new` / `session/load` **响应之后**发，内容 = 已装 skill（`name` + 描述首行 + `input.hint`）。输入 `/<skill> [任务]` 会被改写成 TUI `/skill use` 提交的同一段文字（`skill.UsePrompt`），模型看不到斜杠；不是已申报 skill 的 `/xxx`（含 `/Users/...` 路径）原样透传。没有 skill 也发空数组——Paseo 收到空批次立刻结束命令等待，不再干等 1.5 s。
+- **`available_commands_update`**：`session/new` / `session/load` **响应之后**发，内容 = 已装 skill（`name` + 描述首行 + `input.hint`）。输入 `/<skill> [任务]` 会被改写成 TUI `/skill use` 提交的同一段文字（`skill.UsePrompt`），模型看不到斜杠；不是已申报 skill 的 `/xxx`（含 `/Users/...` 路径）原样透传。没有 skill 也发空数组——Paseo 收到空批次立刻结束命令等待，不再干等 1.5 s。**唯一的例外是内建动词 `/compact`**：它不进清单（清单只给 skill，免得 picker 里凭空多一行），而是作为 prompt 前缀被车道自己受理——见下条。
 - **`session_info_update`**：首个落盘回合后发 `title`，派生规则与 `session/list` 相同（生成标题 > 首条 user 首行 80 rune 截断）；之后只在标题变化时重发，`session/load` 后也发一次。不跑 TUI 的 LLM 标题生成（付费旁路调用）。
 
-**①选型：为什么首批只协议化 /plan、其余维持 TUI-only**：
+**①选型：为什么只协议化 /plan、/compact 两个动词，其余维持 TUI-only**：
 
 - `/model` —— 已有协议通道（§5.2 configOptions 下拉 + `session/set_config_option`），不重复造。
 - `/yolo` —— 车道姿态，启动期 env `SEEK_ACP_YOLO` 表达（§5.1）。不做会话中翻转：pref 与烤进系统提示的 Mode 标签必须一致（P0-2 的脱钩教训），会话中翻转会把「prompt 说的姿态」和「门实际姿态」拆开。
-- `/compact`、`/reset`、`/new`、`/resume`、`/clear` —— 会话/上下文生命周期在 ACP 下归**客户端**管（`session/new`、`session/load` 就是客户端的动词），band 内再造一套等于一个会话两个主人。（配置了 `auto_compact` 时的**自动**压缩是另一回事：它在服务端原地发生，`sessionId` 不变：回合结束时判一次，一个长工具回合中途越过阈值时也会就地压缩并在同一回合里自动续跑，见 [guide-budget.md](guide-budget.md) §2.5。）
+- `/reset`、`/new`、`/resume`、`/clear` —— 会话/上下文生命周期在 ACP 下归**客户端**管（`session/new`、`session/load` 就是客户端的动词），band 内再造一套等于一个会话两个主人。（配置了 `auto_compact` 时的**自动**压缩是另一回事：它在服务端原地发生，`sessionId` 不变：回合结束时判一次，一个长工具回合中途越过阈值时也会就地压缩并在同一回合里自动续跑，见 [guide-budget.md](guide-budget.md) §2.5。）
+- `/compact` —— **例外，已被协议化**（c_bhoej5）。它仍不进 `available_commands_update`（那是命令 picker，多一行内建动词会永远挂在每个会话上），但车道**受理它作为 prompt 前缀**：`session/prompt` 文本以 `/compact` 开头（end 或空白）时，车道不上模型，直接跑与回合尾触发**同一条**同步原地压缩（`compactNow`，同一 turn gate、同一 notice 通道），回 `end_turn`，`_seek_turn_stop` 的 detail 说明「in place, no model turn」。拒绝口径：`/compact` 之后带附件、`--no-save`（无归档可回退）、已有压缩在跑、历史 ≤2 条短到没得压——都发一条可见 `agent_message_chunk` 说明并回 `end_turn`；**轮内**到达（该会话已有回合在跑）则拒绝并让用户回合结束再发。
 - `/lang`、`/skill`（管理动词）、`/agents`、`/distill` 等 —— TUI 本地 UI/会话状态或人审门（skill 安装铁律），没有客户端可消费的协议形态；真需要时逐个立卡。`/skill use` 例外：它以「每个 skill 一条命令」的形式经 `available_commands_update` 协议化（上一段）。
-- 原则：**ACP 车道不做「prompt 里伪 slash 解析」**——模型不该看到 slash（申报过的 skill 命令是协议自己的命令通道，改写后模型同样看不到斜杠）；凡是「模式/配置」类语义走协议方法（modes / configOptions），凡是「会话生命周期」类语义留在客户端。
+- 原则：**凡是「模式/配置」类语义走协议方法**（modes / configOptions）；凡是「会话生命周期」类语义留在客户端。prompt 里只解析两类前缀：申报过的 skill 命令（协议自己的命令通道，改写后模型看不到斜杠），以及**少数内建动词**（`/compact`）——它们有一个"必须存在"的理由：共用文案（如长度截断提示）会点名它，而每条车道都得能兑现自己打印的动词（c_bhoej5 的教训）。
 
 ### 5.4 图片输入 / Image input（P1-3）
 

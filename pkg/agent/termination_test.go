@@ -86,6 +86,53 @@ func TestPrompt_LengthTruncationIsAdvisory(t *testing.T) {
 	}
 }
 
+// TestPrompt_LengthTruncationNoticeNamesNoCommand pins the wording rule of
+// card c_bhoej5: the notice is rendered by EVERY lane, and a slash verb only
+// exists on some of them. Naming one sent ACP users (Paseo, whose command
+// inventory holds skills only) to a button their client never had while their
+// context sat at 100%. The notice may name moves that work everywhere —
+// "continue", "a new conversation" — and no "/…" at all.
+func TestPrompt_LengthTruncationNoticeNamesNoCommand(t *testing.T) {
+	srv := sseServer(t,
+		`data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"partial answ"}}]}`,
+		``,
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}`,
+		``,
+		`data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`,
+		``,
+		`data: [DONE]`,
+		``,
+	)
+	ag, err := New(Config{
+		Client:       deepseek.New(deepseek.WithAPIKey("t"), deepseek.WithBaseURL(srv.URL)),
+		Model:        deepseek.ModelV41Flash,
+		SystemPrompt: "sys",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notice string
+	for ev := range ag.Prompt(context.Background(), "hi") {
+		if e, ok := ev.(ErrorEvent); ok {
+			notice = e.Err.Error()
+		}
+	}
+	if notice == "" {
+		t.Fatal("no truncation notice")
+	}
+	if strings.Contains(notice, "/compact") || strings.Contains(notice, "/clear") || strings.Contains(notice, "/new") {
+		t.Fatalf("notice names a slash command: %q", notice)
+	}
+	if strings.Contains(notice, "/") {
+		t.Fatalf("notice carries any slash token: %q", notice)
+	}
+	for _, want := range []string{"incomplete", "continue", "new conversation"} {
+		if !strings.Contains(notice, want) {
+			t.Fatalf("notice = %q, want it to offer %q", notice, want)
+		}
+	}
+}
+
 // TestPrompt_AgentEndFinishCarriesSecondTierVocabulary: the
 // second-tier lanes pass provider stop reasons through verbatim, so
 // Anthropic's truncation arrives as "max_tokens" — the length family's
