@@ -539,6 +539,6 @@ acp: mcp closed 1 server(s)
 
    > `SEEK_ACP_LOG` is opt-in and off by default — zero overhead when unset. The real stdio stream is untouched; only a tagged copy is logged.
 
-   每行带前缀 `<UTC 时间戳> pid=<pid> <<|>>`——多个 `seek acp` 指向同一文件时按 pid 区分。**一行就是一帧**（c_jisow4）：stdin 的读不保证按帧对齐，写端按 `\n` 装帧、`<<` 与 `>>` 各自独立缓冲，所以 `tail -1 | jq` 直接可用；进程被 SIGKILL 时正在写的那一帧会丢，正常退出（SIGTERM）会 flush。进程启动时文件超过 **64 MiB** 就改名为 `<path>.1`（覆盖旧的 `.1`）再新开；其他仍开着旧文件的进程继续写进 `.1`，不截断、不报错。
+   每行带前缀 `<UTC 时间戳> pid=<pid> <<|>>`——多个 `seek acp` 指向同一文件时按 pid 区分。**一行就是一帧**（c_jisow4）：stdin 的读不保证按帧对齐，写端按 `\n` 装帧、`<<` 与 `>>` 各自独立缓冲；前缀不是 JSON，按行取帧先剥掉它：`tail -1 /tmp/seek-acp.log | sed -E 's/^[^ ]+ pid=[0-9]+ (<<|>>) //' | jq`。进程被 SIGKILL 时正在写的那一帧会丢；使 `Serve` 返回的退出（stdin EOF 等）会 flush，仅 SIGTERM 而 stdin 未关时不保证（阻塞读 stdin 时 `Serve` 不会返回）。进程启动时文件超过 **64 MiB** 就改名为 `<path>.1`（覆盖旧的 `.1`）再新开；其他仍开着旧文件的进程继续写进 `.1`，不截断、不报错。
 
 3. **dropdown 里没有 seek** → `settings.json` 没被加载：检查 JSON 结构（`agent_servers` 拼写、大括号配对），或 Zed 日志里的 settings parse 错误。

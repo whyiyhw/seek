@@ -247,8 +247,9 @@ func TestTraceLog_TagsBufferIndependently(t *testing.T) {
 	}
 }
 
-// Close flushes a frame still mid-write, so a normal exit (SIGTERM →
-// Serve returns → runACP's deferred Close) does not lose the last frame.
+// Close flushes a frame still mid-write, so an exit that makes Serve
+// return (stdin EOF → runACP's deferred Close) does not lose the last
+// frame; SIGTERM alone with stdin still open does not get there.
 func TestTraceLog_CloseFlushesOpenFrame(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "acp.log")
 	tl, err := OpenTraceLog(p, TraceLogMaxBytes)

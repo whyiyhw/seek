@@ -17,7 +17,8 @@
 // `initialize` frame cut at 64 B became `…{"protoco"` plus a
 // continuation line. A frame is stamped when its last byte arrives; a
 // SIGKILL mid-frame loses that one unterminated frame — the price of
-// frame-aligned lines (a normal exit flushes it, see Close).
+// frame-aligned lines (an exit that makes Serve return — stdin EOF —
+// flushes it via Close; SIGTERM alone with stdin still open does not).
 package acp
 
 import (
@@ -107,9 +108,11 @@ func (l *TraceLog) Printf(format string, args ...any) {
 }
 
 // Close flushes the unterminated frames still buffered, then closes the
-// file; later writes are dropped. A normal exit (SIGTERM → ctx cancel →
-// Serve returns → runACP's deferred Close) therefore keeps a last frame
-// that was mid-write instead of losing it.
+// file; later writes are dropped. An exit that makes Serve return (stdin
+// EOF → runACP's deferred Close) therefore keeps a last frame that was
+// mid-write instead of losing it. SIGTERM alone does not: Serve checks
+// ctx only before Decode, so a signal while blocked reading stdin leaves
+// Serve — and the deferred Close — waiting for the next frame or EOF.
 func (l *TraceLog) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
