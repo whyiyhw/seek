@@ -1,0 +1,9 @@
+2026-12-25T21:10:56.650Z pid=65955 === seek acp start cwd=/private/tmp/jisow4-ws ===
+2026-12-25T21:10:56.650Z pid=66017 === seek acp start cwd=/private/tmp/jisow4-ws ===
+2026-12-25T21:10:56.650Z pid=65965 === seek acp start cwd=/private/tmp/jisow4-ws ===
+2026-12-25T21:10:56.650Z pid=65974 === seek acp start cwd=/private/tmp/jisow4-ws ===
+2026-12-25T21:10:56.650Z pid=66017 << {"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"paseo","title":"Paseo","version":"0.22.4"}}}
+2026-12-25T21:10:56.650Z pid=65965 << {"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"paseo","title":"Paseo","version":"0.22.4"}}}
+2026-12-25T21:10:56.650Z pid=65955 << {"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"paseo","title":"Paseo","version":"0.22.4"}}}
+2026-12-25T21:10:56.650Z pid=65974 << {"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"paseo","title":"Paseo","version":"0.22.4"}}}
+2026-12-25T21:10:56.650Z pid=65991 === seek acp start cwd=/private/tmp/jisow4-ws ===

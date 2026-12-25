@@ -11,13 +11,15 @@
 #   ③ ≥1 `sessionUpdate:"compaction_update"` outbound frame (the typed
 #      compaction marker instead of the plain-text fallback)
 #
-# WHY a script: the reading is not greppable. TraceLog prefixes every
-# write(2) chunk, so one JSON frame spans several lines and a line-wise
-# grepper silently drops the big frames (the very pitfall recorded as
-# "SEEK_ACP_LOG lines are not frames"). This reassembles per (pid,
-# direction) before judging, and it also separates the two readings that
-# look alike on the wire: `terminal/*` frames the AGENT sends (seek→client)
-# vs. the word "terminal" merely appearing inside a model's own thought.
+# WHY a script: the reading is not greppable. Logs written by binaries
+# before c_jisow4 are the shape this handles: TraceLog then prefixed every
+# write(2) chunk, so one JSON frame spanned several lines and a line-wise
+# grepper silently dropped the big frames (the very pitfall recorded as
+# "SEEK_ACP_LOG lines are not frames"); reassembly is kept for old logs.
+# This reassembles per (pid, direction) before judging, and separates
+# the two readings that look alike on the wire: `terminal/*` frames the
+# AGENT sends (seek→client) vs. the word "terminal" merely appearing
+# inside a model's own thought.
 #
 # DIRECTION: the trace tag is `<<` inbound (client→seek, e.g. `initialize`)
 # and `>>` outbound (seek→client, e.g. `terminal/create` and every
@@ -61,7 +63,9 @@ MAX_BUFFER = 256 * 1024
 
 
 def frames(path):
-    """Reassemble protocol frames; TraceLog prefixes write(2) chunks."""
+    """Reassemble protocol frames. Binaries before c_jisow4 prefix each
+    write(2) chunk, so a frame can span lines there; newer logs are one
+    frame per line and pass through unchanged. Kept for the older logs."""
     buf = {}
     with open(path, "rb") as f:
         for raw in f:
