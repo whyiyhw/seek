@@ -149,14 +149,20 @@ type MCPCapabilities struct {
 	SSE  bool `json:"sse,omitempty"`
 }
 
-// SessionCapabilities is the ACP sessionCapabilities object. Only the
-// list sub-capability is served (session/delete is not — deleting
-// transcripts is a TUI/filesystem action, and advertising it would
-// invite a client to yank history the store still references).
+// SessionCapabilities is the ACP sessionCapabilities object. list and
+// close are served; session/delete is not (deleting transcripts is a
+// TUI/filesystem action, and advertising it would invite a client to
+// yank history the store still references — close frees memory only,
+// see close.go).
 type SessionCapabilities struct {
 	// List is `sessionCapabilities.list`: nil = not advertised;
 	// non-nil (an empty object on the wire) = session/list is served.
 	List *SessionListCapabilities `json:"list,omitempty"`
+	// Close is `sessionCapabilities.close`: nil = not advertised;
+	// non-nil ({} on the wire) = session/close is served and frees the
+	// in-memory session entry (close.go, card c_qi3l36). Paseo gates
+	// its closeLoadedSession on exactly this field.
+	Close *SessionCloseCapabilities `json:"close,omitempty"`
 }
 
 // SessionListCapabilities is the ACP schema's list sub-capability —
@@ -932,6 +938,39 @@ func (s *Server) dispatch(ctx context.Context, req request) {
 			SessionID: p.SessionID,
 			Update:    CurrentModeUpdate{SessionUpdate: "current_mode_update", CurrentModeID: p.ModeID},
 		})
+		s.reply(req.ID, struct{}{})
+	case "session/close":
+		// Frees the agent-side session entry (close.go, card c_qi3l36).
+		// Between turns only: closing while a prompt runs would pull the
+		// session state out from under the turn — same rule and same
+		// -32000 answer as session/load / set_mode / set_config_option
+		// (any session's turn: the machine is shared).
+		//
+		// The response is the schema's empty object: CloseSessionResponse
+		// carries _meta only, so `{}` is the whole payload. An id the
+		// backend does not know is -32000 ("unknown session"), the same
+		// distinction session/load draws between "method missing" and
+		// "that session failed".
+		var p CloseSessionParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			s.replyErr(req.ID, -32602, "bad close params: "+err.Error())
+			return
+		}
+		cl, ok := s.backend.(SessionCloser)
+		if !ok {
+			// Backend without close support: the standard unknown-method
+			// answer, not a server error — the same arm as set_mode.
+			s.replyErr(req.ID, -32601, "method not handled: session/close (no session close support)")
+			return
+		}
+		if s.anyBusy() {
+			s.replyErr(req.ID, -32000, "session/close rejected: a prompt is in flight (close between turns)")
+			return
+		}
+		if err := cl.CloseSession(p); err != nil {
+			s.replyErr(req.ID, -32000, err.Error())
+			return
+		}
 		s.reply(req.ID, struct{}{})
 	case "session/cancel":
 		var p struct {
