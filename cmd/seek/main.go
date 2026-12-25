@@ -4730,8 +4730,21 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 	// A builtin lane verb ("/compact") is answered by the lane itself: it
 	// never becomes a model turn (acp_compact_cmd.go, card c_bhoej5).
 	if acpBuiltinCommand(text) {
-		turnStop(acp.FrameStopEndTurn, b.runCompactCommand(ctx, p.SessionID, images, files, sendU), "")
-		return acp.PromptResult{StopReason: acp.StopEndTurn}, nil
+		detail := b.runCompactCommand(ctx, p.SessionID, images, files, sendU)
+		if ctx.Err() == nil {
+			turnStop(acp.FrameStopEndTurn, detail, "")
+			return acp.PromptResult{StopReason: acp.StopEndTurn}, nil
+		}
+		// The client cancelled (or the driver's deadline ran out) while the
+		// /compact summariser was in flight. Same verdict the ordinary turn
+		// path gives below: cancelled; a deadline names silent_timeout. The
+		// session was left untouched and detail does not say "failed".
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			turnStop(acp.FrameStopSilentTimeout, detail, "")
+		} else {
+			turnStop(acp.FrameStopCancelled, detail, "")
+		}
+		return acp.PromptResult{StopReason: acp.StopCancelled}, nil
 	}
 	// An advertised skill command ("/<skill> task") becomes the TUI's
 	// /skill use text; anything else passes through byte-for-byte.

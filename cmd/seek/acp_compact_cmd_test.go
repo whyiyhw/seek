@@ -211,10 +211,122 @@ func TestACPCompactVerb_AlreadyCompactingRefused(t *testing.T) {
 	if n := up.summaries.Load(); n != 1 {
 		t.Fatalf("summariser called %d times, want 1 (the second attempt must not start)", n)
 	}
+	// The transport-road too: a "/compact" arriving while the gate is held
+	// reaches PromptDuringTurn, whose isCompacting branch must decline it
+	// loudly (error + visible notice) and start no second summariser.
+	mid := &compactRec{}
+	if _, err := b.PromptDuringTurn(context.Background(), acp.PromptParams{
+		SessionID: sid,
+		Prompt:    []acp.ContentBlock{{Type: "text", Text: "/compact"}},
+	}, mid.send); err == nil {
+		t.Fatal("mid-turn /compact during a running compaction must be declined")
+	}
+	if !noticeContains(mid, "already running") {
+		t.Fatalf("mid-turn notices = %q, want the already-running refusal", mid.notices())
+	}
+	if frames := stopFrames(mid.snapshot()); len(frames) != 0 {
+		t.Fatalf("mid-turn termination frames = %+v, want none (nothing was injected)", frames)
+	}
+	if n := up.summaries.Load(); n != 1 {
+		t.Fatalf("summariser called %d times after the mid-turn attempt, want 1", n)
+	}
 	close(up.release)
 	<-done
 	if b.isCompacting() {
 		t.Fatal("compacting latch still set after the compaction returned")
+	}
+}
+
+// TestACPCompactVerb_CancelDuringSummaryAnswersCancelled pins the cancel
+// road of a between-turns "/compact": session/cancel (or a driver deadline)
+// while the summariser is in flight must answer the SAME verdict the ordinary
+// turn and the auto trigger give — response cancelled, frame cancelled
+// (silent_timeout for a deadline), detail never saying "failed" — and must
+// leave the session, the agent history and the compacting latch untouched.
+func TestACPCompactVerb_CancelDuringSummaryAnswersCancelled(t *testing.T) {
+	cases := []struct {
+		name      string
+		deadline  bool
+		wantFrame string
+		wantIn    string
+	}{
+		{"client cancel", false, acp.FrameStopCancelled, "cancelled"},
+		{"driver deadline", true, acp.FrameStopSilentTimeout, "out of time"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			up := newCompactUpstream(t)
+			up.mode.Store("gate") // hold the summary open so the cancel lands mid-flight
+			b, sid := compactBackend(t, up, 0)
+			promptRec(context.Background(), t, b, sid, "hello", &compactRec{})
+			before, err := b.store.Load(sid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if c.deadline {
+				ctx, cancel = context.WithTimeout(context.Background(), 150*time.Millisecond)
+				defer cancel()
+			}
+			rec := &compactRec{}
+			done := make(chan acp.PromptResult, 1)
+			go func() {
+				res, _ := b.Prompt(ctx, acp.PromptParams{
+					SessionID: sid,
+					Prompt:    []acp.ContentBlock{{Type: "text", Text: "/compact"}},
+				}, rec.send)
+				done <- res
+			}()
+			select {
+			case <-up.summarised:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the /compact summariser never started")
+			}
+			if !b.isCompacting() {
+				t.Fatal("compacting latch not set while the summariser is in flight")
+			}
+			if !c.deadline {
+				cancel()
+			}
+			var res acp.PromptResult
+			select {
+			case res = <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("/compact never returned after the context died")
+			}
+			if res.StopReason != acp.StopCancelled {
+				t.Fatalf("stopReason = %q, want cancelled", res.StopReason)
+			}
+			frames := stopFrames(rec.snapshot())
+			if len(frames) != 1 || frames[0].StopReason != c.wantFrame {
+				t.Fatalf("termination frames = %+v, want one %s", frames, c.wantFrame)
+			}
+			if !strings.Contains(frames[0].Detail, c.wantIn) || strings.Contains(frames[0].Detail, "failed") {
+				t.Fatalf("frame detail = %q, want it to say %q and not \"failed\"", frames[0].Detail, c.wantIn)
+			}
+			if noticeContains(rec, "Compaction failed") || noticeContains(rec, "failed") {
+				t.Fatalf("notices = %q, a cancelled compaction must not report failure", rec.notices())
+			}
+			if b.isCompacting() {
+				t.Fatal("compacting latch still set after the cancelled compaction returned")
+			}
+			// Session and history untouched: no archive, no bootstrap pair.
+			got, err := b.store.Load(sid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.ParentID != "" || !hasUser(got, "hello") || len(got.Messages) != len(before.Messages) {
+				t.Fatalf("cancelled /compact rewrote the session: parent=%q messages=%d (was %d)", got.ParentID, len(got.Messages), len(before.Messages))
+			}
+			if n := transcripts(t, b); n != 1 {
+				t.Fatalf("%d transcripts, want 1 (no archive written)", n)
+			}
+			msgs := b.ag.Messages()
+			if len(msgs) < 2 || strings.HasPrefix(msgs[1].Content, compact.BootstrapUserPrefix) {
+				t.Fatal("agent history was reset by a cancelled /compact")
+			}
+		})
 	}
 }
 

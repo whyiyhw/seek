@@ -99,12 +99,14 @@ const acpBuiltinCompactCommand = "compact"
 //
 // Why a prompt prefix and not an advertised command: available_commands_update
 // is the client's command PICKER, and this lane deliberately advertises skills
-// only (an extra row would appear before any skill exists). The truncation
-// notice — pkg/agent's "use /compact to free context" — does not reach the
-// user through a picker: it names a verb they type into the prompt box, so
-// the lane has to answer exactly that string (card c_bhoej5: Paseo's
-// inventory held skills only and 46 recorded prompts contained not one
-// slash, so the advice pointed at a button the client never had).
+// only (an extra row would appear before any skill exists). The context
+// headroom alert — internal/acp's usage-frame notice "ctx N% — /compact soon"
+// — does not reach the user through a picker: it names a verb they type into
+// the prompt box, so the lane has to answer exactly that string (card
+// c_bhoej5: Paseo's inventory held skills only and 46 recorded prompts
+// contained not one slash, so advice pointed at a button the client never
+// had; the truncation notice used to name it too, and no longer names any
+// command — pkg/agent's finish_reason=length text).
 func acpBuiltinCommand(text string) bool {
 	name, _, ok := acpSlashCommand(text)
 	return ok && name == acpBuiltinCompactCommand

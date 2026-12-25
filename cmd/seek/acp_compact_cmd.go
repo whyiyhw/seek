@@ -128,6 +128,17 @@ func (b *acpBackend) runCompactCommand(ctx context.Context, sessionID string, im
 			"The history is already short — there is nothing to summarise yet.")
 	}
 	if err := b.compactNow(ctx, sessionID, manualCompactRun(), sendU); err != nil {
+		if ctx.Err() != nil {
+			// The client cancelled (or the driver's deadline ran out) while
+			// the summary was in flight. compactNow already closed the
+			// marker as cancelled, left the session unchanged and printed
+			// its own cancel line on stderr — this is not a failure, and
+			// neither the detail nor stderr may say it was.
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return "/compact ran out of time before the summary finished: the conversation was left unchanged, no model turn was made"
+			}
+			return "/compact was cancelled before the summary finished: the conversation was left unchanged, no model turn was made"
+		}
 		// compactNow already reported the outcome to the client; this is the
 		// stderr half of the same verdict, and the frame states it too.
 		fmt.Fprintf(os.Stderr, "acp: /compact failed: %v\n", err)
