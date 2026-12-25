@@ -561,12 +561,12 @@ func TestACPBackend_MultiSession_NewDuringTurnFirstBranchNoRace(t *testing.T) {
 	}
 }
 
-// ④ the resource surface: sessions live for the process lifetime BY
-// DESIGN (ACP v1 has no session/delete; seek does not advertise one),
-// so "session end" is the process ending — what must NOT leak is
-// per-TURN state: N sessions × M interleaved turns leave the goroutine
-// count back at baseline, the table at exactly N entries, and exactly
-// one installed session.
+// ④ the resource surface: ACP v1 has no session/delete (seek does not
+// advertise one), and while a session is open it lives in the table; a
+// closed one leaves it via session/close (acp_close.go, c_qi3l36).
+// What must NOT leak is per-TURN state: N open sessions × M interleaved
+// turns leave the goroutine count back at baseline, the table at
+// exactly N entries, and exactly one installed session.
 func TestACPBackend_MultiSession_TurnLeaktest(t *testing.T) {
 	b := multiBackend(t, multiSSE(t).URL)
 

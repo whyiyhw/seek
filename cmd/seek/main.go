@@ -3932,9 +3932,13 @@ func (b *acpBackend) NewSession(p acp.NewSessionParams) (acp.NewSessionResult, e
 		b.sessions = make(map[string]*acpSession)
 	}
 	b.sessions[st.id] = st
-	// A re-minted id (the startup transcript's, reused by the first branch
-	// after every session was closed) is live again: drop the closed-id
-	// memory so its prompts are not refused as "was closed" (acp_close.go).
+	// A leftover closed-id memory on this id (impossible for a minted id,
+	// but a no-store literal can hand out the project name again) must not
+	// outlive the new entry: drop it so its prompts are not refused as
+	// "was closed" (acp_close.go). Note the first branch's id comes from
+	// b.sess, which close re-keyed to a brand-new session — so a closed id
+	// is never handed out here again and its transcript can never be
+	// overwritten by a new conversation.
 	if b.closedIDs != nil {
 		b.forgetClosedLocked(st.id)
 	}

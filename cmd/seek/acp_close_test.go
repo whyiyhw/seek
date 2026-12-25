@@ -7,6 +7,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -217,6 +219,104 @@ func TestACPBackend_CloseSession_EveryClosedIdLeavesTheTable(t *testing.T) {
 	// the 144MB class of leak standing.
 	if got := len(b.ag.Messages()); got != 1 {
 		t.Fatalf("agent history after closing every session = %d messages, want the system prompt alone", got)
+	}
+}
+
+// TestACPBackend_CloseSession_NextNewNeverReusesClosedID is the
+// "never overwrite a transcript" half of the card (path A): after the
+// only session is closed the table is empty and installed is nil, so
+// the next session/new takes the first branch — that must mint/hand out
+// a DIFFERENT id, and the second conversation's turn must leave the
+// closed id's transcript byte-for-byte what it was.
+func TestACPBackend_CloseSession_NextNewNeverReusesClosedID(t *testing.T) {
+	b := multiBackend(t, multiSSE(t).URL)
+	dir := multiDir(t)
+	res1, err := b.NewSession(acp.NewSessionParams{Cwd: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldID := res1.SessionID
+	runPrompt(t, b, oldID, "first conversation")
+	if err := b.CloseSession(acp.CloseSessionParams{SessionID: oldID}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(filepath.Join(b.store.Dir(), oldID+".jsonl"))
+	if err != nil {
+		t.Fatalf("closed session's transcript missing right after close: %v", err)
+	}
+
+	res2, err := b.NewSession(acp.NewSessionParams{Cwd: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newID := res2.SessionID
+	if newID == oldID {
+		t.Fatalf("session/new after close handed out the closed id %q again", oldID)
+	}
+	runPrompt(t, b, newID, "second conversation")
+
+	after, err := os.ReadFile(filepath.Join(b.store.Dir(), oldID+".jsonl"))
+	if err != nil {
+		t.Fatalf("closed session's transcript vanished after the new session's turn: %v", err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("new session's turn rewrote the closed id's transcript:\nbefore: %s\nafter:  %s", before, after)
+	}
+	old, err := b.store.Load(oldID)
+	if err != nil {
+		t.Fatalf("load old transcript: %v", err)
+	}
+	if !hasUser(old, "first conversation") {
+		t.Fatalf("closed transcript lost its first user message: %q", userTexts(old))
+	}
+	if hasUser(old, "second conversation") {
+		t.Fatalf("new conversation leaked into the closed transcript: %q", userTexts(old))
+	}
+	fresh, err := b.store.Load(newID)
+	if err != nil {
+		t.Fatalf("load new transcript: %v", err)
+	}
+	if !hasUser(fresh, "second conversation") {
+		t.Fatalf("new transcript missing its own turn: %q", userTexts(fresh))
+	}
+}
+
+// TestACPBackend_CloseSession_BarePromptNeverOverwritesClosedTranscript
+// is path B: the installed session is closed, then a prompt arrives with
+// an id this process does not know. That bare prompt rides the startup
+// state (pre-P1-2 fallback), which after close carries a NEW session id
+// — so saveTurn lands in a new file and the closed id's transcript is
+// untouched.
+func TestACPBackend_CloseSession_BarePromptNeverOverwritesClosedTranscript(t *testing.T) {
+	b := multiBackend(t, multiSSE(t).URL)
+	dir := multiDir(t)
+	res, err := b.NewSession(acp.NewSessionParams{Cwd: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldID := res.SessionID
+	runPrompt(t, b, oldID, "kept forever")
+	if err := b.CloseSession(acp.CloseSessionParams{SessionID: oldID}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(filepath.Join(b.store.Dir(), oldID+".jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runPrompt(t, b, "not-a-known-id", "bare prompt")
+	after, err := os.ReadFile(filepath.Join(b.store.Dir(), oldID+".jsonl"))
+	if err != nil {
+		t.Fatalf("closed transcript vanished after bare prompt: %v", err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("bare prompt rewrote the closed id's transcript:\nbefore: %s\nafter:  %s", before, after)
+	}
+	old, err := b.store.Load(oldID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasUser(old, "kept forever") || hasUser(old, "bare prompt") {
+		t.Fatalf("closed transcript changed: %q", userTexts(old))
 	}
 }
 

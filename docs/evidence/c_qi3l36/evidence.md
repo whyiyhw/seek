@@ -4,7 +4,7 @@
 
 一句话结论：`session/close` 现在被 dispatch 并回 `{}`（不再 -32601），`initialize` 按 schema 的对象形状申报
 `sessionCapabilities.close`；关闭先存盘再丢内存态，**同一进程里「一次 load 再 close」循环下 RSS 不再随会话数线性增长**
-（下面的实测：不 close 39→143MB，close 27→28MB）。
+（下面的实测：不 close 40→138MB，close 26→27MB）。
 
 ## 1. 现场（卡片原文的复述）
 

@@ -11,8 +11,17 @@
 //
 // What close does — and deliberately does NOT do:
 //
-//   - frees the IN-MEMORY entry (the history slices, the menu/effort/
-//     context state). That is the whole memory win;
+//   - frees the IN-MEMORY table entry (the history slices, the menu/
+//     effort/context state). That entry is the smallest of the copies,
+//     not the win by itself (see the next bullet);
+//   - when the closed entry was the INSTALLED one, also resets the
+//     shared machine: the agent's message slice, the live session slot
+//     (re-keyed in place to a brand-new session/id, so a later
+//     session/new on the now-empty table — or a bare unknown-id prompt —
+//     can never write a fresh conversation over the closed id's
+//     transcript), the plan tool, the permission workflow and the
+//     context meter. Between turns by construction, so the reset races
+//     no turn;
 //   - leaves the transcript on disk untouched. A final save runs first
 //     when there is anything to save (the "存档已完成" half of the
 //     contract): turn-end saves are already on disk, but a model/effort/
@@ -23,11 +32,8 @@
 //     files for those would litter session/list). The id stays loadable
 //     either way: session/load re-reads the transcript exactly as after
 //     any process restart;
-//   - never touches the shared machine (agent history, policy axes, the
-//     session slot): a closed session that was installed is simply no
-//     longer installed, so the next known session's turn activates
-//     normally and a bare (unknown-id) prompt keeps the pre-P1-2
-//     fallback shape.
+//   - never deletes, truncates or renames a transcript file, and never
+//     reuses a closed id for a new conversation.
 //
 // Closed ids are REMEMBERED (bounded, see closedCap) so a later
 // session/prompt for one fails loud instead of silently re-creating it
@@ -43,6 +49,7 @@ import (
 
 	"github.com/whyiyhw/seek/internal/acp"
 	"github.com/whyiyhw/seek/internal/permission"
+	"github.com/whyiyhw/seek/internal/session"
 )
 
 // closedCap bounds the closed-id memory. The set exists only to give a
@@ -80,9 +87,10 @@ func (b *acpBackend) CloseSession(p acp.CloseSessionParams) error {
 
 	b.mu.Lock()
 	// The entry read above happened outside mu; re-read it so a concurrent
-	// session/new that REUSED the id (it cannot while a close is in flight
-	// — the read loop is serial and close is dispatched inline — but the
-	// guard costs nothing) never loses a live entry.
+	// removal that took the entry out from under us (it cannot while a
+	// close is in flight — the read loop is serial and close is dispatched
+	// inline — but the guard costs nothing) answers "unknown" instead of
+	// half-freeing something that is gone.
 	cur, ok := b.sessions[p.SessionID]
 	if !ok {
 		b.mu.Unlock()
@@ -119,7 +127,17 @@ func (b *acpBackend) CloseSession(p acp.CloseSessionParams) error {
 	if wasInstalled {
 		b.mu.Lock()
 		if b.sess != nil {
-			b.sess.Messages = nil
+			// Re-key the slot IN PLACE to a brand-new session (pointer
+			// preserved — main's closures captured it): same model/cwd/
+			// system prompt/yolo/plan, fresh id, empty history. Merely
+			// clearing Messages left the closed id in b.sess.ID, and with
+			// the table now empty the next session/new takes the "first"
+			// branch (main.go NewSession) and hands that closed id out
+			// again — its prompt's saveTurn would then rewrite the old
+			// transcript wholesale, and a bare unknown-id prompt would do
+			// the same through saveTurn. A new id means neither can
+			// target the closed transcript.
+			*b.sess = *session.New(b.sess.Model, b.sess.CWD, b.sess.SystemPrompt, b.sess.Yolo, b.sess.Plan)
 		}
 		b.mu.Unlock()
 		if b.ag != nil {
