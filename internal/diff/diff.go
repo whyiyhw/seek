@@ -51,6 +51,58 @@ func UnifiedContext(oldContent, newContent, filename string, ctx int) string {
 	return sb.String()
 }
 
+// Halves is Unified's inverse: it splits a unified diff body into the
+// "before" text (its removed lines) and the "after" text (its added
+// lines), for clients whose rendering wants the pair rather than the
+// patch — ACP's `{type:"diff", path, oldText, newText}` block carries
+// exactly these two halves and nothing else.
+//
+// Semantics worth knowing:
+//   - Context lines belong to NEITHER half: the pair describes the
+//     change, not the file, so a client that diffs old against new sees
+//     only what moved. This is not the original file — read it for that.
+//   - File headers (`--- a/x`, `+++ b/x`) and `@@` hunk headers are
+//     dropped; a body with no change line at all returns ok=false.
+//   - The body is the one Unified produced, so it is already capped at
+//     MaxHunks: a diff longer than that yields the first eight hunks'
+//     halves, which is a preview, not a patch.
+//   - A blank line inside a hunk is an empty context line (some
+//     generators drop the leading space) and is skipped as context.
+//
+// ok means "at least one half is non-empty"; the halves are newline-
+// joined and do NOT carry a trailing newline.
+func Halves(udiff string) (oldText, newText string, ok bool) {
+	var old, new []string
+	lines := strings.Split(udiff, "\n")
+	for i, l := range lines {
+		switch {
+		case i < 2 && (strings.HasPrefix(l, "--- ") || strings.HasPrefix(l, "+++ ")):
+			// Unified always puts the two file headers first. Keying the
+			// skip on POSITION, not on the prefix, is deliberate: a
+			// removed line whose content starts with "-- " serialises as
+			// "--- …" and would otherwise vanish as a header.
+			continue
+		case l == "":
+			continue // trailing split artefact or an empty context line
+		case strings.HasPrefix(l, "@@"):
+			continue // hunk header
+		case l[0] == '-':
+			old = append(old, l[1:])
+		case l[0] == '+':
+			new = append(new, l[1:])
+		case l[0] == ' ':
+			// context: intentionally dropped
+		default:
+			// A body line without a prefix is not part of a diff hunk
+			// (Unified never emits one); ignore rather than guess.
+		}
+	}
+	if len(old) == 0 && len(new) == 0 {
+		return "", "", false
+	}
+	return strings.Join(old, "\n"), strings.Join(new, "\n"), true
+}
+
 // ---- internal types -------------------------------------------------------
 
 type opKind byte

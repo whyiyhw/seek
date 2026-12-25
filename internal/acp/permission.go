@@ -63,12 +63,42 @@ type PermissionToolCall struct {
 	Content    []ToolCallContentWrap `json:"content,omitempty"`
 }
 
-// ToolCallContentWrap is one entry of toolCall.content (schema:
-// ToolCallContent's "content" variant — a wrapper around a Content
-// block; seek sends text blocks with the command / path / diff).
+// ToolCallContentWrap is one entry of toolCall.content. The schema's
+// ToolCallContent is a UNION of two shapes and seek speaks both:
+//
+//	{"type":"content","content":{…}}                 — a wrapped Content block
+//	{"type":"diff","path":…,"oldText":…,"newText":…} — a flat diff block
+//
+// The union is carried by omitzero/omitempty on one struct instead of a
+// second type: a text block serialises to exactly the two keys it always
+// did (Content is non-zero there, the diff fields are empty), so the
+// existing lanes' wire bytes do not move (prefix-cache discipline applies
+// to the prompt, but an approval frame a client parses by hand is just as
+// load-bearing — c_a4k65o learned that the hard way).
+//
+// The "diff" variant is what clients actually RENDER as a coloured
+// add/remove view (Paseo's extractDiffContent, acp-agent.js:3591, looks
+// for type=="diff" and nothing else); see cmd/seek/acp_approval.go for
+// why the approval lane needs it (card c_hqitww).
 type ToolCallContentWrap struct {
-	Type    string       `json:"type"` // "content"
-	Content ContentBlock `json:"content"`
+	Type    string       `json:"type"`              // "content" | "diff"
+	Content ContentBlock `json:"content,omitzero"`  // "content" variant
+	Path    string       `json:"path,omitempty"`    // "diff" variant
+	OldText string       `json:"oldText,omitempty"` // "diff" variant (schema: nullish)
+	// NewText is a POINTER because the schema makes it required on a
+	// diff block (zDiff: path + newText required, oldText nullish) while
+	// an edit that empties a range legitimately sends "": a plain string
+	// with omitempty could not tell "deletion" from "not a diff block".
+	NewText *string `json:"newText,omitempty"` // "diff" variant
+}
+
+// DiffBlock builds the "diff" variant of a toolCall content item —
+// {type:"diff", path, oldText, newText}, the shape clients actually
+// render as a coloured add/remove view (Paseo's extractDiffContent looks
+// for type=="diff" and nothing else; anything else lands in
+// `unifiedDiff` as raw text).
+func DiffBlock(path, oldText, newText string) ToolCallContentWrap {
+	return ToolCallContentWrap{Type: "diff", Path: path, OldText: oldText, NewText: &newText}
 }
 
 // PermissionOption is one selectable answer (schema: PermissionOption).
