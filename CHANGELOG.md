@@ -9,6 +9,7 @@
 - c_vbjp3z：CI·Windows 红：projectmd e2e 用 $HOME 冒充家目录，而 Windows 的 os.UserHomeDir 只认 %USERPROFILE%
 - c_conoes：seek·skill：符号链接装的技能槽位（`ln -s` 到 ~/.agents/skills）被静默丢弃——`IsDir()` 报的是链接自身模式，`seek skill list` 与 ACP 都看不见，且无处报警
 - c_zo7iao：跟进：Paseo initialize 手写 clientCapabilities 掐死 seek 终端与压缩标记车道（上游 #14774）
+- c_fokbpm：docs 站：6 个手写 HTML 页的 12 处 `href="guide-*.html"` 照抄了 .md 文件名（实际页是 `*.html`），线上全 404——去掉 `guide-` 前缀，`scripts/gendocssearch` 加相对链接校验并挂进 web-gate
 
 ## v0.18.0（2026-12-21）
 
