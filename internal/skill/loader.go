@@ -118,7 +118,26 @@ func loadFromDir(set *Set, dir, label string) (int, []error) {
 		if strings.HasPrefix(name, ".") {
 			continue
 		}
-		if e.IsDir() {
+		// Symlinks (card c_conoes): a skill installed as `ln -s real/dir
+		// ~/.seek/skills/name` is how people keep one copy across
+		// ~/.claude, ~/.agents and ~/.seek. DirEntry.IsDir() is FALSE for
+		// a symlink (it reports the LINK's own mode), so before this the
+		// link fell through to the ".md"-suffix branch, failed it, and
+		// vanished with no warning at all — a silent "my skill doesn't
+		// exist". Follow the link once and decide on the target's mode.
+		// A dangling link is a real user mistake, so it earns a warning
+		// instead of another silence.
+		entryDir := e.IsDir()
+		if e.Type()&fs.ModeSymlink != 0 {
+			ti, terr := os.Stat(filepath.Join(dir, name))
+			if terr != nil {
+				errs = append(errs, fmt.Errorf(
+					"skills: %s: dangling symlink (%v); skipped", filepath.Join(dir, name), terr))
+				continue
+			}
+			entryDir = ti.IsDir()
+		}
+		if entryDir {
 			sk, warnings := loadPackage(filepath.Join(dir, name))
 			errs = append(errs, warnings...)
 			if sk == nil {
@@ -174,9 +193,16 @@ func loadPackage(dir string) (*Skill, []error) {
 	var entry string
 	switch {
 	case hasUpper && hasLower:
+		// "Both present" is usually ONE file on a case-INSENSITIVE filesystem
+		// (macOS APFS, NTFS): SKILL.md and skill.md resolve to the same inode.
+		// Warning there would fire for every skill on every Mac — and since
+		// `seek skill list` now echoes load warnings (card c_conoes) that would
+		// bury the real ones. Same inode → one file, no warning.
 		entry = upper
-		warnings = append(warnings, fmt.Errorf(
-			"skills: %s: both SKILL.md and lowercase skill.md exist; using SKILL.md", dir))
+		if !sameFile(upper, lower) {
+			warnings = append(warnings, fmt.Errorf(
+				"skills: %s: both SKILL.md and lowercase skill.md exist; using SKILL.md", dir))
+		}
 	case hasUpper:
 		entry = upper
 	case hasLower:
@@ -216,6 +242,23 @@ func loadPackage(dir string) (*Skill, []error) {
 func fileExists(p string) bool {
 	info, err := os.Stat(p)
 	return err == nil && !info.IsDir()
+}
+
+// sameFile reports whether two paths resolve to the SAME file — true for a
+// hardlink, and true on every case-insensitive filesystem (macOS APFS default,
+// Windows NTFS) where SKILL.md and skill.md are one name. os.SameFile is the
+// portable check; a Stat failure means "not the same" so the caller keeps its
+// warning.
+func sameFile(a, b string) bool {
+	ai, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Stat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(ai, bi)
 }
 
 // readInstallSource returns the parsed sidecar or nil if the file
