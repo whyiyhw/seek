@@ -59,15 +59,25 @@ func freshHomeEnv(home string) []string {
 		"SEEK_AUTO_DISTILL=0",
 		"SEEK_AUTO_DREAM=0",
 		"SEEK_NO_UPGRADE_CHECK=1",
+		// os.UserHomeDir reads %USERPROFILE% on Windows and ignores HOME.
+		// Set on EVERY platform: harmless on POSIX (which reads $HOME), and
+		// it lets home_env_test.go pin the invariant on any host instead of
+		// only on the runner that happens to be Windows (card c_vbjp3z).
+		// Passing the host's USERPROFILE through instead — the pre-fix shape
+		// — silently put a "fresh home" child in the developer's real home.
+		"USERPROFILE=" + home,
 	}
 	if runtime.GOOS == "windows" {
 		// cmd.exe cannot start without SystemRoot/SystemDrive in a
 		// scrubbed environment.
-		for _, k := range []string{"SystemRoot", "SystemDrive", "TEMP", "TMP", "ComSpec", "USERPROFILE"} {
+		for _, k := range []string{"SystemRoot", "SystemDrive", "TEMP", "TMP", "ComSpec"} {
 			if v := os.Getenv(k); v != "" {
 				env = append(env, k+"="+v)
 			}
 		}
+		// USERPROFILE is already the fixture home above (set on every
+		// platform), so the cmd.exe essentials are all that is left to pass
+		// through.
 	}
 	return env
 }

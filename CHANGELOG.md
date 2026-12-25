@@ -6,6 +6,7 @@
 - c_6iuinc：seek·审计·手机宽：日志行折成两行后，同一条的两行间距（29–30px）反而大于相邻两条（18–19px），第二行读起来像下一条的开头
 - c_npgp6z：seek·projectmd：AGENTS.md 作用域改成「项目边界」——~/AGENTS.md 与兄弟仓的说明不再冒充全局指令
 - c_jaaf6p：叙事稿提炼：seek
+- c_vbjp3z：CI·Windows 红：projectmd e2e 用 $HOME 冒充家目录，而 Windows 的 os.UserHomeDir 只认 %USERPROFILE%
 
 ## v0.18.0（2026-12-21）
 

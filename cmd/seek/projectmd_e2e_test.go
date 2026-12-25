@@ -24,6 +24,30 @@ import (
 	"testing"
 )
 
+// projectMDE2EEnv is the child environment for these cases: the fixture home
+// in every variable that can name a home, plus the credentials/unattended
+// switches they need. Split out from runSeekFromHome so home_env_test.go can
+// assert the Windows rule (USERPROFILE, not HOME, is what os.UserHomeDir reads)
+// without spawning a binary — the nightly run 51686240035 failed exactly there
+// on Windows (card c_vbjp3z).
+func projectMDE2EEnv(home string) []string {
+	return append(os.Environ(),
+		"SEEK_HOME="+home,
+		"HOME="+home,
+		// os.UserHomeDir reads %USERPROFILE% on Windows and ignores HOME, so
+		// HOME alone left the child resolving its home to the runner's real
+		// machine home — the projectmd walk then never recognised the fixture
+		// as a boundary and a home-level AGENTS.md reached the prompt.
+		"USERPROFILE="+home,
+		"OPENAI_API_KEY=e2e-key",
+		"OPENCODE_API_KEY=",
+		"SEEK_NO_WEBFETCH=1",
+		"SEEK_NO_WEBSEARCH=1",
+		"SEEK_AUTO_DISTILL=0",
+		"SEEK_AUTO_DREAM=0",
+	)
+}
+
 // runSeekFromHome runs seek with HOME (and SEEK_HOME) pointed at home
 // while the working directory is cwd — the one arrangement
 // runSeekPlain cannot express (it pins HOME == workDir).
@@ -40,16 +64,7 @@ func runSeekFromHome(t *testing.T, backendURL, home, cwd string) (stdout, stderr
 		"--no-cron-tick",
 	)
 	cmd.Dir = cwd
-	cmd.Env = append(os.Environ(),
-		"SEEK_HOME="+home,
-		"HOME="+home,
-		"OPENAI_API_KEY=e2e-key",
-		"OPENCODE_API_KEY=",
-		"SEEK_NO_WEBFETCH=1",
-		"SEEK_NO_WEBSEARCH=1",
-		"SEEK_AUTO_DISTILL=0",
-		"SEEK_AUTO_DREAM=0",
-	)
+	cmd.Env = projectMDE2EEnv(home)
 	var outBuf, errBuf bytes.Buffer
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf
