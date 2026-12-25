@@ -4855,7 +4855,7 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 		}
 		cards.observe(ev, u, ok)
 		if e, isImg := ev.(agent.ToolImageAttached); isImg {
-			if iu, ok := cards.imageUpdate(p.SessionID, e, b.imageLoad); ok {
+			if iu, ok := cards.imageUpdate(ctx, p.SessionID, e, b.imageLoad); ok {
 				sendU(iu)
 			}
 		}

@@ -144,8 +144,15 @@ func TestFit_PNGOverCapFallsBackToJPEG(t *testing.T) {
 		t.Fatalf("ext %s, %d bytes, %dx%d", img.Ext, len(img.Data), img.Width, img.Height)
 	}
 	lim.MaxBytes = 2 << 10
-	if _, err := Fit(context.Background(), data, lim); !strings.Contains(reason(err), "after re-encoding") {
+	_, err = Fit(context.Background(), data, lim)
+	var fe *Error
+	if !errors.As(err, &fe) || !strings.Contains(fe.Reason, "after re-encoding") {
 		t.Fatalf("hopeless image: %v", err)
+	}
+	// TooBig marks exactly the refusal a smaller long edge can cure, which
+	// is what the ACP card lane retries on (acp_toolimage.go).
+	if !fe.TooBig {
+		t.Fatalf("over-cap refusal is not flagged TooBig: %+v", fe)
 	}
 }
 
