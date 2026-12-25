@@ -7,6 +7,7 @@
 - c_npgp6z：seek·projectmd：AGENTS.md 作用域改成「项目边界」——~/AGENTS.md 与兄弟仓的说明不再冒充全局指令
 - c_jaaf6p：叙事稿提炼：seek
 - c_vbjp3z：CI·Windows 红：projectmd e2e 用 $HOME 冒充家目录，而 Windows 的 os.UserHomeDir 只认 %USERPROFILE%
+- c_conoes：seek·skill：符号链接装的技能槽位（`ln -s` 到 ~/.agents/skills）被静默丢弃——`IsDir()` 报的是链接自身模式，`seek skill list` 与 ACP 都看不见，且无处报警
 
 ## v0.18.0（2026-12-21）
 

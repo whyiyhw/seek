@@ -171,9 +171,19 @@ Flags:`)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	set, _, userDir, err := loadAll()
+	set, stats, userDir, err := loadAll()
 	if err != nil {
 		return err
+	}
+	// Load warnings go to stderr in BOTH output modes (card c_conoes): before
+	// this a scratch/old loader printed them only at startup, so the one
+	// command a user runs to ask "why isn't my skill here?" said nothing.
+	// ACP clients (Paseo) never see the process's stderr banner at all,
+	// which is how a symlinked skill stayed invisible with no trace anywhere.
+	// Printed raw — loader errors already carry their own "skills:" prefix,
+	// so adding another would read "skills: skills: …".
+	for _, e := range stats.Errors {
+		fmt.Fprintln(stderr, e)
 	}
 	entries, _ := loadStats()
 	agg := aggregate(entries, 0, time.Now())
