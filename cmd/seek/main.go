@@ -4807,7 +4807,25 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 	// that moves it is announced with current_mode_update (the spec's
 	// agent-initiated mode change — docs/design/acp-plan-execute.md).
 	wireMode := acpWireMode(b.policy.Workflow())
+	// thought coalesces the main lane's reasoning / streaming-tool deltas
+	// into 160-byte-or-line agent_thought_chunk frames (card c_dyhkjm):
+	// one frame per token was 78% of outbound bytes while the text was 11%.
+	// Paseo accumulates chunk text per (kind, messageId), so merging is
+	// invisible to the client. Every non-delta event flushes first, and the
+	// final flush runs right after the stream closes — before any
+	// termination frame, cancel included.
+	thought := newACPThoughtPump(func(text string) {
+		sendU(acpThoughtChunkUpdate(p.SessionID, text))
+	})
 	for ev := range b.ag.PromptFiles(ctx, text, images, files) {
+		if key, delta, isThought := acpThoughtDelta(ev); isThought {
+			thought.write(key, delta)
+			continue
+		}
+		// Any other event is a boundary (tool_call, mode update, compaction,
+		// turn end…): emit pending thought text first so wire order stays
+		// identical to the one-frame-per-delta era.
+		thought.flush()
 		if m, ok := acpModeAfterPlanEvent(ev, b.policy.Workflow(), wireMode); ok {
 			wireMode = m
 			sendU(acp.SessionUpdate{SessionID: p.SessionID, Update: acp.CurrentModeUpdate{SessionUpdate: "current_mode_update", CurrentModeID: m}})
@@ -4892,6 +4910,12 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 			b.saveTurn()
 		}
 	}
+	// Drain the last partial line of thought text before any exit frame:
+	// a normal turn, a cancel or a fatal error all end with the terminator
+	// (and a cancelled turn has already set ctx.Err — flush still emits the
+	// coalesced text that arrived before the cancel, never a half-frame
+	// after the terminator).
+	thought.flush()
 	// The advisory verdict: an error that the agent itself carried past
 	// (AgentEnd present) AND whose finish says token-limit truncation is
 	// the length notice, not a turn failure. The finish guard is
@@ -5217,6 +5241,13 @@ func (b *acpBackend) saveTurn() {
 // acpToolContent for why text content blocks are never sent), and
 // content as edit-only diff blocks. Wire shapes reverse-engineered
 // from the @agentclientprotocol/sdk schema + paseo's own bundle.
+//
+// The live Prompt loop no longer calls this for the thought channel's
+// streaming deltas (MessageDelta{Reasoning} / ToolDelta): acpThoughtPump
+// coalesces those into ≤160B-or-line agent_thought_chunk frames first
+// (c_dyhkjm). The two cases below stay as the pure single-delta mapping
+// (acp_test.go pins them); every other event — tool calls, mode updates,
+// turn end — still maps here unchanged.
 func acpUpdate(sessionID, cwd string, ev agent.Event, termID func(callID string) string) (acp.SessionUpdate, bool) {
 	switch e := ev.(type) {
 	case agent.MessageDelta:
