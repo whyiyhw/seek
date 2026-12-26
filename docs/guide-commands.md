@@ -35,6 +35,7 @@ All slash commands, key bindings, and CLI flags.
 | `/agents` | `/agents [--all\|types]` | List subagents for this project (spawn time, type, status, turns, tokens, description); `types` lists defined agent types (built-in + `.seek/agents`) |
 | `/worktrees` | | List seek-managed git worktrees (id, branch, path) |
 | `/diagnose` | | Print a diagnostic report (version, OS, provider, config, session metadata) |
+| `/lang` | `/lang [en\|zh]` | Switch the interface language and save it to `~/.seek/config.json`. `SEEK_LANG=zh seek` overrides it for one launch; with neither set, seek follows `LC_ALL` / `LANG`. Model-facing text and the status bar stay English |
 | `/keys` | | Show the active keymap (incl. any ~/.seek/keybindings.toml overrides) |
 
 ---
@@ -106,7 +107,8 @@ seek --version              # Print version and exit
 | `tool_image` | `id`, `name`, `path`, `attached`, `asset`, `width`, `height`, `bytes` \| `reason` | read-vision verdict on an image a tool read: `attached:true` when it rides the next request, else `reason` ([guide-vision.md](guide-vision.md)). `tool_end` is unchanged |
 | `turn_end` | `index`, `prompt_tokens`, `completion_tokens`, `cache_hit_tokens`, `tool_calls`, `finish_reason` | One LLM call settled |
 | `agent_end` | `turns`, `tool_calls`, token totals, `session_id`, `finish_reason` | Run complete. `finish_reason` is the round's overall outcome — the final turn's upstream finish reason, or `token_budget` / `wall_clock` / `max_turns` when a round-level bound (`--max-total-tokens` / `--max-wall-clock` / `--max-turns`) stopped the loop (planned stop: no `error` line, exit 0) |
-| `compact` | `trigger`, `prompt_tokens`, `completion_tokens`, `session_id`, `snapshot_id` | Process-end auto-compaction ran (`auto_compact` crossed at process end). `session_id` names the forked **child** the conversation continues on; `snapshot_id` holds the full pre-compact history. Additive — the stream's outcome is still `agent_end` |
+| `compact` | `trigger`, `prompt_tokens`, `completion_tokens`, `session_id`, `snapshot_id` | Auto-compaction ran, mid-run or at process end (`auto_compact` crossed). After a mid-run one, `agent_end` counts `turns` and `tool_calls` from the compaction on. `session_id` names the forked **child** the conversation continues on; `snapshot_id` holds the full pre-compact history. Additive — the stream's outcome is still `agent_end` |
+| `model_migrated` | `model`, `from_model`, `reason` | The provider retired the requested model and the run moved to its replacement |
 | `error` | `error` | Fatal error |
 | `approval_request` / `approval_cancel` | `req_id`, `kind`, `summary`, `command`, `diff` | `--approval-stdin` only |
 
@@ -197,7 +199,7 @@ seek judge help                     # the full contract
 | `SEEK_MEMORY_BASE_URL` / `SEEK_MEMORY_MODEL` | Background memory lane (dream / distill / skill-distill) endpoint + model; default is the OpenDesign gateway with `deepseek-v4.1-flash-eco`. See [guide-config.md](guide-config.md) §3「后台记忆车道」 |
 | `SEEK_GUIDANCE=0` | Opt out of turn-boundary guidance hints (retry-loop / failure-run). On by default |
 | `SEEK_AUTOPILOT_ALLOW_METERED` | Approver name that unlocks metered-key usage for cron-fired autopilot; unset = refuse (unattended runs ride subscription lanes) |
-| `SEEK_ACP_*` | ACP lane knobs (`SEEK_ACP_YOLO` / `SEEK_ACP_PROVIDER` / `SEEK_ACP_MODEL` / `SEEK_ACP_PERMISSION_TIMEOUT` / `SEEK_ACP_ASK_TIMEOUT` / `SEEK_ACP_MAX_TURNS` / `SEEK_ACP_LOG`) — see [guide-zed.md](guide-zed.md) §5 |
+| `SEEK_ACP_*` | ACP lane knobs (`SEEK_ACP_YOLO` / `SEEK_ACP_PROVIDER` / `SEEK_ACP_MODEL` / `SEEK_ACP_EFFORT` / `SEEK_ACP_CONTEXT` / `SEEK_ACP_PERMISSION_TIMEOUT` / `SEEK_ACP_ASK_TIMEOUT` / `SEEK_ACP_MAX_TURNS` / `SEEK_ACP_CTX_ALERT` / `SEEK_ACP_LOG`) — see [guide-zed.md](guide-zed.md) §5 |
 | `SEEK_REMOTE_GUARD` | One-launch override of the no-remote guard's per-lane switches: `<lane>=<on\|off>`, comma-separated (e.g. `acp=on,autopilot=off`). Beats `remote_guard.lanes` in config.json; see [guide-config.md](guide-config.md)「No-remote 守卫」 |
 | `SEEK_HOME` | Override `~/.seek/` location |
 | `SEEK_WEBFETCH_ALLOW_HTTP=1` | Allow http:// URLs in webfetch (dev only) |
