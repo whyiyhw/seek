@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/whyiyhw/seek/internal/permission"
 	"github.com/whyiyhw/seek/internal/tools"
 )
 
@@ -36,10 +37,11 @@ type Args struct {
 	ShowHidden bool   `json:"show_hidden,omitempty"`
 }
 
-type Tool struct{}
+type Tool struct{ policy *permission.Policy }
 
-// New returns a list_dir tool.
-func New() Tool { return Tool{} }
+// New returns a list_dir tool. The policy anchors relative paths and gates
+// listings outside the working directory, exactly as it does for read.
+func New(p *permission.Policy) Tool { return Tool{policy: p} }
 
 func (Tool) Name() string            { return "list_dir" }
 func (Tool) Description() string     { return description }
@@ -52,7 +54,7 @@ const (
 	maxEntries   = 500 // cap output to avoid blowing the next prompt
 )
 
-func (Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
+func (t Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 	var a Args
 	if err := tools.UnmarshalStrict("list_dir", raw, &a, "path", "depth", "show_hidden"); err != nil {
 		return "", err
@@ -67,13 +69,19 @@ func (Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 		a.Depth = maxDepth
 	}
 
-	root := filepath.Clean(a.Path)
+	root := t.policy.Resolve(a.Path)
+	// One check covers the whole listing: walk never enters a symlink. It
+	// comes before Stat so a refusal says nothing about what exists there.
+	if err := t.policy.Check(permission.Action{Kind: permission.KindRead, Path: root}); err != nil {
+		return "", err
+	}
+	shown := filepath.Clean(a.Path)
 	info, err := os.Stat(root)
 	if err != nil {
 		return "", fmt.Errorf("list_dir: %w", err)
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("list_dir: %s is not a directory (use `read` for files)", root)
+		return "", fmt.Errorf("list_dir: %s is not a directory (use `read` for files)", shown)
 	}
 
 	var (
@@ -81,7 +89,7 @@ func (Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 		truncated bool
 		count     int
 	)
-	header := fmt.Sprintf("%s (depth=%d, hidden=%v)\n", root, a.Depth, a.ShowHidden)
+	header := fmt.Sprintf("%s (depth=%d, hidden=%v)\n", shown, a.Depth, a.ShowHidden)
 	out.WriteString(header)
 
 	rootDirs, err := walk(root, "", a.Depth, a.ShowHidden, &out, &count, &truncated)

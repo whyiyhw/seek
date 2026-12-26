@@ -295,7 +295,7 @@ func New(cwd string, pref Preference) (*Policy, error) {
 // cwd — the child inherits the daemon's (often "/") — so the real
 // project root only arrives as the session/new cwd parameter, AFTER
 // every tool has already captured this *Policy at construction.
-// Re-anchoring the shared policy in place is what makes read/edit/write
+// Re-anchoring the shared policy in place is what makes the file tools
 // (Policy.Resolve), bash (cmd.Dir = CWD()) and the cwd-inside write
 // whitelist follow the session cwd without rebuilding the registry.
 //
@@ -755,6 +755,12 @@ var ErrDenied = errors.New("permission denied")
 //     the session denylist (ACP "reject_always") is refused at the
 //     point askFn would be consulted, without asking.
 func (p *Policy) Check(a Action) error {
+	return p.check(a, true)
+}
+
+// check is Check with the prompt made optional: mayAsk=false answers "is
+// this allowed as things stand?", refusing where Check would ask.
+func (p *Policy) check(a Action, mayAsk bool) error {
 	if p == nil {
 		return fmt.Errorf("%w: no policy configured", ErrDenied)
 	}
@@ -772,6 +778,9 @@ func (p *Policy) Check(a Action) error {
 	kindDenied := p.alwaysDeny[a.Kind]
 	onDestructive := p.onDestructive
 	p.mu.RUnlock()
+	if !mayAsk {
+		askFn = nil
+	}
 
 	// 0. ReadOnly bash short-circuit. The bash tool sets a.ReadOnly
 	//    only when the command matches its strict whitelist (`go vet`,
@@ -845,6 +854,38 @@ func (p *Policy) Check(a Action) error {
 		safeFireDestructive(onDestructive, a)
 	}
 	return decision
+}
+
+// ReadScope is the answer to CheckReadTree: which files under one search
+// root the tool may open.
+type ReadScope struct {
+	policy *Policy
+	root   string
+}
+
+// CheckReadTree gates a tool that reads MANY files from one root (grep's
+// directory walk and globs). The root goes through Check, so the user is
+// asked at most once per call, about the thing the call named. Files are
+// then filtered with ReadScope.Allows, because a symlink below an allowed
+// root can still lead anywhere.
+//
+// root must already be anchored (Resolve).
+func (p *Policy) CheckReadTree(root string) (ReadScope, error) {
+	if err := p.Check(Action{Kind: KindRead, Path: root}); err != nil {
+		return ReadScope{}, err
+	}
+	return ReadScope{policy: p, root: root}, nil
+}
+
+// Allows reports whether path, with its symlinks resolved, is inside the
+// approved root or is readable without asking (inside the project, yolo,
+// a session grant). It never prompts: one search must not turn into one
+// question per symlink.
+func (s ReadScope) Allows(path string) bool {
+	if inside, err := isWithin(s.root, path); err == nil && inside {
+		return true
+	}
+	return s.policy.check(Action{Kind: KindRead, Path: path}, false) == nil
 }
 
 // isDestructiveAction is the in-package mirror of the
@@ -1033,10 +1074,10 @@ func (p *Policy) CWD() string {
 // absolute paths are cleaned and returned; RELATIVE paths are anchored to
 // this policy's CWD — the project root for the main agent, the WORKTREE
 // for an isolation:"worktree" subagent — NOT the process working
-// directory. read/edit/write MUST use this; otherwise a worktree subagent
+// directory. Every in-process file tool MUST use this; otherwise a worktree subagent
 // resolving a relative path (e.g. "README.md") against os.Getwd() edits
-// the MAIN tree, silently breaking worktree isolation. (bash/git already
-// pin cmd.Dir to CWD, so only the in-process file tools had this hole.)
+// the MAIN tree, silently breaking worktree isolation. (bash pins cmd.Dir
+// to CWD instead.)
 func (p *Policy) Resolve(path string) string {
 	if filepath.IsAbs(path) {
 		return filepath.Clean(path)

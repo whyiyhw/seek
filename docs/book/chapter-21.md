@@ -299,6 +299,8 @@ Manager 拷贝了 v3 checkpoint 的 `gitRunner` 注入模式（导出为 `GitRun
 
 **问题**：production Runner 复用父 reg 的 Tool 实例。这些工具在父 reg 构造时已绑死父 Policy 引用。所以子的 `Workflow=PlanAnalyze` 在工具 `Check()` 层**不被强制**——PRD §2.3 monotonic-收紧 promise 在这一路径上软化。
 
+> **后续更新**：文件类工具（`read` / `grep` / `list_dir` / `write` / `edit`）和 `bash` 现在由 `buildSubagentRunner` 按子 Policy 重建，`Check()` 看的是子的姿态与工作目录。仍复用父实例且持有父 Policy 的只剩 `memory_remember`、`skill_commit` 和 MCP 工具。
+
 **M11.0 ship-with 三层兜底**：
 
 | 模板 | 安全机制 |

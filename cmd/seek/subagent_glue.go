@@ -19,6 +19,8 @@ import (
 	"github.com/whyiyhw/seek/internal/tools"
 	"github.com/whyiyhw/seek/internal/tools/bash"
 	"github.com/whyiyhw/seek/internal/tools/edit"
+	"github.com/whyiyhw/seek/internal/tools/grep"
+	"github.com/whyiyhw/seek/internal/tools/listdir"
 	"github.com/whyiyhw/seek/internal/tools/read"
 	"github.com/whyiyhw/seek/internal/tools/write"
 	"github.com/whyiyhw/seek/pkg/agent"
@@ -73,11 +75,12 @@ type subagentRunnerOpts struct {
 	// (tests that don't exercise routing).
 	routes map[string]subagentRoute
 	// bashGuard, when non-nil, wraps the child's bash tool with the
-	// no-remote guard (v7 柱 N: autopilot subagents deny remote ops). nil
-	// = no guard. Since c_wi7hzl this is a resolved predicate rather than
-	// a lane label: whether a lane mounts the guard at all is decided by
-	// the remote_guard policy (internal/autopilot.GuardPolicy), while the
-	// refusal still names the lane it was actually mounted on (c_ajza7r).
+	// no-remote guard — the same value the main agent's bash mounts, so a
+	// lane cannot guard one and not the other. nil = no guard. A resolved
+	// predicate rather than a lane label (c_wi7hzl): whether a lane mounts
+	// the guard at all is decided by the remote_guard policy
+	// (internal/autopilot.GuardPolicy), while the refusal still names the
+	// lane it was actually mounted on (c_ajza7r).
 	bashGuard func(command string) (deny bool, reason string)
 	// bashSandbox, when true, confines the child's bash to its own
 	// worktree via the OS sandbox (v7 柱 O integration; macOS only for
@@ -179,33 +182,15 @@ func buildSubagentRoutes(parentClient *deepseek.Client, baseURLFlag string) map[
 // wires a child pkg/agent.Agent and drains its events into the
 // child cache.Tracker.
 //
-// LIMITATION (M11.0): the child agent reuses the parent's Tool
-// instances by NAME (filtered via the template's ToolNames). Those
-// instances hold the PARENT's permission.Policy at construction,
-// so the child's tightened Policy (per PRD §2.3) is NOT consulted
-// by individual tool Check() calls. Net safety comes from one
-// place: the per-template ToolNames whitelist.
+// The file tools and bash are rebuilt on the child's permission.Policy.
+// Every other tool is the parent's instance, projected by NAME (filtered
+// via the template's ToolNames). A few of those hold the PARENT's Policy
+// (memory_remember, skill_commit, MCP tools), so for them the child's
+// tightened Policy (PRD §2.3) is not consulted; what keeps `explore` and
+// `plan` subagents read-only there is the ToolNames whitelist, which
+// carries none of them. `general-purpose` subagents inherit the parent's
+// pref+workflow, so the two policies agree at spawn.
 //
-// Practical consequences (after C.2 narrowing of the plan template
-// in commit <this branch>):
-//
-//   - `explore` subagents are hard-safe (whitelist: read / grep /
-//     list_dir / git / webfetch — no mutating tools at
-//     all).
-//   - `plan` subagents are hard-safe via the same whitelist
-//     (after C.2: plan and explore share an identical tool
-//     subset; only the Extra clause framing differs).
-//   - `general-purpose` subagents see the parent's permission
-//     level — which is INTENDED, since they inherit pref+workflow.
-//     No leak.
-//
-// A future commit (v0.6.x dot release) will reconstruct per-spawn
-// Registries with the child Policy threaded through so PRD §2.3
-// monotonic-收紧 promise is hard-enforced at every tool gate —
-// at which point `plan` can re-acquire access to the `propose`
-// tool (currently dropped because propose's sink binds to the
-// parent's session). See feature-subagent.md §9 "v0.6.x dot:
-// per-spawn Registry 重建".
 // writeSubagentTranscript persists the subagent's session
 // JSONL to job.SessionDir/transcript.jsonl per PRD
 // feature-subagent.md §3.3. PRD promised it; M11.0 production
@@ -258,14 +243,14 @@ func buildSubagentRunner(opts subagentRunnerOpts) subagent.Runner {
 		// Manager performs already strips `agent` and `ask_user`
 		// universally; here we just project parent's registered
 		// instances onto the survivor name list.
-		// The policy-bearing tools (read/write/edit/bash) MUST be rebuilt
-		// with the CHILD policy — for isolation:"worktree" that policy's
+		// The policy-bearing tools (every case below) MUST be rebuilt with
+		// the CHILD policy — for isolation:"worktree" that policy's
 		// CWD is the worktree, so the subagent's file/shell ops stay inside
 		// it. Reusing the parent's instances (which embed the parent policy
 		// = main tree) silently breaks worktree isolation — found by
 		// autopilot e2e (a subagent's edit hit the MAIN README). Other
-		// tools (grep/git/…) are read-only or policy-free, so reusing
-		// the parent instance is fine.
+		// tools reuse the parent instance; see the function comment for the
+		// few that hold the parent's policy.
 		childReg := tools.New()
 		// Per-subagent observation set, NOT the parent's. A subagent
 		// works in its own worktree; inheriting the parent's "already
@@ -273,10 +258,17 @@ func buildSubagentRunner(opts subagentRunnerOpts) subagent.Runner {
 		// tree it never looked at — the exact isolation bug the child
 		// policy exists to prevent.
 		childObserved := fsobserve.New()
+		// Loop reminders count per conversation, and a subagent never has
+		// ask_user to be pointed at.
+		childRepeats := tools.NewRepeatGuard().WithAskTools(false)
 		for _, name := range job.ToolNames {
 			switch name {
 			case "read":
 				childReg.Add(read.New(job.Policy).WithObserver(childObserved))
+			case "grep":
+				childReg.Add(tools.WithRepeatGuard(grep.New(job.Policy), childRepeats))
+			case "list_dir":
+				childReg.Add(tools.WithRepeatGuard(listdir.New(job.Policy), childRepeats))
 			case "write":
 				childReg.Add(write.New(job.Policy).WithObserver(childObserved))
 			case "edit":

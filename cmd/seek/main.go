@@ -1219,9 +1219,9 @@ func run() error {
 
 	// `seek goal run` drives the MAIN agent unattended (loops until a
 	// condition is met), so — like autopilot's subagents — its bash must
-	// deny remote-mutating ops (no `git push` / `gh pr` while you're away).
-	// Detected here (before the registry) because the main bash tool is
-	// built inline below; autopilot guards SUBagent bash instead.
+	// deny remote-mutating ops (no `git push` / `gh pr` while you're away),
+	// and so must the bash of every subagent it spawns. Detected here
+	// (before the registry) because the main bash tool is built inline below.
 	goalMode := len(os.Args) >= 2 && os.Args[1] == "goal"
 	// askTools is resolved ONCE here, before BOTH the bash tool (its
 	// plan-analyze denial hint names propose/ask_user only when they exist)
@@ -1269,21 +1269,17 @@ func run() error {
 	// $SEEK_REMOTE_GUARD) can move it per lane or append patterns. The
 	// lane label still rides the refusal so a refusal cannot assert a
 	// posture its lane doesn't have (c_ajza7r). Resolved ONCE here —
-	// the guard is a startup posture, never flipped mid-session. ACP
-	// first: the two modes are mutually exclusive today, and the
-	// ordering makes the precedence explicit rather than accidental.
+	// the guard is a startup posture, never flipped mid-session — and
+	// mounted from this one value on the main agent's bash and on every
+	// subagent's: when each derived its own lane, goal was missing from the
+	// second list and its subagents could push. nil = no guard.
 	guardPolicy, guardWarns := resolveGuardPolicy(bashCfg)
 	for _, w := range guardWarns {
 		fmt.Fprintln(os.Stderr, "remote_guard:", w)
 	}
-	if goalMode || acpYolo {
-		lane := autopilot.LaneGoal
-		if acpYolo {
-			lane = autopilot.LaneACP
-		}
-		if guard := guardFor(guardPolicy, lane); guard != nil {
-			goalBash = goalBash.WithDeny(guard)
-		}
+	remoteGuard := guardFor(guardPolicy, remoteGuardLane(acpYolo, autopilotLane, goalMode))
+	if remoteGuard != nil {
+		goalBash = goalBash.WithDeny(remoteGuard)
 	}
 
 	// Terminal channel (c_jvz5cu): built ONLY on the `seek acp` lane, and
@@ -1332,8 +1328,8 @@ func run() error {
 		Add(guarded(read.New(policy).
 			WithLimits(readCfg.ReadMaxLimit(), readCfg.ReadWholeReadBytes()).
 			WithObserver(observed))).
-		Add(guarded(grep.New())).
-		Add(guarded(listdir.New())).
+		Add(guarded(grep.New(policy))).
+		Add(guarded(listdir.New(policy))).
 		Add(write.New(policy).WithSnapshotter(checkpointSnapshotter{m: ckMgr}).WithObserver(observed)).
 		Add(edit.New(policy).WithSnapshotter(checkpointSnapshotter{m: ckMgr}).WithObserver(observed)).
 		Add(guarded(goalBash)).
@@ -1710,26 +1706,9 @@ func run() error {
 	// autopilotLane/autopilotGoal were resolved right after flag.Parse
 	// (the pref posture has to be known before initialPref); everything
 	// below that is lane-specific lives here, after the full
-	// agent/subagent/worktree wiring is available. In this lane every
-	// subagent gets the no-remote bash guard for the whole run.
-	// The SEEK_ACP_YOLO lane shares the guard: subagents spawnable
-	// there must not push either (PRD paseo §3.3).
+	// agent/subagent/worktree wiring is available. Subagents on every lane
+	// mount the same no-remote bash guard as the main agent (remoteGuard).
 	autopilotMode := autopilotLane
-	// Lane label for the no-remote guard mounted on every subagent bash in
-	// this run; "" = no guard. A label rather than a func so the child
-	// wiring passes the REAL lane into the refusal (c_ajza7r: under
-	// SEEK_ACP_YOLO the old wording claimed "autopilot runs unattended"
-	// while a human was present and had asked for the push). ACP first —
-	// the two modes are mutually exclusive today, order makes the
-	// precedence explicit rather than accidental. c_wi7hzl: the label is
-	// only a candidate — guardPolicy decides whether that lane actually
-	// mounts the guard, and guardFor returns nil when it does not.
-	autopilotGuardLane := ""
-	if acpYolo {
-		autopilotGuardLane = autopilot.LaneACP
-	} else if autopilotMode {
-		autopilotGuardLane = autopilot.LaneAutopilot
-	}
 
 	var subagentMgr *subagent.Manager
 	var bgNotifier *subagent.Notifier
@@ -1795,7 +1774,7 @@ func run() error {
 				temperature: temperatureValue,
 				safetyCheck: safetyCheck,
 				routes:      buildSubagentRoutes(dsClient, *baseURL),
-				bashGuard:   guardFor(guardPolicy, autopilotGuardLane),
+				bashGuard:   remoteGuard,
 				bashSandbox: autopilotMode,
 				// The yolo-lane half (c_5hdekz): config `sandbox.enabled`
 				// reaches the children a yolo session spawns too, so
@@ -3798,8 +3777,8 @@ func (b *acpBackend) Initialize(p acp.InitializeParams) acp.InitializeResult {
 // — Paseo 0.20.x spawns one process per agent IN the agent's cwd, but
 // its model probes start at "/" and older drivers passed no cwd at all.
 // acp.AnchorSession chdirs the process AND re-anchors the shared
-// policy, so read/edit/write/bash (policy-anchored) and
-// git/grep/list_dir (process-anchored) all follow.
+// policy, so the file tools and bash (policy-anchored) and git
+// (process-anchored) all follow.
 //
 // The returned sessionId is seek's DURABLE transcript id, not the
 // project name it used to be: ACP's own contract is that the id a

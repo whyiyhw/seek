@@ -115,16 +115,16 @@ func (r *Registry) Wire() []deepseek.Tool {
 
 ```go
 reg := tools.New().
-    Add(read.New()).
-    Add(grep.New()).
-    Add(listdir.New()).
+    Add(read.New(policy)).
+    Add(grep.New(policy)).
+    Add(listdir.New(policy)).
     Add(write.New(policy)).
     Add(edit.New(policy)).
     Add(bash.New(policy)).
     Add(skilltool.New(skills))
 ```
 
-注意 `write`、`edit`、`bash` 接收 `policy` 参数——只有这三个工具需要权限管控，因为它们会修改文件系统或执行命令。
+注意这六个工具都接收 `policy` 参数。`write`、`edit`、`bash` 会修改文件系统或执行命令；`read`、`grep`、`list_dir` 只读，但读到项目目录之外同样要过权限这一关。
 
 ---
 

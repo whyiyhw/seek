@@ -45,7 +45,7 @@ func must(t *testing.T, err error) {
 func run(t *testing.T, args Args) (string, error) {
 	t.Helper()
 	b, _ := json.Marshal(args)
-	return New().Execute(context.Background(), b)
+	return newTool(t).Execute(context.Background(), b)
 }
 
 func TestListDir_FlatDefault(t *testing.T) {
@@ -128,7 +128,7 @@ func TestListDir_MissingPath(t *testing.T) {
 // model now sees `unknown field "directory"` plus a list of the
 // valid fields, and the next call gets it right.
 func TestListDir_UnknownFieldSurfacesActionableError(t *testing.T) {
-	_, err := New().Execute(context.Background(),
+	_, err := newTool(t).Execute(context.Background(),
 		json.RawMessage(`{"directory":"/tmp","depth":1}`))
 	if err == nil {
 		t.Fatal("expected unknown-field error")

@@ -327,7 +327,7 @@ seek --provider=opendesign                 # 交互式终端里等价：缺 key 
 }
 ```
 
-- `lanes` 的键是车道标签（`acp` / `goal` / `autopilot`）；**只写你要改的车道**，没写的车道保持上表默认。`false` = 该车道不挂守卫。想恢复 ACP 车道旧行为，写 `"acp": true` 即可。
+- `lanes` 的键是车道标签（`acp` / `goal` / `autopilot`）；**只写你要改的车道**，没写的车道保持上表默认。`false` = 该车道不挂守卫。守卫同时挂在主 agent 和它派出的子代理的 bash 上，一个开关管两边。想恢复 ACP 车道旧行为，写 `"acp": true` 即可。
 - `append` 是**纯追加**：内置四条正则不能被配置文件删掉——「守卫不再拦 git push」永远意味着车道被关了，而不是表被截断。`pattern` 是 Go/RE2 正则，`refusal` 会拼进拒绝文案（空 = 一句通用话）。写坏的正则启动时报警并跳过，不会让 bash 瘫痪。
 - `$SEEK_REMOTE_GUARD` 为一次性覆盖（CI / 临时启动用），格式 `<lane>=<on|off>` 逗号分隔，例如 `SEEK_REMOTE_GUARD=autopilot=off,acp=on`；优先级 **env > config > 编译期默认**。无法解析的 token 报警并忽略，不回退猜测。
 - 守卫是**启动期姿态**，会话中不翻转（与 `SEEK_ACP_YOLO` / `safety_check` 同纪律）；改配置后要新开进程。

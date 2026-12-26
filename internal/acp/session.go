@@ -11,10 +11,10 @@
 // session's actual working directory. It must cover BOTH
 // path-resolution conventions alive in the tool layer:
 //
-//   - policy-anchored: read/edit/write (Policy.Resolve) and bash
-//     (cmd.Dir = Policy.CWD()) → covered by Policy.Reanchor;
-//   - process-anchored: grep/list_dir walk and git exec inherit the
-//     PROCESS cwd → covered by os.Chdir.
+//   - policy-anchored: read/edit/write/grep/list_dir (Policy.Resolve)
+//     and bash (cmd.Dir = Policy.CWD()) → covered by Policy.Reanchor;
+//   - process-anchored: git exec inherits the PROCESS cwd → covered by
+//     os.Chdir.
 //
 // Skipping either half leaves some of the toolbox running in the
 // daemon's cwd — the "not degraded, all wrong" failure mode D-1 warns
