@@ -174,6 +174,9 @@ type Tool struct {
 	// built without the option (unit fixtures, other hosts) keeps the
 	// historical wording.
 	askTools bool
+	// unasked marks a call that isReadOnlySafe vouches for, so it runs
+	// without a question. Set on Execute's own copy; childEnv reads it.
+	unasked bool
 }
 
 // WithAskTools records whether this lane's registry carries the picker
@@ -288,7 +291,13 @@ func (t Tool) WithEnvPassthrough(names []string) Tool {
 // This also propagates correctly through the Linux sandbox trampoline,
 // which re-execs with os.Environ() of the already-scrubbed child.
 func (t Tool) childEnv() []string {
-	return childenv.Sanitized(t.envKeep...)
+	env := childenv.Sanitized(t.envKeep...)
+	if t.unasked && runtime.GOOS == "windows" {
+		// cmd.exe looks in the current folder before PATH, so a go.bat in
+		// the project would run as "go". This variable turns that off.
+		env = append(env, "NoDefaultCurrentDirectoryInExePath=1")
+	}
+	return env
 }
 
 // WithSandbox runs commands inside an OS sandbox (v7 柱 O) — on macOS,
@@ -415,10 +424,11 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 		}
 	}
 
+	t.unasked = isReadOnlySafe(a.Command, t.policy.CWD())
 	if err := t.policy.Check(permission.Action{
 		Kind:     permission.KindBash,
 		Command:  a.Command,
-		ReadOnly: isReadOnlySafe(a.Command),
+		ReadOnly: t.unasked,
 	}); err != nil {
 		// Plan-analyze denial — append a command-specific hint so the
 		// model gets pointed at the right alternative (use the git

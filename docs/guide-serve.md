@@ -71,7 +71,7 @@ seek serve --frontend=web --frontend=<chat>        # 多 frontend 扇入同一�
 ## 4. 安全模型 / Security model
 
 - **v1 单人自用**：平面不鉴权发言人——只把机器人拉进**你自己的私聊/可信小群**。多用户（`Sender` allowlist、per-用户隔离）是未来增强；在此之前，能进那个会话的人就能驱动你的机器。
-- **执行面 = `seek -p --json`（print 模式）**：初始权限即 `deny` 且不挂起——危险动作返回**拒绝工具结果**（agent 收到后自行调整、run 正常结束），不是死等输入。默认体验：能读、能写**项目目录内**文件；**不能跑任何 shell**（只读白名单除外）、挡 CWD 外读写、挡 memory/skill install。
+- **执行面 = `seek -p --json`（print 模式）**：初始权限即 `deny` 且不挂起——危险动作返回**拒绝工具结果**（agent 收到后自行调整、run 正常结束），不是死等输入。默认体验：能读、能写**项目目录内**文件（`.git`/`.hg` 内除外）；**不能跑任何 shell**（只读白名单除外）、挡 CWD 外读写、挡 memory/skill install。
 - **per-binding `yolo:true`**：该会话的子进程加 `--yolo` 全放行。仅在你完全信任触发渠道（私聊、只有你）时开。
 - **密钥**：`~/.seek/serve/env`（0600），沿用 cron env overlay 姿态；不进 config.json、不进日志。
 - **重投/乱序**：渠道 at-least-once 由平面统一按 `EventID` 去重（frontend 不用各自扫门口，见 §6）。

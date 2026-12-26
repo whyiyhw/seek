@@ -122,9 +122,9 @@ Full guide: [`docs/guide-zed.md`](docs/guide-zed.md).
 
 ## What it can do without asking
 
-seek can read and edit files inside the project (in plan mode, only read). The rest depends on how you start it.
+seek can read and edit files inside the project (in plan mode, only read). Editing anything in a `.git` or `.hg` folder counts as outside the project. The rest depends on how you start it.
 
-> **v0.18.0 and earlier are looser than the table below.** In those versions `grep` and `list_dir` read outside the project in every mode without asking, and under `goal run` the push block doesn't cover sub-agents. Both are fixed on `main` and will be in the next release.
+> **v0.18.0 and earlier are looser than the table below.** In those versions `grep` and `list_dir` read outside the project in every mode without asking, the `git` tool and the safe commands are filtered less strictly, edits in `.git` and `.hg` are allowed, and under `goal run` the push block doesn't cover sub-agents. All of this is fixed on `main` and will be in the next release.
 
 | Started as | Shell commands | Files outside the project | `git push` |
 |---|---|---|---|

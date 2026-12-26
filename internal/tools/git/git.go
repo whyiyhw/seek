@@ -12,16 +12,17 @@
 // worktree) are refused before exec.Command is even constructed.
 // The tool holds no *permission.Policy and never calls Check: that is
 // why it stays usable in plan mode and never prompts in ask mode. The
-// safety property comes from THIS file's package-level whitelist, not
-// from the permission policy — there is deliberately no git Kind.
+// safety property comes from this package's subcommand whitelist and
+// argument rules; there is deliberately no git Kind.
 //
 // Defence in depth:
 //   - No shell. exec.Command("git", subcommand, args...) directly;
 //     args are passed as a slice, never interpolated.
 //   - Subcommand allowlist (read ops only).
-//   - Arg blocklist (-c, --exec, --upload-pack, etc.) catches
-//     workarounds — `git -c core.sshCommand='rm -rf'` would be
-//     blocked even though `-c` looks innocent.
+//   - Argument rules (args.go): the options decide whether a
+//     whitelisted subcommand really only reads.
+//   - Writes to .git are gated in internal/permission, because git
+//     runs programs named in its config.
 //   - Output cap (500 lines hard). Default 100. Model can lower
 //     but cannot raise above 500. Mirrors the read tool's policy.
 //   - 30s timeout. git operations that hang (network, stuck index
@@ -89,7 +90,7 @@ var allowedSubcommands = map[string]bool{
 	"show":      true, // commit, tag, or blob inspection
 	"status":    true, // working-tree state (read-only with default args)
 	"blame":     true, // line-by-line authorship
-	"branch":    true, // list branches (default; -d/-D blocked by arg blocklist)
+	"branch":    true, // list branches (list form forced, see prepareArgs)
 	"tag":       true, // list tags (similarly)
 	"rev-parse": true, // resolve refs to hashes
 	"ls-files":  true, // list tracked files
@@ -97,54 +98,8 @@ var allowedSubcommands = map[string]bool{
 	"cat-file":  true, // read object content
 	"shortlog":  true, // grouped commit log by author
 	"describe":  true, // ref → human-readable name
-	"reflog":    true, // ref history (default `reflog show`, read-only)
+	"reflog":    true, // ref history (`reflog show` forced)
 	"ls-remote": true, // list refs on a remote — NETWORK READ, no fetch
-}
-
-// blockedArgPrefixes refuses arguments that could subvert the
-// read-only contract even when the subcommand itself is on the
-// allowlist:
-//
-//   - `-c` lets the caller override any config key for one
-//     invocation. `git -c core.sshCommand='rm -rf /' log` is a
-//     well-known footgun.
-//   - `--exec`, `--upload-pack`, `--receive-pack` invoke remote
-//     programs.
-//   - `-C` changes the working directory; combined with relative
-//     paths elsewhere this opens shenanigans.
-//   - `--git-dir`, `--work-tree` redirect git away from the project
-//     root, defeating the cwd guarantee.
-//   - `-o`, `--output` write to disk; some subcommands (`diff`,
-//     `format-patch`) accept these.
-//   - Any subcommand-style flag for mutating operations: `--delete`,
-//     `--force`, `--prune` belong to branch/tag/reflog forms that
-//     mutate refs. Even though we only allow read subcommands,
-//     these are belt-and-suspenders for unforeseen attacks.
-//   - `--exec-path=` overrides where git looks for plumbing.
-var blockedArgs = []string{
-	"-c",
-	"-C",
-	"--git-dir",
-	"--git-dir=",
-	"--work-tree",
-	"--work-tree=",
-	"--exec",
-	"--exec=",
-	"--exec-path",
-	"--exec-path=",
-	"--upload-pack",
-	"--upload-pack=",
-	"--receive-pack",
-	"--receive-pack=",
-	"-o",
-	"--output",
-	"--output=",
-	"--delete",
-	"-d",
-	"-D",
-	"--force",
-	"-f",
-	"--prune",
 }
 
 var schemaBytes = []byte(`{
@@ -178,7 +133,7 @@ const description = "Run a read-only git subcommand (log, diff, status, blame, e
 type Tool struct{}
 
 // New returns the git tool. No constructor args — the tool reaches
-// no host state; safety is in the package-level whitelist.
+// no host state; safety is in the whitelist and args.go.
 func New() Tool { return Tool{} }
 
 func (Tool) Name() string            { return toolName }
@@ -233,7 +188,11 @@ func (Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) {
 	if len(a.Args) > maxArgs {
 		return "", fmt.Errorf("git: too many args (got %d, max %d) — one flag/path per element; narrow the query", len(a.Args), maxArgs)
 	}
-	if err := validateArgs(a.Args); err != nil {
+	if inBareRepo() {
+		return "", errors.New("git: this directory looks like a bare git repository (HEAD and objects lie in it), so git could run with the config file in it. Use bash for git here")
+	}
+	runArgs, err := prepareArgs(a.Subcommand, a.Args)
+	if err != nil {
 		return "", fmt.Errorf("git: %w", err)
 	}
 
@@ -255,10 +214,11 @@ func (Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) {
 
 	// -c color.ui=false: belt-and-suspenders against ANSI sneaking
 	// in even when our explicit --no-color isn't supported by the
-	// subcommand. -c is in the blocked-args list for caller input
-	// but we add it ourselves here as the FIRST arg so attempts to
-	// override it with a later -c would just fail the validation.
-	gitArgs := append([]string{"-c", "color.ui=false", a.Subcommand}, a.Args...)
+	// subcommand. -c is blocked for caller input (args.go), but we add
+	// it ourselves here, before the subcommand.
+	// --no-optional-locks keeps status and diff from rewriting the
+	// index, and with core.hooksPath no hook runs if something does.
+	gitArgs := append([]string{"--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "color.ui=false", a.Subcommand}, runArgs...)
 
 	cmd := exec.CommandContext(cctx, "git", gitArgs...)
 	// stderr captured so a `not a git repository` style error
@@ -298,27 +258,6 @@ func (Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) {
 		out += fmt.Sprintf("\n... (truncated; output exceeded %d lines — use --oneline, -n N, or path filters to narrow the query)", limit)
 	}
 	return dropNote + out, nil
-}
-
-// validateArgs scans the user-supplied args and rejects anything on
-// the blocklist. Match is case-sensitive (git flags are
-// case-sensitive). Both `--exec=path` and `--exec path` forms are
-// caught: the former matches `--exec=`, the latter matches `--exec`.
-func validateArgs(args []string) error {
-	for _, a := range args {
-		for _, blocked := range blockedArgs {
-			// Exact match for short forms (-c, -d, -f) and bare
-			// long forms (--exec). Prefix match for value-attached
-			// long forms (--exec=, --output=).
-			if a == blocked {
-				return fmt.Errorf("arg %q is not allowed for read-only git access. For mutating operations use bash", a)
-			}
-			if strings.HasSuffix(blocked, "=") && strings.HasPrefix(a, blocked) {
-				return fmt.Errorf("arg %q is not allowed for read-only git access. For mutating operations use bash", a)
-			}
-		}
-	}
-	return nil
 }
 
 // capLines returns the first n lines of s and a flag indicating
