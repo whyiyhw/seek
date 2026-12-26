@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="examples/hero.svg" alt="seek — a local agent platform: one binary, every surface, self-distilling, multiple cost lanes" width="820">
+  <img src="examples/hero.svg" alt="seek: a headless coding agent engine. One binary, driven over JSONL or ACP." width="820">
 </p>
 
 <p align="center">
-  <strong>Not an agent demo — a local agent platform: drive it from a terminal, browser, IDE, or a headless fleet; it distills its own sessions into skills; it routes work across multiple cost lanes.</strong>
+  <strong>A headless coding agent engine. Start it from a script, a CI job, an editor or a dispatcher. It works in your repo and reports back in a stream your program can parse.</strong>
 </p>
 
 <p align="center">
@@ -14,149 +14,197 @@
   &nbsp;·&nbsp; <a href="README.zh.md">中文</a>
 </p>
 
-The whole platform is one **static Go binary** — a **~6 MB download**, **no daemon, no telemetry, no Python/Node runtime, no seek-operated backend** — and as of v0.11 it stands on three axes:
+seek is one static Go binary, about a 6 MB download. It starts when something calls it, does the job and exits. There is no daemon, no Python or Node runtime, no telemetry and no seek-operated backend. You bring your own model key; DeepSeek is the default and the best-tuned provider.
 
-- **Every surface.** Native terminal TUI · browser chat (`seek serve --frontend=web` — embedded page, SSE streaming, token auth) · IDE (`seek acp` for Zed and other ACP clients, `seek -rpc` JSON-RPC 2.0) · headless lanes: unattended ACP where the dispatcher's `cwd` anchors every tool and `SEEK_ACP_YOLO=1` auto-approves local actions (remote mutations are lane-configurable: ACP allows by default, goal/autopilot still block — see the config guide) — seek itself runs as a dispatch lane under an ACP fleet manager (paseo).
-- **Self-distilling skills.** `/distill` turns a finished session into a reviewable SKILL.md draft — `--dry-run` previews it, drafts sit in a directory no session loads, and installing one stays an explicit human action. Next month's agent carries this month's lessons.
-- **Cost lanes.** Bring your own key: **DeepSeek-first** per-token (measured 95–97% prefix-cache hits) · **GLM** on its own pricing card (**Coding Plan** subscribers must point `providers.glm.base_url` at the `/api/coding/paas/v4` endpoint — Zhipu bills by URL, not by key, so the default `/api/paas/v4` charges the recharge balance; [guide](docs/guide-config.md)) · **OpenCode Go** — a flat $10/month subscription (request-window quotas over an open-weight pool; seek self-identifies with its own `User-Agent` + per-session `x-opencode-session`) · **OpenDesign Cloud** — a subscription allowance ($120/month on the Go tier, with 7-day and 5-hour windows; DeepSeek V4.1 Flash deducts at 0.5×) · OpenAI / Anthropic / Gemini and any OpenAI-compatible endpoint (KIMI, …) as the fallback lane — and sub-agents can ride a cheaper lane than their parent.
+There are two ways to drive it:
 
-> **30-second version** — It's Claude Code / aider territory, but **DeepSeek-first**: the autonomous run that audited and fixed *these very docs* (33 files, 212 tool calls) cost **$0.17** at a **97.7% prefix-cache hit**. One binary, your own key, nothing phones home. Scroll down to watch that exact run ↓
-
----
-
-## Why seek is different
-
-The three behaviors that carry the platform, each backed by shipping code:
-
-- **🧭 Plans before it acts** — `/plan` gates work behind `analyze → propose → you approve → execute`. Read-only until you approve a step-by-step task list; push back mid-run and it re-plans *without redoing finished work*. State rebuilds from the transcript, so `seek -resume` resumes the plan exactly where it left off.
-- **👥 Spawns a team of sub-agents** — fans a task out to sub-agents that run **in parallel, each isolated in its own git worktree** so they never collide. Permissions narrow monotonically; cost aggregates to the parent's status bar. Watch live with `/agents` · `/worktrees`. → [guide](docs/guide-subagent.md)
-- **🌙 Ships while you sleep** — **zero-daemon** scheduling on your OS (launchd / systemd / Task Scheduler). `seek cron` (one-shot `--max-runs 1` jobs included), or a CI trigger file runs unattended, commits, and **pushes the result to your phone** (ntfy / Slack / Discord / any URL). → [guide](docs/guide-cron.md)
+| You have | Run | You get |
+|---|---|---|
+| A script, CI job or batch | `seek --json -p "<task>"` | One JSON event per line on stdout, plus an exit code |
+| An editor or an agent dispatcher | `seek acp` | The [Agent Client Protocol](https://agentclientprotocol.com) over stdio |
 
 ---
 
-## See it run — these docs were audited by seek itself
-
-We handed seek one goal — *"audit the codebase docs for accuracy, fix them, and weave our pitfalls log into the book"* — and walked away. It decomposed the job itself, **fanned explorer sub-agents out over the codebase**, edited **33 files across all 24 book chapters**, and stopped only when a cheap judge confirmed the goal was met: **120 turns · 212 tool calls · clean build · 97.7% cache hit · $0.17.** Real run, unedited (just sped up), recorded on a v0.8 build — the `/goal` loop, sub-agent fan-out, and judge verdict are the same mechanics shipping today:
-
-**1 · Decomposes the goal, then dispatches explorer sub-agents**
-<p align="center"><img src="examples/demo-plan-agents.gif" alt="seek maps the repo structure, then dispatches an explorer sub-agent" width="820"></p>
-
-**2 · Works autonomously across the codebase**
-<p align="center"><img src="examples/demo-edit.gif" alt="seek edits doc comments and weaves pitfalls into book chapters" width="820"></p>
-
-**3 · …until a cheap judge says the goal is met**
-<p align="center"><img src="examples/demo-goalmet.gif" alt="goal judge: met after 3 passes — 120 turns, 212 tools, clean build, $0.17" width="820"></p>
-
-All 33 file edits came from that single **$0.17** run. The recording recipe is [`examples/demo-fullrun.tape`](examples/demo-fullrun.tape).
-
----
-
-## Install
+## Quick start
 
 ```bash
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
 VER=$(curl -fsSL https://api.github.com/repos/whyiyhw/seek/releases/latest | sed -nE 's/.*"tag_name":[[:space:]]*"v([^"]+)".*/\1/p')
+sudo mkdir -p /usr/local/bin
 curl -fsSL "https://github.com/whyiyhw/seek/releases/download/v${VER}/seek_${VER}_${OS}_${ARCH}.tar.gz" \
   | sudo tar -xz -C /usr/local/bin seek
-seek
+
+export DEEPSEEK_API_KEY=sk-...
+cd your-project
+seek --json -p "Find the flaky test in ./auth and explain why it fails"
 ```
 
-First launch walks you through picking a provider + saving a key — that's it. **Windows**: [`docs/guide-windows.md`](docs/guide-windows.md). **Upgrade**: `seek -upgrade` (sha256-verified, atomic) or `/upgrade` in the TUI.
+That command can read the project and edit files in it. It can't run your tests or most other shell commands until you allow them ([permissions](#what-it-can-do-without-asking)).
+
+In CI, set `VER` to a fixed version instead of looking up the latest. To save a key instead of exporting it, run `seek auth deepseek` once. Windows: [`docs/guide-windows.md`](docs/guide-windows.md). Upgrade: `seek --upgrade` (checksum-verified).
+
+---
+
+## Drive it from a script
+
+`seek --json -p` writes events to stdout and diagnostics to stderr. Trimmed output:
+
+```jsonl
+{"type":"agent_start","model":"deepseek-flash"}
+{"type":"tool_start","id":"call_1","name":"read","args":"{\"path\": \"auth/login_test.go\"}"}
+{"type":"tool_end","id":"call_1","name":"read","result":"…","bytes":2114}
+{"type":"text_delta","delta":"The test depends on…"}
+{"type":"agent_end","prompt_tokens":…,"cache_hit_tokens":…,"finish_reason":"stop","turns":2,"session_id":"…"}
+```
+
+**Check two things when it exits.** The exit code is `0` when the run ended, `1` on an error and `2` for an unknown flag. Errors during the run also arrive as an `error` event; errors before it starts, such as a missing key, go to stderr only. Hitting a limit also exits `0`, so read `finish_reason` on the `agent_end` line as well: `stop` is a normal finish, while `max_turns`, `wall_clock` and `token_budget` mean a limit cut the run short.
+
+Running tests needs shell access, so this example uses `--yolo`. That allows **any** command, access outside the project and `git push`. Run it in a disposable container or CI job, without credentials you wouldn't hand to a stranger's script.
 
 ```bash
-seek                                    # interactive TUI
-seek -p "what does internal/agent do?"  # one-shot, pipeline-friendly
-seek goal run "all tests in ./auth pass" # autonomous: work until the goal is met
+seek --json --yolo --max-wall-clock 20m -p "Fix the failing tests in ./auth" > run.jsonl || exit 1
+test "$(jq -r 'select(.type=="agent_end") | .finish_reason' run.jsonl)" = stop
 ```
 
----
-
-## An order of magnitude cheaper
-
-DeepSeek pricing (from [`internal/pricing/pricing.go`](internal/pricing/pricing.go)):
-
-| Metric | DeepSeek V4.1-Flash | DeepSeek V4-Pro | Claude Sonnet 4 |
-|---|---|---|---|
-| Input (cache miss) | **$0.30** / $0.15¹ | **$1.32** / $0.66¹ | $3 / 1M |
-| Input (cache hit) | **$0.006** / $0.003¹ | **$0.044** / $0.022¹ | $0.30 / 1M |
-| Output | **$1.20** / $0.60¹ | **$3.96** / $1.98¹ | $15 / 1M |
-| Off-peak² | **−50%** | **−50%** | — |
-
-<sub>¹ Peak / off-peak rates (off-peak = half price) — V4.1-Flash rates effective 2026-09-10, V4-Pro unchanged; rate cards live in [`internal/pricing/pricing.go`](internal/pricing/pricing.go), and each model's verification date + source URL live in the [`verified-on ledger`](internal/pricing/ledger.go) — that is the file to check before trusting a number or bumping it. ² Peak hours are 01:00–04:00 and 06:00–10:00 UTC (09:00–12:00 / 14:00–18:00 Beijing); everything else is off-peak.</sub>
-
-Measured **95–97% prefix-cache hit** — discipline, not luck: tool schemas are byte-stable `[]byte` constants, tool output is capped at write-time, and history is never rewritten before send. The status bar shows the live ratio + dollars saved.
-
----
-
-## Features
-
-| | |
+| To do this | Use |
 |---|---|
-| **Autopilot** | unattended end-to-end: decompose → parallel worktree fleet → commit → push. [📘](docs/guide-autopilot.md) |
-| **`/goal`** | loop across turns until a cheap model judges a condition met — TUI / headless / cron. [📘](docs/guide-goal.md) |
-| **OS sandbox** | seatbelt (macOS) / landlock (Linux) — kernel-level confinement, zero runtime deps. [📘](docs/guide-sandbox.md) |
-| **ACP / Zed** | run seek as an editor agent via the Agent Client Protocol. [📘](docs/guide-zed.md) |
-| **Remote control plane** | `seek serve` — one resident process; drive seek from a browser (bundled web workbench, rebuilt on a dsh-shaped shell: 280px sidebar → 56px icon rail, 768px reading column, composer card, centred settings modal, approval cards with y/n/a) or any chat channel via the `Frontend` port. Loopback by default; `serve.web_addr` binds a tailnet IP (loopback + CGNAT 100.64.0.0/10 only — 0.0.0.0 refused), or `tailscale serve --tcp=8790` forwards the loopback. [📘](docs/guide-serve.md) |
-| **Portable skills** | Anthropic Agent Skills format — any Claude Code skill installs unmodified; `/distill` drafts new skills from your own sessions. [📘](docs/guide-skills.md) |
-| **Three-tier memory** | session · project (decay-score GC) · cross-project "soul" (`seek -dream`). [📘](docs/guide-memory.md) |
-| **Checkpoints** | per-turn git snapshot + file-level `/undo` `/redo` `/restore`. [📘](docs/guide-checkpoint.md) |
-| **Background jobs** | detach long builds/servers → `bg-N`; `monitor` polls / waits / kills. [📘](docs/guide-background.md) |
-| **Native vision input** | paste or `@img.png` → image bytes sent natively to any vision-capable model, on every lane (DeepSeek, GLM, OpenAI-compatible, Anthropic, Gemini, OpenCode Go). [📘](docs/guide-vision.md) |
-| **Document input** | `@report.pdf` → parsed server-side via the DeepSeek Files API (`@rich:` for layout), or carried natively as PDF on every second-tier lane; the local asset library keeps the only copy. [📘](docs/guide-files.md) |
-| **Code review** | effort-graded diff review with `--fix` and `--comment`. [📘](docs/guide-code-review.md) |
-| **Batch judging** | `seek judge --rubric f.md` — JSONL in/out, bounded concurrency, `--max-cost` hard stop, exit codes 0/1/2/3 for program consumers. [📘](docs/guide-commands.md) |
-| **MCP client** | pass through any MCP server's tools. [📘](docs/guide-mcp.md) |
-| **Web search** | opt-in `web_search` tool over the DeepSeek Search API (`"web_search": true` in `~/.seek/config.json`) — fresh docs without leaving the loop. |
-| **Per-agent model routing** | the `agent` tool takes `provider` / `model` — explore on the cheap lane, write on the strong one. |
-| **Push to phone** | cron / autopilot / long-turn completions → webhook. [📘](docs/guide-webhooks.md) |
-| **Dual-axis permissions** | Preference (Deny / Ask / Yolo) × Workflow (None / Plan-analyze / Plan-execute). |
+| Bound a run | `--max-turns` (default 200), `--max-wall-clock` (2h), `--max-total-tokens` (100M) |
+| Continue an earlier run | `--resume <session_id>`. A run started with `--yolo` stays in `--yolo` when resumed |
+| Keep local skills, MCP servers, `AGENTS.md` and memory out of the prompt | `--isolated` |
+| Limit the tools | `--tools read,grep` |
+| Approve actions from your own program | `--approval-stdin`: requests arrive as events, you answer on stdin |
+| Send a long prompt | `seek --json < prompt.txt`. With `-p`, piped input is ignored |
 
-Plus shell hooks, a JSON-RPC 2.0 server mode, and DeepSeek extras (off-peak countdown, per-model cost tracking).
+Event types are a stable contract, listed in [`docs/guide-commands.md`](docs/guide-commands.md).
 
 ---
 
-## Commands
+## Drive it from an editor or dispatcher
 
-```bash
-seek                       # interactive TUI
-seek -p '<prompt>'         # one-shot print mode (pipeline-friendly)
-seek -resume <sid>         # resume a session (-continue for the most recent)
-seek -rpc                  # JSON-RPC 2.0 server (IDE integration)
-seek acp                   # Agent Client Protocol server (Zed, …)
-seek serve                 # remote control plane; --frontend=web serves the browser chat UI
+Any ACP client can launch `seek acp`. In [Zed](https://zed.dev), add this to `settings.json`, using the full path from `which seek`:
 
-seek goal       run "<condition>"          # autonomous loop until met
-seek skill      install / list / stats / uninstall / update
-seek memory     list / show / search / archive
-seek cron       create / list / run / delete / tick   # --autopilot / --goal
-seek worktree   list / gc
-seek session    export <sid>               # transcript → markdown (-o <file> to save)
-seek checkpoint list / clean               # + seek undo / seek redo
-seek hooks      list / check / trust / audit
-seek cua        status / setup / remove    # Computer Use via the dsh_cua MCP server
+```json
+{
+  "agent_servers": {
+    "seek": { "command": "/usr/local/bin/seek", "args": ["acp"], "env": { "DEEPSEEK_API_KEY": "sk-..." } }
+  }
+}
 ```
 
-Every subcommand is also `/<name>` in the TUI. TUI-only: `/plan` `/goal` `/steer` `/agents` `/worktrees` `/distill` `/code-review`. Full list: `/help`.
+Apps started from the desktop don't see keys you exported in a terminal. If you saved the key with `seek auth deepseek`, leave `env` empty.
 
-**Interface language**: `/lang <en|zh>` switches the human-facing text (hints, notices, command feedback) and persists to `~/.seek/config.json`; `SEEK_LANG=zh seek` overrides per-launch; an unset config auto-detects from `LC_ALL`/`LANG`. Model-facing text and the status bar stay English by design — see [`docs/prd/feature-i18n.md`](docs/prd/feature-i18n.md).
+Agent dispatchers such as [Paseo](https://github.com/getpaseo/paseo) use the same command, arguments and environment. Start one process per project, in that project's directory.
+
+| Area | What works |
+|---|---|
+| Sessions | Create, list, cancel, and load with full history replay. One process can hold several sessions and runs one turn at a time |
+| Input | Text, images and embedded files. A message sent mid-turn steers the turn already running |
+| Approvals | Risky actions go to the client as allow or reject, once or for the rest of the session. No answer within 10 minutes counts as a rejection |
+| Controls | Plan mode (read-only until you approve the plan), model, reasoning effort, context size |
+| Tools | MCP servers passed in by the client (stdio and HTTP). Shell commands run in the client's own terminal if it offers one |
+| Ending a turn | Every turn reports why it stopped, so a dispatcher can tell a finished turn from one that hit a limit or failed |
+
+`seek acp` takes no flags. Configure it through the environment:
+
+| Variable | Effect |
+|---|---|
+| `SEEK_ACP_PROVIDER`, `SEEK_ACP_MODEL`, `SEEK_ACP_EFFORT` | Choose the provider, model and reasoning effort |
+| `SEEK_ACP_MAX_TURNS` | Limit the number of steps in a turn |
+| `SEEK_ACP_PERMISSION_TIMEOUT` | Seconds to wait for an approval before rejecting (default 600) |
+| `SEEK_ACP_YOLO=1` | Never ask for approval. For unattended use on a machine you trust |
+| `SEEK_ACP_ASK_TIMEOUT` | Seconds to wait when the model asks you a question (default 600). Set it low for unattended use: `SEEK_ACP_YOLO` doesn't skip questions |
+| `SEEK_ACP_LOG` | Write the raw protocol traffic to a file for debugging |
+
+Full guide: [`docs/guide-zed.md`](docs/guide-zed.md).
 
 ---
 
-## Built for real, not a weekend build
+## What it can do without asking
 
-**~165k lines of Go** (~76k non-test) across **100 packages**, `-race` tested on macOS / Linux / Windows in CI. PRD-driven — [`docs/prd/`](docs/prd/) holds the v0–v7 design history; a [pitfalls log](docs/pitfalls.md) and a behavioral [eval harness](eval/) keep it honest. Zero external deps in the DeepSeek client; **stdlib-first** throughout. Current release: **v0.18.0**.
+seek can read and edit files inside the project (in plan mode, only read). The rest depends on how you start it.
 
-Docs: [`docs/`](docs/) · contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md) / [`AGENTS.md`](AGENTS.md)
+> **v0.18.0 and earlier are looser than the table below.** In those versions `grep` and `list_dir` read outside the project in every mode without asking, and under `goal run` the push block doesn't cover sub-agents. Both are fixed on `main` and will be in the next release.
+
+| Started as | Shell commands | Files outside the project | `git push` |
+|---|---|---|---|
+| `seek -p` | Denied, except a short safe list such as `go vet` and `which` | Denied | Denied |
+| `seek acp` | Asks the client, except for the same safe list | Asks the client | Asks the client |
+| `seek -p --yolo`, or `seek acp` with `SEEK_ACP_YOLO=1` | Allowed | Reading and writing allowed | **Allowed** |
+| `seek goal run`, `seek autopilot run` | Allowed | Reading and writing allowed | Refused, by text match |
+
+A denied action doesn't end the run. The model is told why and carries on.
+
+Before you leave it unattended:
+
+- **These rules are guardrails, not a security boundary.** The file tools (`read`, `grep`, `list_dir`, `edit`, `write`) follow the table. The built-in `git` tool and the safe commands run without asking, are only filtered, and can reach outside the project and over the network. Don't count on `seek -p` or plan mode to contain a model that has been misled by hostile content. For code or prompts you don't trust, use a container with no secrets in it.
+- **The sandbox is off by default, and it only covers shell writes.** Set `"sandbox": {"enabled": true}` in `~/.seek/config.json` and, in the modes that don't ask, the kernel confines writes by shell commands to the project and the system temp directory (Seatbelt on macOS, Landlock on Linux). seek can still read any file you can, use the network, and write outside the project with its own file tools. [Guide](docs/guide-sandbox.md)
+- **Autopilot turns the sandbox on for its workers** on macOS and on Linux 5.13 or later. On macOS that also cuts off the network for their shell commands, so steps like `npm install` fail. On Windows there is no sandbox, so workers are separated only by their git worktrees.
+- **The push block is a convenience, not a security boundary.** It matches the text of shell commands and nothing else, so it can be bypassed. If a push would do damage, don't give the process credentials that can push. [Configuration](docs/guide-config.md)
 
 ---
 
-## Open source
+## Longer jobs
 
-[MIT](LICENSE). No region lock, no signup, no mandatory telemetry — builders anywhere are welcome. Inspired by [`earendil-works/pi`](https://github.com/earendil-works/pi) (MIT); attribution in [`NOTICE`](NOTICE).
+| Command | What it does |
+|---|---|
+| `seek goal run "<condition>"` | Keeps working until a model judges the condition met, or it hits a limit. DeepSeek only: `default_provider` in your config must not point to another provider. [Guide](docs/guide-goal.md) |
+| `seek autopilot run "<goal>"` | Splits a goal into tasks, runs them in parallel git worktrees and commits locally. You review and push. [Guide](docs/guide-autopilot.md) |
+| `seek cron create …` | Runs jobs on a schedule through launchd, systemd or Task Scheduler, after a one-time setup. [Guide](docs/guide-cron.md) |
+| `seek judge --rubric <file>` | Scores a JSONL batch against your rubric, with a `--max-cost` stop. [Guide](docs/guide-commands.md) |
+
+`goal run` and `autopilot run` exit `0` once they finish, **even if the goal was not met**. Check their output instead: `goal run` prints `goal met (…)` or `goal stopped (…)`, and `autopilot run` reports each task. `judge` does use its exit code: `0` every row judged, `1` some rows failed, `2` bad command, `3` cost limit reached.
 
 ---
 
-## The author
+## What it costs
 
-Ask the author's **AI card** directly about his stack, projects, or collaboration: [ask.whyiyhw.com](https://ask.whyiyhw.com) · for programmatic access, its [Agent Card](https://ask.whyiyhw.com/.well-known/agent-card.json) is A2A-compatible. Blog: [blog.whyiyhw.com](https://blog.whyiyhw.com).
+An agent resends its whole history on every step, so most of the bill is repeated input. DeepSeek charges 30 to 50 times less for input it has already cached, but only if the bytes match exactly. seek is built around that: tool definitions never change during a session, tool output is trimmed when it is written, and history is not edited between steps unless you turn on auto-compaction. We measure 95–97% cache hits.
+
+| DeepSeek, per 1M tokens | V4.1-Flash | V4-Pro |
+|---|---|---|
+| Input, not cached | $0.30 | $1.32 |
+| Input, cached | $0.006 | $0.044 |
+| Output | $1.20 | $3.96 |
+
+<sub>Peak prices. Off-peak is half price: weekends, Chinese public holidays, and weekdays outside 01:00–04:00 and 06:00–10:00 UTC. Rates are in <a href="internal/pricing/pricing.go"><code>pricing.go</code></a>, with the date and source of each check in <a href="internal/pricing/ledger.go"><code>ledger.go</code></a>.</sub>
+
+One real run: we asked seek to audit this repo's docs and fix them. It took 120 turns and 212 tool calls, edited 33 files and cost **$0.17** at a 97.7% cache hit rate. It was recorded on v0.8, using the interactive version of `goal`:
+
+<p align="center"><img src="examples/demo-goalmet.gif" alt="Terminal recording: the goal is judged met after 120 turns and 212 tool calls, for $0.17" width="820"></p>
+
+**Other providers:** OpenAI, Gemini, GLM, OpenCode Go, OpenDesign Cloud and, from the command line with `--base-url`, any OpenAI-compatible endpoint. Set the key and name the provider:
+
+```bash
+GLM_API_KEY=... seek --provider glm --json -p "..."
+```
+
+For ACP, set `SEEK_ACP_PROVIDER` instead. Provider names, keys and models are in the [configuration guide](docs/guide-config.md). Sub-agents can use a cheaper model than their parent. GLM Coding Plan subscribers need to [set a different base URL](docs/guide-config.md), or usage is billed to their prepaid balance.
+
+---
+
+## Also in the binary
+
+The same engine sits behind two interfaces for people: a terminal UI (`seek`) and a browser UI (`seek serve --frontend=web`, [guide](docs/guide-serve.md)).
+
+It also has [sub-agents](docs/guide-subagent.md), [skills](docs/guide-skills.md) in the Agent Skills format, [MCP](docs/guide-mcp.md), [hooks](docs/guide-hooks.md), [memory](docs/guide-memory.md), [checkpoints and undo](docs/guide-checkpoint.md), [background jobs](docs/guide-background.md), [image](docs/guide-vision.md) and [document](docs/guide-files.md) input, [code review](docs/guide-code-review.md) and [webhooks](docs/guide-webhooks.md). The main commands and flags are in [`docs/guide-commands.md`](docs/guide-commands.md).
+
+---
+
+## Current limits
+
+- **Anthropic models can't use tools yet.** The provider is there, but a run stops with an error at the first tool call.
+- **No SDK.** You integrate with the process, over JSONL or ACP.
+- **ACP has no `session/close` yet.** Close the process's stdin to end its sessions.
+- **One turn at a time per ACP process.** Start more processes to work in parallel.
+- **No sandbox on Windows.** If you turn it on there, seek refuses to start rather than run without it.
+
+---
+
+## Project
+
+CI runs the tests with the race detector on macOS, Linux and Windows. Behavior is checked by an [eval suite](eval/), and hard-won lessons go in the [pitfalls log](docs/pitfalls.md). Direction: [`docs/prd/vision.md`](docs/prd/vision.md). Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md).
+
+[MIT](LICENSE) licensed. Inspired by [`earendil-works/pi`](https://github.com/earendil-works/pi) (MIT); attribution in [`NOTICE`](NOTICE).
+
+**Author:** ask the [AI card](https://ask.whyiyhw.com) about the author's work or collaboration ([A2A agent card](https://ask.whyiyhw.com/.well-known/agent-card.json)), or read the [blog](https://blog.whyiyhw.com).

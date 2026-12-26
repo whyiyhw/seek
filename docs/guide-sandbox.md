@@ -117,7 +117,7 @@ bash("rm -rf /etc")
 
 trampoline 的关键设计决策：
 - **Fail-closed**：landlock 创建失败 → exit nonzero，绝不降级执行
-- **进程内生效**：Landlock 限制的是**当前进程**，所以读/写/edit 工具受同一策略约束
+- **只在子进程生效**：Landlock 加在重新拉起的 trampoline 进程上，只约束它执行的 bash 命令；seek 自己的读/写/edit 工具不受约束（见 §5）
 - **ABI 版本掩码**：规避内核版本差异（ABI 1 有 `LANDLOCK_ACCESS_FS_EXECUTE`、ABI 2 有 `REFER` 等）
 
 ---
