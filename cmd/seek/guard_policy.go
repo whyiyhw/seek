@@ -28,6 +28,21 @@ func resolveGuardPolicy(cfg config.Config) (autopilot.GuardPolicy, []error) {
 	return autopilot.ResolveGuardPolicy(gc)
 }
 
+// remoteGuardLane names the lane this process runs on for the no-remote
+// guard, "" when the lane never mounts one. The inputs are mutually
+// exclusive today; the order makes the precedence explicit.
+func remoteGuardLane(acpYolo, autopilotLane, goalMode bool) string {
+	switch {
+	case acpYolo:
+		return autopilot.LaneACP
+	case autopilotLane:
+		return autopilot.LaneAutopilot
+	case goalMode:
+		return autopilot.LaneGoal
+	}
+	return ""
+}
+
 // guardFor mounts the no-remote guard on a lane that the resolved
 // policy leaves ENABLED. Returns nil for an empty lane (no guard was
 // ever mounted there — every caller outside the three unattended lanes

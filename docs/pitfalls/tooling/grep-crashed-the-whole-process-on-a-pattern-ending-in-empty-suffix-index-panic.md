@@ -3,4 +3,4 @@
 - **Why**: the separator-strip was `if suffix != "" && suffix[0] == '/' || suffix[0] == filepath.Separator` — precedence makes it `(a && b) || (c)`; a pattern ending in `**` leaves the suffix empty, so the right-hand `suffix[0]` indexes an empty string — and the grep tool runs in-process in the TUI, so that is a host crash, not a tool error.
 - **Fix**: `strings.HasPrefix(suffix, "/") || strings.HasPrefix(suffix, string(filepath.Separator))` — no indexing. `TestGrep_Glob_DoubleStarTrailing` pins it (`<dir>/**` must match everything below the dir).
 - **Lesson**: in `a && b[i] || c[j]` shapes short-circuit protects only the operand it guards — a mixed-precedence condition needs parens, or better `HasPrefix`/`TrimPrefix` checks that are total by construction. An unguarded panic turns a malformed argument into a dead session.
-- **Refs**: `internal/tools/grep/grep.go:expandDoubleStarGlob`, `internal/tools/grep/grep_test.go:TestGrep_Glob_DoubleStarTrailing`
+- **Refs**: `internal/tools/grep/grep.go:expandPath`, `internal/tools/grep/grep_test.go:TestGrep_Glob_DoubleStarTrailing`

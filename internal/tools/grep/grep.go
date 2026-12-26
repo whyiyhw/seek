@@ -9,13 +9,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/whyiyhw/seek/internal/permission"
 	"github.com/whyiyhw/seek/internal/tools"
 )
 
@@ -94,17 +97,18 @@ const (
 )
 
 // Tool is the grep tool implementation.
-type Tool struct{}
+type Tool struct{ policy *permission.Policy }
 
-// New returns a grep tool.
-func New() Tool { return Tool{} }
+// New returns a grep tool. The policy anchors relative paths and gates
+// searches outside the working directory, exactly as it does for read.
+func New(p *permission.Policy) Tool { return Tool{policy: p} }
 
 func (Tool) Name() string            { return "grep" }
 func (Tool) Description() string     { return description }
 func (Tool) Schema() json.RawMessage { return schemaBytes }
 func (Tool) ReadOnly() bool          { return true }
 
-func (Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
+func (t Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 	var a Args
 	if err := tools.UnmarshalStrict("grep", raw, &a, validFields...); err != nil {
 		return "", err
@@ -153,12 +157,21 @@ func (Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 		return "", fmt.Errorf("grep: invalid pattern %q: %w", a.Pattern, err)
 	}
 
-	files, err := expandPath(a.Path)
+	// The gate runs inside: a refusal must come before anything on disk is
+	// looked at, and must reach the model as read's refusal does.
+	files, skipped, err := t.expandPath(a.Path)
+	if errors.Is(err, permission.ErrDenied) {
+		return "", err
+	}
 	if err != nil {
 		return "", fmt.Errorf("grep: %w", err)
 	}
 	if a.Include != "" {
 		files = filterInclude(files, a.Include)
+	}
+	note := ""
+	if skipped > 0 {
+		note = fmt.Sprintf("\n(%d path(s) not searched: they lead outside the working directory)\n", skipped)
 	}
 
 	// count_only answers "how many" exactly. It deliberately does NOT
@@ -168,7 +181,7 @@ func (Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 	// line per file, so the budget is bounded by the file row cap below,
 	// not by match count.
 	if a.CountOnly {
-		return countResults(a.Pattern, a.Path, files, re, a.Invert), nil
+		return t.countResults(a.Pattern, a.Path, files, re, a.Invert) + note, nil
 	}
 
 	// files_only is grep -l: "which files contain at least one match".
@@ -178,7 +191,7 @@ func (Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 	// the row count and the byte size bounded for the same reason
 	// count_only bounds its breakdown.
 	if a.FilesOnly {
-		return filesOnlyResults(a.Pattern, a.Path, files, re, a.Invert), nil
+		return t.filesOnlyResults(a.Pattern, a.Path, files, re, a.Invert) + note, nil
 	}
 
 	var (
@@ -192,7 +205,7 @@ func (Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 			capped = true
 			break
 		}
-		blocks, err := searchFile(f, re, before, after, a.MaxMatches-totalHits, a.Invert)
+		blocks, err := searchFile(t.policy.Resolve(f), re, before, after, a.MaxMatches-totalHits, a.Invert)
 		if err != nil || len(blocks) == 0 {
 			continue
 		}
@@ -207,7 +220,7 @@ func (Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 	}
 
 	if totalHits == 0 {
-		return fmt.Sprintf("grep: %q — no matches in %s\n", a.Pattern, a.Path), nil
+		return fmt.Sprintf("grep: %q — no matches in %s\n", a.Pattern, a.Path) + note, nil
 	}
 
 	out := formatResults(a.Pattern, results, totalHits, capped)
@@ -215,10 +228,7 @@ func (Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 	// the formatted output can still exceed budget when every match
 	// has the maximum context window AND many files contribute. Trim
 	// to maxOutputBytes here so two greps never fill the context.
-	if len(out) > maxOutputBytes {
-		out = truncateOutput(out)
-	}
-	return out, nil
+	return truncateOutput(out, maxOutputBytes-len(note)) + note, nil
 }
 
 // maxCountRows bounds the per-file rows in count_only output. The TOTAL
@@ -231,7 +241,7 @@ const maxCountRows = 40
 // countResults renders grep -c: exact total plus per-file counts. A file
 // with zero matches is omitted (grep -c prints it; we do not, because the
 // model asking "how many" does not need 3,000 zero rows).
-func countResults(pattern, path string, files []string, re *regexp.Regexp, invert bool) string {
+func (t Tool) countResults(pattern, path string, files []string, re *regexp.Regexp, invert bool) string {
 	type row struct {
 		path string
 		n    int
@@ -241,7 +251,7 @@ func countResults(pattern, path string, files []string, re *regexp.Regexp, inver
 		total int
 	)
 	for _, f := range files {
-		n, err := countFileHits(f, re, invert)
+		n, err := countFileHits(t.policy.Resolve(f), re, invert)
 		if err != nil || n == 0 {
 			continue
 		}
@@ -305,10 +315,10 @@ func countFileHits(path string, re *regexp.Regexp, invert bool) (int, error) {
 // max_matches (see the call site). Capped at maxAllowedMatches files so
 // a search over a huge tree still fits the byte budget; the notice says
 // how many were left out so a truncated list never reads as complete.
-func filesOnlyResults(pattern, path string, files []string, re *regexp.Regexp, invert bool) string {
+func (t Tool) filesOnlyResults(pattern, path string, files []string, re *regexp.Regexp, invert bool) string {
 	var hits []string
 	for _, f := range files {
-		n, err := countFileHits(f, re, invert)
+		n, err := countFileHits(t.policy.Resolve(f), re, invert)
 		if err != nil || n == 0 {
 			continue
 		}
@@ -362,18 +372,18 @@ func filterInclude(files []string, include string) []string {
 	return out
 }
 
-// truncateOutput trims out to fit maxOutputBytes and replaces the tail
+// truncateOutput trims out to fit limit bytes and replaces the tail
 // with a human-readable notice telling the model exactly how to refine
 // the call. Cuts on a line boundary so the last visible match isn't a
 // half-line that confuses the LLM.
-func truncateOutput(out string) string {
-	if len(out) <= maxOutputBytes {
+func truncateOutput(out string, limit int) string {
+	if len(out) <= limit {
 		return out
 	}
 	const noticeTemplate = "\n... (grep output truncated at %d KiB to protect context budget; %d KiB of additional matches were dropped — refine the `pattern` (more specific regex) or `path` (narrower scope) to see the rest)\n"
 	// Reserve headroom for the notice so the final length stays ≤ budget.
 	headroom := len(fmt.Sprintf(noticeTemplate, maxOutputBytes/1024, 9999)) + 8
-	cut := max(maxOutputBytes-headroom, 0)
+	cut := max(limit-headroom, 0)
 	// Back up to the previous newline so we don't slice a line in half.
 	if nl := strings.LastIndex(out[:cut], "\n"); nl >= 0 {
 		cut = nl + 1
@@ -510,40 +520,121 @@ func formatResults(pattern string, results []fileResult, total int, capped bool)
 	return sb.String()
 }
 
-// expandPath resolves a path string into a sorted list of regular files.
-// Supports: exact file, directory (recursive walk), and globs including **.
-func expandPath(raw string) ([]string, error) {
+// expandPath gates a path argument and resolves it into a sorted list of
+// regular files. Supports: exact file, directory (recursive walk), and
+// globs including **.
+//
+// Files are spelled the way the caller spelled the path (relative in,
+// relative out); policy.Resolve turns a spelling back into the path to
+// open. skipped counts the paths left out because they lead outside what
+// the policy allows, almost always through a symlink.
+func (t Tool) expandPath(raw string) (files []string, skipped int, err error) {
 	clean := filepath.Clean(raw)
-
-	info, err := os.Stat(clean)
-	if err == nil && info.IsDir() {
-		return walkDir(clean)
+	before, after, doubleStar := strings.Cut(raw, "**")
+	base, rest := splitGlob(clean)
+	if doubleStar {
+		base = filepath.Clean(before)
 	}
-	if err == nil {
-		return []string{clean}, nil
+
+	// A glob is checked at the directory it starts from, before it is
+	// expanded: that is the narrowest path known to cover every match.
+	scope, err := t.policy.CheckReadTree(t.policy.Resolve(base))
+	if err != nil {
+		return nil, 0, err
+	}
+
+	// Allows before Stat: the literal spelling of a pattern can lie outside
+	// its base ("x/**/../../../etc"), and must not reveal what exists there.
+	full := t.policy.Resolve(clean)
+	if !scope.Allows(full) {
+		return nil, 1, nil
+	}
+	if info, err := os.Stat(full); err == nil {
+		if info.IsDir() {
+			return t.walk(scope, clean, "")
+		}
+		return []string{clean}, 0, nil
 	}
 
 	// Not found as-is — treat as glob.
 	if !containsGlob(raw) {
-		return nil, fmt.Errorf("no such file or directory: %s", raw)
+		return nil, 0, fmt.Errorf("no such file or directory: %s", raw)
 	}
 
-	if strings.Contains(raw, "**") {
-		return expandDoubleStarGlob(raw)
+	if doubleStar {
+		// Strip a leading separator via TrimPrefix, never after[0]: a pattern
+		// that ENDS in ** (e.g. "internal/**") leaves an empty suffix, and
+		// indexing it panicked — in-process, with no recover, so it crashed
+		// the whole host.
+		suffix := strings.TrimPrefix(strings.TrimPrefix(after, "/"), string(filepath.Separator))
+		return t.walk(scope, base, suffix)
 	}
 
-	matches, err := filepath.Glob(clean)
+	// Match below base rather than on the absolute pattern: a project whose
+	// own path contains [ or * must not have it read as a glob.
+	dir := t.policy.Resolve(base)
+	matches, err := fs.Glob(scopedDir{os.DirFS(dir), dir, scope, &skipped}, filepath.ToSlash(rest))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	var files []string
 	for _, m := range matches {
-		if fi, err := os.Stat(m); err == nil && !fi.IsDir() {
-			files = append(files, m)
+		show := filepath.Join(base, filepath.FromSlash(m))
+		full := t.policy.Resolve(show)
+		// scopedDir allowed the directory it was listed from, so only a match
+		// that is itself a link can lead elsewhere.
+		fi, err := os.Lstat(full)
+		if err == nil && !fi.Mode().IsRegular() {
+			if !scope.Allows(full) {
+				skipped++
+				continue
+			}
+			fi, err = os.Stat(full)
+		}
+		if err == nil && !fi.IsDir() {
+			files = append(files, show)
 		}
 	}
 	sort.Strings(files)
-	return files, nil
+	return files, skipped, nil
+}
+
+// scopedDir is the tree fs.Glob matches in. It refuses to list a directory
+// the scope does not allow: filtering the matches afterwards would hide the
+// files, but whether anything was filtered would still tell a pattern like
+// "link*/a*" which names exist on the other side of the link.
+type scopedDir struct {
+	fs.FS
+	root    string
+	scope   permission.ReadScope
+	skipped *int
+}
+
+func (d scopedDir) ReadDir(name string) ([]fs.DirEntry, error) {
+	full := filepath.Join(d.root, filepath.FromSlash(name))
+	if !d.scope.Allows(full) {
+		// Glob also tries to list the plain files a "*" matched.
+		if fi, err := os.Stat(full); err == nil && fi.IsDir() {
+			*d.skipped++
+		}
+		return nil, fs.ErrPermission
+	}
+	return fs.ReadDir(d.FS, name)
+}
+
+// splitGlob cuts a cleaned pattern at the last separator before its first
+// metacharacter, so rest holds the whole glob and base none of it.
+// Cleaning has already moved every ".." to the front, i.e. into base.
+func splitGlob(clean string) (base, rest string) {
+	meta := "*?["
+	if filepath.Separator != '\\' {
+		meta += `\` // an escape, not a separator
+	}
+	i := strings.IndexAny(clean, meta)
+	if i < 0 {
+		return clean, ""
+	}
+	dir, _ := filepath.Split(clean[:i])
+	return filepath.Clean(dir), clean[len(dir):]
 }
 
 // walkSkip reports whether a walked entry should be filtered out as hidden.
@@ -560,13 +651,20 @@ func walkSkip(path, root string, d os.DirEntry) bool {
 	return strings.HasPrefix(d.Name(), ".")
 }
 
-func walkDir(dir string) ([]string, error) {
-	var files []string
-	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+// walk lists the files below dir. A non-empty suffix is the part of a
+// pattern after "**": a glob for the file's name or its path below dir.
+func (t Tool) walk(scope permission.ReadScope, dir, suffix string) (files []string, skipped int, err error) {
+	root := t.policy.Resolve(dir)
+	// WalkDir does not enter a root that is itself a symlink, and a project
+	// opened through one has exactly that as its working directory.
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil // skip unreadable entries
 		}
-		if walkSkip(path, dir, d) {
+		if walkSkip(path, root, d) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -575,56 +673,29 @@ func walkDir(dir string) ([]string, error) {
 		if d.IsDir() {
 			return nil
 		}
-		files = append(files, path)
-		return nil
-	})
-	sort.Strings(files)
-	return files, err
-}
-
-// expandDoubleStarGlob handles patterns like "internal/**/*.go".
-// It splits on the first ** and walks from the literal prefix, matching
-// the suffix glob against each candidate path.
-func expandDoubleStarGlob(pattern string) ([]string, error) {
-	before, after, _ := strings.Cut(pattern, "**")
-	prefix := filepath.Clean(before)
-	suffix := after
-	// Strip a leading separator via HasPrefix, never suffix[0]: a pattern that
-	// ENDS in ** (e.g. "internal/**") leaves an empty suffix, and indexing it
-	// panicked — in-process, with no recover, so it crashed the whole host.
-	if strings.HasPrefix(suffix, "/") || strings.HasPrefix(suffix, string(filepath.Separator)) {
-		suffix = suffix[1:]
-	}
-
-	var files []string
-	err := filepath.WalkDir(prefix, func(path string, d os.DirEntry, err error) error {
+		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return nil
 		}
-		if walkSkip(path, prefix, d) {
-			if d.IsDir() {
-				return filepath.SkipDir
+		if suffix != "" {
+			byName, _ := filepath.Match(suffix, filepath.Base(rel))
+			byPath, _ := filepath.Match(suffix, rel)
+			if !byName && !byPath {
+				return nil
 			}
+		}
+		// WalkDir never descends through a symlink, so a regular file here is
+		// inside root. Anything else may point elsewhere.
+		show := filepath.Join(dir, rel)
+		if !d.Type().IsRegular() && !scope.Allows(path) {
+			skipped++
 			return nil
 		}
-		if d.IsDir() {
-			return nil
-		}
-		if suffix == "" {
-			files = append(files, path)
-			return nil
-		}
-		// Match the trailing suffix glob against the file's name or relative path.
-		rel, _ := filepath.Rel(prefix, path)
-		if matched, _ := filepath.Match(suffix, filepath.Base(rel)); matched {
-			files = append(files, path)
-		} else if matched, _ := filepath.Match(suffix, rel); matched {
-			files = append(files, path)
-		}
+		files = append(files, show)
 		return nil
 	})
 	sort.Strings(files)
-	return files, err
+	return files, skipped, err
 }
 
 func containsGlob(s string) bool {

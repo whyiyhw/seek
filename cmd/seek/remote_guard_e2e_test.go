@@ -10,6 +10,8 @@ package main
 //	③ autopilot, no config                  → refusal, named autopilot
 //	                                          (pinned in autopilot_lane_e2e_test.go)
 //	④ autopilot, lanes.autopilot=false      → push REACHES the shell
+//	⑤ goal, a SUB-AGENT's push, no config   → refusal, named goal
+//	⑥ goal, same, lanes.goal=false          → push REACHES the shell
 //
 // ①/④ are the proof the switch is consulted rather than a hardcoded
 // table moved somewhere else: the command runs and git answers with its
@@ -225,5 +227,70 @@ func TestRemoteGuardE2E_EnvOverrideDisables(t *testing.T) {
 	}
 	if !sawExec {
 		t.Fatalf("worker's push never reached git under the env override\ntool results: %v", b.toolResults())
+	}
+}
+
+// goalSubagentPush runs `seek goal run` with a main agent that delegates
+// one task and a sub-agent that answers it with a push, and returns every
+// tool result either of them saw.
+func goalSubagentPush(t *testing.T, home string) []string {
+	t.Helper()
+	const task = "publish the branch"
+	repo := autopilotGitRepo(t)
+	b := newScriptedToolBackend(t, func(req reqEnvelope) (string, any) {
+		child := false
+		for _, m := range req.Messages {
+			if m.Role == "tool" {
+				return "", nil
+			}
+			child = child || m.Role == "user" && strings.Contains(m.Content, task)
+		}
+		if child {
+			return "bash", map[string]string{"command": remoteOpCommand}
+		}
+		return "agent", map[string]string{"description": "delegate", "prompt": task}
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+	// The lane is detected from os.Args[1], so no flags may precede it.
+	cmd := exec.CommandContext(ctx, buildSeekBin(t), "goal", "run", "the work is handed over")
+	cmd.Dir = repo
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + home,
+		"SEEK_HOME=" + home,
+		"DEEPSEEK_API_KEY=e2e-key", // the goal judge is DeepSeek-only
+		"DEEPSEEK_BASE_URL=" + b.srv.URL,
+		"SEEK_NO_WEBFETCH=1",
+		"SEEK_NO_WEBSEARCH=1",
+		"SEEK_AUTO_DISTILL=0",
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("goal run: %v\n%s", err, out)
+	}
+	return b.toolResults()
+}
+
+// ⑤ the main agent's bash was guarded and its children's was not, so a
+// goal could push simply by delegating.
+func TestRemoteGuardE2E_GoalSubagentGuarded(t *testing.T) {
+	results := strings.Join(goalSubagentPush(t, t.TempDir()), "\n")
+	if !strings.Contains(results, "no-remote guard on the goal lane") {
+		t.Fatalf("a goal sub-agent's push was not refused\ntool results: %s", results)
+	}
+}
+
+// ⑥ one switch moves both halves of the lane.
+func TestRemoteGuardE2E_GoalConfigDisablesSubagentGuard(t *testing.T) {
+	home := t.TempDir()
+	writeGuardConfig(t, home, map[string]bool{"goal": false})
+	results := strings.Join(goalSubagentPush(t, home), "\n")
+	if strings.Contains(results, "no-remote guard") {
+		t.Fatalf("lanes.goal=false must unmount the sub-agent guard too\ntool results: %s", results)
+	}
+	if !strings.Contains(results, "does not appear to be a git repository") {
+		t.Fatalf("the sub-agent's push never reached git\ntool results: %s", results)
 	}
 }

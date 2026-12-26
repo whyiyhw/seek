@@ -83,7 +83,7 @@ func DefaultSubprocess(ctx context.Context, job Job, runID string) (*exec.Cmd, e
 	// subagents are no-remote-guarded for the whole run). M-goal.4: goal
 	// jobs fire `seek goal run <prompt>` (single-agent loop-until-met; goal
 	// run self-elevates to yolo for LOCAL edits and no-remote-guards its own
-	// bash, so no --yolo flag — flags after the subcommand aren't parsed
+	// and its subagents' bash, so no --yolo flag — flags after the subcommand aren't parsed
 	// anyway). Plain jobs fire `seek -p <prompt>`.
 	var args []string
 	switch {

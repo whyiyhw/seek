@@ -47,7 +47,7 @@ func setup(t *testing.T) string {
 func run(t *testing.T, a Args) (string, error) {
 	t.Helper()
 	b, _ := json.Marshal(a)
-	return New().Execute(context.Background(), b)
+	return newTool(t).Execute(context.Background(), b)
 }
 
 func TestGrep_SingleFile(t *testing.T) {
@@ -211,7 +211,7 @@ func TestGrep_ZeroContext(t *testing.T) {
 	root := setup(t)
 	// Use raw JSON so context_lines=0 is explicitly present (not omitted by omitempty).
 	raw := fmt.Sprintf(`{"pattern":"func Foo","path":%q,"context_lines":0}`, filepath.Join(root, "a.go"))
-	out, err := New().Execute(context.Background(), json.RawMessage(raw))
+	out, err := newTool(t).Execute(context.Background(), json.RawMessage(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestGrep_MissingPath(t *testing.T) {
 }
 
 func TestGrep_UnknownFieldError(t *testing.T) {
-	_, err := New().Execute(context.Background(),
+	_, err := newTool(t).Execute(context.Background(),
 		json.RawMessage(`{"pattern":"foo","path":"/tmp","typo":true}`))
 	if err == nil || !strings.Contains(err.Error(), "typo") {
 		t.Errorf("expected unknown-field error naming 'typo', got: %v", err)
@@ -583,8 +583,8 @@ func TestGrep_BeforeAfterOverrideContextLines(t *testing.T) {
 // identical bytes. It also fails loudly if a future edit swaps the
 // constant for a builder.
 func TestGrep_SchemaIsStableBytes(t *testing.T) {
-	a := string(New().Schema())
-	b := string(New().Schema())
+	a := string(newTool(t).Schema())
+	b := string(newTool(t).Schema())
 	if a != b {
 		t.Error("schema bytes differ across calls — a schema built at call time breaks the prefix cache")
 	}

@@ -192,7 +192,7 @@ schema 字节配方：任选一种**不落工作树**的方式挂一个外部测
 三条各自独立、任一条成立即否决：
 
 1. **plan 模式下 bash 走不通。** `planAnalyzeGate` 只放行只读白名单内的 bash（`readonly.go` 无 `ls`/`find`/`git`），其余一律拒并提示「explore with read/grep/list_dir/git」（`permission.go:796`）；`hint.go:47` 专门把 `git` 开头的 bash 命令改指 git 工具。内置 `explore`/`plan` 子 agent 强制 `plan-analyze` 且白名单不含 `bash`——删掉任何一个，只读研究子 agent 就**静默**失去该能力（`templates.go:158-172` 求交不报错）。
-2. **默认 Ask 模式下 bash 更贵。** `prefGate`（`permission.go:820` 起）把 `KindBash` 一律判为危险（`:829-830` `case KindBash: dangerous = true`），非白名单命令每次弹 y/N；`list_dir` 与 `git` 工具不持有 `Policy`、不弹窗。退回 bash = 把免审批操作变成逐次审批。
+2. **默认 Ask 模式下 bash 更贵。** `prefGate`（`permission.go:820` 起）把 `KindBash` 一律判为危险（`:829-830` `case KindBash: dangerous = true`），非白名单命令每次弹 y/N；`list_dir` 与 `git` 工具不持有 `Policy`、不弹窗（12-26 更正：`list_dir` 现已持有 `Policy`，项目内照旧免审批，项目外会询问或拒绝）。退回 bash = 把免审批操作变成逐次审批。
 3. **闸门会丢。** git 工具的子命令白名单（`git.go:79-95`，本地只读 14 个 + `ls-remote`）与 `max_lines` 上限、`list_dir` 的 `maxEntries` 500 / `maxDepth` 3（`listdir.go:49-53`）、`webfetch` 的 URL/SSRF 闸（`webfetch/validate.go`，235 行）都是「工具自己拥有自己的闸」——AGENTS.md 权限模型一节点名的先例。bash 没有等价物：`childEnv()` 还会把 `DEEPSEEK_API_KEY` 等凭证从子进程环境里扣掉（`bash.go:178-191`），所以 `web_search` 连「用 curl 凑合」都不行。
 
 ## 5. 逐包档案

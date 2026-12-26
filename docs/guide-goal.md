@@ -50,7 +50,7 @@ seek cron create --name dep-check --at '0 6 * * *' --goal "检查依赖是否有
 
 无人值守时（`goal run` / cron），seek 自动：
 
-- **禁止远程提交**——`git push`、`gh pr`、`gh api` 等远程改动操作被拒绝
+- **禁止远程提交**——`git push`、`gh pr`、`gh api` 等远程改动操作被拒绝，主 agent 和它派出的子代理都一样
 - **权限提升**——自动进入 `--yolo`（无逐次确认），因为没人能在旁边点"允许"
 - **在工作目录里干活，但不是沙箱隔离**——与 autopilot 不同，goal **不开独立 worktree、默认也不上 OS 沙箱**。远程 push 被挡，但本地写入（yolo 下甚至可能在工作区之外）不受内核级限制。无人值守跑长任务前，请自行确认它的作用范围（必要时配 `seek` 的沙箱 / 在专门的检出里跑）。
 
