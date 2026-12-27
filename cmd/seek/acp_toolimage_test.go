@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"testing"
 
@@ -68,7 +69,7 @@ func TestACPToolCards_CumulativePerCallAndBatchScoped(t *testing.T) {
 	feed(agent.ToolExecEnd{CallID: "e1", Name: "edit", Args: `{"path":"a.go","old_string":"x","new_string":"y"}`, Result: "ok"})
 	feed(agent.ToolExecEnd{CallID: "r1", Name: "read", Args: `{"path":"a.png"}`, Result: "a.png: PNG image"})
 
-	u, ok := cards.imageUpdate("s", agent.ToolImageAttached{CallID: "e1", Asset: names[0], Attached: true}, load)
+	u, ok := cards.imageUpdate(context.Background(), "s", agent.ToolImageAttached{CallID: "e1", Asset: names[0], Attached: true}, load)
 	if !ok || updateMap(t, u)["sessionUpdate"] != "tool_call_update" || updateMap(t, u)["toolCallId"] != "e1" {
 		t.Fatalf("image update %+v", u)
 	}
@@ -78,23 +79,23 @@ func TestACPToolCards_CumulativePerCallAndBatchScoped(t *testing.T) {
 	if got := contentKinds(t, u); len(got) != 2 || got[0] != "diff" || got[1] != "image:one" {
 		t.Fatalf("e1 content = %v, want [diff image:one]", got)
 	}
-	u, _ = cards.imageUpdate("s", agent.ToolImageAttached{CallID: "e1", Asset: names[1], Attached: true}, load)
+	u, _ = cards.imageUpdate(context.Background(), "s", agent.ToolImageAttached{CallID: "e1", Asset: names[1], Attached: true}, load)
 	if got := contentKinds(t, u); len(got) != 3 || got[2] != "image:two" {
 		t.Fatalf("second image on e1 = %v, want it appended", got)
 	}
-	u, _ = cards.imageUpdate("s", agent.ToolImageAttached{CallID: "r1", Asset: names[2], Attached: true}, load)
+	u, _ = cards.imageUpdate(context.Background(), "s", agent.ToolImageAttached{CallID: "r1", Asset: names[2], Attached: true}, load)
 	if got := contentKinds(t, u); len(got) != 1 || got[0] != "image:three" {
 		t.Fatalf("r1 content = %v, want only its own image", got)
 	}
 	// Not attached → no update.
-	if _, ok := cards.imageUpdate("s", agent.ToolImageAttached{CallID: "r1", Reason: "the current model cannot view images"}, load); ok {
+	if _, ok := cards.imageUpdate(context.Background(), "s", agent.ToolImageAttached{CallID: "r1", Reason: "the current model cannot view images"}, load); ok {
 		t.Fatal("a declined image produced an update")
 	}
 	// A missing asset → no update, no panic.
-	if _, ok := cards.imageUpdate("s", agent.ToolImageAttached{CallID: "r1", Asset: "000000000000.png", Attached: true}, load); ok {
+	if _, ok := cards.imageUpdate(context.Background(), "s", agent.ToolImageAttached{CallID: "r1", Asset: "000000000000.png", Attached: true}, load); ok {
 		t.Fatal("a missing asset produced an update")
 	}
-	if _, ok := cards.imageUpdate("s", agent.ToolImageAttached{CallID: "r1", Asset: names[0], Attached: true}, nil); ok {
+	if _, ok := cards.imageUpdate(context.Background(), "s", agent.ToolImageAttached{CallID: "r1", Asset: names[0], Attached: true}, nil); ok {
 		t.Fatal("no loader must produce no update")
 	}
 	// The batch's tool messages start → the memory is dropped.
