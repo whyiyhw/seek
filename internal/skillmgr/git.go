@@ -1,12 +1,15 @@
 package skillmgr
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/whyiyhw/seek/internal/childenv"
 )
 
 // stageGit clones opts.Source into staging, optionally promotes
@@ -21,8 +24,7 @@ import (
 // the caller gets a clear "git not installed" error rather than a
 // vague exec failure.
 func stageGit(opts InstallOptions, staging string) error {
-	gitBin, err := exec.LookPath("git")
-	if err != nil {
+	if _, err := exec.LookPath("git"); err != nil {
 		return fmt.Errorf("git binary not found on PATH (install git or use a tarball URL instead)")
 	}
 
@@ -34,10 +36,10 @@ func stageGit(opts InstallOptions, staging string) error {
 	}
 	args = append(args, url, staging)
 
-	cmd := exec.Command(gitBin, args...)
+	cmd := childenv.Git(context.Background(), "", args...)
 	// Mute git's interactive credential prompts so a missing
 	// auth setup fails fast instead of hanging.
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(cmd.Env,
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_ASKPASS=true", // returns no password silently
 	)
@@ -60,7 +62,39 @@ func stageGit(opts InstallOptions, staging string) error {
 			return err
 		}
 	}
-	return nil
+	return dropOutsideLinks(staging)
+}
+
+// dropOutsideLinks removes every link that leads out of root or nowhere. The
+// archive fetcher skips links altogether; here the ones that stay inside the
+// package keep working.
+func dropOutsideLinks(root string) error {
+	return filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Type().IsRegular() {
+			return err
+		}
+		if _, err := inside(root, path); err != nil {
+			return os.Remove(path)
+		}
+		return nil
+	})
+}
+
+// inside follows path to where it really leads and returns that, relative to
+// root. Leading out of root is an error.
+func inside(root, path string) (string, error) {
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	if path, err = filepath.EvalSymlinks(path); err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("%s leads out of the package", path)
+	}
+	return rel, nil
 }
 
 // splitRefFragment splits a source URL into (url, ref) on the last
@@ -84,13 +118,26 @@ func refSuffix(ref string) string {
 // sit at <staging>/, with everything outside the subpath discarded.
 // The implementation is "rename inside, sweep outside" so a partial
 // failure leaves a recognisable mess instead of an empty directory.
+//
+// sub comes from the model and the links from the repository, so neither may
+// point the renaming and sweeping at the user's own folders.
 func applySubpath(staging, sub string) error {
-	subAbs := filepath.Join(staging, sub)
-	info, err := os.Stat(subAbs)
+	if !filepath.IsLocal(sub) {
+		return fmt.Errorf("subpath %q must be a folder inside the repository", sub)
+	}
+	rel, err := inside(staging, filepath.Join(staging, sub))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("subpath %q not found in repository", sub)
 		}
+		return fmt.Errorf("subpath %q: %w", sub, err)
+	}
+	if rel == "." {
+		return nil
+	}
+	subAbs := filepath.Join(staging, rel)
+	info, err := os.Stat(subAbs)
+	if err != nil {
 		return fmt.Errorf("subpath stat: %w", err)
 	}
 	if !info.IsDir() {

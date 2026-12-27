@@ -46,6 +46,9 @@ func Update(opts UpdateOptions) (*UpdateResult, error) {
 	if opts.Name == "" {
 		return nil, errors.New("skillmgr: update: Name is required (use UpdateAll for all)")
 	}
+	if err := checkName(opts.Name); err != nil {
+		return nil, err
+	}
 	userDir, err := resolveUserDir(opts.UserDir)
 	if err != nil {
 		return nil, err

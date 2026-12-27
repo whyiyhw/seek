@@ -308,6 +308,9 @@ func Commit(stage *StageResult) (*InstallResult, error) {
 	if err := validateStagingPath(stage.StagingDir); err != nil {
 		return nil, err
 	}
+	if err := checkName(stage.Name); err != nil {
+		return nil, err
+	}
 
 	targetParent, err := resolveTargetParent(InstallOptions{
 		Project:    stage.Project,
@@ -472,6 +475,15 @@ func sortStrings(s []string) {
 	}
 }
 
+// checkName refuses a skill name that would not be a folder of its own in the
+// skills directory: Commit and Uninstall delete what the name points to.
+func checkName(name string) error {
+	if name != filepath.Base(name) || strings.HasPrefix(name, ".") || !filepath.IsLocal(name) {
+		return fmt.Errorf("skillmgr: %q is not a usable skill name (a plain folder name such as my-skill)", name)
+	}
+	return nil
+}
+
 // Uninstall removes an installed skill. Builtins (when the optional
 // Builtins set is provided) and project-level skills are refused —
 // the user is expected to remove project skills via git, not via
@@ -479,6 +491,9 @@ func sortStrings(s []string) {
 func Uninstall(opts UninstallOptions) (*UninstallResult, error) {
 	if opts.Name == "" {
 		return nil, errors.New("skillmgr: uninstall: Name is required")
+	}
+	if err := checkName(opts.Name); err != nil {
+		return nil, err
 	}
 	if opts.Builtins != nil {
 		if sk := opts.Builtins.Get(opts.Name); sk != nil && sk.Type == skill.TypeBuiltin {
@@ -689,7 +704,8 @@ func writeInstallSidecar(target string, opts *InstallOptions, typ SourceType) er
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(target, ".install.json"), append(data, '\n'), 0o644)
+	// Replaces whatever the package brought under this name, even a link.
+	return atomicWriteFile(filepath.Join(target, ".install.json"), append(data, '\n'))
 }
 
 // copyTree recursively copies src into dst. Skips .git directories at
