@@ -18,7 +18,7 @@ All slash commands, key bindings, and CLI flags.
 | `/review` | `/review [branch]` | Code review working-tree changes (shorthand for /code-review quick) |
 | `/code-review` | `/code-review [quick\|thorough] [--fix] [--comment] [branch]` | Code-review at chosen effort level; --fix proposes fixes, --comment posts inline PR comments |
 | `/branch` | | Fork this session (new ID, parent link) |
-| `/compact` | | Summarise prior history to free up context |
+| `/compact` | | Summarise prior history to free up context (also accepted as a prompt prefix on the ACP lane — no model turn) |
 | `/checkpoints` | | List git checkpoints for current session |
 | `/distill` | | /distill [--dry-run] — extract project decisions into M memory (per-candidate y/n/e); --dry-run previews the skill-draft funnel, nothing written |
 | `/skills` | | List loaded skills with source paths |

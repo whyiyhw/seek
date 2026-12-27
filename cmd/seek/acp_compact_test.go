@@ -27,6 +27,7 @@ type compactUpstream struct {
 	*httptest.Server
 	mode       atomic.Value // string
 	summaries  atomic.Int32
+	turns      atomic.Int32 // streaming (agent-turn) requests, for "no model call" pins
 	summarised chan struct{}
 	release    chan struct{} // "gate" mode: closed by the test to let the summary through
 }
@@ -37,7 +38,13 @@ func newCompactUpstream(t *testing.T) *compactUpstream {
 	u.mode.Store("ok")
 	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		if strings.Contains(string(body), `"stream":true`) {
+		// Classify by the summariser prompt, not by stream:true — the second-
+		// tier lanes summarise through ChatStream, so a streaming request can
+		// be either an agent turn or the summariser (card c_bhoej5). The
+		// ANSWER encoding still follows the request: SSE for a streaming
+		// call, JSON for the DeepSeek lane's one-shot Chat.
+		if !strings.Contains(string(body), "Summarise the conversation so far") {
+			u.turns.Add(1)
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, "data: "+`{"choices":[{"delta":{"content":"ack"},"finish_reason":null}]}`+"\n\n")
 			_, _ = io.WriteString(w, "data: "+`{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5000,"completion_tokens":2}}`+"\n\n")
@@ -46,6 +53,28 @@ func newCompactUpstream(t *testing.T) *compactUpstream {
 		}
 		u.summaries.Add(1)
 		u.summarised <- struct{}{}
+		streaming := strings.Contains(string(body), `"stream":true`)
+		answer := func(status int, text, errText string) {
+			if streaming {
+				w.Header().Set("Content-Type", "text/event-stream")
+				if status != http.StatusOK {
+					w.WriteHeader(status)
+					_, _ = io.WriteString(w, `data: {"error":{"message":"`+errText+`"}}`+"\n\n")
+					return
+				}
+				_, _ = io.WriteString(w, "data: "+`{"choices":[{"delta":{"content":"`+text+`"},"finish_reason":null}]}`+"\n\n")
+				_, _ = io.WriteString(w, "data: "+`{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":3}}`+"\n\n")
+				_, _ = io.WriteString(w, "data: [DONE]\n\n")
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			if status != http.StatusOK {
+				_, _ = io.WriteString(w, `{"error":{"message":"`+errText+`"}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"id":"x","model":"deepseek-v4.1-flash","choices":[{"index":0,"message":{"role":"assistant","content":"`+text+`"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}`)
+		}
 		switch u.mode.Load().(string) {
 		case "corrupt": // a truncated body: malformed JSON from upstream
 			w.Header().Set("Content-Type", "application/json")
@@ -61,23 +90,16 @@ func newCompactUpstream(t *testing.T) *compactUpstream {
 			case <-r.Context().Done():
 				return
 			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"id":"x","model":"deepseek-v4.1-flash",
-			  "choices":[{"index":0,"message":{"role":"assistant","content":"SUMMARY"},"finish_reason":"stop"}],
-			  "usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}`)
+			answer(http.StatusOK, "SUMMARY", "")
 		case "fail":
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = io.WriteString(w, `{"error":{"message":"scripted failure"}}`)
+			answer(http.StatusBadRequest, "", "scripted failure")
 		case "hang":
 			select {
 			case <-r.Context().Done():
 			case <-time.After(5 * time.Second):
 			}
 		default:
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"id":"x","model":"deepseek-v4.1-flash",
-			  "choices":[{"index":0,"message":{"role":"assistant","content":"SUMMARY"},"finish_reason":"stop"}],
-			  "usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}`)
+			answer(http.StatusOK, "SUMMARY", "")
 		}
 	}))
 	t.Cleanup(u.Server.Close)
