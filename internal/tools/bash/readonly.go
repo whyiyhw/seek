@@ -92,8 +92,10 @@ func liesInProject(program, cwd string) bool {
 	if err != nil {
 		return errors.Is(err, exec.ErrDot) // PATH holds a relative folder
 	}
-	if path, err = filepath.EvalSymlinks(path); err != nil {
-		return true
+	// Fails on Windows when a folder on the way is a junction, which is how
+	// Scoop and CI runners install Go. The path as given then has to do.
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
 	}
 	root, err := os.Stat(cwd)
 	if err != nil {
