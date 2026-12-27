@@ -171,14 +171,15 @@ func TestWeb_ConvModelPermission(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	cookie, key := signIn(t, srv.URL, "test-token-0123456789abcdef")
 	body := `{"jsonrpc":"2.0","id":1,"method":"conv/model","params":{"conv":"conv-a","model":"deepseek-v4-pro"}}`
 	for _, tc := range []struct{ name, origin string }{
-		{"cookie alone", ""},
+		{"no origin", ""},
 		{"cross-site origin", "http://attacker.example"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req, _ := http.NewRequest(http.MethodPost, srv.URL+"/rpc", strings.NewReader(body))
-			req.Header.Set("Cookie", webTokenCookie+"=test-token-0123456789abcdef")
+			req, _ := http.NewRequest(http.MethodPost, srv.URL+"/rpc?key="+key, strings.NewReader(body))
+			req.Header.Set("Cookie", webTokenCookie+"="+cookie)
 			if tc.origin != "" {
 				req.Header.Set("Origin", tc.origin)
 			}

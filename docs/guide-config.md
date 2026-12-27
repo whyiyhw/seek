@@ -300,7 +300,7 @@ seek --provider=opendesign                 # 交互式终端里等价：缺 key 
 - **白名单外的键一律 `-32602` 拒绝并点名**，不静默忽略；同一个调用里混入未知键则整次拒写。
 - **校验**：provider 必须是现有车道名；`temperature ∈ [0,2]` 或 `null`（null = 文件里去掉该键，请求体不发 `temperature`，前缀缓存口径）；`serve.max_concurrency` 为 `1..16` 或 `0`（= 执行器默认）；`serve.web_addr` 走与监听同一个 loopback/tailnet 校验闸；`auto_compact` 阈值 ≥ 1000 tokens 或 `(0,1]` 比例；`serve.projects` 必须是**存在的绝对路径**。被拒的调用**不落盘**（文件字节不变）。
 - **未知键零损失**：写口按 `map[string]json.RawMessage` 读原文件、只改白名单键、再写回 —— 本版本不认识的顶层键与 `serve` 子键原样保留（不走 `Load→Save`，那条路会把它们抹掉）。原子写与 0600 复用 `config.Save` 的 tmp+rename 形制。
-- **写面鉴权**：`/rpc` 走 §5.2 写面闸 —— cookie 凭证必须带同源 `Origin`（或 `X-Seek-Token`），否则 403 且不落盘；`?token=` / `Bearer` 的脚本面自带 token，无需 Origin。
+- **写面鉴权**：`/rpc` 走 §5.2 写面闸 —— 浏览器登录态（cookie + 页面钥匙）必须带同源 `Origin`（或 `X-Seek-Token`），否则 403 且不落盘；`?token=` / `Bearer` 的脚本面自带 token，无需 Origin。
 - 一处已知口径：`model` / `temperature` 的 `live` 是**真的**——executor 不再把 serve 启动快照当旗标传给子进程（c_rek5gq 返工删掉了那两个字段与两处 argv 追加），每个子进程自己重读 config.json。**准确的语义差**：`model` 是**新对话的默认模型**；`-resume` 进入一个已有会话时，会话粘住的模型压过 config（cmd/seek 的既有规则：flag 缺席 → loaded.Session.Model → config.model → 车道默认），老对话的模型由 composer 的 chip（binding 级 `--model`）来换。
 
 ### No-remote 守卫（`remote_guard` 段）

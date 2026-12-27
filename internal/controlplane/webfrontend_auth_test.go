@@ -5,37 +5,79 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
+
+// signIn walks the real first hop and returns what the browser holds after it:
+// the cookie value (sent to every port of this host) and the page key (kept in
+// localStorage, so it stays with this port).
+func signIn(t *testing.T, base, tok string) (cookie, key string) {
+	t.Helper()
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	resp, err := noFollow.Get(base + "/?token=" + tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	for _, c := range resp.Cookies() {
+		if c.Name == webTokenCookie {
+			cookie = c.Value
+		}
+	}
+	_, key, _ = strings.Cut(resp.Header.Get("Location"), "/#key=")
+	if cookie == "" || key == "" {
+		t.Fatalf("sign-in: status %d, cookie %q, Location %q; want a cookie and /#key=<page key>",
+			resp.StatusCode, cookie, resp.Header.Get("Location"))
+	}
+	return cookie, key
+}
 
 func TestWeb_AuthCredentialFamily(t *testing.T) {
 	fe, _, tok := newTestWeb(t)
 	srv := httptest.NewServer(fe.handler())
 	defer srv.Close()
+	cookie, key := signIn(t, srv.URL, tok)
 
 	for _, tc := range []struct {
 		name   string
 		cookie string // cookie value ("" = send no cookie)
+		key    string // ?key= value
 		query  string // ?token= value
 		bearer string // Authorization bearer value
 		want   int
 	}{
-		{"no credential", "", "", "", http.StatusUnauthorized},
-		{"wrong cookie", "not-the-token", "", "", http.StatusUnauthorized},
-		{"wrong query token", "", "wrong", "", http.StatusUnauthorized},
-		{"wrong bearer", "", "", "wrong", http.StatusUnauthorized},
-		{"valid cookie", tok, "", "", http.StatusOK},
-		{"valid query token", "", tok, "", http.StatusOK},
-		{"valid bearer", "", "", tok, http.StatusOK},
-		{"wrong cookie does not shadow a valid form", "not-the-token", tok, "", http.StatusOK},
+		{"no credential", "", "", "", "", http.StatusUnauthorized},
+		{"wrong cookie", "wrong", key, "", "", http.StatusUnauthorized},
+		{"wrong key", cookie, "wrong", "", "", http.StatusUnauthorized},
+		{"cookie without the key", cookie, "", "", "", http.StatusUnauthorized},
+		{"key without the cookie", "", key, "", "", http.StatusUnauthorized},
+		{"cookie and key swapped", key, cookie, "", "", http.StatusUnauthorized},
+		{"cookie used as its own key", cookie, cookie, "", "", http.StatusUnauthorized},
+		{"pre-upgrade cookie holding the token", tok, key, "", "", http.StatusUnauthorized},
+		{"cookie as query token", "", "", cookie, "", http.StatusUnauthorized},
+		{"cookie as bearer", "", "", "", cookie, http.StatusUnauthorized},
+		{"key as query token", "", "", key, "", http.StatusUnauthorized},
+		{"wrong query token", "", "", "wrong", "", http.StatusUnauthorized},
+		{"wrong query token does not fall through", cookie, key, "wrong", "", http.StatusUnauthorized},
+		{"wrong bearer", "", "", "", "wrong", http.StatusUnauthorized},
+		{"cookie and key", cookie, key, "", "", http.StatusOK},
+		{"valid query token", "", "", tok, "", http.StatusOK},
+		{"valid bearer", "", "", "", tok, http.StatusOK},
+		{"wrong cookie does not shadow a valid form", "wrong", "", tok, "", http.StatusOK},
 	} {
 		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/state", nil)
+		q := req.URL.Query()
 		if tc.query != "" {
-			q := req.URL.Query()
 			q.Set("token", tc.query)
-			req.URL.RawQuery = q.Encode()
 		}
+		if tc.key != "" {
+			q.Set("key", tc.key)
+		}
+		req.URL.RawQuery = q.Encode()
 		if tc.cookie != "" {
 			req.Header.Set("Cookie", webTokenCookie+"="+tc.cookie)
 		}
@@ -53,10 +95,85 @@ func TestWeb_AuthCredentialFamily(t *testing.T) {
 	}
 }
 
+// Cookies ignore ports: any server on this host is handed the console's cookie
+// and can replay it with every header it likes. That must open nothing.
+func TestWeb_CookieReplayedFromAnotherPort(t *testing.T) {
+	web, _, in, voiceURL := newTestVoice(t, &stubVoiceASR{text: "x"})
+	base, tok, _ := strings.Cut(voiceURL, "/voice?token=")
+	inbox := make(chan Inbound, 8)
+	web.inbox = inbox
+	cookie, key := signIn(t, base, tok)
+	if strings.Contains(cookie, tok) || strings.Contains(key, tok) {
+		t.Fatalf("the browser holds the token: cookie %q, key %q", cookie, key)
+	}
+
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, "/state"},
+		{http.MethodGet, "/events?conv=c1"},
+		{http.MethodGet, "/subagents"},
+		{http.MethodPost, "/msg"},
+		{http.MethodPost, "/attach?name=a.png"},
+		{http.MethodPost, "/rpc"},
+		{http.MethodPost, "/voice"},
+	} {
+		for _, xtok := range []string{"", cookie} {
+			req, _ := http.NewRequest(route.method, base+route.path, strings.NewReader(`{"text":"hi"}`))
+			req.Header.Set("Cookie", webTokenCookie+"="+cookie)
+			req.Header.Set("Origin", base)
+			if xtok != "" {
+				req.Header.Set(webTokenHeader, xtok)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusUnauthorized {
+				t.Errorf("%s %s on a replayed cookie = %d, want 401", route.method, route.path, resp.StatusCode)
+			}
+		}
+	}
+	if len(inbox) != 0 || len(in) != 0 {
+		t.Error("a replayed cookie reached the plane")
+	}
+}
+
+// Restarting serve keeps browsers signed in; deleting the token file signs
+// every one of them out.
+func TestWeb_SessionFollowsTheTokenFile(t *testing.T) {
+	fe, _, tok := newTestWeb(t)
+	srv := httptest.NewServer(fe.handler())
+	defer srv.Close()
+	cookie, key := signIn(t, srv.URL, tok)
+
+	restarted := func() int {
+		next := httptest.NewServer(NewWeb(WebConfig{TokenPath: fe.cfg.TokenPath, StorePath: fe.cfg.StorePath}).handler())
+		defer next.Close()
+		req, _ := http.NewRequest(http.MethodGet, next.URL+"/state?key="+key, nil)
+		req.Header.Set("Cookie", webTokenCookie+"="+cookie)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if got := restarted(); got != http.StatusOK {
+		t.Errorf("after a restart = %d, want 200", got)
+	}
+	if err := os.Remove(fe.cfg.TokenPath); err != nil {
+		t.Fatal(err)
+	}
+	if got := restarted(); got != http.StatusUnauthorized {
+		t.Errorf("after deleting the token file = %d, want 401", got)
+	}
+}
+
 func TestWeb_TokenFirstHopExchange(t *testing.T) {
 	fe, _, tok := newTestWeb(t)
 	srv := httptest.NewServer(fe.handler())
 	defer srv.Close()
+	cookie, key := signIn(t, srv.URL, tok)
 
 	// No-redirect client so the 303 itself is observable.
 	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -71,7 +188,7 @@ func TestWeb_TokenFirstHopExchange(t *testing.T) {
 	}{
 		{"no token serves the page", "/", http.StatusOK, false, ""},
 		{"wrong token serves the page, no cookie", "/?token=wrong-token-abcdef", http.StatusOK, false, ""},
-		{"valid token 303-exchanges for a cookie", "/?token=" + tok, http.StatusSeeOther, true, "/"},
+		{"valid token 303-exchanges for a cookie", "/?token=" + tok, http.StatusSeeOther, true, "/#key=" + key},
 	} {
 		resp, err := noFollow.Get(srv.URL + tc.url)
 		if err != nil {
@@ -90,8 +207,8 @@ func TestWeb_TokenFirstHopExchange(t *testing.T) {
 				t.Fatalf("%s: got %d Set-Cookie, want 1", tc.name, len(cookies))
 			}
 			c := cookies[0]
-			if c.Name != webTokenCookie || c.Value != tok {
-				t.Errorf("%s: cookie = %s=%s, want %s=<the token>", tc.name, c.Name, c.Value, webTokenCookie)
+			if c.Name != webTokenCookie || c.Value != cookie {
+				t.Errorf("%s: cookie = %s=%s, want %s=%s", tc.name, c.Name, c.Value, webTokenCookie, cookie)
 			}
 			// §5.2 attributes: HttpOnly; Secure(若 TLS — plain httptest,
 			// so absent here); SameSite=Lax; Path=/.
@@ -113,7 +230,7 @@ func TestWeb_TokenFirstHopExchange(t *testing.T) {
 	}
 
 	// End-to-end browser shape: a jar-following client opens the token'd
-	// URL, lands on a clean /, and every later request rides the cookie.
+	// URL, lands on /, and every later request rides the cookie and the key.
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -125,21 +242,19 @@ func TestWeb_TokenFirstHopExchange(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || resp.Request.URL.String() != srv.URL+"/" {
-		t.Fatalf("post-exchange landing = %d %q, want 200 on bare /", resp.StatusCode, resp.Request.URL)
+	if resp.StatusCode != http.StatusOK || resp.Request.URL.RequestURI() != "/" {
+		t.Fatalf("post-exchange landing = %d %q, want 200 on /", resp.StatusCode, resp.Request.URL)
 	}
 	if !strings.Contains(string(body), "<html") {
 		t.Error("post-exchange landing must render the embedded page")
 	}
-	// The exchanged cookie alone authenticates a stateful route —
-	// token-free URL, no Authorization header.
-	resp, err = client.Get(srv.URL + "/state")
+	resp, err = client.Get(srv.URL + "/state?key=" + key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		t.Errorf("GET /state on the exchanged cookie = %d, want 200", resp.StatusCode)
+		t.Errorf("GET /state on the exchanged cookie and key = %d, want 200", resp.StatusCode)
 	}
 }
 
@@ -148,10 +263,11 @@ func TestWeb_WriteGate(t *testing.T) {
 	srv := httptest.NewServer(fe.handler())
 	defer srv.Close()
 
+	cookie, key := signIn(t, srv.URL, tok)
 	post := func(cookie, query, origin, xtok string) int {
-		url := srv.URL + "/msg"
+		url := srv.URL + "/msg?key=" + key
 		if query != "" {
-			url += "?token=" + query
+			url = srv.URL + "/msg?token=" + query
 		}
 		req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(`{"text":"hi"}`))
 		if cookie != "" {
@@ -178,11 +294,11 @@ func TestWeb_WriteGate(t *testing.T) {
 		origin, xtoken string
 		want           int
 	}{
-		{"cookie alone: no Origin, no X-Seek-Token", tok, "", "", "", http.StatusForbidden},
-		{"cookie + cross-site Origin", tok, "", "http://attacker.example", "", http.StatusForbidden},
-		{"cookie + wrong X-Seek-Token", tok, "", "", "wrong", http.StatusForbidden},
-		{"cookie + same-origin Origin", tok, "", self, "", http.StatusAccepted},
-		{"cookie + valid X-Seek-Token", tok, "", "", tok, http.StatusAccepted},
+		{"browser session: no Origin, no X-Seek-Token", cookie, "", "", "", http.StatusForbidden},
+		{"browser session + cross-site Origin", cookie, "", "http://attacker.example", "", http.StatusForbidden},
+		{"browser session + wrong X-Seek-Token", cookie, "", "", "wrong", http.StatusForbidden},
+		{"browser session + same-origin Origin", cookie, "", self, "", http.StatusAccepted},
+		{"browser session + valid X-Seek-Token", cookie, "", "", tok, http.StatusAccepted},
 		{"query token (script face), no Origin", "", tok, "", "", http.StatusAccepted},
 	} {
 		if got := post(tc.cookie, tc.query, tc.origin, tc.xtoken); got != tc.want {

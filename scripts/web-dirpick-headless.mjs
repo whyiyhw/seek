@@ -129,7 +129,7 @@ const snapshot = () => evalJS(`(() => {
     draft: document.getElementById('input').value,
   };
 })()`);
-const state = () => evalJS(`fetch('/state', { headers: { 'X-Seek-Conversation': CONV } })
+const state = () => evalJS(`fetch(q('/state'), { headers: { 'X-Seek-Conversation': CONV } })
   .then(r => r.json()).then(s => ({ project: s.project || '', session: s.session || '', bound: !!s.bound }))`);
 // 草稿驱动：value + input 事件（页面监听 input→updateMenu）
 const setDraft = t => evalJS(`(() => {

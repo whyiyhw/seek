@@ -308,10 +308,11 @@ func TestWeb_RPCBodyTooLarge(t *testing.T) {
 func TestWeb_RPCWriteGate(t *testing.T) {
 	srv := newTestRPC(t)
 	tok := "test-token-0123456789abcdef"
+	cookie, key := signIn(t, srv.URL, tok)
 	post := func(cookie, query, origin, xtok string) int {
-		url := srv.URL + "/rpc"
+		url := srv.URL + "/rpc?key=" + key
 		if query != "" {
-			url += "?token=" + query
+			url = srv.URL + "/rpc?token=" + query
 		}
 		req, _ := http.NewRequest(http.MethodPost, url,
 			strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"test/echo","params":{"text":"hi"}}`))
@@ -339,11 +340,11 @@ func TestWeb_RPCWriteGate(t *testing.T) {
 		origin, xtoken string
 		want           int
 	}{
-		{"cookie alone: no Origin, no X-Seek-Token", tok, "", "", "", http.StatusForbidden},
-		{"cookie + cross-site Origin", tok, "", "http://attacker.example", "", http.StatusForbidden},
-		{"cookie + wrong X-Seek-Token", tok, "", "", "wrong", http.StatusForbidden},
-		{"cookie + same-origin Origin", tok, "", self, "", http.StatusOK},
-		{"cookie + valid X-Seek-Token", tok, "", "", tok, http.StatusOK},
+		{"browser session: no Origin, no X-Seek-Token", cookie, "", "", "", http.StatusForbidden},
+		{"browser session + cross-site Origin", cookie, "", "http://attacker.example", "", http.StatusForbidden},
+		{"browser session + wrong X-Seek-Token", cookie, "", "", "wrong", http.StatusForbidden},
+		{"browser session + same-origin Origin", cookie, "", self, "", http.StatusOK},
+		{"browser session + valid X-Seek-Token", cookie, "", "", tok, http.StatusOK},
 		{"query token (script face), no Origin", "", tok, "", "", http.StatusOK},
 		{"no credential at all", "", "", "", "", http.StatusUnauthorized},
 	} {

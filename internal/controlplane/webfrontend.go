@@ -2,7 +2,7 @@ package controlplane
 
 //	GET  /        the embedded page (no auth — it holds no secrets; a
 //	              valid ?token= never renders: the first hop 303-
-//	              exchanges it for an HttpOnly cookie, §5.1 W1.2)
+//	              exchanges it for an HttpOnly cookie + page key, §5.1)
 //	GET  /static/ the page's asset family (W5, c_x2au4t: markdown.js
 //	              is the first non-inline resident; same 'self' CSP,
 //	              no auth — same no-secrets posture as the page)
@@ -32,8 +32,8 @@ package controlplane
 // Token posture mirrors butler's /today precedent (localhost / tailnet
 // audience): a per-install random token in ~/.seek/serve/web.token, accepted
 // as `?token=` (EventSource cannot set headers) or `Authorization: Bearer`;
-// since W1.2 also as the HttpOnly cookie the /?token= first hop exchanges
-// (webfrontend_auth.go carries the whole credential/gate stack: authKind,
+// since W1.2 also as the HttpOnly cookie + page key the /?token= first hop
+// exchanges it for (webfrontend_auth.go carries the whole credential/gate stack: authKind,
 // writeGate, gateHost). Comparison is constant-time on every branch.
 //
 // Known MVP limitation, by design: Send with no connected SSE client drops the
@@ -371,11 +371,12 @@ func (f *WebFrontend) handlePage(w http.ResponseWriter, r *http.Request) {
 	}
 	// First-hop token exchange (W1.2, §5.1): a VALID ?token= on the browser
 	// entry never renders the page with the token in the URL — 303 to a bare /
-	// with the token moved into an HttpOnly cookie, so the address bar,
-	// history and referer stay clean.
+	// with the token exchanged for an HttpOnly cookie and a page key, so the
+	// address bar, history and referer stay clean of it. The key rides the
+	// fragment, which browsers never send to a server.
 	if tok := r.URL.Query().Get("token"); tok != "" && f.authKind(r) == credParam {
-		f.setTokenCookie(w, r, tok)
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		f.setSessionCookie(w, r, tok)
+		http.Redirect(w, r, "/#"+webKeyParam+"="+webPageKey(tok), http.StatusSeeOther)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

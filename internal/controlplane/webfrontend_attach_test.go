@@ -86,22 +86,23 @@ func TestWeb_AttachAuthIsWriteSurface(t *testing.T) {
 		t.Errorf("unauthenticated /attach = %d, want 401", resp.StatusCode)
 	}
 
-	// Cookie alone → 403 (the CSRF bar; the card's "CSRF 闸只卡 cookie"
-	// pitfall row stays the contract).
-	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/attach?name=a.png", bytes.NewReader(body))
-	req.Header.Set("Cookie", webTokenCookie+"="+tok)
+	// A signed-in browser without an Origin → 403 (the CSRF bar; the card's
+	// "CSRF 闸只卡 cookie" pitfall row stays the contract).
+	cookie, key := signIn(t, srv.URL, tok)
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/attach?name=a.png&key="+key, bytes.NewReader(body))
+	req.Header.Set("Cookie", webTokenCookie+"="+cookie)
 	r1, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r1.Body.Close()
 	if r1.StatusCode != http.StatusForbidden {
-		t.Errorf("cookie-only /attach = %d, want 403", r1.StatusCode)
+		t.Errorf("/attach without Origin = %d, want 403", r1.StatusCode)
 	}
 
-	// Cookie + same-origin Origin → accepted (the browser's real shape).
-	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/attach?name=b.png", bytes.NewReader(body))
-	req.Header.Set("Cookie", webTokenCookie+"="+tok)
+	// Same-origin Origin → accepted (the browser's real shape).
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/attach?name=b.png&key="+key, bytes.NewReader(body))
+	req.Header.Set("Cookie", webTokenCookie+"="+cookie)
 	req.Header.Set("Origin", srv.URL)
 	r2, err := http.DefaultClient.Do(req)
 	if err != nil {

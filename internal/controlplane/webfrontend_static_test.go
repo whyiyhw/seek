@@ -21,7 +21,7 @@ import (
 // updates this pin IN THE SAME COMMIT:
 //
 //	shasum -a 256 internal/controlplane/webfrontend.html
-const webPageSHA256 = "93cf9c5c3569906bb9e2baa584115faabc7ca4acbea6d39d45b967277baa71f3"
+const webPageSHA256 = "6be1db58c00444bb6c7e0438afe6b7296b342f2abd65746827b5d20064434bbf"
 
 func TestWeb_AssetHashPinned(t *testing.T) {
 	sum := sha256.Sum256(webPage)
@@ -46,6 +46,10 @@ func TestWeb_CSPHeader(t *testing.T) {
 	}
 	if !strings.HasPrefix(csp, "default-src 'self'") {
 		t.Errorf("CSP must start at the §5.5 baseline default-src 'self', got %q", csp)
+	}
+	// Another port on this host is same-site: framed there, the page is signed in.
+	if !strings.Contains(csp, "; frame-ancestors 'none'") {
+		t.Errorf("CSP lets other pages frame the console: %q", csp)
 	}
 	toks := map[string]bool{}
 	for _, tok := range strings.Fields(csp) {

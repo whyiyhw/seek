@@ -19,6 +19,8 @@
 //   新建     → 点 ＋新建：发出 /new 同款指令（未绑定时得未绑定提示）
 //   回聊天   → 💬 聊天：聊天面/输入框原样可见（侧栏是加法，零回归）；翻页脚随
 //              #hist 退场（viewLive / 面板关回两条路径；c_qy37cr）
+//   登录态   → 地址擦净；坏 #key= 链接顶不掉存好的钥匙；localStorage 写不进时
+//              钥匙留在地址里，刷新仍登录
 //
 // 用法：node scripts/web-sessions-headless.mjs <页面URL> <长会话sid> <短会话sid>
 //       [--chrome <chrome 可执行文件>]（默认 CHROME env 或 macOS 标准位）
@@ -210,7 +212,7 @@ const ck = (name, ok, detail) => {
 const dump = async () => { try { console.log(JSON.stringify(await snapshot(), null, 1)); } catch { /* 页面已关 */ } };
 
 // 就绪：/state 探测落定（不再「连接中」即判定过鉴权；?token= 首跳已被
-// 服务端 303 换成 cookie，页面落在干净的 / 上）。
+// 服务端 303 换成 cookie + #key=，页面存好钥匙后擦成干净的 /）。
 async function waitReady(what) {
   trace('等页面就绪（' + what + '）');
   for (let i = 0; i < 100; i++) {
@@ -412,7 +414,7 @@ try {
   const s = await until('续接回执', s => s.chatText.includes('已续接会话'), 10000);
   ck('点组头 → 发 /resume（不是 /bind：不重置上下文）',
     s.chatText.includes('已续接会话 ' + LONG_SID), s.chatText.slice(-160));
-  const st = await evalJS(`fetch('/state', {headers: {'X-Seek-Conversation':
+  const st = await evalJS(`fetch(q('/state'), {headers: {'X-Seek-Conversation':
     localStorage.getItem('seek-web-conv') || ''}}).then(r => r.json())`);
   ck('绑定会话翻成组内最新一条', st.session === LONG_SID, JSON.stringify(st.session));
   ck('绑定项目跟到会话自记的 cwd', st.project === PROJ, String(st.project));
@@ -435,7 +437,7 @@ const stubLog = async () => {
   try { return readFileSync(STUB_LOG, 'utf8').split('\n').filter(Boolean); }
   catch { return []; }   // 桩还没被拉起过
 };
-const state = () => evalJS(`fetch('/state', {headers: {'X-Seek-Conversation':
+const state = () => evalJS(`fetch(q('/state'), {headers: {'X-Seek-Conversation':
   localStorage.getItem('seek-web-conv') || ''}}).then(r => r.json())`);
 const typeIn = text => evalJS(`(() => { const el = document.getElementById('input'); el.value = ${JSON.stringify(text)}; el.dispatchEvent(new Event('input')); return 'ok'; })()`);
 const clickSend = () => evalJS(`document.getElementById('send').click()`);
@@ -646,4 +648,37 @@ try {
   process.exit(1);
 }
 
-process.exit(0);
+trace('景 9：登录态');
+try {
+  const base = new URL('/', pageUrl).href;
+  const auth = () => evalJS(`(() => {
+    const t = document.getElementById('status-l')?.textContent || '';
+    return /绑定/.test(t) ? 'in' : /token 无效/.test(t) ? 'out' : '';
+  })()`);
+  const open = async (url, want) => {
+    await cdp('Page.navigate', { url: 'about:blank' });   // 只差 # 的跳转不会重载页面
+    await cdp('Page.navigate', { url });
+    await untilEv(`登录态=${want}`, async () => (await auth()) === want, 10000);
+  };
+  const addr = () => evalJS('location.href');
+  await open(pageUrl, 'in');
+  ck('首跳后地址擦净', (await addr()) === base, 'got ' + (await addr()).replace(/=.*/, '=…'));
+  await open(base + '#key=junk', 'out');
+  await open(base, 'in');
+  ck('坏 #key= 链接顶不掉存好的钥匙', true, '');
+  await evalJS(`localStorage.removeItem('seek-web-key'), 'ok'`);
+  await cdp('Page.enable');
+  await cdp('Page.addScriptToEvaluateOnNewDocument',
+    { source: `Storage.prototype.setItem = () => { throw new Error('blocked'); };` });
+  await open(pageUrl, 'in');
+  await evalJS('location.reload(), "ok"');
+  await delay(500);
+  await untilEv('刷新后登录态', async () => (await auth()) === 'in', 10000);
+  ck('localStorage 写不进 → 钥匙留在地址里，刷新仍登录', (await addr()).startsWith(base + '#key='), '');
+} catch (e) {
+  ck('登录态', false, e.message);
+  await dump();
+  process.exit(1);
+}
+
+process.exit(fails.length ? 1 : 0);
