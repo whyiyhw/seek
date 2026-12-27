@@ -75,7 +75,7 @@ func acpSlashCommand(text string) (name, rest string, ok bool) {
 }
 
 // acpBuiltinCompactCommand is the ONE builtin verb this lane answers in-band
-// as a prompt prefix (acp_compact.go's runCompactCommand).
+// as a prompt prefix (acp_compact_cmd.go's runCompactCommand).
 const acpBuiltinCompactCommand = "compact"
 
 // acpBuiltinCommand reports whether a prompt's leading token names a builtin

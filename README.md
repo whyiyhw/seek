@@ -193,7 +193,6 @@ It also has [sub-agents](docs/guide-subagent.md), [skills](docs/guide-skills.md)
 
 - **Anthropic models can't use tools yet.** The provider is there, but a run stops with an error at the first tool call.
 - **No SDK.** You integrate with the process, over JSONL or ACP.
-- **ACP has no `session/close` yet.** Close the process's stdin to end its sessions.
 - **One turn at a time per ACP process.** Start more processes to work in parallel.
 - **No sandbox on Windows.** If you turn it on there, seek refuses to start rather than run without it.
 

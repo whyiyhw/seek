@@ -19,15 +19,14 @@
 //     (re-keyed in place to a brand-new session/id, so a later
 //     session/new on the now-empty table — or a bare unknown-id prompt —
 //     can never write a fresh conversation over the closed id's
-//     transcript), the effort and model, the plan tool, the permission
-//     workflow and the context meter. Between turns by construction, so
-//     the reset races no turn;
-//   - leaves the transcript on disk untouched. A final save runs first
-//     when there is anything to save (the "存档已完成" half of the
-//     contract): turn-end saves are already on disk, but a model/effort/
-//     context pick made after the last turn lives only in memory, and
-//     close must not be the one event that drops it. A session that never
-//     ran a turn has no transcript worth minting (Paseo's model probes
+//     transcript), the effort, a model picked but never run, the plan
+//     tool, the permission workflow and the context meter. Between turns
+//     by construction, so the reset races no turn;
+//   - saves first what only memory has (the "存档已完成" half of the
+//     contract): a model/effort/context pick made after the last turn, or
+//     a turn whose save failed. Otherwise the file is not written at all.
+//     If that save fails, nothing is freed. A session that never ran a
+//     turn has no transcript worth minting (Paseo's model probes
 //     open sessions and close them without a prompt — writing empty
 //     files for those would litter session/list). The id stays loadable
 //     either way: session/load re-reads the transcript exactly as after
@@ -74,14 +73,14 @@ func (b *acpBackend) CloseSession(p acp.CloseSessionParams) error {
 		return fmt.Errorf("unknown session %q (nothing to close — a session/load brings a stored transcript back)", p.SessionID)
 	}
 
-	// The "存档已完成" half: write the entry's state once before dropping it,
-	// so a pick made after the last turn end survives. Only for a
-	// conversation that actually ran (no store / --no-save, no history,
-	// no id ⇒ nothing worth minting).
-	if b.store != nil && st.sess != nil && st.sess.ID != "" && len(st.sess.Messages) > 0 {
+	// Save first, and keep the session when that fails. Only what the file
+	// does not have yet: rewriting a session that was merely viewed would move
+	// it to the top of the list and undo what another process added to it. A
+	// conversation that never ran has nothing worth minting.
+	if st.unsaved && b.store != nil && st.sess != nil && st.sess.ID != "" && len(st.sess.Messages) > 0 {
 		c := *st.sess
 		if err := b.store.Save(&c); err != nil {
-			fmt.Fprintf(os.Stderr, "acp: warning: session save on close failed: %v\n", err)
+			return fmt.Errorf("session/close: %q kept open, its transcript could not be saved: %w", p.SessionID, err)
 		}
 	}
 
@@ -143,8 +142,10 @@ func (b *acpBackend) CloseSession(p acp.CloseSessionParams) error {
 		if b.ag != nil {
 			b.ag.Reset(nil)
 			b.ag.SetModeLabel("")
-			// The next session/new installs without an activate, so the
-			// closed session's effort and model must come off the agent here.
+			// The next session/new installs without an activate, so the closed
+			// session's effort comes off the agent here, and so does a model
+			// it picked but never ran. One it ran is the lane new sessions
+			// inherit, closed or not (NewSession).
 			b.ag.SetEffort(b.effortDefault)
 			if b.sess != nil {
 				if err := b.applyLane(b.sess.Model); err != nil {

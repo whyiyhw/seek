@@ -115,7 +115,7 @@ seek prints the new session ID. Use `--resume <id>` to switch between branches.
 
 ## Compacting with /compact
 
-Long sessions accumulate token cost. `/compact` summarises the history into one briefing, then continues. The pre-compact history is **not lost**: `handleCompactDone` writes the full transcript to the current session (`<old-id>`, the "snapshot") and forks a child (`<new-id>`, `parent_id` → snapshot) holding only the summary pair. `--resume <old-id>` still reaches the original.
+Long sessions accumulate token cost. `/compact` summarises the history into one briefing, then continues. The pre-compact history is **not lost**: `handleCompactDone` writes the full transcript to the current session (`<old-id>`, the "snapshot") and forks a child (`<new-id>`, `parent_id` → snapshot) holding only the summary pair. `--resume <old-id>` still reaches the original. In an editor (ACP) the order is reversed: the session keeps its id, and the full history is archived under a new one.
 
 Run `/compact` before a long task if you're near your context limit.
 

@@ -2921,7 +2921,7 @@ type acpBackend struct {
 	// every conversation it opened (144MB RSS after 7h). A closed id is
 	// BOTH gone from this table and not silently re-created: Prompt on it
 	// fails loud (see closed-session handling there), and session/load of
-	// the same id still works because the transcript is untouched.
+	// the same id still works because close never deletes the transcript.
 	sessions map[string]*acpSession
 	// closedIDs + closedOrder remember ids freed by session/close
 	// (acp_close.go) so a prompt for one fails loud instead of silently
@@ -2985,6 +2985,9 @@ type acpSession struct {
 	// send-dedupe cache, not state (the title itself is derived from the
 	// transcript every time; acp_commands.go announceTitle).
 	title string
+	// unsaved: this entry is ahead of its transcript (a pick made since the
+	// last save, or a turn whose save failed). session/close writes only then.
+	unsaved bool
 	// cwdGone marks a session/load whose cwd no longer exists: the
 	// transcript was replayed for viewing, but the session is never
 	// installed and every prompt is refused until the directory is back
@@ -3578,6 +3581,7 @@ func (b *acpBackend) SetConfigOption(p acp.SetConfigOptionParams) (acp.SetConfig
 		return acp.SetConfigOptionResult{}, fmt.Errorf("switch to %s: %w", prov, err)
 	}
 	st.menuValue = p.Value
+	st.unsaved = true
 	if st.sess != nil {
 		st.sess.Model = model
 	}
@@ -4369,9 +4373,14 @@ func (b *acpBackend) saveTurn() {
 	b.sess.Model = b.ag.Model()
 	b.sess.Effort = b.ag.Effort()
 	c := *b.sess
+	st := b.installed
 	b.mu.Unlock()
-	if err := b.store.Save(&c); err != nil {
+	err := b.store.Save(&c)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "acp: warning: session save failed: %v\n", err)
+	}
+	if st != nil {
+		st.unsaved = err != nil
 	}
 }
 
@@ -4690,13 +4699,13 @@ func acpToolLocations(args, cwd string) []map[string]any {
 	return []map[string]any{loc}
 }
 
-// Text content blocks are NOT SENT AT ALL, and that is load-bearing
+// FLAT text blocks ({type:"content", text}) are NOT SENT, and that is load-bearing
 // (2026-11-19, user-reported stuck spinners): paseo's runtime zod is `content:
 // z.array(zToolCallContent)` with NO skip-invalid wrapper — one item failing
 // the (never-satisfiable) text union makes the ENTIRE tool_call_update fail
 // validation, so status:"completed" and rawOutput never land and the call
-// spins forever. Do not reintroduce text blocks without a client that provably
-// parses them.
+// spins forever. The nested
+// {type:"content", content:{…}} form does validate (acp_toolimage.go).
 func acpToolContent(name, args, result string, err error) []map[string]any {
 	if name != "edit" || err != nil {
 		return nil

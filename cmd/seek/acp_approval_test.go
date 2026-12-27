@@ -353,9 +353,9 @@ func TestACPApproval_EditsCarryStructuredDiff(t *testing.T) {
 	if b.OldText == "" || b.NewText == nil || *b.NewText == "" {
 		t.Fatalf("edit diff halves: oldText=%q newText=%v — both must be non-empty for the client to colourise", b.OldText, b.NewText)
 	}
-	// Halves, not the patch: headers and context lines are dropped.
-	if b.OldText != "old line" || *b.NewText != "new line" {
-		t.Errorf("halves = %q → %q, want \"old line\" → \"new line\"", b.OldText, *b.NewText)
+	// Halves, not the patch: headers go, the unchanged lines stay in both.
+	if b.OldText != "keep\nold line" || *b.NewText != "keep\nnew line" {
+		t.Errorf("halves = %q → %q", b.OldText, *b.NewText)
 	}
 	// A pure deletion still has to render as a deletion: newText is
 	// REQUIRED on the schema's diff block, so an emptied range sends ""
@@ -383,21 +383,29 @@ func TestACPApproval_EditsCarryStructuredDiff(t *testing.T) {
 	}
 }
 
-// Adding and removing a blank line both leave two empty halves, so only the
-// patch text can tell the human which of the two they are approving.
-func TestACPApproval_BlankLineEditSendsThePatchText(t *testing.T) {
-	const add, del = "a\n\nb\n", "a\nb\n"
-	for name, udiff := range map[string]string{
-		"+": diff.Unified(del, add, "x.go"),
-		"-": diff.Unified(add, del, "x.go"),
+// What the human sees must differ whenever the file will: a moved line and a
+// blank line used to arrive as two equal halves, i.e. as "no change".
+func TestACPApproval_EveryEditShowsADifference(t *testing.T) {
+	for name, tc := range map[string]struct{ before, after, want string }{
+		"moved line":         {"check()\nrun()\n", "run()\ncheck()\n", "diff"},
+		"blank line added":   {"a\nb\n", "a\n\nb\n", "diff"},
+		"blank line removed": {"a\n\nb\n", "a\nb\n", "diff"},
+		// Nothing around it: both halves are empty, only the patch can tell.
+		"only a blank line": {"", "\n", "content"},
 	} {
+		udiff := diff.Unified(tc.before, tc.after, "x.go")
 		c := acpPermToolContent(permission.Action{
 			Kind: permission.KindEdit, Path: "x.go",
 			Display: permission.Display{Diff: udiff},
 		})
-		if len(c) != 2 || c[0].Content.Text != "x.go" || c[1].Type != "content" ||
-			!strings.Contains(c[1].Content.Text, "\n"+name+"\n") {
-			t.Errorf("blank line %s → %+v, want the path and the patch as text", name, c)
+		last := c[len(c)-1]
+		switch {
+		case last.Type != tc.want:
+			t.Errorf("%s: type = %q, want %q", name, last.Type, tc.want)
+		case last.Type == "diff" && last.OldText == *last.NewText:
+			t.Errorf("%s: both halves are %q", name, last.OldText)
+		case last.Type == "content" && last.Content.Text != udiff:
+			t.Errorf("%s: text = %q, want the patch", name, last.Content.Text)
 		}
 	}
 }

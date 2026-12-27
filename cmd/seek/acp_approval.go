@@ -135,12 +135,8 @@ func acpPermToolKind(k permission.Kind) string {
 // arrived as a single block of prose whose first line was the bare path
 // sitting above a `--- a/x` header; the client rendered it as text.
 //
-// The halves come from diff.Halves (context lines are dropped, only the
-// changed lines survive), because the diff block carries the pair, not a
-// patch: that is what the client's line renderer wants. A truncated
-// unified diff (internal/diff caps at 8 hunks) therefore yields a
-// PREVIEW pair — the human approving an edit sees what moved, and the
-// title still names the file (the client's filePath falls back to it).
+// The halves come from diff.Halves, because the block carries a pair, not a
+// patch. internal/diff caps a patch at 8 hunks, so a longer edit is a PREVIEW.
 func acpPermToolContent(a permission.Action) []acp.ToolCallContentWrap {
 	wrap := func(text string) acp.ToolCallContentWrap {
 		return acp.ToolCallContentWrap{Type: "content", Content: acp.ContentBlock{Type: "text", Text: text}}
@@ -150,10 +146,10 @@ func acpPermToolContent(a permission.Action) []acp.ToolCallContentWrap {
 		return []acp.ToolCallContentWrap{wrap(a.Command)}
 	case permission.KindWrite, permission.KindEdit:
 		old, new, ok := diff.Halves(a.Display.Diff)
-		if old != "" || new != "" {
+		if old != new {
 			return []acp.ToolCallContentWrap{acp.DiffBlock(a.Path, old, new)}
 		}
-		if ok { // one blank line added or removed: only the patch says which
+		if ok { // a blank line in an empty file: only the patch shows it
 			return []acp.ToolCallContentWrap{wrap(a.Path), wrap(a.Display.Diff)}
 		}
 		// No diff on the action (write, which never reads the target's

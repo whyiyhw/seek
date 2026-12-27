@@ -193,7 +193,6 @@ ACP 下改用 `SEEK_ACP_PROVIDER`。provider 名称、key 和模型见[配置指
 
 - **Anthropic 模型还不能用工具。** provider 已经有了，但运行到第一次工具调用就会报错停止。
 - **没有 SDK。** 集成对象是进程本身，走 JSONL 或 ACP。
-- **ACP 还不支持 `session/close`。** 关闭进程的 stdin 来结束它的会话。
 - **每个 ACP 进程同一时刻只跑一个回合。** 要并行就多起几个进程。
 - **Windows 没有沙箱。** 在 Windows 上打开它，seek 会拒绝启动，而不是不带沙箱照跑。
 

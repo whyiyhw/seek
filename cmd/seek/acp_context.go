@@ -192,6 +192,7 @@ func (b *acpBackend) setContext(st *acpSession, installed bool, value string) (a
 		return acp.SetConfigOptionResult{}, fmt.Errorf("unknown context value %q (want default|300k)", value)
 	}
 	st.context = value
+	st.unsaved = true
 	if st.sess != nil {
 		st.sess.ContextBudget = value
 	}

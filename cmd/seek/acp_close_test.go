@@ -391,6 +391,77 @@ func TestACPBackend_CloseSession_NextSessionRunsOnTheModelItShows(t *testing.T) 
 	runPrompt(t, b, next.SessionID, "hello") // the GLM stub fails any turn
 }
 
+// Opening an old conversation to read it and closing it again must not write:
+// that would move it to the top of the list, and undo whatever another seek
+// process has added to it since.
+func TestACPBackend_CloseSession_ViewingWritesNothing(t *testing.T) {
+	b, sid, _ := closeProbeBackend(t)
+	runPrompt(t, b, sid, "hello")
+	if err := b.CloseSession(acp.CloseSessionParams{SessionID: sid}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.LoadSession(acp.LoadSessionParams{SessionID: sid, Cwd: multiDir(t)}, func(acp.SessionUpdate) {}); err != nil {
+		t.Fatal(err)
+	}
+	other, err := b.store.Load(sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.Messages = append(other.Messages,
+		deepseek.Message{Role: deepseek.RoleUser, Content: "from the terminal"},
+		deepseek.Message{Role: deepseek.RoleAssistant, Content: "ok"})
+	if err := b.store.Save(other); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(b.store.Dir(), sid+".jsonl")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.CloseSession(acp.CloseSessionParams{SessionID: sid}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("closing rewrote the transcript:\nbefore: %s\nafter:  %s", before, after)
+	}
+}
+
+// A turn whose save failed exists only in memory. Close writes it when it can
+// and keeps the session when it cannot.
+func TestACPBackend_CloseSession_NeverDropsAnUnsavedTurn(t *testing.T) {
+	b, sid, _ := closeProbeBackend(t)
+	runPrompt(t, b, sid, "first")
+	path := filepath.Join(b.store.Dir(), sid+".jsonl")
+	// A non-empty directory in the file's place: every save fails, on any OS.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(path, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runPrompt(t, b, sid, "second")
+	if err := b.CloseSession(acp.CloseSessionParams{SessionID: sid}); err == nil {
+		t.Fatal("close dropped a turn it could not save")
+	}
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.CloseSession(acp.CloseSessionParams{SessionID: sid}); err != nil {
+		t.Fatalf("close after the disk came back: %v", err)
+	}
+	saved, err := b.store.Load(sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasUser(saved, "first") || !hasUser(saved, "second") {
+		t.Fatalf("saved turns = %q", userTexts(saved))
+	}
+}
+
 // TestACPBackend_Initialize_AdvertisesClose: the capability is on when a
 // store exists and absent under --no-save, exactly like list.
 func TestACPBackend_Initialize_AdvertisesClose(t *testing.T) {

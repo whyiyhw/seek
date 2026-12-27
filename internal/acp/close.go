@@ -19,11 +19,9 @@
 //     "a prompt is in flight" answer session/load, set_mode and
 //     set_config_option give. The gate lives in the transport's dispatch;
 //     implementations may therefore free state without locks.
-//   - It frees the IN-MEMORY entry only. The durable transcript is
-//     untouched: the completed state is already on disk (saveTurn per
-//     TurnEnd, and the backend writes the entry once more before dropping
-//     it, so a pick made after the last turn end is not lost), so a later
-//     session/load of the same id still works. Deleting transcripts is a
+//   - It frees the IN-MEMORY entry only. The backend first saves what the
+//     transcript does not have yet (a pick made after the last turn end),
+//     so a later session/load of the same id still works. Deleting transcripts is a
 //     TUI/filesystem action (sessionCapabilities.delete stays
 //     unadvertised for the same reason as before this card).
 //
@@ -53,6 +51,7 @@ type SessionCloseCapabilities struct{}
 // -32601, the same answer an agent that never heard of the method gives).
 type SessionCloser interface {
 	// CloseSession frees the session's in-memory state. A non-nil error
-	// means nothing was freed (unknown id); the transport answers -32000.
+	// means nothing was freed (unknown id, or its save failed); the
+	// transport answers -32000.
 	CloseSession(p CloseSessionParams) error
 }
