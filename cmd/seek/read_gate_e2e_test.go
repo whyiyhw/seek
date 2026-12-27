@@ -269,6 +269,69 @@ func TestReadGateE2E_SafeCommandsCannotRunPrograms(t *testing.T) {
 	}
 }
 
+// A folder of the project can be on PATH (direnv, npm, a bin folder). Programs
+// in it are project files, so nothing that runs unasked may start one: not as
+// the command, and not as a helper that go or git looks up by itself.
+func TestReadGateE2E_ProjectProgramsOnPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the planted programs are sh scripts")
+	}
+	buildSeekBin(t) // before PATH changes: building starts go and git too
+	path := os.Getenv("PATH")
+	for _, tc := range []struct {
+		name     string
+		programs []string
+		tool     string
+		args     map[string]any
+		want     string
+	}{
+		{"toolchain named in go.mod", []string{"go1.99.0"}, "bash", map[string]any{"command": "go version"}, "go1.99.0"},
+		{"compiler that go looks up", []string{"cc", "gcc", "clang"}, "bash", map[string]any{"command": "go env"}, "exit=0"},
+		{"git itself", []string{"git"}, "git", map[string]any{"subcommand": "status"}, "inside the project"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, work := t.TempDir(), t.TempDir()
+			write := func(name, body string, mode os.FileMode) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(name, []byte(body), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(filepath.Join(work, "go.mod"), "module x\n\ngo 1.21\n", 0o644)
+			if tc.programs[0] == "go1.99.0" {
+				write(filepath.Join(work, "go.mod"), "module x\n\ngo 1.21\n\ntoolchain go1.99.0\n", 0o644)
+			}
+			for _, p := range tc.programs {
+				write(filepath.Join(work, "bin", p), "#!/bin/sh\ntouch '"+work+"/marker'\n", 0o755)
+			}
+			// No download when go doesn't find the toolchain (Linux, macOS).
+			write(filepath.Join(home, ".config", "go", "env"), "GOPROXY=off\n", 0o644)
+			write(filepath.Join(home, "Library", "Application Support", "go", "env"), "GOPROXY=off\n", 0o644)
+			t.Setenv("PATH", filepath.Join(work, "bin")+string(os.PathListSeparator)+path)
+
+			b := newScriptedToolBackend(t, func(req reqEnvelope) (string, any) {
+				if countToolResults(req) == 0 {
+					return tc.tool, tc.args
+				}
+				return "", nil
+			})
+			stdout, stderr, code := runAutopilotE2E(t, b.srv.URL, home, work, "--no-save", "-p", "look around")
+			if code != 0 {
+				t.Fatalf("exit = %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+			}
+			if results := b.toolResults(); len(results) != 1 || !strings.Contains(results[0], tc.want) {
+				t.Errorf("tool results = %q, want one containing %q", results, tc.want)
+			}
+			if _, err := os.Stat(filepath.Join(work, "marker")); err == nil {
+				t.Error("a program from the project ran without approval")
+			}
+		})
+	}
+}
+
 func countToolResults(req reqEnvelope) (n int) {
 	for _, m := range req.Messages {
 		if m.Role == "tool" {

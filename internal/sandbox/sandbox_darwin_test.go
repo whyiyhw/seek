@@ -71,3 +71,16 @@ func TestSeatbelt_ConfinesWrites(t *testing.T) {
 		t.Fatal("denied file must not exist (sandbox should have blocked the write)")
 	}
 }
+
+// A sandbox-exec further up PATH, in the project's own bin folder say, would
+// get to decide what the sandbox does.
+func TestArgv_IgnoresPath(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "sandbox-exec"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	if name, _ := Argv(Options{}, "/bin/echo", "hi"); name != "/usr/bin/sandbox-exec" {
+		t.Errorf("Argv starts %q, want /usr/bin/sandbox-exec", name)
+	}
+}

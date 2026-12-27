@@ -54,3 +54,6 @@ func killProcessGroup(cmd *exec.Cmd) {
 	_ = syscall.Kill(-pid, syscall.SIGKILL)
 	_ = syscall.Kill(pid, syscall.SIGKILL)
 }
+
+// cmdExe is for Windows only.
+func cmdExe() string { return "cmd.exe" }

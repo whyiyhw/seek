@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/whyiyhw/seek/internal/childenv"
 )
 
 // Output caps. A test log or diff fed to the judge is evidence, not a
@@ -217,8 +219,7 @@ func porcelainPaths(snapshot string) map[string]string {
 
 // gitOut runs git in dir and returns combined output.
 func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
+	cmd := childenv.Git(ctx, dir, args...)
 	b, err := cmd.CombinedOutput()
 	return string(b), err
 }

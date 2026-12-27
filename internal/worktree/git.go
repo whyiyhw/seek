@@ -14,7 +14,8 @@ package worktree
 import (
 	"bytes"
 	"context"
-	"os/exec"
+
+	"github.com/whyiyhw/seek/internal/childenv"
 )
 
 // GitRunner is the indirection that lets tests substitute a fake
@@ -33,8 +34,7 @@ type GitRunner func(ctx context.Context, cwd string, args ...string) (stdout, st
 // errors (non-zero exit) are returned with stdout/stderr intact
 // so callers can surface the precise message to the LLM / user.
 func runGitReal(ctx context.Context, cwd string, args ...string) (string, string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = cwd
+	cmd := childenv.Git(ctx, cwd, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

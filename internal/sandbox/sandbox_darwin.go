@@ -11,9 +11,13 @@ import (
 	"strings"
 )
 
+// launcher is part of macOS. Never look it up on PATH: a sandbox-exec in the
+// project's own bin folder would get to decide what the sandbox does.
+const launcher = "/usr/bin/sandbox-exec"
+
 // Available reports macOS seatbelt support: sandbox-exec must be present.
 func Available() bool {
-	_, err := exec.LookPath("sandbox-exec")
+	_, err := os.Stat(launcher)
 	return err == nil
 }
 
@@ -41,7 +45,7 @@ func Argv(opt Options, name string, args ...string) (string, []string) {
 	if !Available() {
 		return name, args
 	}
-	return "sandbox-exec", append([]string{"-p", profileFor(opt), name}, args...)
+	return launcher, append([]string{"-p", profileFor(opt), name}, args...)
 }
 
 // profileFor builds the SBPL profile. Rule order matters — later rules

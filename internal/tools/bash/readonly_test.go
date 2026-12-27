@@ -4,7 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/whyiyhw/seek/internal/permission"
 )
 
 func TestIsReadOnlySafe_Allow(t *testing.T) {
@@ -231,6 +234,32 @@ func TestIsReadOnlySafe_ProgramInsideProject(t *testing.T) {
 	}
 	t.Chdir(cwd)
 	check("relative folder on PATH", "bin", false)
+}
+
+// go looks up compilers, git and other toolchains by name. An unasked call must
+// not find the project's; which has to report what is really there, and an
+// approved command gets the user's own PATH.
+func TestChildEnv_PathOfUnaskedCommands(t *testing.T) {
+	cwd, outside := t.TempDir(), t.TempDir()
+	full := filepath.Join(cwd, "bin") + string(os.PathListSeparator) + outside
+	t.Setenv("PATH", full)
+	p, err := permission.New(cwd, permission.PrefAsk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for unasked, want := range map[string]string{"go": outside, "which": full, "": full} {
+		tool := New(p)
+		tool.unasked = unasked
+		got := ""
+		for _, e := range tool.childEnv() {
+			if name, v, _ := strings.Cut(e, "="); strings.EqualFold(name, "PATH") {
+				got = v // the last one wins
+			}
+		}
+		if got != want {
+			t.Errorf("unasked %q: PATH = %q, want %q", unasked, got, want)
+		}
+	}
 }
 
 func TestIsReadOnlySafe_EmptyAndWhitespace(t *testing.T) {

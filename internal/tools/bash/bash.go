@@ -174,9 +174,9 @@ type Tool struct {
 	// built without the option (unit fixtures, other hosts) keeps the
 	// historical wording.
 	askTools bool
-	// unasked marks a call that isReadOnlySafe vouches for, so it runs
-	// without a question. Set on Execute's own copy; childEnv reads it.
-	unasked bool
+	// unasked is the program of a call that isReadOnlySafe vouches for, so it
+	// runs without a question. Set on Execute's own copy; childEnv reads it.
+	unasked string
 }
 
 // WithAskTools records whether this lane's registry carries the picker
@@ -292,10 +292,14 @@ func (t Tool) WithEnvPassthrough(names []string) Tool {
 // which re-execs with os.Environ() of the already-scrubbed child.
 func (t Tool) childEnv() []string {
 	env := childenv.Sanitized(t.envKeep...)
-	if t.unasked && runtime.GOOS == "windows" {
+	if t.unasked != "" && runtime.GOOS == "windows" {
 		// cmd.exe looks in the current folder before PATH, so a go.bat in
 		// the project would run as "go". This variable turns that off.
 		env = append(env, "NoDefaultCurrentDirectoryInExePath=1")
+	}
+	// Not for which and its like: they run nothing, and would answer wrongly.
+	if t.unasked == "go" {
+		env = childenv.OutsidePath(env, t.policy.CWD())
 	}
 	return env
 }
@@ -354,7 +358,7 @@ func cmdExeCmdLine(command string) string {
 func (t Tool) shellArgv(command string, opt *sandbox.Options) (string, []string) {
 	name, args := "/bin/sh", []string{"-c", command}
 	if runtime.GOOS == "windows" {
-		name, args = "cmd.exe", []string{"/C", command}
+		name, args = cmdExe(), []string{"/C", command}
 	}
 	if opt != nil {
 		name, args = sandbox.Argv(*opt, name, args...)
@@ -424,11 +428,14 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 		}
 	}
 
-	t.unasked = isReadOnlySafe(a.Command, t.policy.CWD())
+	if isReadOnlySafe(a.Command, t.policy.CWD()) {
+		words, _ := shellWords(a.Command, runtime.GOOS == "windows")
+		t.unasked = words[0]
+	}
 	if err := t.policy.Check(permission.Action{
 		Kind:     permission.KindBash,
 		Command:  a.Command,
-		ReadOnly: t.unasked,
+		ReadOnly: t.unasked != "",
 	}); err != nil {
 		// Plan-analyze denial — append a command-specific hint so the
 		// model gets pointed at the right alternative (use the git

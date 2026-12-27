@@ -4,8 +4,9 @@
 //
 // Go's os/exec inherits the ENTIRE parent environment when cmd.Env is
 // nil. That default is fine for processes whose argv seek fully controls
-// (internal `git` calls, notifications), but it is wrong for the class of
-// children whose command or code comes from somewhere else:
+// (notifications; its own `git` calls, which still go through Git in path.go
+// for the sake of PATH), but it is wrong for the class of children whose
+// command or code comes from somewhere else:
 //
 //   - the bash tool — argv is chosen by the MODEL, and anything the
 //     command transitively runs (npm postinstall, Makefile recipe, build

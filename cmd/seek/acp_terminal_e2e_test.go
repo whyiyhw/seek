@@ -573,16 +573,16 @@ func TestACPTerminalE2E_DelegatedCommandCannotSeeClientCredentials(t *testing.T)
 	}
 }
 
-// TestACPTerminalE2E_PlatformWithoutEnvRunsLocally: no `env` on the
-// agent's PATH → the scrubbed environment cannot be rebuilt in a client
-// terminal → the lane refuses to arm even for an advertising client, and
-// the command runs locally. Windows is that platform unconditionally
-// (terminalEnvPath), so there it runs with the real PATH.
+// TestACPTerminalE2E_PlatformWithoutEnvRunsLocally: without an `env` the
+// scrubbed environment cannot be rebuilt in a client terminal → the lane
+// refuses to arm even for an advertising client, and the command runs
+// locally. Windows is that platform (terminalEnvPath). Elsewhere `env` has a
+// fixed path, and TestACPTerminal_PlatformWithoutEnvRunsLocally takes it away.
 func TestACPTerminalE2E_PlatformWithoutEnvRunsLocally(t *testing.T) {
-	env := []string{"SEEK_ACP_YOLO=1"}
 	if runtime.GOOS != "windows" {
-		env = append(env, "PATH=/nonexistent-acp-terminal-e2e")
+		t.Skip("only Windows has no env")
 	}
+	env := []string{"SEEK_ACP_YOLO=1"}
 	workDir := t.TempDir()
 	b := newApprovalBackend(t)
 	c := newTerminalE2EClient(t, b.srv.URL, workDir, false, env...)
