@@ -212,7 +212,8 @@ type RunEvent struct {
 	ToolCalls        int `json:"tool_calls,omitempty"`
 	// turn_end: per-turn finish reason ("empty_response" = no real content,
 	// only a placeholder). agent_end: the final turn's reason or a planned
-	// stop such as "token_budget" or "max_turns".
+	// stop such as "token_budget" or "max_turns", or "canceled" when a signal
+	// cut the run short.
 	FinishReason string `json:"finish_reason,omitempty"`
 	// agent_end only
 	Turns     int    `json:"turns,omitempty"`
@@ -486,8 +487,8 @@ func (e *Executor) attempt(ctx context.Context, req ExecRequest, resume bool, em
 		return attemptOutcome{retryable: false}, fmt.Errorf("%w after %s", ErrExecTimeout, e.cfg.Timeout)
 	}
 	if out.sawAgentEnd {
-		// Success by contract — even with a non-zero exit (not
-		// produced by today's seek; salvaged if it ever is).
+		// Success by contract, even with a non-zero exit: a run that
+		// someone else interrupted (130) still names its session.
 		return attemptOutcome{reply: out.reply, sessionID: out.sessionID}, nil
 	}
 

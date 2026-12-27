@@ -145,14 +145,13 @@ func TestRunJSON_FailedRequestEndsWithErrorLine(t *testing.T) {
 	}
 }
 
-// A cancelled run still closes its stream: the text so far, then agent_end.
-// (agent_end does not say the run was cut short; that is today's contract,
-// not something this test asks for.)
+// A cancelled run still closes its stream: the text so far, then an agent_end
+// that says the run was cut short.
 func TestRunJSON_CancelMidStreamClosesTheStream(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	start := time.Now()
-	lines, _ := runJSONAgainst(t, ctx, func(w http.ResponseWriter, r *http.Request) {
+	lines, err := runJSONAgainst(t, ctx, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		sse(w, `{"choices":[{"index":0,"delta":{"role":"assistant","content":"beginni"}}]}`)
 		w.(http.Flusher).Flush()
@@ -164,5 +163,10 @@ func TestRunJSON_CancelMidStreamClosesTheStream(t *testing.T) {
 	}
 	if last := lines[len(lines)-1]; last.Type != "agent_end" || !slices.Contains(typeSeq(lines), "text_delta") {
 		t.Errorf("lines = %v, want the text so far and then agent_end", typeSeq(lines))
+	} else if last.FinishReason != "canceled" {
+		t.Errorf("finish_reason = %q, want canceled", last.FinishReason)
+	}
+	if !errors.Is(err, errInterrupted) {
+		t.Errorf("err = %v, want errInterrupted", err)
 	}
 }

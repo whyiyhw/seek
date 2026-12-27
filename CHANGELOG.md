@@ -2,6 +2,8 @@
 
 ## 已进 main、未部署
 
+- `seek -p`（含 `--json`）被 Ctrl-C 或停止信号打断时退出码改为 130，`agent_end` 带 `finish_reason: "canceled"`；此前退出 0，脚本会把半截答案当成功。
+
 ## v0.18.2（2026-12-27）
 
 发布说明见 [GitHub Release v0.18.2](https://github.com/whyiyhw/seek/releases/tag/v0.18.2)（与 annotated tag `v0.18.2` 同文：`git tag -n99 v0.18.2`；源文件 `docs/release-notes-v0.18.2.tagmsg`）。
