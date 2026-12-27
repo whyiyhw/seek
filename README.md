@@ -58,7 +58,7 @@ In CI, set `VER` to a fixed version instead of looking up the latest. To save a 
 {"type":"agent_end","prompt_tokens":…,"cache_hit_tokens":…,"finish_reason":"stop","turns":2,"session_id":"…"}
 ```
 
-**Check two things when it exits.** The exit code is `0` when the run ended, `1` on an error and `2` for an unknown flag. Errors during the run also arrive as an `error` event; errors before it starts, such as a missing key, go to stderr only. Hitting a limit also exits `0`, so read `finish_reason` on the `agent_end` line as well: `stop` is a normal finish, while `max_turns`, `wall_clock` and `token_budget` mean a limit cut the run short.
+**Check two things when it exits.** The exit code is `0` when the run ended, `1` on an error, `2` for an unknown flag and `130` when Ctrl-C or a stop signal cut it short (v0.18.2 and earlier exit `0` there). Errors during the run also arrive as an `error` event; errors before it starts, such as a missing key, go to stderr only. Hitting a limit also exits `0`, so read `finish_reason` on the `agent_end` line as well: `stop` is a normal finish, while `max_turns`, `wall_clock` and `token_budget` mean a limit cut the run short.
 
 Running tests needs shell access, so this example uses `--yolo`. That allows **any** command, access outside the project and `git push`. Run it in a disposable container or CI job, without credentials you wouldn't hand to a stranger's script.
 

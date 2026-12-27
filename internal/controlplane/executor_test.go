@@ -98,6 +98,10 @@ func stubBehaviour(mode, dir, msg, sid string, n int, sleep time.Duration) int {
 		// placeholder + session-writeback keeps the stored id).
 		fmt.Println(`{"type":"agent_end","turns":0}`)
 		return 0
+	case "interrupted":
+		fmt.Println(`{"type":"text_delta","delta":"half an ans"}`)
+		fmt.Println(`{"type":"agent_end","turns":1,"session_id":"SI","finish_reason":"canceled"}`)
+		return 130
 	case "hang_tree":
 		// The grandchild inherits our process group, so the executor's group
 		// kill must reap both.
@@ -555,6 +559,26 @@ func TestExecutor_MidRunErrorRestartsFresh(t *testing.T) {
 	invs := readInvocations(t, dir)
 	if argvHas(invs[1], "-resume", "") {
 		t.Errorf("attempt 2 must abandon the context (no -resume): %q", invs[1].Argv)
+	}
+}
+
+// A run someone else interrupted is not run again: its session is known and
+// the text so far was shown.
+func TestExecutor_InterruptedRunKeepsReplyAndSession(t *testing.T) {
+	ex, dir := newStubExecutor(t, nil)
+	t.Setenv("CP_STUB_FAIL_FIRST", "interrupted")
+
+	res, err := ex.Run(context.Background(), ExecRequest{
+		Conv: "feishu:oc_1", Dir: t.TempDir(), SessionID: "S_OLD", Message: "m",
+	})
+	if err != nil {
+		t.Fatalf("interrupted run: %v", err)
+	}
+	if res.Reply != "half an ans" || res.SessionID != "SI" || res.ContextReset {
+		t.Errorf("result = %+v, want the reply so far, session SI and no reset", res)
+	}
+	if invs := readInvocations(t, dir); len(invs) != 1 {
+		t.Errorf("invocations = %d, want 1", len(invs))
 	}
 }
 

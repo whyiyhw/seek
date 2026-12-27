@@ -178,6 +178,9 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Fprintln(os.Stderr, "seek:", err)
+		if errors.Is(err, errInterrupted) {
+			os.Exit(130) // what a shell reports for Ctrl-C
+		}
 		os.Exit(1)
 	}
 }
@@ -2223,10 +2226,11 @@ func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, mode
 
 	start := time.Now()
 	var (
-		firstByte time.Duration
-		gotFirst  bool
-		turns     int
-		toolCalls int
+		firstByte   time.Duration
+		gotFirst    bool
+		turns       int
+		toolCalls   int
+		interrupted bool
 	)
 
 	// saveTurn snapshots the current agent state to disk. Called after
@@ -2298,6 +2302,7 @@ func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, mode
 			midTurnEnd(ctx, e)
 
 		case agent.AgentEnd:
+			interrupted = cutShort(ctx, e)
 			// A planned round-level stop (token budget / wall clock) still
 			// settles cleanly here; say so on stderr so the human reader knows
 			// the answer is not finished.
@@ -2360,6 +2365,9 @@ func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, mode
 	if activeSession != nil {
 		fmt.Fprintf(os.Stderr, "session:      %s (--resume to continue)\n", activeSession.ID)
 	}
+	if interrupted {
+		return errInterrupted
+	}
 	return nil
 }
 
@@ -2397,7 +2405,7 @@ type jsonLine struct {
 	// agent_end: the round's overall outcome (AgentEnd.Finish) — the final
 	// turn's upstream finish_reason, or a seek-side planned stop:
 	// "token_budget" / "wall_clock" / "max_turns" when a round-level bound
-	// stopped the loop. Absent when the prompt was cancelled mid-turn.
+	// stopped the loop, or "canceled" when a signal cut the run short.
 	FinishReason string `json:"finish_reason,omitempty"`
 	// agent_end only
 	Turns     int    `json:"turns,omitempty"`
@@ -2461,8 +2469,9 @@ func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model
 		toolCalls int
 		// finish is the round's overall outcome from AgentEnd.Finish:
 		// an upstream finish_reason, or "token_budget" / "wall_clock" / "max_turns"
-		// when a round-level bound stopped the loop. Rides agent_end.
-		finish string
+		// when a round-level bound stopped the loop; "canceled" is set here.
+		finish      string
+		interrupted bool
 	)
 
 	saveTurn := func() {
@@ -2533,6 +2542,9 @@ func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model
 
 		case agent.AgentEnd:
 			finish = e.Finish
+			if interrupted = cutShort(ctx, e); interrupted {
+				finish = "canceled"
+			}
 
 		case agent.CompactStart:
 			midTurnStart(ctx, ec.hooks, e)
@@ -2608,6 +2620,9 @@ func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model
 		end.SessionID = activeSession.ID
 	}
 	emit(end)
+	if interrupted {
+		return errInterrupted
+	}
 	return nil
 }
 
@@ -5314,6 +5329,16 @@ var errToolsUsage = errors.New("tools usage")
 // "usage error" lane errToolsUsage and keyscli.ErrUsage use, so a CI caller
 // can tell a typo from a runtime failure.
 var errFlagUsage = errors.New("flag usage")
+
+// errInterrupted ends a print-mode run that a signal cut short, so a script
+// can't take half an answer for a whole one.
+var errInterrupted = errors.New("interrupted before the run finished")
+
+// cutShort reports whether a signal ended the run. One that arrives after the
+// last turn changes nothing: Finish is set by then.
+func cutShort(ctx context.Context, end agent.AgentEnd) bool {
+	return end.Finish == "" && ctx.Err() != nil
+}
 
 // "off" maps to "" (no reasoning_effort key at all, i.e. the model's own
 // default) — the same normalization the TUI's /effort uses, so a CLI run and a

@@ -58,7 +58,7 @@ seek --json -p "找出 ./auth 里不稳定的测试，说明它为什么失败"
 {"type":"agent_end","prompt_tokens":…,"cache_hit_tokens":…,"finish_reason":"stop","turns":2,"session_id":"…"}
 ```
 
-**退出后要看两样东西。** 退出码：`0` 表示这次运行结束了，`1` 是出错，`2` 是用了不认识的参数。运行中的错误同时会发一条 `error` 事件；启动前的错误（比如没有 key）只写 stderr。撞到上限也会退出 `0`，所以还要看 `agent_end` 那一行的 `finish_reason`：`stop` 是正常结束，`max_turns`、`wall_clock`、`token_budget` 表示被上限截断。
+**退出后要看两样东西。** 退出码：`0` 表示这次运行结束了，`1` 是出错，`2` 是用了不认识的参数，`130` 是被 Ctrl-C 或停止信号打断（v0.18.2 及更早版本这时退出 `0`）。运行中的错误同时会发一条 `error` 事件；启动前的错误（比如没有 key）只写 stderr。撞到上限也会退出 `0`，所以还要看 `agent_end` 那一行的 `finish_reason`：`stop` 是正常结束，`max_turns`、`wall_clock`、`token_budget` 表示被上限截断。
 
 跑测试需要 shell 权限，所以下面的例子用了 `--yolo`。它会放行**任何**命令、项目外的文件访问和 `git push`。请在用完即弃的容器或 CI 任务里运行，不要带上你不愿意交给陌生脚本的凭证。
 
