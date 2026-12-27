@@ -130,6 +130,7 @@ func (s *stallTLSServer) URL() string { return "https://" + s.ln.Addr().String()
 // the lane retries once, and the second attempt waits the timeout-class
 // backoff rather than 500ms.
 func TestChatStream_HandshakeTimeout_LongBackoff(t *testing.T) {
+	t.Parallel()
 	srv := newStallTLSServer(t)
 
 	hc := &http.Client{
@@ -139,7 +140,9 @@ func TestChatStream_HandshakeTimeout_LongBackoff(t *testing.T) {
 		},
 		Timeout: 10 * time.Second,
 	}
-	c := New(WithAPIKey("t"), WithBaseURL(srv.URL()), WithHTTPClient(hc))
+	p := retry.Default
+	p.Base, p.Max, p.TimeoutWait = time.Millisecond, time.Millisecond, 300*time.Millisecond
+	c := New(WithAPIKey("t"), WithBaseURL(srv.URL()), WithHTTPClient(hc), WithRetryPolicy(p))
 
 	_, err := c.ChatStream(context.Background(), &ChatRequest{
 		Model:    ModelV41Flash,
@@ -168,7 +171,7 @@ func TestChatStream_HandshakeTimeout_LongBackoff(t *testing.T) {
 			t.Fatalf("saw only %d connection attempt(s), want 2", i)
 		}
 	}
-	if gap := second.Sub(first); gap < retry.Default.TimeoutWait {
-		t.Errorf("retry gap = %v, want >= %v (a timed-out attempt must not reuse the blip backoff)", gap, retry.Default.TimeoutWait)
+	if gap := second.Sub(first); gap < p.TimeoutWait {
+		t.Errorf("retry gap = %v, want >= %v (a timed-out attempt must not reuse the blip backoff)", gap, p.TimeoutWait)
 	}
 }

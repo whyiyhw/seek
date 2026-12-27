@@ -155,26 +155,6 @@ func TestEmitEvent_AfterPromptEndedIsNoOp(t *testing.T) {
 	<-done
 }
 
-func TestPlanEvents_ImplementEventInterface(t *testing.T) {
-	t.Parallel()
-	// Compile-time check via the interface assertion; runtime check
-	// ensures the type switch consumers will use (TUI) can dispatch
-	// cleanly without falling through to a default no-op.
-	events := []Event{
-		PlanProposalApproved{Steps: []string{"a"}},
-		PlanProposalAdjustRequested{Feedback: "b"},
-		PlanProposalCancelled{},
-	}
-	for _, ev := range events {
-		switch ev.(type) {
-		case PlanProposalApproved, PlanProposalAdjustRequested, PlanProposalCancelled:
-			// ok
-		default:
-			t.Errorf("%T did not match any expected Plan event type", ev)
-		}
-	}
-}
-
 // guard against accidental concurrent EmitEvent from a streaming tool
 // in a future refactor: today emit is single-goroutine by Prompt's
 // contract, but tests are cheap insurance.

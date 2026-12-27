@@ -276,23 +276,23 @@ func TestTick_MultipleDueJobsRunInParallel(t *testing.T) {
 		f.createDueJob(t, fmt.Sprintf("j%d", i), "")
 	}
 
-	// Each job sleeps 300ms. Serial would take 1.2s; parallel
-	// should be ~300ms.
-	sub := shellStub(t, "sleep 0.3")
-	start := time.Now()
+	// Every job waits until all N have started, so only a parallel runner
+	// can finish them. No stopwatch: a loaded CI runner made the old
+	// "under 900ms" limit fail (926ms, 2026-12-27).
+	started := t.TempDir()
+	sub := shellStub(t, fmt.Sprintf(`cd '%s' && : > $$; i=0
+while [ "$(ls | wc -l)" -lt %d ]; do i=$((i+1)); [ $i -gt 80 ] && exit 1; sleep 0.05; done`, started, N))
 	res, err := Tick(context.Background(), f.store, f.opts(sub))
 	if err != nil {
 		t.Fatal(err)
 	}
-	elapsed := time.Since(start)
-
 	if res.Fired != N {
 		t.Errorf("Fired = %d, want %d", res.Fired, N)
 	}
-	// Allow generous headroom; the assertion is "much closer to
-	// 300ms than 1200ms", not "exactly 300ms".
-	if elapsed > 900*time.Millisecond {
-		t.Errorf("elapsed %v suggests serial execution; expected parallel (~300ms)", elapsed)
+	for i := range N {
+		if job, err := f.store.Get(fmt.Sprintf("j%d", i)); err != nil || job.LastStatus != StatusCompleted {
+			t.Errorf("job j%d = %q (err %v), want completed: the jobs did not run at the same time", i, job.LastStatus, err)
+		}
 	}
 }
 

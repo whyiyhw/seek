@@ -12,6 +12,7 @@ import (
 	"github.com/whyiyhw/seek/internal/acp"
 	"github.com/whyiyhw/seek/pkg/agent"
 	"github.com/whyiyhw/seek/pkg/deepseek"
+	"github.com/whyiyhw/seek/pkg/retry"
 )
 
 // acp_stop_test.go — the fixture states for structured turn termination
@@ -34,8 +35,10 @@ func stopTestBackend(t *testing.T, srvURL string) *acpBackend {
 // their bound here without changing the shared helper's signature.
 func stopTestBackendCfg(t *testing.T, srvURL string, tweak func(*agent.Config)) *acpBackend {
 	t.Helper()
+	quick := retry.Default // production's attempt ceiling, without its waits
+	quick.Base, quick.Max, quick.Budget = time.Millisecond, 4*time.Millisecond, 0
 	cfg := agent.Config{
-		Client:       deepseek.New(deepseek.WithAPIKey("t"), deepseek.WithBaseURL(srvURL)),
+		Client:       deepseek.New(deepseek.WithAPIKey("t"), deepseek.WithBaseURL(srvURL), deepseek.WithRetryPolicy(quick)),
 		Model:        deepseek.ModelV41Flash,
 		SystemPrompt: "sys",
 	}

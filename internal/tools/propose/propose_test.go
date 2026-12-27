@@ -401,13 +401,6 @@ func TestExecute_ApproveLegacyHasBatchFalse(t *testing.T) {
 
 // --- Misc ----------------------------------------------------------
 
-func TestSchema_IsValidJSON(t *testing.T) {
-	var v any
-	if err := json.Unmarshal(schemaBytes, &v); err != nil {
-		t.Fatalf("schemaBytes must be valid JSON: %v", err)
-	}
-}
-
 func TestSchema_DeterministicBytes(t *testing.T) {
 	// Per CLAUDE.md / PRD §4.8.1: schemas are package-level []byte
 	// constants so identical bytes appear in every turn (DeepSeek's

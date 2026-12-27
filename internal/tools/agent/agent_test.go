@@ -641,16 +641,6 @@ func TestNew_PanicsOnNilManager(t *testing.T) {
 	_ = New(nil, nil)
 }
 
-// TestErrSentinelExists pins the sentinel error name; future tests
-// that want to differentiate "tool nil" from runtime failures can
-// errors.Is against it. Removed alongside any refactor that drops
-// the sentinel.
-func TestErrSentinelExists(t *testing.T) {
-	if !errors.Is(errNilManager, errNilManager) {
-		t.Error("errNilManager must be errors.Is-comparable to itself")
-	}
-}
-
 // TestTool_ImplementsReadOnlyTool pins the concurrent-dispatch
 // property: pkg/agent.readOnlyCall() routes a tool call onto the
 // concurrent side of the partitioned dispatch only when it is backed

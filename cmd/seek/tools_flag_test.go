@@ -297,6 +297,10 @@ func TestMain(m *testing.M) {
 		childStreamHelper()
 		os.Exit(0)
 	}
+	// A race-built process sleeps one second before it exits (GORACE
+	// atexit_sleep_ms, default 1000). The stub processes are this same
+	// binary, so every one of them would cost that second.
+	os.Setenv("GORACE", os.Getenv("GORACE")+" atexit_sleep_ms=0")
 	code := m.Run()
 	if seekBinDir != "" {
 		_ = os.RemoveAll(seekBinDir)

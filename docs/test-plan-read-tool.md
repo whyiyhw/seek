@@ -168,7 +168,7 @@ Phase 4  构建改进二进制并重跑同一 battery
   eval/run.sh <case> ./seek-improved ×5（同一模型、同一天或邻近日期）
 
 Phase 5  分析对比
-  eval/tools/compare-read-ab.sh  ← 新脚本（见 §7.1）
+  eval/tools/compare-read-ab.sh  ← 一次性脚本，判定完成后已删（见 git 历史）
   产出：每 case 每指标的 基线/改进 中位数 + Δ% + 判定结果
 
 Phase 6  记录结论

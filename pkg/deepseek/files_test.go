@@ -160,6 +160,7 @@ func TestUploadFile_4xxFailsFastWithoutRetry(t *testing.T) {
 }
 
 func TestUploadFile_RetriesOnceThenSucceeds(t *testing.T) {
+	t.Parallel()
 	doc := []byte("%PDF-1.7 retry me")
 	var first []uploadPart
 	srv, n := filesServer(t,
@@ -194,6 +195,7 @@ func TestUploadFile_RetriesOnceThenSucceeds(t *testing.T) {
 }
 
 func TestUploadFile_RetriesOnceThenGivesUp(t *testing.T) {
+	t.Parallel()
 	srv, n := filesServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 	})
@@ -244,6 +246,7 @@ func TestUploadFile_ContextCanceled(t *testing.T) {
 }
 
 func TestUploadFile_BadJSONResponse(t *testing.T) {
+	t.Parallel()
 	srv, _ := filesServer(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("not json at all"))
 	})
@@ -257,6 +260,7 @@ func TestUploadFile_BadJSONResponse(t *testing.T) {
 }
 
 func TestUploadFile_RequestValidation(t *testing.T) {
+	t.Parallel()
 	// The boundary sub-test pushes a real 100 MiB body through, so the
 	// handler drains before responding — an unread body makes the
 	// server's post-handler close race the client's write (same
@@ -298,6 +302,7 @@ func TestUploadFile_RequestValidation(t *testing.T) {
 }
 
 func TestUploadFile_MissingAPIKey(t *testing.T) {
+	t.Parallel()
 	c := New()
 	_, err := c.UploadFile(context.Background(), &FileUploadRequest{Filename: "a.pdf", Data: []byte("x"), Purpose: PurposeTextRecognition})
 	if err == nil || !strings.Contains(err.Error(), "missing api key") {

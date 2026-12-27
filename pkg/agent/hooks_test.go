@@ -21,6 +21,7 @@ import (
 	"github.com/whyiyhw/seek/internal/hooks"
 	"github.com/whyiyhw/seek/internal/tools"
 	"github.com/whyiyhw/seek/pkg/deepseek"
+	"github.com/whyiyhw/seek/pkg/retry"
 )
 
 // recordingHook implements every hook interface the agent loop fires.
@@ -543,6 +544,14 @@ func TestAgent_Stop_CanceledRoundStillReports(t *testing.T) {
 	}
 }
 
+// quickRetries keeps production's attempt ceiling without its waits, for
+// tests whose backend fails until the client gives up.
+func quickRetries() deepseek.Option {
+	p := retry.Default
+	p.Base, p.Max, p.Budget = time.Millisecond, 4*time.Millisecond, 0
+	return deepseek.WithRetryPolicy(p)
+}
+
 // TestAgent_Stop_FatalErrorReportsError: a failing backend still
 // produces exactly one Stop with finish=error (the round settled —
 // badly). Canceled-vs-error are distinct vocabulary on purpose: a hook
@@ -559,7 +568,7 @@ func TestAgent_Stop_FatalErrorReportsError(t *testing.T) {
 	hreg := hooks.NewRegistry()
 	hreg.Register(rec)
 	ag, err := New(Config{
-		Client: deepseek.New(deepseek.WithAPIKey("test"), deepseek.WithBaseURL(srv.URL)),
+		Client: deepseek.New(deepseek.WithAPIKey("test"), deepseek.WithBaseURL(srv.URL), quickRetries()),
 		Model:  deepseek.ModelV41Flash,
 		Hooks:  hreg,
 	})

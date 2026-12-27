@@ -2,6 +2,7 @@ package routines
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -14,19 +15,22 @@ import (
 // because the loss was a race; with os/exec owning the copy it is gone.
 func TestTick_OutputSurvivesFastExit(t *testing.T) {
 	skipIfWindows(t)
-	for i := 0; i < 30; i++ {
-		f := newTickFixture(t)
-		f.createDueJob(t, "fast", "irrelevant")
-		rec := &speakerRecorder{}
-		opts := f.opts(shellStub(t, "printf 'fast output'; exit 0"))
-		opts.Speaker = rec.dispatch
-		if _, err := Tick(context.Background(), f.store, opts); err != nil {
-			t.Fatal(err)
-		}
-		calls := rec.snapshot()
-		if len(calls) != 1 || calls[0].body != "fast output" {
-			t.Fatalf("run %d: speaker calls = %+v, want one with body %q", i, calls, "fast output")
-		}
+	for i := range 30 {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			t.Parallel()
+			f := newTickFixture(t)
+			f.createDueJob(t, "fast", "irrelevant")
+			rec := &speakerRecorder{}
+			opts := f.opts(shellStub(t, "printf 'fast output'; exit 0"))
+			opts.Speaker = rec.dispatch
+			if _, err := Tick(context.Background(), f.store, opts); err != nil {
+				t.Fatal(err)
+			}
+			calls := rec.snapshot()
+			if len(calls) != 1 || calls[0].body != "fast output" {
+				t.Fatalf("speaker calls = %+v, want one with body %q", calls, "fast output")
+			}
+		})
 	}
 }
 

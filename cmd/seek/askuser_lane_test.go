@@ -143,9 +143,8 @@ func startAskLaneChild(t *testing.T, backendURL, workDir string) *askLaneChild {
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
 		abandonReader()
-		select {
-		case <-c.done:
-		case <-time.After(10 * time.Second):
+		if _, reaped := reapThenSnapshot(c.done, 10*time.Second); !reaped {
+			t.Errorf("the child was not reaped within 10s of the kill")
 		}
 	})
 	return c
@@ -197,13 +196,8 @@ func TestAskUserLane_PrintModeSaysRephrase(t *testing.T) {
 					t.Fatalf("no %s tool_end within 60s\nstderr:\n%s", tc.tool, c.stderr.String())
 				}
 			}
-			select {
-			case err := <-c.done:
-				if err != nil {
-					t.Fatalf("child exit: %v\nstderr:\n%s", err, c.stderr.String())
-				}
-			case <-time.After(60 * time.Second):
-				t.Fatalf("child did not exit after agent_end\nstderr:\n%s", c.stderr.String())
+			if err, reaped := reapThenSnapshot(c.done, 60*time.Second); !reaped || err != nil {
+				t.Fatalf("after agent_end the child: %s\nstderr:\n%s", exitPhrase(err, reaped, 60*time.Second), c.stderr.String())
 			}
 		})
 	}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,6 +37,17 @@ import (
 // standalone JSON here, so acceptance ③ ("never a half line") is checked
 // by every caller without repeating the loop.
 func captureRunJSONStdout(t *testing.T, fn func() error) []jsonLine {
+	t.Helper()
+	lines, err := captureRunJSON(t, fn)
+	if err != nil {
+		t.Fatalf("runJSON: %v", err)
+	}
+	return lines
+}
+
+// captureRunJSON is captureRunJSONStdout for runs that are meant to fail:
+// it hands fn's error back next to the lines.
+func captureRunJSON(t *testing.T, fn func() error) ([]jsonLine, error) {
 	t.Helper()
 	old := os.Stdout
 	r, w, err := os.Pipe()
@@ -72,10 +84,6 @@ func captureRunJSONStdout(t *testing.T, fn func() error) []jsonLine {
 	wg.Wait()
 	_ = r.Close()
 
-	if runErr != nil {
-		t.Fatalf("runJSON: %v", runErr)
-	}
-
 	mu.Lock()
 	raw := buf.String()
 	mu.Unlock()
@@ -94,7 +102,7 @@ func captureRunJSONStdout(t *testing.T, fn func() error) []jsonLine {
 	if len(lines) == 0 {
 		t.Fatal("runJSON emitted no lines")
 	}
-	return lines
+	return lines, runErr
 }
 
 // reasoningOnlyThenAnswer scripts the card's reproduction: turn 1 streams
@@ -228,7 +236,7 @@ func TestRunJSON_NormalCompletionHasNoEmptySignal(t *testing.T) {
 	}
 
 	want := []string{"agent_start", "turn_start", "text_delta", "turn_end", "agent_end"}
-	if got := typeSeq(lines); !sliceEq(got, want) {
+	if got := typeSeq(lines); !slices.Equal(got, want) {
 		t.Fatalf("type sequence: got %v, want %v (existing event shape must not regress)", got, want)
 	}
 

@@ -141,9 +141,8 @@ func startApprovalChild(t *testing.T, backendURL, workDir string, extra ...strin
 		_ = stdin.Close()
 		_ = cmd.Process.Kill()
 		abandonReader()
-		select {
-		case <-c.done:
-		case <-time.After(10 * time.Second):
+		if _, reaped := reapThenSnapshot(c.done, 10*time.Second); !reaped {
+			t.Errorf("the child was not reaped within 10s of the kill")
 		}
 	})
 	return c
@@ -203,8 +202,8 @@ func TestApprovalStdinE2E_AllowedRunsTool(t *testing.T) {
 		}
 	}
 	c.waitLine(t, "agent_end", 60*time.Second)
-	if err := <-c.done; err != nil {
-		t.Fatalf("child exit: %v\nstderr:\n%s", err, c.stderr.String())
+	if err, reaped := reapThenSnapshot(c.done, 60*time.Second); !reaped || err != nil {
+		t.Fatalf("child: %s\nstderr:\n%s", exitPhrase(err, reaped, 60*time.Second), c.stderr.String())
 	}
 }
 
@@ -238,8 +237,8 @@ func TestApprovalStdinE2E_EOFDeniesAndWithdraws(t *testing.T) {
 		}
 	}
 	c.waitLine(t, "agent_end", 60*time.Second)
-	if err := <-c.done; err != nil {
-		t.Fatalf("child exit: %v (a denial must not kill the run)\nstderr:\n%s", err, c.stderr.String())
+	if err, reaped := reapThenSnapshot(c.done, 60*time.Second); !reaped || err != nil {
+		t.Fatalf("child: %s (a denial must not kill the run)\nstderr:\n%s", exitPhrase(err, reaped, 60*time.Second), c.stderr.String())
 	}
 }
 

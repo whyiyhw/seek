@@ -123,9 +123,8 @@ func startACPChild(t *testing.T, backendURL, workDir string, extraEnv ...string)
 		_ = stdin.Close()
 		_ = cmd.Process.Kill()
 		abandonReader()
-		select {
-		case <-c.done:
-		case <-time.After(10 * time.Second):
+		if _, reaped := reapThenSnapshot(c.done, 10*time.Second); !reaped {
+			t.Errorf("the child was not reaped within 10s of the kill")
 		}
 	})
 	return c

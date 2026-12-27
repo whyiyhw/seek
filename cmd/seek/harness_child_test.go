@@ -100,7 +100,9 @@ func (w *lockedStderr) String() string {
 // the lines that explain the exit (c_ybvcj5).
 //
 // done carries a single reap result; it is put back so the harness's own
-// cleanup still finds it.
+// cleanup still finds it. Read done only through here: a plain receive takes
+// the result away, and the cleanup then waits out its whole limit (that cost
+// this package 40 of its 90 seconds until 2026-12-27).
 func reapThenSnapshot(done chan error, d time.Duration) (err error, reaped bool) {
 	select {
 	case err := <-done:

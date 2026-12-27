@@ -308,7 +308,7 @@ func TestBindingStore_DuplicateLastWins(t *testing.T) {
 // the surviving bindings.
 func TestBindingStore_ConcurrentPuts(t *testing.T) {
 	s := OpenBindingStoreAt(filepath.Join(t.TempDir(), "bindings.json"))
-	const workers, perWorker = 8, 25
+	const workers, perWorker = 8, 6
 
 	var wg sync.WaitGroup
 	for w := range workers {

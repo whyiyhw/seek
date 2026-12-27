@@ -170,7 +170,9 @@ func TestChatStream_HandshakeTimeout_LongBackoff(t *testing.T) {
 		},
 		Timeout: 10 * time.Second,
 	}
-	c := newWithClient("k", srv.URL(), hc)
+	p := retry.Default
+	p.Base, p.Max, p.TimeoutWait = time.Millisecond, time.Millisecond, 300*time.Millisecond
+	c := newWithPolicy("k", srv.URL(), hc, p)
 
 	_, err := c.ChatStream(context.Background(), llm.ChatRequest{})
 	if err == nil {
@@ -196,7 +198,7 @@ func TestChatStream_HandshakeTimeout_LongBackoff(t *testing.T) {
 			t.Fatalf("saw only %d connection attempt(s), want 2", i)
 		}
 	}
-	if gap := second.Sub(first); gap < retry.Default.TimeoutWait {
-		t.Errorf("retry gap = %v, want >= %v (a timed-out attempt must not reuse the blip backoff)", gap, retry.Default.TimeoutWait)
+	if gap := second.Sub(first); gap < p.TimeoutWait {
+		t.Errorf("retry gap = %v, want >= %v (a timed-out attempt must not reuse the blip backoff)", gap, p.TimeoutWait)
 	}
 }

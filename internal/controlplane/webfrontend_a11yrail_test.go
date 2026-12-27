@@ -125,6 +125,7 @@ func TestWeb_PageSideNavNamed(t *testing.T) {
 // shape the guard exists for. Every case transforms the real page and must
 // both actually change it and go red naming the lost piece.
 func TestWeb_SideNavNameGuardDetects(t *testing.T) {
+	t.Parallel()
 	page := string(webPage)
 	const memOpen = `<button id="mem-btn" type="button" aria-label="记忆">`
 	const memFull = memOpen + `<svg class="ic" aria-hidden="true"><use href="#i-brain"/></svg><span class="lbl">记忆</span></button>`

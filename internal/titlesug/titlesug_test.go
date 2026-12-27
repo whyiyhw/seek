@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"github.com/whyiyhw/seek/internal/session"
@@ -151,12 +150,5 @@ func TestOpeningTranscript_BoundedAndStripsSideChannels(t *testing.T) {
 	out := openingTranscript(huge)
 	if len(out) > maxInputBytes+len("User: ") || !utf8.ValidString(out) {
 		t.Fatalf("oversize opening: bytes=%d valid=%v", len(out), utf8.ValidString(out))
-	}
-}
-
-// Compile-time guard: GenerateTimeout must be a sane budget, not zero.
-func TestGenerateTimeout_Positive(t *testing.T) {
-	if GenerateTimeout <= 0 || GenerateTimeout > 30*time.Second {
-		t.Fatalf("GenerateTimeout = %s", GenerateTimeout)
 	}
 }

@@ -162,6 +162,7 @@ func TestTTS_4xxFailsFastWithoutRetry(t *testing.T) {
 }
 
 func TestTTS_RetriesOnceThenSucceeds(t *testing.T) {
+	t.Parallel()
 	var first []byte
 	srv, n := ttsServer(t,
 		func(w http.ResponseWriter, r *http.Request) { // attempt 1: transient 429
@@ -193,6 +194,7 @@ func TestTTS_RetriesOnceThenSucceeds(t *testing.T) {
 }
 
 func TestTTS_RetriesOnceThenGivesUp(t *testing.T) {
+	t.Parallel()
 	srv, n := ttsServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(`{"error": {"message": "boom"}}`))
@@ -215,6 +217,7 @@ func TestTTS_RetriesOnceThenGivesUp(t *testing.T) {
 // written makes io.ReadAll fail with unexpected EOF — a transport
 // error, so retryCall's second attempt must run and succeed.
 func TestTTS_MidBodyDisconnectRetried(t *testing.T) {
+	t.Parallel()
 	srv, n := ttsServer(t,
 		func(w http.ResponseWriter, r *http.Request) { // attempt 1: stream cut mid-body
 			w.Header().Set("Content-Length", "4096")
@@ -286,6 +289,7 @@ func TestTTS_ContextCanceled(t *testing.T) {
 // response, not a valid silent clip — PCM silence would still be
 // thousands of bytes, and zero bytes can never be played.
 func TestTTS_EmptyAudioBody(t *testing.T) {
+	t.Parallel()
 	srv, n := ttsServer(t, func(w http.ResponseWriter, r *http.Request) {})
 	defer srv.Close()
 
@@ -337,6 +341,7 @@ func TestTTS_RequestValidation(t *testing.T) {
 }
 
 func TestTTS_MissingAPIKey(t *testing.T) {
+	t.Parallel()
 	c := New()
 	_, err := c.TTS(context.Background(), &TTSRequest{Text: "hi"})
 	if err == nil || !strings.Contains(err.Error(), "missing api key") {

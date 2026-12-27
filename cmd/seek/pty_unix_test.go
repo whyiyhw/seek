@@ -16,6 +16,7 @@ package main
 // Windows has no pty in this sense; pty_windows_test.go skips the test.
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"regexp"
@@ -65,10 +66,16 @@ func startUnderPTY(cmd *exec.Cmd) (*ptyChild, error) {
 		defer close(c.out)
 		buf := make([]byte, 0, 1<<16)
 		chunk := make([]byte, 4096)
+		answered := 0
 		for {
 			n, rerr := master.Read(chunk)
 			if n > 0 {
 				buf = append(buf, chunk[:n]...)
+				// At startup the TUI asks what kind of terminal this is and
+				// waits two seconds per question. A real one answers.
+				for asked := bytes.Count(buf, []byte("\x1b[c")); answered < asked; answered++ {
+					_, _ = master.Write([]byte("\x1b[?62;22c"))
+				}
 				select {
 				case c.out <- ansiRe.ReplaceAllString(string(buf), ""):
 				default:
