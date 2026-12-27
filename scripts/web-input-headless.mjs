@@ -77,7 +77,7 @@ for (let i = 0; i < 100 && !target; i++) {
   try {
     const list = await (await fetch(`http://127.0.0.1:${dbgPort}/json/list`,
       { signal: AbortSignal.timeout(2000) })).json();
-    // 换过票的页面 URL 会被改写成 "/"（token 已进 cookie），所以不比对
+    // 换过票的页面 URL 会被改写成 "/"（token 已换成 cookie + 页面钥匙），所以不比对
     // 完整路径，只认本次 profile 的首个 page 目标。
     target = list.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
   } catch { /* 还没起 */ }

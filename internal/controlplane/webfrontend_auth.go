@@ -1,7 +1,10 @@
 package controlplane
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"net"
 	"net/http"
 	"strings"
@@ -11,7 +14,25 @@ import (
 // so a tailnet forward and a loopback open keep separate sessions.
 // Session-scoped (no Max-Age/Expires): it dies with the browser, token
 // rotation is "delete the file + restart" either way.
+// The name predates webCookieValue, when the cookie held the token itself;
+// keeping it makes the next sign-in overwrite such a cookie.
 const webTokenCookie = "seek_web_token"
+
+// webKeyParam carries the page key. Cookies ignore ports, so every server on
+// this host receives ours; localStorage is per port, so only our page has the
+// key. A browser request needs both.
+const webKeyParam = "key"
+
+// Derived, not stored: a serve restart keeps browsers signed in, a new token
+// signs them all out, and neither value leads back to the token.
+func webCookieValue(tok string) string { return deriveWebCred(tok, "seek web cookie") }
+func webPageKey(tok string) string     { return deriveWebCred(tok, "seek web page key") }
+
+func deriveWebCred(tok, use string) string {
+	m := hmac.New(sha256.New, []byte(tok))
+	m.Write([]byte(use))
+	return hex.EncodeToString(m.Sum(nil))
+}
 
 // webTokenHeader is §5.2's second write-gate key: a header only the
 // token holder can produce (cross-site pages cannot set custom headers
@@ -25,7 +46,7 @@ type authCred int
 const (
 	credNone   authCred = iota // no valid credential → 401
 	credParam                  // ?token= or Authorization: Bearer (script face)
-	credCookie                 // the W1.2 HttpOnly cookie (browser face)
+	credCookie                 // the W1.2 HttpOnly cookie plus the page key (browser face)
 )
 
 // Precedence: query param, Bearer, cookie — a present-but-wrong credential
@@ -48,8 +69,10 @@ func (f *WebFrontend) authKind(r *http.Request) authCred {
 		}
 		return credNone
 	}
-	if c, err := r.Cookie(webTokenCookie); err == nil && c.Value != "" {
-		if subtle.ConstantTimeCompare([]byte(c.Value), []byte(tok)) == 1 {
+	if c, err := r.Cookie(webTokenCookie); err == nil {
+		key := r.URL.Query().Get(webKeyParam)
+		if subtle.ConstantTimeCompare([]byte(c.Value), []byte(webCookieValue(tok)))&
+			subtle.ConstantTimeCompare([]byte(key), []byte(webPageKey(tok))) == 1 {
 			return credCookie
 		}
 	}
@@ -61,17 +84,17 @@ func (f *WebFrontend) authKind(r *http.Request) authCred {
 // cookie included since W1.2.
 func (f *WebFrontend) auth(r *http.Request) bool { return f.authKind(r) != credNone }
 
-// setTokenCookie mints the §5.1 first-hop cookie: HttpOnly (no JS
+// setSessionCookie mints the §5.1 first-hop cookie: HttpOnly (no JS
 // reach — the XSS blast radius shrinks to "exfiltrate via fetch",
 // which the same-origin CSP already pins), SameSite=Lax (blocks the
 // cookie on cross-site POSTs — most of the CSRF surface gone before
 // writeGate even runs), Path=/ , Secure only under TLS (serve itself
 // is plain HTTP; the WireGuard-encrypted tailnet forward does not
 // terminate TLS here).
-func (f *WebFrontend) setTokenCookie(w http.ResponseWriter, r *http.Request, tok string) {
+func (f *WebFrontend) setSessionCookie(w http.ResponseWriter, r *http.Request, tok string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     webTokenCookie,
-		Value:    tok,
+		Value:    webCookieValue(tok),
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,

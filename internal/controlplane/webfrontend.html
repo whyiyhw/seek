@@ -1245,8 +1245,19 @@
 <script src="static/markdown.js"></script>
 <script>
 'use strict';
-const TOKEN = new URLSearchParams(location.search).get('token') || '';
-const q = s => s + (s.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TOKEN);
+// cookie 会发给本机每个端口，localStorage 只归本端口：服务端要求两样都对。
+const KEY_STORE = 'seek-web-key';
+let pageKey = new URLSearchParams(location.hash.slice(1)).get('key') || '';
+try { pageKey = pageKey || localStorage.getItem(KEY_STORE) || ''; } catch (e) { /* 隐私模式：只用地址里的 */ }
+const q = s => s + (s.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(pageKey);
+// 服务端认了才存、才擦地址：坏链接顶不掉好钥匙；存不下就留在地址里，刷新照样能用。
+function keepKey() {
+  if (!location.hash) return;
+  try {
+    localStorage.setItem(KEY_STORE, pageKey);
+    history.replaceState(null, '', '/');
+  } catch (e) { /* 留在地址里 */ }
+}
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 function iconEl(id) {
@@ -1811,6 +1822,7 @@ async function refreshState() {
       setStatus('token 无效或未带——用 /?token=<serve 启动时打印的值> 打开', false);
       return false;
     }
+    if (r.ok) keepKey();
     const s = await r.json();
     boundProject = s.bound ? s.project : null;
     boundProjectID = s.bound ? (s.project_id || '') : '';

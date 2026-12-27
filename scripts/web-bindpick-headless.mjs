@@ -124,9 +124,9 @@ const snapshot = () => evalJS(`(() => ({
   chat: document.getElementById('list').innerText,
   inputVal: document.getElementById('input').value,
 }))()`);
-// /state：页面同源 fetch（cookie 已落），conv 身份从 localStorage 取——
+// /state：页面同源 fetch（cookie 已落，钥匙由 q() 带上），conv 身份从 localStorage 取——
 // 与页面自身 refreshState 同一条链。
-const state = () => evalJS(`fetch('/state', {headers: {'X-Seek-Conversation':
+const state = () => evalJS(`fetch(q('/state'), {headers: {'X-Seek-Conversation':
   localStorage.getItem('seek-web-conv') || ''}}).then(r => r.json())`);
 const typeAndSend = text => evalJS(`(() => {
   const el = document.getElementById('input');

@@ -105,7 +105,7 @@ seek serve --frontend=web --listen=<addr>    # 一次性覆盖（flag > config �
 ### 5.2 token / Token auth
 
 - 首启自动生成 hex(24B)（48 字符）写 `~/.seek/serve/web.token`（目录 0700、文件 0600）；不进 config.json、不进日志、错误信息不回显。轮换 = 删文件重启即换。
-- **浏览器面**：`/?token=<t>` 首跳 303 换成 `HttpOnly` cookie（`SameSite=Lax`）并擦净 URL——token 不落地址栏/历史/referer，页面 JS 也拿不到它，后续 fetch/SSE 自动带 cookie。
+- **浏览器面**：`/?token=<t>` 首跳 303 换成两样东西并擦净 URL：一个 `HttpOnly` cookie（`SameSite=Lax`），一把页面钥匙（经 URL 的 `#` 交给页面，存 `localStorage`，页面每个请求都带）。两样都由 token 单向派生，都不能当 token 用，**缺一即 401**。token 不落地址栏/历史/referer，页面 JS 也拿不到它。重启 serve 不用重新登录；轮换 token 后所有浏览器都要重新打开新链接。
 - **脚本/curl 面**：`?token=` 查询参数或 `Authorization: Bearer <t>`，constant-time 比较；错/无 → 401（统一 JSON 体，不区分「token 错」与「没带」，不给探测面）。
 - **持 token = 坐到你电脑前**：能驱动所有绑定项目上的 seek（等同本机操作）。分发口径同机器密钥，不贴共享场所。
 
@@ -118,12 +118,13 @@ web 默认只听 `127.0.0.1:8790`。要从 tailnet 访问：把 config `serve` �
 ### 5.4 安全清单 / Security checklist
 
 - **监听面**：默认 `127.0.0.1:8790`；远程只走 §5.3 两条 tailnet 姿势；LAN 明文姿势已作废（2026-11-15 拍板，§5.3 限段闸）。scope 拒启与地址语法错都整面退出（exit-2 类），不回落默认地址。
-- **CSRF 写面闸**：cookie 凭证单独不得过写面——`POST` 须带同源 `Origin` 头（浏览器自动附）或 `X-Seek-Token` 头；跨站页面即使带上了 cookie 也 403。`?token=`/Bearer 形态自带 token 即自带 CSRF 免疫，不经此闸，curl 面零感知。
+- **CSRF 写面闸**：浏览器登录态（cookie + 页面钥匙）单独不得过写面——`POST` 须带同源 `Origin` 头（浏览器自动附）或 `X-Seek-Token` 头；跨站页面没有页面钥匙，带上了 cookie 也是 401；登录态齐全而 Origin 不对才是 403。`?token=`/Bearer 形态自带 token 即自带 CSRF 免疫，不经此闸，curl 面零感知。
+- **同机其它端口**：cookie 不分端口，浏览器会把它交给本机任何端口上的服务；`localStorage` 分端口，页面钥匙只有本页面读得到——所以光有 cookie 什么都打不开；页面也不许被别的页面嵌进框架（CSP `frame-ancestors 'none'`）。防不了的是以你的身份运行的程序（能直接读 `~/.seek/serve/web.token` 或浏览器数据）和浏览器扩展。
 - **DNS rebinding**：Host 头校验——`localhost`（不分大小写）或 loopback/CGNAT 的 IP **字面量**放行（字面量无法被 DNS rebinding 到）；域名（`attacker.com`、`127.0.0.1.evil.com`）一律 403。token 才是真闸，Host 校验是纵深防御。
 - **执行面**：继承 §4——默认 print-mode deny（能读写绑定目录内、不能跑 shell）；per-binding `yolo:true` = 远程任意命令面，仅在完全信任触发渠道时开。
 - **XSS/注入**：模型输出与工具结果全部 `textContent` 渲染（无 `innerHTML`）；CSP `default-src 'self'` 且内联 script/style 块以 sha256 钉死——改页面零维护、非出厂脚本一律拒执行；无外链资产。
 - **SSE 资源**：per-client 事件缓冲有界，满则丢事件、永不阻塞执行器；连接随断开注销。连接数上限与 rate limit 均不设（单人 + 192-bit token 模型的有意取舍，PRD §5.5）。
-- **日志**：web 面不落访问日志，也不打 Authorization 头/cookie/token——凭证无处可泄。
+- **日志**：web 面不落访问日志，也不打 Authorization 头/cookie/token/页面钥匙——凭证无处可泄。
 
 ## 6. 接第二个 frontend：纸面验证 Telegram / Paper-verifying a second frontend
 

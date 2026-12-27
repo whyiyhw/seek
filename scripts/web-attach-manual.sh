@@ -145,8 +145,12 @@ PNG_B64='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQG
 printf '%s' "$PNG_B64" | base64 -d > "$TMP/tiny.png" 2>/dev/null \
   || printf '%s' "$PNG_B64" | base64 --decode > "$TMP/tiny.png"
 ck "/attach 无凭证 401" "401" "$(code -X POST --data-binary @"$TMP/tiny.png" "$BASE/attach?name=a.png")"
-ck "/attach cookie 无 Origin 403（CSRF 闸只卡 cookie）" "403" \
-  "$(code -X POST -H "Cookie: seek_web_token=$TOK" --data-binary @"$TMP/tiny.png" "$BASE/attach?name=a.png")"
+# 走一遍真首跳：cookie 进 jar，页面钥匙在 Location 的 # 后面
+KEY=$(curl -s -c "$TMP/jar" -o /dev/null -D - "$BASE/?token=$TOK" | tr -d '\r' | sed -n 's/^[Ll]ocation: .*#key=//p')
+ck "/attach 只有 cookie 401（别的端口也收得到它）" "401" \
+  "$(code -X POST -b "$TMP/jar" -H "Origin: $BASE" --data-binary @"$TMP/tiny.png" "$BASE/attach?name=a.png")"
+ck "/attach cookie+钥匙 无 Origin 403（CSRF 闸只卡 cookie）" "403" \
+  "$(code -X POST -b "$TMP/jar" --data-binary @"$TMP/tiny.png" "$BASE/attach?key=$KEY&name=a.png")"
 ck "/attach 合法 png 201" "201" \
   "$(code -X POST -H "X-Seek-Conversation: curlconv" --data-binary @"$TMP/tiny.png" "$BASE/attach?token=$TOK&name=a.png")"
 ck "/attach GET 405" "405" "$(code "$BASE/attach?token=$TOK&name=a.png")"

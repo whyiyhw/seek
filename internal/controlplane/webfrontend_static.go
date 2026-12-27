@@ -98,7 +98,9 @@ func webCSP() string {
 		if toks := cspHashTokens(styleBlockRE); len(toks) > 0 {
 			p += "; style-src 'self' " + strings.Join(toks, " ")
 		}
-		p += "; img-src 'self' data:"
+		// default-src does not cover framing, and SameSite does not stop a page
+		// on another port of this host from framing the signed-in console.
+		p += "; img-src 'self' data:; frame-ancestors 'none'"
 		cspVal = p
 	})
 	return cspVal

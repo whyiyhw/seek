@@ -425,6 +425,7 @@ func TestSettingsSet_HTTPWriteGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &http.Client{Jar: jar}
+	var key string // the page key the hop hands the page in the URL fragment
 	if resp, err := client.Get(base + "/?token=" + tok); err != nil {
 		t.Fatalf("token hop: %v", err)
 	} else {
@@ -432,6 +433,7 @@ func TestSettingsSet_HTTPWriteGate(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("token hop = %d, want 200 after the 303", resp.StatusCode)
 		}
+		key = strings.TrimPrefix(resp.Request.URL.Fragment, "key=")
 	}
 
 	body := `{"jsonrpc":"2.0","id":1,"method":"settings/set","params":{"model":"from-cookie"}}`
@@ -464,10 +466,15 @@ func TestSettingsSet_HTTPWriteGate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Cookie alone, no Origin: 403, no result member, file untouched.
-	code, resp := post(true, base+"/rpc", "")
+	// The cookie without the page key (another port replaying it): 401.
+	if code, resp := post(true, base+"/rpc", base); code != http.StatusUnauthorized {
+		t.Fatalf("cookie-only settings/set = %d, want 401 (%s)", code, resp)
+	}
+
+	// Signed in, no Origin: 403, no result member, file untouched.
+	code, resp := post(true, base+"/rpc?key="+key, "")
 	if code != http.StatusForbidden {
-		t.Fatalf("cookie-only settings/set = %d, want 403 (%s)", code, resp)
+		t.Fatalf("settings/set without Origin = %d, want 403 (%s)", code, resp)
 	}
 	if strings.Contains(resp, "result") {
 		t.Errorf("denied call still answered a result: %s", resp)
@@ -480,15 +487,15 @@ func TestSettingsSet_HTTPWriteGate(t *testing.T) {
 		t.Errorf("denied settings/set changed the file:\nbefore: %s\nafter:  %s", before, after)
 	}
 
-	// Cookie + cross-site Origin: also 403.
-	if code, _ := post(true, base+"/rpc", "http://attacker.example"); code != http.StatusForbidden {
+	// Cross-site Origin: also 403.
+	if code, _ := post(true, base+"/rpc?key="+key, "http://attacker.example"); code != http.StatusForbidden {
 		t.Errorf("cross-site Origin = %d, want 403", code)
 	}
 
-	// Cookie + same-origin Origin: lands. (The reply names the knob
+	// Same-origin Origin: lands. (The reply names the knob
 	// (`applied:[model]`), not the value — the value's proof is the file
 	// below, which is also the "did it really write?" leg.)
-	code, resp = post(true, base+"/rpc", base)
+	code, resp = post(true, base+"/rpc?key="+key, base)
 	if code != http.StatusOK || !strings.Contains(resp, `"applied":["model"]`) {
 		t.Fatalf("same-origin write = %d %s, want 200 with applied=[model]", code, resp)
 	}

@@ -158,7 +158,7 @@ POST /msg                {text}                  → 202；归一化 Inbound 进
 GET  /events             (SSE)                   → 事件流：现状 {"conv","text"}，W1.4 扩为下表事件族
 GET  /                   静态页（embed，不鉴权；已交付）
 GET  /state              → 绑定状态 {bound,project,session}（已交付；per-conv 后按 conv 寻址）
-GET  /?token=<t>         303 → / + HttpOnly cookie（URL 擦净，§5；已交付 W1.2 c_w5lidm）
+GET  /?token=<t>         303 → /#key=<页面钥匙> + HttpOnly cookie（URL 擦净，§5；已交付 W1.2 c_w5lidm）
 ```
 
 新端点（P2 的 `/subagents`、P3 的 `/rpc`）沿用同一**无前缀**风格——现状四路由已无前缀，再引入 `/api/` 就是两套并存。
@@ -277,7 +277,7 @@ CI 守门：repo 根无 `package.json`/`node_modules`/锁文件（脚本 grep �
 butler `/today`（2026-11-13 上线，卡 c_clvtsp）验证过的形态，原样对齐：
 
 - **token**（已交付）：hex(24B)（48 字符），serve 首次启动生成，写 `~/.seek/serve/web.token`（目录 0700、文件 0600，同 `env` 文件姿态）；不进 config.json、错误信息不回显。唯一出现处是启动 banner——stderr 印 `web: up: http://127.0.0.1:8790/?token=<t>`（本机可见；「印出来才好点开」是 butler 同款做法；访问日志永不记 token，§5.5）。
-- **浏览器入口**（现状）：`http://127.0.0.1:8790/?token=<t>` 直接过鉴权，页面把 token 续在后续 fetch/SSE 的查询参数上。**增量（W1.2，已交付 c_w5lidm）**：`?token=` 首跳 **303 → `/` + HttpOnly cookie + URL 擦净**（地址栏不留 token，不进历史/不进 referer），查询参数/Bearer 形态保留给 curl/脚本面。
+- **浏览器入口**（现状）：`http://127.0.0.1:8790/?token=<t>` 直接过鉴权，页面把 token 续在后续 fetch/SSE 的查询参数上。**增量（W1.2，已交付 c_w5lidm）**：`?token=` 首跳 **303 → `/` + HttpOnly cookie + URL 擦净**（地址栏不留 token，不进历史/不进 referer），查询参数/Bearer 形态保留给 curl/脚本面。**2026-12-27 修订**：cookie 不分端口，不能再直接装 token。改为 cookie + 页面钥匙（`#key=` 交付、存 `localStorage`、随请求带 `?key=`），都由 token 经 HMAC 派生，缺一即 401；不落会话状态。
 - **API/SSE**（已交付）：`?token=` 或 `Authorization: Bearer <t>`，constant-time 比较；错/无 → 401（标准 JSON 错误体）。cookie 是 W1.2 加入的第三种凭证（已交付）。
 - token 轮换：删文件重启即换；多机共享同一 serve 时同理分发。
 
@@ -285,9 +285,9 @@ butler `/today`（2026-11-13 上线，卡 c_clvtsp）验证过的形态，原样
 
 `/today` 只读，cookie 单独够用；web frontend 的 `POST /msg` 会驱动 seek 执行——**cookie 单独不得过写面**（闸已交付 W1.2 c_w5lidm：仅对 cookie 凭证生效——查询参数/Bearer 自带 token 即自带 CSRF 免疫，curl 面零感知）：
 
-- 写面（POST）二选一：同源 `Origin` 头校验（允许集=自身 origin）**或** `X-Seek-Token` 头。跨站页面即使带上 cookie（Samesite=Lax 已挡大半 POST），Origin 不匹配即 403。
+- 写面（POST）二选一：同源 `Origin` 头校验（允许集=自身 origin）**或** `X-Seek-Token` 头。跨站页面没有页面钥匙，先得 401；登录态齐全但 Origin 不匹配即 403。
 - **`POST /rpc` 同吃此闸（c_n37tnr，2026-11-20）**。`approval/decide` 是 /rpc 上**第一个状态变更型 method**（y/N/a 移动的是执行放行权），所以「cookie 单独不得驱动执行」必须对这个 route 成立。闸加在 route 级而非逐 method：method 写集是第二份真相表，忘登记那天就腐了。浏览器面零感知（POST 带 Origin、fetch 同源）；query/Bearer 调用方自带 token，与 /msg 同款免闸。
-- 读面（GET 静态/SSE）：cookie 足矣。
+- 读面（SSE/`/state`/`/subagents`）：cookie + 页面钥匙足矣；静态资产不鉴权。
 - Cookie 属性：`HttpOnly; Secure(若 TLS); SameSite=Lax; Path=/`。
 
 ### 5.3 DNS rebinding 与 Host 校验
@@ -345,7 +345,7 @@ dsh-analysis §7：`apps/web`（React 18）+ `packages/web/*` 30+ 个 `ui-*` Cor
 
 httptest + fake seek 桩（脚本吐分批 JSONL 行）+ 真实 controlplane 组件（Router/Executor 用真实现，seek 二进制用桩）——**零真实 API key**。**基线**：`webfrontend_test.go` 现有 8 条（页面 embed / token 必需 / Inbound 推送 / 坏 body / SSE 回复 / 无订阅者丢弃 / `/state` 绑定 / Run 生命周期）全程零回归，是每张 W 卡验收的一部分：
 
-- **鉴权全路径**（W1.2 c_w5lidm，`webfrontend_auth_test.go` 表驱动）：无 token 401 / 错 token 401 / Bearer 过 / `?token=` 过（既有家族）∥ cookie 过 / `?token=` 303+Set-Cookie+Location 无 token / 写面无 Origin 无 X-Token 头 403 / `/rpc` 同款（`TestWeb_RPCWriteGate`，c_n37tnr）/ Host 不匹配 403 / `0.0.0.0` bind 拒启动（`TestWeb_AddrScope`/`TestWeb_RunForbiddenAddr`/`TestServePlane_BadWebAddrFails`）。
+- **鉴权全路径**（W1.2 c_w5lidm，`webfrontend_auth_test.go` 表驱动）：无 token 401 / 错 token 401 / Bearer 过 / `?token=` 过（既有家族）∥ cookie+页面钥匙过 / 只有其一 401 / 别的端口重放 cookie 401（`TestWeb_CookieReplayedFromAnotherPort`）/ `?token=` 303+Set-Cookie+Location 无 token / 写面无 Origin 无 X-Token 头 403 / `/rpc` 同款（`TestWeb_RPCWriteGate`，c_n37tnr）/ Host 不匹配 403 / `0.0.0.0` bind 拒启动（`TestWeb_AddrScope`/`TestWeb_RunForbiddenAddr`/`TestServePlane_BadWebAddrFails`）。
 - **流式**：桩 seek 分批吐行（含延迟）→ SSE 按序收到 delta/tool/usage/reply；进程 kill（/cancel）→ 流以错误事件收口不挂起。
 - **SSE 生命周期**：客户端断开 → hub 注销 + goroutine 退出（leaktest）；多 tab 扇出一致；hub 满丢老不阻塞 executor。
 - **并发**（`-race`）：同 conv 两 POST 串行（M3 语义回归）；不同 conv 并行；emit 在 executor goroutine 而 SendStream 在 hub 锁内——锁序测试。

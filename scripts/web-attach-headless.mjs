@@ -16,7 +16,7 @@
 // 在托盘里出可读文案，且不进正文。
 //
 // 零依赖：Node ≥22（全局 fetch + WebSocket），经 CDP 驱动本机 headless
-// Chrome。脚本不持有 token（页面自己带 cookie）。
+// Chrome。脚本不持有 token（页面自己带 cookie 和钥匙）。
 //
 // 用法：node scripts/web-attach-headless.mjs <页面URL> <桩项目路径> <argv日志>
 //       [--chrome <chrome 可执行文件>]

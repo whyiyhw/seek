@@ -48,7 +48,7 @@ if [ "${DRY_RUN:-0}" = "1" ]; then
   echo "DRY_RUN: 造夹具 \$TMP/sessions/{$REN_SID,$ARC_SID}.jsonl（各 2 条消息）"
   echo "DRY_RUN: 写 \$TMP/config.json {\"serve\":{\"web_addr\":\"$ADDR\"}}"
   echo "DRY_RUN: SEEK_HOME=\$TMP \$TMP/seek serve --frontend=web &（stderr 抓 banner URL）"
-  echo "DRY_RUN: curl 自检：rename 落库+list 覆盖；空标题/游走 sid 拒；archive 隐藏/幂等/unarchive；审计行；cookie-only 403"
+  echo "DRY_RUN: curl 自检：rename 落库+list 覆盖；空标题/游走 sid 拒；archive 隐藏/幂等/unarchive；审计行；无 Origin 403"
   echo "DRY_RUN: 浏览器：Chrome+node 在 → 无头断言；缺 → 人工清单等 Enter；清理"
   exit 0
 fi
@@ -147,11 +147,12 @@ AUDIT="$TMP/serve/sessions-meta-audit.jsonl"
 ck "审计行落在 serve 目录" "yes" "$([ -s "$AUDIT" ] && echo yes || echo no)"
 ck "审计含 rename/archive/unarchive" "yes" "$(grep -q '"event":"rename"' "$AUDIT" && grep -q '"event":"archive"' "$AUDIT" && grep -q '"event":"unarchive"' "$AUDIT" && echo yes || echo no)"
 
-# 无权限（c_rqcuaa 验收①）：cookie 单独持有（无 Origin/无 X-Seek-Token）→ 403
-code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "${BASE}rpc" \
-  -H 'Content-Type: application/json' -H "Cookie: seek_web_token=$TOK" \
+# 无权限（c_rqcuaa 验收①）：cookie+钥匙，无 Origin/无 X-Seek-Token → 403
+KEY=$(curl -s -c "$TMP/jar" -o /dev/null -D - "${BASE}?token=$TOK" | tr -d '\r' | sed -n 's/^[Ll]ocation: .*#key=//p')
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "${BASE}rpc?key=$KEY" \
+  -H 'Content-Type: application/json' -b "$TMP/jar" \
   -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"session/rename\",\"params\":{\"sid\":\"$REN_SID\",\"title\":\"越权\"}}")
-ck "cookie-only rename 403" "403" "$code"
+ck "无 Origin rename 403" "403" "$code"
 list=$(rpcc session/list '{}')
 ck "被拒改名未落库" "no" "$(printf '%s' "$list" | grep -q '越权' && echo yes || echo no)"
 

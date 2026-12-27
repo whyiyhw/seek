@@ -47,11 +47,12 @@ func TestWeb_RPCSessionWritePermission(t *testing.T) {
 		return resp.StatusCode, string(buf[:n])
 	}
 
-	// Cookie alone (no Origin, no X-Seek-Token): 403, mutation blocked.
-	if code, body := post(srv.URL+"/rpc", tok, ""); code != http.StatusForbidden || strings.Contains(body, "result") {
-		t.Fatalf("cookie-only rename: status=%d body=%q, want 403 with no result member", code, body)
+	// A signed-in browser without Origin or X-Seek-Token: 403, mutation blocked.
+	cookie, key := signIn(t, srv.URL, tok)
+	if code, body := post(srv.URL+"/rpc?key="+key, cookie, ""); code != http.StatusForbidden || strings.Contains(body, "result") {
+		t.Fatalf("rename without Origin: status=%d body=%q, want 403 with no result member", code, body)
 	}
-	if code, _ := post(srv.URL+"/rpc", tok, "http://attacker.example"); code != http.StatusForbidden {
+	if code, _ := post(srv.URL+"/rpc?key="+key, cookie, "http://attacker.example"); code != http.StatusForbidden {
 		t.Fatalf("cross-site Origin rename: status=%d, want 403", code)
 	}
 	all, err := meta.All()

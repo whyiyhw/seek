@@ -339,8 +339,8 @@ func TestVoice_NoTokenUnauthorized(t *testing.T) {
 	}
 }
 
-// TestVoice_CookieWriteGate: a cookie alone must not upload — the same
-// CSRF bar as POST /msg; with the same-origin Origin header it passes
+// TestVoice_CookieWriteGate: a signed-in browser without a same-origin Origin
+// must not upload — the same CSRF bar as POST /msg; with the same-origin Origin header it passes
 // (and only THAT upload transcribes).
 func TestVoice_CookieWriteGate(t *testing.T) {
 	asr := &stubVoiceASR{text: "好"}
@@ -348,10 +348,11 @@ func TestVoice_CookieWriteGate(t *testing.T) {
 	base := strings.SplitN(url, "?token=", 2)[0]
 	tok := strings.SplitN(url, "token=", 2)[1]
 	origin := strings.SplitN(strings.TrimPrefix(base, "http://"), "/", 2)[0]
+	cookie, key := signIn(t, "http://"+origin, tok)
 
 	post := func(origin, event string) int {
-		req, _ := http.NewRequest(http.MethodPost, base, bytes.NewReader(testWAV(0.1)))
-		req.AddCookie(&http.Cookie{Name: webTokenCookie, Value: tok})
+		req, _ := http.NewRequest(http.MethodPost, base+"?key="+key, bytes.NewReader(testWAV(0.1)))
+		req.AddCookie(&http.Cookie{Name: webTokenCookie, Value: cookie})
 		if origin != "" {
 			req.Header.Set("Origin", "http://"+origin)
 		}

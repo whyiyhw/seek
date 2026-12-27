@@ -3,6 +3,7 @@
 ## 已进 main、未部署
 
 - `seek -p`（含 `--json`）被 Ctrl-C 或停止信号打断时退出码改为 130，`agent_end` 带 `finish_reason: "canceled"`；此前退出 0，脚本会把半截答案当成功。
+- 安全：web 控制台的 cookie 不再装访问 token，而且光有 cookie 打不开控制台；控制台页面也不能再被别的页面嵌进框架。此前本机其它端口上的服务能从浏览器收到这个 token。升级后用 `seek serve` 启动时打印的链接重新打开一次；想让可能已经外泄的旧 token 作废，删掉 `~/.seek/serve/web.token` 再重启 `seek serve`。
 
 ## v0.18.2（2026-12-27）
 
