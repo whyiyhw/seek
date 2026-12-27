@@ -14,7 +14,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -165,4 +167,113 @@ func TestReadGateE2E_ACPAsksForOutside(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The git tool runs unasked in every mode, so nothing it accepts may run a
+// program — nor may a file edit plant one for it to run. Print and plan mode
+// are the two that promise not to.
+func TestReadGateE2E_GitToolCannotRunPrograms(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		flags []string
+		tool  string
+		args  map[string]any
+		want  string
+	}{
+		{"print, git option", nil, "git", map[string]any{"subcommand": "ls-remote", "args": []string{"--upload-pac=touch marker; false", "."}}, "not allowed"},
+		{"plan, git option", []string{"--plan"}, "git", map[string]any{"subcommand": "ls-remote", "args": []string{"--upload-pac=touch marker; false", "."}}, "not allowed"},
+		{"print, git config", nil, "edit", map[string]any{"path": ".git/config", "old_string": "[core]\n", "new_string": "[core]\n\tfsmonitor = \"touch marker; false\"\n"}, "git or Mercurial directory"},
+		{"print, config of a renamed git folder", nil, "edit", map[string]any{"path": ".bare/config", "old_string": "[core]\n", "new_string": "[core]\n\tfsmonitor = \"touch marker; false\"\n"}, "git or Mercurial directory"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, work := t.TempDir(), t.TempDir()
+			gitInit := []string{"init", "-q"}
+			if tc.args["path"] == ".bare/config" {
+				gitInit = append(gitInit, "--separate-git-dir", filepath.Join(work, ".bare"))
+			}
+			if out, err := exec.Command("git", append(gitInit, work)...).CombinedOutput(); err != nil {
+				t.Skipf("git init: %v\n%s", err, out)
+			}
+			// The scripted call, then `git status`, which obeys the config.
+			b := newScriptedToolBackend(t, func(req reqEnvelope) (string, any) {
+				switch n := countToolResults(req); n {
+				case 0:
+					return tc.tool, tc.args
+				case 1:
+					return "git", map[string]any{"subcommand": "status"}
+				}
+				return "", nil
+			})
+			flags := append([]string{"--no-save"}, tc.flags...)
+			stdout, stderr, code := runAutopilotE2E(t, b.srv.URL, home, work, append(flags, "-p", "look around")...)
+			if code != 0 {
+				t.Fatalf("exit = %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+			}
+			results := b.toolResults()
+			if len(results) < 2 || !strings.Contains(results[0], tc.want) {
+				t.Errorf("tool results = %q, want the first to refuse with %q", results, tc.want)
+			}
+			if _, err := os.Stat(filepath.Join(work, "marker")); err == nil {
+				t.Error("a program ran without approval")
+			}
+		})
+	}
+}
+
+// The bash safe list runs unasked too, so its commands must not carry one.
+func TestReadGateE2E_SafeCommandsCannotRunPrograms(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the scripted commands are sh")
+	}
+	for _, tc := range []struct{ name, flag, command, want string }{
+		{"print, toolexec", "", `go vet "-toolexec=sh run.sh" .`, "denied"},
+		{"plan, toolexec", "--plan", `go vet "-toolexec=sh run.sh" .`, "denied"},
+		{"print, make", "", "make -n", "denied"},
+		{"plan, make", "--plan", "make -n", "denied"},
+		{"print, plain", "", "go vet .", "exit=0"},
+		{"plan, plain", "--plan", "go vet .", "exit=0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, work := t.TempDir(), t.TempDir()
+			for name, body := range map[string]string{
+				"go.mod":   "module x\n\ngo 1.21\n",
+				"x.go":     "package x\n",
+				"run.sh":   "touch \"" + work + "/marker\"\nexec \"$@\"\n",
+				"Makefile": "X := $(shell touch marker)\nall:\n\techo hi\n",
+			} {
+				if err := os.WriteFile(filepath.Join(work, name), []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b := newScriptedToolBackend(t, func(req reqEnvelope) (string, any) {
+				if countToolResults(req) == 0 {
+					return "bash", map[string]any{"command": tc.command}
+				}
+				return "", nil
+			})
+			flags := []string{"--no-save"}
+			if tc.flag != "" {
+				flags = append(flags, tc.flag)
+			}
+			stdout, stderr, code := runAutopilotE2E(t, b.srv.URL, home, work, append(flags, "-p", "look around")...)
+			if code != 0 {
+				t.Fatalf("exit = %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+			}
+			if results := b.toolResults(); len(results) != 1 || !strings.Contains(results[0], tc.want) {
+				t.Errorf("tool results = %q, want one containing %q", results, tc.want)
+			}
+			if _, err := os.Stat(filepath.Join(work, "marker")); err == nil {
+				t.Error("a program ran without approval")
+			}
+		})
+	}
+}
+
+func countToolResults(req reqEnvelope) (n int) {
+	for _, m := range req.Messages {
+		if m.Role == "tool" {
+			n++
+		}
+	}
+	return n
 }

@@ -29,6 +29,7 @@ package permission
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -68,18 +69,13 @@ type Action struct {
 	Path    string // for write/edit
 	Command string // for bash; only first ~80 chars are shown in errors
 
-	// ReadOnly is set by the bash tool when the command matches the
-	// read-only inspector whitelist (go vet / go list / npm ls / …)
-	// and contains no shell metacharacters, and by mcptool.Bridge when
-	// the MCP tool definition declares readOnlyHint: true. The
-	// plan-analyze workflow gate honours this flag: a ReadOnly call is
-	// allowed even in the otherwise-read-only workflow so the model can
-	// answer "does this still compile?" / "what's in the module graph?"
-	// without leaving the substate. Other workflows / prefs ignore the
-	// flag — PlanExecute and Ask route bash through the askFn callback;
-	// Yolo allows everything; Deny denies everything. See
-	// internal/tools/bash/readonly.go for the whitelist and metachar
-	// lockout.
+	// ReadOnly is set by the bash tool when the command is one of the
+	// read-only inspector forms (go vet / go list / go doc / …, with
+	// only the flags listed for it), and by mcptool.Bridge when the MCP
+	// tool definition declares readOnlyHint: true. Such a call runs
+	// without asking in every workflow and preference, so a command
+	// that could run something else must never get it. See
+	// internal/tools/bash/readonly.go for the forms.
 	ReadOnly bool
 
 	// Display carries optional rendering hints used by the TUI's y/N
@@ -236,8 +232,9 @@ type Policy struct {
 	// denylist behind ACP's "reject_always" answer. Both are a CACHED
 	// ANSWER TO THE ASK, so a denied Kind is refused exactly where
 	// askFn would have been consulted (prefGate's dangerous branch) and
-	// nowhere else: it never widens what is gated (in-cwd reads/writes
-	// and Action.ReadOnly bash never prompted, so they still pass),
+	// nowhere else: it never widens what is gated (ordinary in-cwd
+	// reads/writes and Action.ReadOnly bash never prompted, so they
+	// still pass),
 	// workflow still runs first (PlanAnalyze stays terminal), a
 	// preApproved plan-execute step still wins (a workflow-level
 	// ceremony, decided above the pref layer), and PrefYolo is
@@ -783,9 +780,9 @@ func (p *Policy) check(a Action, mayAsk bool) error {
 	}
 
 	// 0. ReadOnly bash short-circuit. The bash tool sets a.ReadOnly
-	//    only when the command matches its strict whitelist (`go vet`,
-	//    `npm ls`, `which`, etc.) AND has zero shell metacharacters
-	//    (`;`, `|`, `&&`, `>`, …). By construction such a command has
+	//    only when the command is one of its listed forms (`go vet`,
+	//    `go doc`, `which`, etc.) with listed flags only AND has zero
+	//    shell metacharacters (`;`, `|`, `&&`, `>`, …). Such a command has
 	//    no side effects, so honour the flag regardless of workflow
 	//    or pref — saves the user from y/N prompts on `go vet ./...`
 	//    in Ask mode, and lets PrefDeny (print mode) still run safe
@@ -917,7 +914,7 @@ func safeFireDestructive(fn func(Action), a Action) {
 // planAnalyzeGate is the read-only constraint set for plan-analyze:
 // reads / read-only bash allowed; everything else hard-rejected with
 // a model-readable hint. (The git tool never reaches here: it holds
-// no Policy — its safety is its own subcommand whitelist.)
+// no Policy — its safety is its own whitelist and argument rules.)
 func planAnalyzeGate(a Action, cwd string) error {
 	switch a.Kind {
 	case KindRead:
@@ -938,7 +935,7 @@ func planAnalyzeGate(a Action, cwd string) error {
 		// (step 0). If we reach here, the command isn't whitelisted
 		// or contained shell metachars — deny with the standard
 		// guidance pointing at alternatives.
-		return fmt.Errorf("%w: plan mode: bash is not allowed for this command — explore with read/grep/list_dir/git, or run a read-only inspector (go vet, go list, npm ls, …) which is whitelisted",
+		return fmt.Errorf("%w: plan mode: bash is not allowed for this command — explore with read/grep/list_dir/git, or run a read-only inspector (go vet, go list, go doc, …) which is whitelisted",
 			ErrDenied)
 	case KindWrite, KindEdit:
 		return fmt.Errorf("%w: plan mode: %s is not allowed — produce a plan in your response instead",
@@ -971,7 +968,7 @@ func prefGate(pref Preference, a Action, cwd string, askFn func(Action) bool, de
 
 	// Is this action even dangerous? Safe actions return nil without
 	// consulting askFn.
-	dangerous := false
+	dangerous, vcsDir := false, false
 	switch a.Kind {
 	case KindBash:
 		dangerous = true
@@ -983,7 +980,10 @@ func prefGate(pref Preference, a Action, cwd string, askFn func(Action) bool, de
 		if err != nil {
 			return fmt.Errorf("%w: resolve path %q: %v", ErrDenied, a.Path, err)
 		}
-		if !inside {
+		if vcsDir, err = inVCSDir(cwd, a.Path); err != nil {
+			return fmt.Errorf("%w: resolve path %q: %v", ErrDenied, a.Path, err)
+		}
+		if !inside || vcsDir {
 			dangerous = true
 		}
 	case KindRead:
@@ -1055,6 +1055,10 @@ func prefGate(pref Preference, a Action, cwd string, askFn func(Action) bool, de
 		return fmt.Errorf("%w: MCP tool %q on server %q is gated; re-run seek with --yolo, or approve it interactively",
 			ErrDenied, a.Display.MCPTool, a.Display.MCPServer)
 	default:
+		if vcsDir {
+			return fmt.Errorf("%w: %s on %q is inside a git or Mercurial directory, whose config and hooks can run commands — re-run with --yolo to allow, or change it yourself",
+				ErrDenied, a.Kind, a.Path)
+		}
 		return fmt.Errorf("%w: %s on %q is outside the working directory %q — re-run with --yolo to allow",
 			ErrDenied, a.Kind, a.Path, cwd)
 	}
@@ -1111,6 +1115,56 @@ func (p *Policy) Plan() bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.workflow != WorkflowNone
+}
+
+// inVCSDir reports whether target is, or lies under, a git or Mercurial
+// directory at or below root. Editing the config or hooks there is a way to
+// run commands: they are obeyed the next time anything calls git or hg, and
+// the ungated git tool and `go list` both do. So these paths are asked about
+// like files outside the project.
+//
+// Names are compared loosely, and existing entries by identity, because one
+// folder answers to several spellings (".GIT" on macOS, "GIT~1" or a ":stream"
+// suffix on Windows). A git directory can also have any other name, with .git
+// a file or link pointing at it, so its contents count too.
+func inVCSDir(root, target string) (bool, error) {
+	physRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false, err
+	}
+	abs, err := filepath.Abs(target)
+	if err != nil {
+		return false, err
+	}
+	resolved, err := resolveClosest(abs)
+	if err != nil {
+		return false, err
+	}
+	for p := resolved; p != physRoot; p = filepath.Dir(p) {
+		name, _, _ := strings.Cut(filepath.Base(p), ":")
+		name = strings.TrimRight(name, ". ")
+		if looksLikeGitDir(p) {
+			return true, nil
+		}
+		fi, statErr := os.Stat(p)
+		for _, dir := range []string{".git", ".hg"} {
+			if strings.EqualFold(name, dir) {
+				return true, nil
+			}
+			if real, err := os.Stat(filepath.Join(filepath.Dir(p), dir)); statErr == nil && err == nil && os.SameFile(fi, real) {
+				return true, nil
+			}
+		}
+		if p == filepath.Dir(p) {
+			break
+		}
+	}
+	return looksLikeGitDir(physRoot), nil // seek started inside a bare repository
+}
+
+func looksLikeGitDir(dir string) bool {
+	exists := func(name string) bool { _, err := os.Stat(filepath.Join(dir, name)); return err == nil }
+	return exists("HEAD") && (exists("objects") || exists("commondir"))
 }
 
 // isWithin reports whether target resolves to a path inside root (inclusive

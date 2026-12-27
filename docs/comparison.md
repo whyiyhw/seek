@@ -62,7 +62,7 @@
 | Plan / 批准工作流 | ✅ | ✅ | **对等** | Seek：`analyze → propose → execute → report`，通过 `propose` 和 `plan` 工具驱动 |
 | 权限模式 | ✅ | ✅ | **对等** | Seek：`deny` / `ask` / `yolo` / `plan`（对应 Claude Code 的 Ask / Auto / Plan / Yolo） |
 | 逐步自动批准 | ✅ | ✅ | **对等** | Seek：`plan(start)` 设置的 `preApproved` 标志 |
-| 只读白名单 | ✅ | ✅ | **对等** | Seek：`Action.ReadOnly` 标记无副作用命令，plan 模式放行 |
+| 只读白名单 | ✅ | ✅ | **对等** | Seek：`Action.ReadOnly` 标记无副作用命令，所有模式免询问（含 plan） |
 | 续传恢复计划状态 | ✅ | ✅ | **对等** | Seek：通过 transcript 事件溯源（`plan/reconstruct.go`）恢复状态 |
 | 撤销 / 回滚 | ✅ | ✅ | **对等** | Git 基础撤销；Plan 模式拒绝后回退 |
 

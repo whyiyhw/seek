@@ -172,7 +172,7 @@ schema 字节配方：任选一种**不落工作树**的方式挂一个外部测
 | `planAnalyzeGate` | `permission.go:776` 起：`KindGit` 放行（`:798`）；bash 被拒时的提示文案点名 `list_dir`/`git`（`:796`）；`memory_remember` 拒（`:807`）；`skill_install` 拒（`:810`） | `git`、`listdir`、`memorytool`、`skillinstall` |
 | `prefGate` | `permission.go:853`（memory 名必填）、`:858`（skill 名必填）、`:863`（`KindGit` 臂） | 同上 |
 | Kind 的渲染方 | `internal/tui/view.go:1011,1022`；`cmd/seek/approval_stdin.go:225,227` | `memorytool`、`skillinstall` |
-| bash 只读白名单 | `internal/tools/bash/readonly.go:59-103`：只有 `go`/`npm`/`pnpm`/`yarn`/`make`/`which`/`type`/`command`——**无 `ls`、无 `find`、无 `git`** | `git`、`listdir`（plan 模式的唯一性由此而来） |
+| bash 只读白名单 | `internal/tools/bash/readonly.go:59-103`：只有 `go`/`npm`/`pnpm`/`yarn`/`make`/`which`/`type`/`command`——**无 `ls`、无 `find`、无 `git`**（12-26 更正：`npm`/`pnpm`/`yarn`/`make` 已移出，参数也按白名单收） | `git`、`listdir`（plan 模式的唯一性由此而来） |
 | bash 提示与文案 | `internal/tools/bash/hint.go:46-47`（「use the `git` tool … plan-mode allowed」）；`bash.go:30`（`run_in_background` 描述指向 monitor）、`:36`（描述点名 git/list_dir/webfetch）、`:487`（后台任务启动结果「Track with the monitor tool」） | `git`、`listdir`、`webfetch`、`monitor` |
 | read 结果文案 | `internal/tools/read/read.go:350`（目录列表截断后「call list_dir with show_hidden=true or depth>1」） | `listdir` |
 | sysprompt 清单 | `internal/sysprompt/sysprompt.go:60,61,65,66,67,77,78`；bash 段 `:64`；工作目录段 `:87` | `references`、`listdir`、`monitor`、`git`、`skilltool`、`skillinstall` |

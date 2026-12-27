@@ -409,7 +409,7 @@ func TestExecute_NonGitDirectoryError(t *testing.T) {
 	}
 }
 
-func TestValidateArgs_AllowsNormalFlags(t *testing.T) {
+func TestPrepareArgs_AllowsNormalFlags(t *testing.T) {
 	// Defence-in-depth: normal flag-like args (--oneline, --stat,
 	// --no-color, -n, --name-only, paths) must NOT be rejected.
 	// Regression guard against an over-eager blocker.
@@ -427,8 +427,8 @@ func TestValidateArgs_AllowsNormalFlags(t *testing.T) {
 	}
 	for _, args := range cases {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			if err := validateArgs(args); err != nil {
-				t.Errorf("validateArgs(%v) should pass, got: %v", args, err)
+			if _, err := prepareArgs("log", args); err != nil {
+				t.Errorf("prepareArgs(log, %v) should pass, got: %v", args, err)
 			}
 		})
 	}

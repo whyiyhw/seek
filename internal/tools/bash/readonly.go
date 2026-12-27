@@ -1,111 +1,201 @@
-// readonly.go — classify bash commands as "side-effect-free" so the
-// plan-analyze substate can run a narrow set of inspectors (go vet,
-// go list, npm ls, …) without forcing the user to leave plan mode.
+// readonly.go — classify bash commands as "side-effect-free" so a narrow
+// set of inspectors (go vet, go list, which, …) runs without asking, in
+// every mode: headless, plan-analyze, everything.
 //
 // Design constraints.
 //
 //   - Conservative. False positives (allowing a write-capable command)
-//     are far worse than false negatives (denying a safe one). When in
-//     doubt, return false.
+//     are far worse than false negatives (asking about a safe one). When
+//     in doubt, return false.
 //
-//   - No execution-aware reasoning. We don't try to model what each
-//     binary actually does — just match a small whitelist of (first
-//     token, second token) pairs known to be side-effect-free in
-//     plausible flag combinations.
+//   - Flags are allowlisted, not just commands. A harmless subcommand can
+//     carry a flag that runs a program (go vet -toolexec), edits source
+//     (go vet -fix) or writes settings (go env -w), and new Go releases
+//     add more. An unknown flag means "ask".
 //
-//   - Metachar lockout. Shell metacharacters (`;`, `&&`, `|`, `>`, `<`,
-//     backtick, `$(`, `${`, newline, `(`, `)`) force a hard false even
-//     if the first token is whitelisted — `go vet; rm -rf /` matches
-//     "go vet" but is obviously not safe. The check is intentionally
-//     stricter than the spec allows; the alternative is a real shell
-//     parser, which is many pages of code we don't need for the
-//     handful of commands plan-analyze actually wants.
+//   - A command that loads code, recipes or paths from the project is out,
+//     however harmless it sounds, because the model can edit those files:
+//     make (evaluates $(shell) and "+" recipes even under -n), pnpm
+//     (.pnpmfile.cjs), yarn (yarn-path), npm (.npmrc says where it writes
+//     and deletes logs, and on Windows which npm-cli.js runs). For the same
+//     reason the program itself must lie outside the project.
+//
+//   - What we check must be what the shell runs. shellWords accepts only
+//     plain words and simple quotes; anything the shell would rewrite
+//     (globs, variables, escapes, braces) is refused, since the result
+//     could be a flag. Chaining, redirection and substitution are refused
+//     anywhere, even inside quotes.
 //
 //   - No env extension. SEEK_PLAN_READONLY_BASH was proposed in the
-//     design but deferred — the hardcoded list covers go / node / make
-//     / which inspectors, which is enough for the use cases that
-//     prompted the feature. Env-driven extension is an obvious place
-//     to put a foot-gun and can be added later if a real need
-//     surfaces.
+//     design but deferred: env-driven extension is an obvious place to put
+//     a foot-gun and can be added later if a real need surfaces.
 
 package bash
 
-import "slices"
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+)
 
-import "strings"
+// safeForm is one command that may run unasked, with every flag it may carry.
+// In flags, "-x" stands alone, "-x=" takes an attached value and "-x:" takes a
+// value either way (-x v, -x=v).
+type safeForm struct {
+	words string
+	flags string
+	// need is a flag that must be present, before the first operand.
+	need string
+	// operand: at least one is required.
+	operand bool
+	// posix: the name means something else to cmd.exe.
+	posix bool
+}
 
-// isReadOnlySafe reports whether cmd is one of the whitelisted
-// side-effect-free inspector commands. Returns false on any metachar
-// hit (chaining, redirection, substitution) or on any token outside
-// the whitelist. The result is consumed by permission.Check in
-// ModePlan to allow the call without ModePlan's blanket bash deny.
-func isReadOnlySafe(cmd string) bool {
-	cmd = strings.TrimSpace(cmd)
-	if cmd == "" {
+var safeForms = []safeForm{
+	{words: "go vet", flags: "-json -n -v -x -race -tags: -c:"},
+	{words: "go list", flags: "-m -u -e -v -deps -test -find -versions -retracted -json -json= -f: -tags:"},
+	{words: "go env", flags: "-json -changed"},
+	{words: "go version", flags: "-m -v -json"},
+	{words: "go doc", flags: "-all -c -cmd -short -src -u"},
+	// Not `go mod download`: it fetches any module named and writes go.sum.
+	{words: "go mod graph", flags: "-x"},
+	{words: "go mod verify"},
+	{words: "go mod why", flags: "-m -vendor"},
+	// Only the dry run: without -n, go build emits binaries.
+	{words: "go build", flags: "-n -v -x -race -trimpath -tags: -o:", need: "-n"},
+	{words: "which", flags: "-a", operand: true},
+	{words: "type", flags: "-a -t -p", operand: true, posix: true}, // cmd.exe's type prints a file
+	{words: "command -v", operand: true, posix: true},
+}
+
+// isReadOnlySafe reports whether cmd is one of the side-effect-free forms
+// above. permission.Check allows such a call in every mode without asking.
+// cwd is the project root.
+func isReadOnlySafe(cmd, cwd string) bool {
+	windows := runtime.GOOS == "windows"
+	if !readOnlySafe(cmd, windows) {
 		return false
 	}
-	if hasShellMetachars(cmd) {
-		return false
-	}
-	tokens := strings.Fields(cmd)
-	if len(tokens) == 0 {
-		return false
-	}
+	words, _ := shellWords(cmd, windows)
+	return !liesInProject(words[0], cwd)
+}
 
-	first := tokens[0]
-	rest := tokens[1:]
-
-	switch first {
-	case "go":
-		if len(rest) == 0 {
+// liesInProject reports whether PATH leads to a program under cwd, such as
+// a wrapper in the project's own bin folder.
+func liesInProject(program, cwd string) bool {
+	path, err := exec.LookPath(program)
+	if err != nil {
+		return errors.Is(err, exec.ErrDot) // PATH holds a relative folder
+	}
+	// Fails on Windows when a folder on the way is a junction, which is how
+	// Scoop and CI runners install Go. The path as given then has to do.
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	root, err := os.Stat(cwd)
+	if err != nil {
+		return true
+	}
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		if fi, err := os.Stat(dir); err == nil && os.SameFile(fi, root) {
+			return true
+		}
+		if dir == filepath.Dir(dir) {
 			return false
 		}
-		switch rest[0] {
-		case "vet", "list", "env", "version", "doc", "mod":
-			// `go mod` has read-only subcommands (download, graph,
-			// verify) plus mutating ones (tidy, init). Restrict to
-			// the read-only subset.
-			if rest[0] == "mod" {
-				if len(rest) < 2 {
-					return false
-				}
-				switch rest[1] {
-				case "download", "graph", "verify", "why":
-					return true
-				}
+	}
+}
+
+func readOnlySafe(cmd string, windows bool) bool {
+	if hasShellMetachars(strings.TrimSpace(cmd)) {
+		return false
+	}
+	tokens, ok := shellWords(cmd, windows)
+	if !ok {
+		return false
+	}
+	for _, f := range safeForms {
+		words := strings.Fields(f.words)
+		if len(tokens) >= len(words) && slices.Equal(tokens[:len(words)], words) {
+			return !(f.posix && windows) && f.allows(tokens[len(words):])
+		}
+	}
+	return false
+}
+
+// allows checks the arguments. Any token starting with "-" has to be a listed
+// flag, wherever it stands, so a flag can't pass as another flag's value or as
+// an operand.
+func (f safeForm) allows(args []string) bool {
+	flags := strings.Fields(f.flags)
+	needed, operands := f.need == "", 0
+	for i := 0; i < len(args); i++ {
+		if !strings.HasPrefix(args[i], "-") {
+			operands++
+			continue
+		}
+		name, _, attached := strings.Cut(args[i], "=")
+		switch {
+		case !attached && slices.Contains(flags, name):
+			needed = needed || (name == f.need && operands == 0)
+		case attached && (slices.Contains(flags, name+"=") || slices.Contains(flags, name+":")):
+		case !attached && slices.Contains(flags, name+":"):
+			i++
+			if i == len(args) || strings.HasPrefix(args[i], "-") {
 				return false
 			}
-			return true
-		case "build":
-			// Only the dry-run form (`-n` anywhere in the args) is
-			// safe — without `-n`, go build writes to the build
-			// cache and emits binaries.
-			return hasFlag(rest[1:], "-n")
-		}
-		return false
-
-	case "npm", "pnpm":
-		if len(rest) == 0 {
+		default:
 			return false
 		}
-		return rest[0] == "ls" || rest[0] == "list"
-
-	case "yarn":
-		return len(rest) > 0 && rest[0] == "list"
-
-	case "make":
-		// Dry-run mode (-n / --just-print) — no targets actually run.
-		return hasFlag(rest, "-n") || hasFlag(rest, "--just-print")
-
-	case "which", "type":
-		return len(rest) > 0
-
-	case "command":
-		// `command -v <bin>` is the POSIX equivalent of `which`.
-		return len(rest) >= 2 && rest[0] == "-v"
 	}
+	return needed && (operands > 0 || !f.operand)
+}
 
-	return false
+// shellWords splits cmd the way the shell will, or reports false when it holds
+// anything the shell would rewrite first. Single quotes are literal on POSIX
+// and ordinary characters to cmd.exe. A closing quote must end the word: Windows
+// programs split their own command line, and "" inside quotes means different
+// things to them and to us.
+func shellWords(cmd string, windows bool) ([]string, bool) {
+	const plain = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./:@,+=-"
+	var words []string
+	var word strings.Builder
+	inWord := false
+	for i := 0; i < len(cmd); i++ {
+		switch c := cmd[i]; {
+		case c == ' ' || c == '\t':
+			if inWord {
+				words = append(words, word.String())
+				word.Reset()
+			}
+			inWord = false
+		case c == '"' || (c == '\'' && !windows):
+			body, _, closed := strings.Cut(cmd[i+1:], string(c))
+			if !closed || (c == '"' && strings.ContainsAny(body, "$`\\%!^")) {
+				return nil, false
+			}
+			word.WriteString(body)
+			i += len(body) + 1
+			if i+1 < len(cmd) && cmd[i+1] != ' ' && cmd[i+1] != '\t' {
+				return nil, false
+			}
+			inWord = true
+		case strings.IndexByte(plain, c) >= 0:
+			word.WriteByte(c)
+			inWord = true
+		default:
+			return nil, false
+		}
+	}
+	if inWord {
+		words = append(words, word.String())
+	}
+	return words, true
 }
 
 // hasShellMetachars returns true when cmd contains any character that
@@ -120,11 +210,4 @@ func hasShellMetachars(cmd string) bool {
 		return true
 	}
 	return false
-}
-
-// hasFlag reports whether tokens contains the literal flag (e.g. "-n").
-// Only exact matches count — a flag-style value like "-not-this" does
-// not match "-n".
-func hasFlag(tokens []string, flag string) bool {
-	return slices.Contains(tokens, flag)
 }

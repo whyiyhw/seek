@@ -142,7 +142,7 @@ case ModePlan:
 解决方案是一个专门的 git 工具，只做一件事：**安全地执行只读 git 命令**。
 
 ```go
-// Subcommand allowlist（18 个）
+// Subcommand allowlist（15 个）
 log, diff, show, status, blame, branch, tag, rev-parse,
 ls-files, ls-tree, cat-file, shortlog, describe, reflog
 // 例外：ls-remote（只读网络）
@@ -152,14 +152,14 @@ ls-files, ls-tree, cat-file, shortlog, describe, reflog
 
 1. **无 shell**：`exec.Command("git", subcommand, args...)`，参数是 slice 不是字符串，无法注入
 2. **子命令白名单**：push、commit、reset、checkout、rebase、merge、clean、fetch、pull、clone — 全部拒绝
-3. **参数黑名单**：即使子命令在白名单里，某些参数也能造成破坏——`git -c core.sshCommand='rm -rf' log` 用 `-c` 覆盖了 git 配置。`-c`、`--exec`、`--upload-pack`、`--git-dir`、`--work-tree`、`--output`、`-C` 等全部在黑名单里
+3. **参数规则**：即使子命令在白名单里，某些参数也能造成破坏——`git -c core.sshCommand='rm -rf' log` 用 `-c` 覆盖了 git 配置。`-c`、`--exec`、`--upload-pack`、`--git-dir`、`--work-tree`、`--output`、`-C` 等全部拒绝，缩写也算（git 接受无歧义的长参数缩写）。`branch`、`tag`、`reflog` 换个参数就能改 ref，所以强制走列表形式；`branch`、`tag`、`ls-remote` 还只接受白名单里的参数；`diff` 不许比较项目外的文件
 4. **输出上限**：500 行硬封顶。默认 100 行，模型可以降低但不能提高
 
 ### 18.4.1 为什么不用 bash git：安全 + plan-mode 可执行
 
 最直接的问题是：**bash 拒绝 / 审批窗口无法区分只读和写入操作**。`bash("git log")` 和 `bash("git push")` 在 bash 工具看来都是"执行一个字符串"。要让 bash 安全地支持只读 git，需要解析命令字符串去判断「是不是 git + 是不是只读」——这比在 git 工具里做同样的事复杂、脆弱得多。
 
-第二个问题是用户体验：即使在 ask mode，`bash "git log -n 5"` 也会弹一个 y/N 审批窗口。git 工具注册的 `KindGit` 权限在 ask mode 下自动通过，不弹审批——因为安全已经在工具实现层保证了。
+第二个问题是用户体验：即使在 ask mode，`bash "git log -n 5"` 也会弹一个 y/N 审批窗口。git 工具不经过权限层，在 ask mode 下不弹审批——因为安全由工具自己的规则保证。
 
 ### 18.4.2 覆盖本地子命令与网络只读 (`ls-remote`)
 
@@ -324,7 +324,7 @@ Plan Mode 实现中遇到的具体问题，以下是来自 [`docs/pitfalls.md`](
 
 - plan mode 从"单向 toggle"重构为 analyze → propose → execute → report 闭环，每个子态有明确的读写限制
 - **propose 工具**提交 problem + steps 给用户审批，approve/adjust/cancel 三种结果；adjust 保留已有 context 不需要重来
-- **git 工具**是只读 git wrapper，四层防护（无 shell / 子命令白名单 / 参数黑名单 / 输出上限），plan mode 下可用且不弹审批
+- **git 工具**是只读 git wrapper，四层防护（无 shell / 子命令白名单 / 参数规则 / 输出上限），plan mode 下可用且不弹审批
 - **ask_user 工具**解决 2-4 选项的小范围歧义，与 permission 审批有明确的职责边界；取消时模型猜测并声明
 - plan-mode 内置 skill 在 `/plan` 打开时自动注入、关闭时移除——跟 AGENTS.md 同样的"按需注入、全周期生效"模式
 - `/review` 提供自由对话中的轻量检查点；per-message 模式提醒让用户随时知道当前子态的约束

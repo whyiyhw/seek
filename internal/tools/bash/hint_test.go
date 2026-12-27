@@ -91,7 +91,7 @@ func TestPlanAnalyzeBashHint_FallbackForUnknownCommand(t *testing.T) {
 		t.Errorf("expected fallback to mention inspector option, got: %s", got)
 	}
 	// Should NOT include the specific-hint phrases (the fallback's
-	// "go vet, go list, npm ls" mention is the allowlist enumeration,
+	// "go vet, go list, go doc" mention is the allowlist enumeration,
 	// not the go-test-specific hint, so we check for distinctive
 	// phrases rather than just keywords).
 	for _, banned := range []string{
