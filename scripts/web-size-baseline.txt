@@ -181,7 +181,7 @@
 #  主会话在主检出重跑 gate 自会落回该值。
 #  本次同时结清 ①+② 而非只抬 ①：合并闸是绝对字节数对 pin，留着 ② 不抬则闸
 #  恒红且无从 --force 之外落地（先例 c_vxh4ro 一次吸收 62 提交漂移，同姿势）。
-23558637
+23603103
 # 2026-12-03 c_tlkp4n 向下棘轮：−106288B（DELTA-added，32140336 → 32034048）。
 # 同路径非 -trimpath 实测（linux/amd64 CGO_ENABLED=0，本 worktree）：
 # 32228037B → 32121749B（−106288B）；-trimpath 交叉核：32150971B → 32048371B
@@ -412,3 +412,12 @@
 # 23554061B（逐字节相同）。这 204926B 全部是 main 侧他人漂移（主因 c_ple2ns，
 # 谁长谁棘轮），按 c_scmwbi 收尾先例（e3ef9cfa）在本次合并点结清：pin
 # 23353711 → 23558637，此后闸以 23558637 为对照线、预算 204800 不变。
+# 2026-12-27 fix(permission) PR #24 git 工具与 bash 免询问清单收紧（本次 delta +44466B，
+# 只按 delta 抬 pin，用户拍板）：页面源零改动，增量全在 Go 侧（internal/tools/git/args.go
+# 参数规则、internal/tools/bash/readonly.go 固定写法 + 参数白名单、internal/permission
+# 的 .git/.hg 目录判定）。按段拆分约 15.8KB 是 .text，其余是 pclntab 与 DWARF 等随附数据，
+# 没找到可删的冗余。
+# 口径：等长短路径（/tmp/wg-gitfix/{base,feat}）git archive b32fdbd0（merge-base）对本分支
+# 各构建一次（linux/amd64 CGO_ENABLED=0，非 -trimpath）：23750031B → 23794497B = +44,466B。
+# 抬 pin（23558637 → 23603103）后本分支 over 191,394B（预算 204,800B），与 main 今日同口径
+# 191,394B 同水位。不吸收 main 侧既有未棘轮漂移（谁长谁棘轮）。
