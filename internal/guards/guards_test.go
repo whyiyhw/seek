@@ -19,8 +19,8 @@ func repoRoot(t *testing.T) string {
 	return filepath.Clean(filepath.Join(filepath.Dir(here), "..", ".."))
 }
 
-// releaseTargets is the GOOS/GOARCH matrix CI cross-builds (ci.yml
-// cross-build job). Scanning it — rather than the host — is what makes an
+// releaseTargets is the GOOS/GOARCH matrix CI builds (ci.yml checks job,
+// release targets step). Scanning it — rather than the host — is what makes an
 // edge declared in a platform-tagged file visible at all.
 var releaseTargets = []string{
 	"linux/amd64", "linux/arm64",

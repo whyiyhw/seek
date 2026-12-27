@@ -96,6 +96,15 @@ func TestRunJSON_ToolRun(t *testing.T) {
 	if lines[0].Type != "agent_start" || lines[0].Model != deepseek.ModelV41Flash {
 		t.Errorf("first line = %+v, want agent_start with the model", lines[0])
 	}
+	// Consumers read the model off the first line only; the field stays additive.
+	for _, l := range lines[1:] {
+		if l.Model != "" {
+			t.Errorf("%s line carries model %q, want it on agent_start only", l.Type, l.Model)
+		}
+	}
+	if raw, _ := json.Marshal(jsonLine{Type: "text_delta"}); strings.Contains(string(raw), "model") {
+		t.Errorf("a line without a model = %s, want no model key", raw)
+	}
 	byKey := map[string]jsonLine{}
 	for _, l := range lines {
 		byKey[l.Type+l.ID] = l // one line per type here, except the tool lines
