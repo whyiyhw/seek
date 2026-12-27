@@ -84,8 +84,6 @@ excluded_reason() {
       echo "文档预算闸：超限即红是它的职责，进「跑全绿」入口语义打架（c_i2cyb7 既定排除口径）" ;;
     web-gate)
       echo "合并闸语义 + 测量线依赖（结构性，c_5qrafk 2026-11-24 重判）：web-gate 是合并闸之一（doc-budgets/pitfalls-count/web-gate/pitfalls-budget，c_vxh4ro 归位进合并闸），合并点必跑、车道不重复；判据=绝对字节数对 pin，读数随工具链线（基线条目实证 1.25.8→1.27.3 差 +1.8MB）与构建目录（跨路径实测 +21KB）漂移，跨目录/跨机的红绿不可当验收判据。构建成本不是理由：本机实测 2.2s 暖 / 5.9s 冷 GOCACHE。卡面标 {not-in-lane：合并闸+测量线}，合并后动作=主会话看合并闸结果补证" ;;
-    pkg-inventory)
-      echo "测量报告工具：全仓 go test -cover 分钟级、且测试失败也不红（|| true 吞掉）——绿无可信度、费时不增值" ;;
     web-memory-manual)
       echo "结构性：无无头通路——scripts/ 下没有对应的 *-headless.mjs（断言面＝记忆中栏/统计面板的视觉呈现，无可脚本化载体），裸跑打印清单等人按 Enter——无人值守无出口（c_gqo32q 按 c_kwiajf 判据重判，2026-11-20）" ;;
     *)

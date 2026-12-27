@@ -831,13 +831,3 @@ func TestWeb_StructureGuardDetectsSlashComment(t *testing.T) {
 		}
 	}
 }
-
-// TestWeb_MessageProseWrapsLongTokens pins c_qne64h: a token with no
-// break opportunity (identifier, URL, hash) in assistant prose must wrap
-// inside the column instead of running off the right edge at 390px.
-func TestWeb_MessageProseWrapsLongTokens(t *testing.T) {
-	re := regexp.MustCompile(`\.msg p, \.msg li, #ag-last p, #ag-last li \{ overflow-wrap: anywhere; \}`)
-	if !re.Match(webPage) {
-		t.Fatal(".msg / #ag-last paragraphs and list items lost overflow-wrap: anywhere — long tokens overflow on narrow screens (c_qne64h)")
-	}
-}

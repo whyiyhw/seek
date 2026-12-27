@@ -164,6 +164,7 @@ func TestWeb_PageChatSemantics(t *testing.T) {
 // files — the guard can never rot behind a stale sample) and must both
 // actually change it and go red naming the lost piece.
 func TestWeb_ChatSemanticsGuardDetects(t *testing.T) {
+	t.Parallel()
 	page := string(webPage)
 	for _, tc := range []struct{ name, from, to, want string }{
 		// ---- ① tcall / tdetail ----

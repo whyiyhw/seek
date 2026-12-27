@@ -168,7 +168,7 @@ Phase 4  构建改进二进制并重跑同一 battery
   eval/run.sh <case> ./seek-improved ×5（同一模型、同一天或邻近日期）
 
 Phase 5  分析对比
-  eval/tools/compare-read-ab.sh  ← 新脚本（见 §7.1）
+  eval/tools/compare-read-ab.sh  ← 一次性脚本，判定完成后已删（见 git 历史）
   产出：每 case 每指标的 基线/改进 中位数 + Δ% + 判定结果
 
 Phase 6  记录结论
@@ -180,7 +180,7 @@ Phase 6  记录结论
 
 - 二进制：`seek-baseline-linux`（commit `1ad60e3`，模型 `deepseek-v4-flash` 默认）
 - 结果：`eval/results/2026-08-14-v0.10.0_dirty-1ad60e3_.jsonl`（20 行 = 4 case × 5，暖机行已剔除，严格单行 JSONL）
-- 中位数汇总（`eval/tools/compare-read-ab.sh` 基线自对比快照）：
+- 中位数汇总（基线自对比快照）：
 
 | case | read_calls | probe_reads | write_refusals | turns | completion_tokens | 成本/run | 金标 |
 |---|---|---|---|---|---|---|---|
@@ -278,7 +278,7 @@ write-guard-…   write_refusals   0.0       2.4       n/a      PASS (H3)
 - [ ] `eval/cases/read-tail-fact/{README.md,prompt.txt,expect.json,testdata/}`
 - [ ] `eval/cases/read-eof-blind/{…}`、`eval/cases/read-whole-file/{…}`、`eval/cases/write-guard-fallback/{…}`
 - [ ] `TestRead_LimitConfigurable`（需 `read.maxLimit` 配置键，无法在基线上编译——随 Phase 3 实现一起落地）
-- [ ] `eval/tools/compare-read-ab.sh`（对比表 + 判定）
+- [x] ~~`eval/tools/compare-read-ab.sh`（对比表 + 判定）~~（用完已删）
 - [ ] 基线结果：`eval/results/baseline-<hash>-<date>.jsonl`（Phase 2 产物，需 API key + WSL）
 - [ ] 改进 commit（I1–I4）+ 改进结果 JSONL
 - [ ] 判定结论回写本文档状态栏；意外发现 → `docs/pitfalls.md`

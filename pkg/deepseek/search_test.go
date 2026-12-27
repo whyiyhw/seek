@@ -137,6 +137,7 @@ func TestSearch_4xxFailsFastWithoutRetry(t *testing.T) {
 }
 
 func TestSearch_RetriesOnceThenSucceeds(t *testing.T) {
+	t.Parallel()
 	srv, n := searchServer(t,
 		func(w http.ResponseWriter, r *http.Request) { // attempt 1: transient 429
 			w.WriteHeader(http.StatusTooManyRequests)
@@ -162,6 +163,7 @@ func TestSearch_RetriesOnceThenSucceeds(t *testing.T) {
 }
 
 func TestSearch_RetriesOnceThenGivesUp(t *testing.T) {
+	t.Parallel()
 	srv, n := searchServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(`{"error": {"message": "boom"}}`))
@@ -211,6 +213,7 @@ func TestSearch_RequestValidation(t *testing.T) {
 }
 
 func TestSearch_MissingAPIKey(t *testing.T) {
+	t.Parallel()
 	c := New()
 	_, err := c.Search(context.Background(), &SearchRequest{Query: "x"})
 	if err == nil || !strings.Contains(err.Error(), "missing api key") {

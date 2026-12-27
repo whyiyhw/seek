@@ -162,6 +162,7 @@ func TestASR_4xxFailsFastWithoutRetry(t *testing.T) {
 }
 
 func TestASR_RetriesOnceThenSucceeds(t *testing.T) {
+	t.Parallel()
 	audio := wavBytes(32000, 3200)
 	var first []byte
 	srv, n := asrServer(t,
@@ -194,6 +195,7 @@ func TestASR_RetriesOnceThenSucceeds(t *testing.T) {
 }
 
 func TestASR_RetriesOnceThenGivesUp(t *testing.T) {
+	t.Parallel()
 	srv, n := asrServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(`{"error": {"message": "boom"}}`))
@@ -254,6 +256,7 @@ func TestASR_ContextCanceled(t *testing.T) {
 }
 
 func TestASR_BadJSONResponse(t *testing.T) {
+	t.Parallel()
 	srv, _ := asrServer(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("not json at all"))
 	})
@@ -267,6 +270,7 @@ func TestASR_BadJSONResponse(t *testing.T) {
 }
 
 func TestASR_RequestValidation(t *testing.T) {
+	t.Parallel()
 	srv, _ := asrServer(t, func(w http.ResponseWriter, r *http.Request) { writeASRJSON(w) })
 	defer srv.Close()
 
@@ -301,6 +305,7 @@ func TestASR_RequestValidation(t *testing.T) {
 }
 
 func TestASR_MissingAPIKey(t *testing.T) {
+	t.Parallel()
 	c := New()
 	_, err := c.ASR(context.Background(), &ASRRequest{Audio: wavBytes(32000, 3200)})
 	if err == nil || !strings.Contains(err.Error(), "missing api key") {

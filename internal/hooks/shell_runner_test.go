@@ -198,7 +198,7 @@ func TestPreToolUse_TimeoutTreatedAsDeny(t *testing.T) {
 	}
 	cfg.PreTool[0].Match.Tool = "*"
 	fe := newFakeExec()
-	fe.Set("sleep", fakeResponse{SleepFor: 200 * time.Millisecond})
+	fe.Set("sleep", fakeResponse{SleepFor: 30 * time.Second})
 
 	r, _ := newRunnerForTest(t, cfg, fe)
 	defer r.Close()
@@ -215,7 +215,7 @@ func TestPreToolUse_TimeoutTreatedAsDeny(t *testing.T) {
 	if !strings.Contains(out.Deny, "timed out") {
 		t.Errorf("deny reason should mention timeout: %q", out.Deny)
 	}
-	if dur > 500*time.Millisecond {
+	if dur > 10*time.Second {
 		t.Errorf("did not honor 50ms timeout, took %s", dur)
 	}
 }

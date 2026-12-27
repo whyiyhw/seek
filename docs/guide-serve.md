@@ -79,7 +79,7 @@ seek serve --frontend=web --frontend=<chat>        # 多 frontend 扇入同一�
 
 ## 5. Web frontend：启动、token、tailnet 与安全清单 / The bundled web frontend
 
-内置浏览器工作台，单文件 vanilla JS 经 `go:embed` 进单二进制（零构建链，repo 无 package.json；体积由 CI `web-gate` 对 baseline 钉死）。**布局（W6 换骨架，2026-11-28 完工）**：仿 dsh 的双栏——侧栏 280px + 主栏，页面顶部没有第二条横栏。
+内置浏览器工作台，单文件 vanilla JS 经 `go:embed` 进单二进制（零构建链，repo 无 package.json；体积由 CI 的 `scripts/web-gate.sh` 对 baseline 钉死）。**布局（W6 换骨架，2026-11-28 完工）**：仿 dsh 的双栏——侧栏 280px + 主栏，页面顶部没有第二条横栏。
 
 **侧栏**（`#side`）自上而下：品牌行（含收起钮）→ 满宽「＋ 新会话」→「工作区」小节头（搜索 / 归档 / 新建工作区三枚图标钮）→ 两级工作区树 → 底部导航行（记忆 / 统计 / 后台 / 审计 / 设置）。工作区组头 = `project/list` ∪ `serve.projects` ∪ 本机 session 的 cwd；组内是会话行（updated 倒序、标题/组名子串搜索、30 行一页「加载更多」）。当前绑定工作区恒在最顶且左缘高亮，组头可折叠（折叠位记 localStorage）。点组头 = 去那个工作区（已在该组 → 空操作；该组有会话 → `/resume` 最新一条，绑定跟着会话自记的 cwd 走；空组 → `/bind`）；组头的 ＋ = 在该工作区开新会话。侧栏可收成 **56px 图标轨**（`<1024px` 默认收起；`≤480px` 轨常驻，点品牌标识开抽屉），收起状态记在 localStorage。
 

@@ -442,6 +442,7 @@ func TestWeb_PageSetFormLabels(t *testing.T) {
 // shape the guard exists for. Every case transforms the real page and must
 // both actually change it and go red naming the lost piece.
 func TestWeb_SetFormLabelGuardDetects(t *testing.T) {
+	t.Parallel()
 	page := string(webPage)
 	for _, tc := range []struct{ name, from, to, want string }{
 		{name: "行标签退回 span", from: "document.createElement(direct ? 'label' : 'span')", to: "document.createElement('span')", want: "不再造 <label>"},
@@ -592,6 +593,7 @@ func TestWeb_PageHeadingOutline(t *testing.T) {
 
 // TestWeb_HeadingOutlineGuardDetects: constructed regressions.
 func TestWeb_HeadingOutlineGuardDetects(t *testing.T) {
+	t.Parallel()
 	page := string(webPage)
 	for _, tc := range []struct{ name, from, to, want string }{
 		{name: "会话标题退回 span（全页无 h1）", from: `<h1 id="conv-title">新会话</h1>`, to: `<span id="conv-title">新会话</span>`, want: "0 个 <h1>"},
@@ -746,6 +748,7 @@ func TestWeb_PageCtlBorderContrast(t *testing.T) {
 
 // TestWeb_CtlBorderGuardDetects: constructed regressions.
 func TestWeb_CtlBorderGuardDetects(t *testing.T) {
+	t.Parallel()
 	page := string(webPage)
 	for _, tc := range []struct{ name, from, to, want string }{
 		{

@@ -1,23 +1,26 @@
 name: CI
 
-# Trigger policy (2026-11-14, user decision): merges to main are gated LOCALLY
-# (butler drive merge runs `go test` before landing), so a per-push matrix here
-# duplicated that gate dozens of times a day. CI now runs:
-#   - workflow_dispatch  — on-demand verification pass (the "验证阶段")
-#   - schedule nightly   — once-a-day cross-OS drift catch (cheap middle ground)
-#                          + the eval-nightly job below (observe-only, E6)
-#   - pull_request       — fork/contributor signal, unchanged (keyless, always-green)
-#   - release-time full pass — owned by release.yml on v* tags (unchanged)
+# Merges to main are gated locally (`butler drive merge`), so there is no push
+# trigger. release.yml owns the release-time pass.
 on:
   workflow_dispatch:
   schedule:
     - cron: '17 19 * * *'  # 03:17 Beijing daily
   pull_request:
 
+# A new push to a pull request cancels the run it replaces.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+# setup-go keys its cache on OS + Go version + the files listed below, and only
+# the first job to finish may save a key. Jobs that compile different things
+# therefore list different files, or the quickest one starves the others.
 jobs:
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -27,77 +30,62 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: '1.27.5'
-          cache: true
-      - run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
-        shell: bash
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/ci.yml
       - run: go vet ./...
       - run: go test -race ./...
-      - run: go build ./...
+        env:
+          # Race builds sleep 1 s at exit by default, once per test binary.
+          GORACE: atexit_sleep_ms=100
 
-  cross-build:
-    name: cross-build (release targets)
+  checks:
+    name: checks (format, docs, web gate, release targets)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version: '1.27.5'
-          cache: true
-      # .goreleaser.yml runs `go mod tidy` before building; an untidy
-      # go.mod makes that hook dirty the tree, and every release binary
-      # then reports "vX.Y.Z+dirty" (v0.14.0 and v0.15.0 shipped so).
-      - name: go.mod is tidy (release builds stay clean)
+          cache-dependency-path: |
+            go.sum
+            .goreleaser.yml
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      # An untidy go.mod makes every release binary report "+dirty".
+      - name: go.mod is tidy
+        if: ${{ !cancelled() }}
         run: go mod tidy -diff
-      - name: linux amd64
-        run: GOOS=linux GOARCH=amd64 go build ./cmd/seek
-      - name: linux arm64
-        run: GOOS=linux GOARCH=arm64 go build ./cmd/seek
-      - name: darwin amd64
-        run: GOOS=darwin GOARCH=amd64 go build ./cmd/seek
-      - name: darwin arm64
-        run: GOOS=darwin GOARCH=arm64 go build ./cmd/seek
-      - name: windows amd64
-        run: GOOS=windows GOARCH=amd64 go build ./cmd/seek
-      - name: windows arm64
-        run: GOOS=windows GOARCH=arm64 go build ./cmd/seek
-
-  layer-lint:
-    name: layer-lint (pkg/deepseek must not import pkg/llm)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - name: forbid pkg/deepseek -> pkg/llm imports
+      - name: pkg/deepseek must not import pkg/llm
+        if: ${{ !cancelled() }}
         run: |
           if grep -rnE 'github\.com/whyiyhw/seek/pkg/llm' pkg/deepseek; then
             echo "::error::pkg/deepseek must not import pkg/llm (see PRD §4.1)"
             exit 1
           fi
-
-  doc-budgets:
-    name: doc-budgets (AGENTS.md must not accrete)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - name: verify standing docs stay within budget
+      - name: standing docs stay within budget
+        if: ${{ !cancelled() }}
         run: scripts/verify-doc-budgets.sh
-      - name: pitfalls ledger entry format check (one file per entry)
+      - name: pitfalls ledger format
+        if: ${{ !cancelled() }}
         run: scripts/pitfalls-count.sh --check
-
-  web-gate:
-    name: web-gate (no build chain + binary size)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version: '1.27.5'
-          cache: true
-      - name: zero-build-chain assertion + binary size gate
-        run: scripts/web-gate.sh
-      - name: docs site relative links resolve + search index is regenerated
+      - name: docs search index is regenerated
+        if: ${{ !cancelled() }}
         run: |
           go run ./scripts/gendocssearch
           git diff --exit-code examples/docs/search-index.js
+      - name: no web build chain, binary size
+        if: ${{ !cancelled() }}
+        run: scripts/web-gate.sh
+      - name: release targets build
+        if: ${{ !cancelled() }}
+        run: |
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            echo "::group::$target"
+            CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -o /dev/null ./cmd/seek
+            echo "::endgroup::"
+          done
 
   # eval v2 E6 (docs/prd/archive/feature-eval-v2.md §2.3, card c_rkoeiy):
   # nightly observation of the core eval lane. Schedule-ONLY — it never

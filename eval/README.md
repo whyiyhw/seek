@@ -392,7 +392,7 @@ v2 §2.4 点名的五项「移回 Go 单测」清单，逐项归属：
 
 | 检查 | 归属 | 证据 / 理由 |
 |---|---|---|
-| OS / 架构差异（路径、换行、子进程） | 已有测试 | `ci.yml` matrix 三 OS 跑 `go vet` + `go test -race` + `go build`；`cross-build` 六目标（linux/darwin/windows × amd64/arm64） |
+| OS / 架构差异（路径、换行、子进程） | 已有测试 | `ci.yml` matrix 三 OS 跑 `go vet` + `go test -race`；`checks` job 编译六目标（linux/darwin/windows × amd64/arm64） |
 | eval 结果行的平台/车道归属 | 接受不保证 | 行上没有 OS / model / lane 字段（字段集见 `run.sh` 行构造），eval 单机采样。被测面是模型选择倾向，与 OS 无关；OS 敏感层归 C1 与 CI 三平台。跨车道成本只能读比值（§Provider lane 已记） |
 | TUI 视图 / 键位 / 状态机 | 已有测试 | `internal/tui/*_test.go`（含 `approval_test.go`、`mode_test.go`、`plan_render_test.go`、`render_test.go`） |
 | TUI 其余真终端交互（ANSI / 宽度 / 粘贴 / resize） | 接受不保证 | Go 侧无 pty 依赖（stdlib-first），自动化 PTY 仅 E3 `eval/cases/plan-e2e` 的审批链一处（Python `eval/tools/plan-e2e-drive.py`）；其余靠人工/合并处验收 |
@@ -405,9 +405,9 @@ v2 §2.4 点名的五项「移回 Go 单测」清单，逐项归属：
 | 检查 | 归属 | 证据 / 理由 |
 |---|---|---|
 | 运行延迟 / 吞吐 | 接受不保证 | 全仓无延迟断言：`elapsed_s` 只落行观测（eval 行 / ablate 表），`scripts/weight.sh` 量的是代码与文档体量，不是运行时。理由：wall-clock 由 provider 排队与本机负载决定，历史行同例跨度可达数倍（`code-review-effort-max` 25–96s、`code-review-effort-low` 14–70s、`git-subcommand-shape` 4–43s），闸门必 flaky；趋势面归 `scripts/eval-trend.sh` |
-| 成本 / token 效率 | 接受不保证（观测面齐） | eval 行自带 `prompt_tokens` / `completion_tokens` / `cache_hit_tokens`；ablate 表出 F/B 比；`seek -benchmark self-hosting` 有 cache 命中率阈值报告，但真跑是人工真 key 动作，阈值逻辑由 `cmd/seek/benchmark_test.go` 钉死。无闸门 = 有意（同一原因：阈值随模型/车道/机器漂移） |
-| 二进制体积 | 已有测试 | `scripts/web-gate.sh`（+200KB 对 pin，合并闸之一）+ CI `web-gate` job |
-| 代码 / 文档体量（减法尺度） | 已有测试 | `scripts/verify-doc-budgets.sh`（AGENTS.md 字面硬闸，CI `doc-budgets` job）+ `scripts/weight.sh`（裸跑软建议，`docs/budget.json` 只读、不进 CI；`--check docs/pitfalls` 是超预算即红的合并闸形态，c_lfqdk3） |
+| 成本 / token 效率 | 接受不保证（观测面齐） | eval 行自带 `prompt_tokens` / `completion_tokens` / `cache_hit_tokens`；ablate 表出 F/B 比；`seek -benchmark self-hosting` 有 cache 命中率阈值报告，但真跑是人工真 key 动作。无闸门 = 有意（同一原因：阈值随模型/车道/机器漂移） |
+| 二进制体积 | 已有测试 | `scripts/web-gate.sh`（+200KB 对 pin，合并闸之一）+ CI `checks` job |
+| 代码 / 文档体量（减法尺度） | 已有测试 | `scripts/verify-doc-budgets.sh`（AGENTS.md 字面硬闸，CI `checks` job）+ `scripts/weight.sh`（裸跑软建议，`docs/budget.json` 只读、不进 CI；`--check docs/pitfalls` 是超预算即红的合并闸形态，c_lfqdk3） |
 
 ### 待开卡清单（E7 发现的真缺口；不在本卡补）
 

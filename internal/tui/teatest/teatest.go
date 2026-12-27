@@ -106,7 +106,7 @@ type TestModel struct {
 	out io.ReadWriter
 
 	done   sync.Once
-	doneCh chan bool
+	doneCh chan struct{} // closed when the program has finished
 }
 
 // NewTestModel makes a new TestModel which can be used for tests.
@@ -121,7 +121,7 @@ func NewTestModel(tb testing.TB, m tea.Model, options ...TestOption) *TestModel 
 	tm := &TestModel{
 		in:     bytes.NewBuffer(nil),
 		out:    safe(bytes.NewBuffer(nil)),
-		doneCh: make(chan bool, 1),
+		doneCh: make(chan struct{}),
 	}
 
 	programOpts := []tea.ProgramOption{
@@ -145,7 +145,7 @@ func NewTestModel(tb testing.TB, m tea.Model, options ...TestOption) *TestModel 
 			defer func() { _ = recover() }()
 			tb.Errorf("app failed: %s", err)
 		}
-		tm.doneCh <- true
+		close(tm.doneCh) // closed, not sent: WaitFinished and the cleanup both wait
 	}()
 
 	tb.Cleanup(func() {

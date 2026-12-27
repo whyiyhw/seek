@@ -79,16 +79,6 @@ func acpContextFromValue(v string) (int, bool) {
 	return 0, false
 }
 
-// acpContextValueForLimit maps a token cap back to its select id.
-func acpContextValueForLimit(limit int) (string, bool) {
-	for _, c := range acpContextChoices {
-		if c.limit == limit {
-			return c.value, true
-		}
-	}
-	return "", false
-}
-
 // acpContextFromEnv reads SEEK_ACP_CONTEXT. ok=false when unset/blank; an
 // unknown value is reported on stderr and ignored (the lane keeps its
 // default) — same posture as acpEffortFromEnv.

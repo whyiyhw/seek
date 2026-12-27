@@ -56,6 +56,17 @@ type acpChild struct {
 // child is still running.
 func (c *acpChild) stderrText() string { return c.stderr.String() }
 
+// waitStderr waits until the child has written want to stderr. Stderr is a
+// separate pipe: a line written before an answer on stdout can arrive after it.
+func (c *acpChild) waitStderr(t *testing.T, want string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(c.stderrText(), want); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("stderr never said %q; stderr:\n%s", want, c.stderrText())
+		}
+	}
+}
+
 // startACPChild runs the compiled binary on the ACP lane against the
 // fake backend. extraEnv is appended after the isolating baseline.
 func startACPChild(t *testing.T, backendURL, workDir string, extraEnv ...string) *acpChild {
@@ -123,9 +134,8 @@ func startACPChild(t *testing.T, backendURL, workDir string, extraEnv ...string)
 		_ = stdin.Close()
 		_ = cmd.Process.Kill()
 		abandonReader()
-		select {
-		case <-c.done:
-		case <-time.After(10 * time.Second):
+		if _, reaped := reapThenSnapshot(c.done, 10*time.Second); !reaped {
+			t.Errorf("the child was not reaped within 10s of the kill")
 		}
 	})
 	return c

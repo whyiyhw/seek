@@ -241,8 +241,8 @@ func TestP3Events_ObserverOnly_TimeoutAndFailure(t *testing.T) {
 		},
 	}
 	fe := newFakeExec()
-	fe.Set("boom cmd", fakeResponse{SleepFor: 200 * time.Millisecond}) // times out
-	fe.Set("next cmd", fakeResponse{Exit: 3})                          // fails, observer-style
+	fe.Set("boom cmd", fakeResponse{SleepFor: 30 * time.Second}) // times out
+	fe.Set("next cmd", fakeResponse{Exit: 3})                    // fails, observer-style
 
 	r, audit := newRunnerForTest(t, cfg, fe)
 
@@ -250,7 +250,7 @@ func TestP3Events_ObserverOnly_TimeoutAndFailure(t *testing.T) {
 	r.OnStop(context.Background(), StopEvent{Turns: 1, Finish: "stop"})
 	_ = r.Close()
 
-	if d := time.Since(start); d > 500*time.Millisecond {
+	if d := time.Since(start); d > 10*time.Second {
 		t.Errorf("timeout not honored, took %s", d)
 	}
 	// Both hooks ran despite the first timing out and the second

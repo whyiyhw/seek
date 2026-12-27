@@ -1,6 +1,6 @@
 # 第 14 章：M6 — 多 Provider 支持
 
-> 对应代码：`pkg/llm/`（通用接口）、`pkg/llm/provider/{anthropic,openai,gemini}/`、`pkg/llm/compatible/`、`pkg/agent/translate.go`、`.github/workflows/ci.yml`（layer-lint）。§14.11 增补：`internal/subagent/routing.go`、`internal/pricing/pricing.go`、`cmd/seek/main.go`（glm case / buildSubagentRoutes）。
+> 对应代码：`pkg/llm/`（通用接口）、`pkg/llm/provider/{anthropic,openai,gemini}/`、`pkg/llm/compatible/`、`pkg/agent/translate.go`、`.github/workflows/ci.yml`（checks job）。§14.11 增补：`internal/subagent/routing.go`、`internal/pricing/pricing.go`、`cmd/seek/main.go`（glm case / buildSubagentRoutes）。
 > 起点：第 13 章之前，seek 只能跟 DeepSeek 说话。
 > 终点：`--provider=anthropic` / `openai` / `gemini` / `compatible` 让 seek 跑在四类后端上，Agent 循环、TUI、Skill、会话持久化全部不动。
 
@@ -25,17 +25,12 @@ seek 选了第四条路：**第一公民 + 第二公民两层**。这一章讲�
 `.github/workflows/ci.yml`：
 
 ```yaml
-layer-lint:
-  name: layer-lint (pkg/deepseek must not import pkg/llm)
-  runs-on: ubuntu-latest
-  steps:
-    - uses: actions/checkout@v4
-    - name: forbid pkg/deepseek -> pkg/llm imports
-      run: |
-        if grep -rnE 'github\.com/whyiyhw/seek/pkg/llm' pkg/deepseek; then
-          echo "::error::pkg/deepseek must not import pkg/llm (see PRD §4.1)"
-          exit 1
-        fi
+- name: pkg/deepseek must not import pkg/llm
+  run: |
+    if grep -rnE 'github\.com/whyiyhw/seek/pkg/llm' pkg/deepseek; then
+      echo "::error::pkg/deepseek must not import pkg/llm (see PRD §4.1)"
+      exit 1
+    fi
 ```
 
 一条 `grep`，PR 里只要 `pkg/deepseek/*.go` 出现任何对 `pkg/llm` 的 import，CI 立刻失败。

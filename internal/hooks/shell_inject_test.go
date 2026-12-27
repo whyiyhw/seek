@@ -198,7 +198,7 @@ func TestPrePromptInject_DenyPaths(t *testing.T) {
 			Event: hooksconfig.EventPrePromptInject, TimeoutMs: 50,
 		})
 		fe := newFakeExec()
-		fe.Set("slow cmd", fakeResponse{Stdout: "late", SleepFor: 200 * time.Millisecond})
+		fe.Set("slow cmd", fakeResponse{Stdout: "late", SleepFor: 30 * time.Second})
 
 		r, _ := newRunnerForTest(t, cfg, fe)
 		defer r.Close()
@@ -211,7 +211,7 @@ func TestPrePromptInject_DenyPaths(t *testing.T) {
 		if len(out.Prepend) != 0 {
 			t.Errorf("timed-out hook must not inject: %+v", out.Prepend)
 		}
-		if d := time.Since(start); d > 500*time.Millisecond {
+		if d := time.Since(start); d > 10*time.Second {
 			t.Errorf("timeout not honored: %s", d)
 		}
 	})

@@ -164,7 +164,7 @@ func newMTAgent(t *testing.T, b *mtBackend, o mtOpts) *Agent {
 		o.reply = "file body"
 	}
 	cfg := Config{
-		Client:       deepseek.New(deepseek.WithAPIKey("test"), deepseek.WithBaseURL(b.srv.URL)),
+		Client:       deepseek.New(deepseek.WithAPIKey("test"), deepseek.WithBaseURL(b.srv.URL), quickRetries()),
 		Model:        o.model,
 		SystemPrompt: o.system,
 		Tools:        tools.New().Add(&stubTool{name: "read", schema: `{"type":"object"}`, reply: o.reply}),

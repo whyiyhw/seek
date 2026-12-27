@@ -116,6 +116,7 @@ func TestWeb_PagePlaceholderContrast(t *testing.T) {
 // shape the guard exists for. Every case transforms the real page (no fixture
 // files — the guard can never rot behind a stale sample).
 func TestWeb_PlaceholderGuardDetects(t *testing.T) {
+	t.Parallel()
 	page := string(webPage)
 	const rule = `::placeholder { color: var(--seek-fg-dim); opacity: 1; }`
 	if !strings.Contains(page, rule) {

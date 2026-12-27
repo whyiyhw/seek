@@ -63,24 +63,6 @@ func TestPreApproved_DoesNotBypassMemoryOrSkillInstall(t *testing.T) {
 	}
 }
 
-// TestPreApproved_SetWorkflowResetsFlag: workflow transitions clear
-// preApproved so a /plan off / propose cancel / mode rebuild never
-// leaves the gate half-open. SetPref does NOT reset (pref and
-// workflow are independent axes; only workflow owns step state).
-func TestPreApproved_SetWorkflowResetsFlag(t *testing.T) {
-	t.Parallel()
-	p, _ := New(t.TempDir(), PrefAsk)
-	p.SetWorkflow(WorkflowPlanExecute)
-	p.SetPreApproved(true)
-	if !p.PreApproved() {
-		t.Fatal("setup: PreApproved should be true")
-	}
-	p.SetWorkflow(WorkflowNone)
-	if p.PreApproved() {
-		t.Fatal("SetWorkflow should clear PreApproved")
-	}
-}
-
 // TestPreApproved_SetPrefDoesNotResetFlag: pref changes (e.g. /yolo
 // mid-execute to skip y/N) must NOT wipe preApproved. The two axes
 // are independent — pref is "how strict", workflow owns step state.

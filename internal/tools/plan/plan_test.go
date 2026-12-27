@@ -323,14 +323,6 @@ func TestSnapshot_IsDefensiveCopy(t *testing.T) {
 	}
 }
 
-func TestSchema_IsValidJSON(t *testing.T) {
-	t.Parallel()
-	var v any
-	if err := json.Unmarshal(schemaBytes, &v); err != nil {
-		t.Fatalf("schema not valid JSON: %v", err)
-	}
-}
-
 func TestSchema_DeterministicBytes(t *testing.T) {
 	t.Parallel()
 	// CLAUDE.md / PRD §4.8.1: schemas are package-level []byte

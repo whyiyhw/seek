@@ -85,6 +85,7 @@ func fastPolicy() Policy {
 	p := Default
 	p.Base = time.Millisecond
 	p.Max = 8 * time.Millisecond
+	p.TimeoutWait = 8 * time.Millisecond
 	p.Jitter = 0
 	p.Budget = 0
 	return p
@@ -369,6 +370,9 @@ func TestParseAfter(t *testing.T) {
 func TestDefault_Shape(t *testing.T) {
 	if Default.Attempts < 5 {
 		t.Errorf("Default.Attempts = %d, want ≥5 (the ladder exists to ride out more than one blip)", Default.Attempts)
+	}
+	if Default.TimeoutWait <= Default.Base {
+		t.Errorf("Default.TimeoutWait = %v, must be longer than the blip wait %v", Default.TimeoutWait, Default.Base)
 	}
 	if Default.TimeoutAttempts >= Default.Attempts {
 		t.Errorf("Default.TimeoutAttempts = %d, must be < Attempts: a retried 20s handshake is a hang", Default.TimeoutAttempts)

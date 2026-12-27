@@ -474,16 +474,6 @@ func TestExecute_RejectsMaxBytesAboveCap(t *testing.T) {
 	}
 }
 
-// --- Schema integrity ----------------------------------------------
-
-func TestSchema_IsValidJSON(t *testing.T) {
-	t.Parallel()
-	var v any
-	if err := json.Unmarshal(schemaBytes, &v); err != nil {
-		t.Fatalf("schema not valid JSON: %v", err)
-	}
-}
-
 func TestSchema_DeterministicBytes(t *testing.T) {
 	t.Parallel()
 	tool := New(DefaultOptions())

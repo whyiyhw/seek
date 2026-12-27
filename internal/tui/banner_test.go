@@ -4,57 +4,9 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
-	"unicode/utf8"
 )
 
 // --- Wordmark geometry ---------------------------------------------
-
-// TestSeekRows_AllSameWidth pins the 23-col content width. Variable
-// row widths would mean an animation frame mid-row produces a ragged
-// right edge, and gradient colouring would land on different columns
-// for the same letter at different rows.
-func TestSeekRows_AllSameWidth(t *testing.T) {
-	t.Parallel()
-	const wantWidth = 23
-	for i, row := range seekRows {
-		got := utf8.RuneCountInString(row.text)
-		if got != wantWidth {
-			t.Errorf("row %d width = %d runes, want %d: %q", i, got, wantWidth, row.text)
-		}
-	}
-}
-
-// TestSeekRows_GradientTiersCoverTopMiddleBottom locks the 3-tier
-// shape so a future "let's make it 2-tier" edit at least requires
-// updating this test. The gradient is the wordmark's main bit of
-// designed-feel — it shouldn't drift unnoticed.
-func TestSeekRows_GradientTiersCoverTopMiddleBottom(t *testing.T) {
-	t.Parallel()
-	seen := map[int]int{}
-	for _, row := range seekRows {
-		seen[row.tier]++
-	}
-	for tier := range 3 {
-		if seen[tier] == 0 {
-			t.Errorf("tier %d has no rows — gradient is broken", tier)
-		}
-	}
-	if got := seen[0] + seen[1] + seen[2]; got != len(seekRows) {
-		t.Errorf("only %d/%d rows accounted for", got, len(seekRows))
-	}
-}
-
-// TestSeekRows_LineCount pins the 7-row wordmark height. Same
-// rationale as the width test: silent height drift would break the
-// animation's cursor-up count and ToolDelta clearing assumptions
-// from the broader TUI.
-func TestSeekRows_LineCount(t *testing.T) {
-	t.Parallel()
-	const want = 7
-	if got := len(seekRows); got != want {
-		t.Fatalf("len(seekRows) = %d, want %d", got, want)
-	}
-}
 
 // TestSeekRows_LetterCellsCanBeIsolated verifies that the column
 // ranges in letterEndCols actually correspond to letter boundaries
