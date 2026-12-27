@@ -11,7 +11,10 @@
 //   multi  → 4 个会话：趋势卡手绘 SVG 出三条折线 + 8 个点圆；
 //            悬停出 guide 线 + tooltip（sid/时间/tok/$/缓存）；窗口切到
 //            近 10 / 近 50 后重绘且点数不变（夹具只有 4 个）；
-//            单会话快照卡片仍在（趋势是加法，不是替换）；侧栏每行出 cost 列
+//            单会话快照卡片仍在（趋势是加法，不是替换）；侧栏每行出 cost 列；
+//            读数面（c_3yepjb）：图形下沉 <g role=img>（名字 + <desc> 摘要）；
+//            真 Tab 落到 hit rect 出读数，←/→/Home/End 逐点驱动 tooltip，
+//            重绘后焦点还在、图变空态时焦点还给窗口钮
 //   single → 1 个会话：一个点、无折线、「折线需要 ≥2 个点」文案
 //   empty  → 空 store：趋势卡空态文案 + 快照区「没有历史会话」文案，不报错
 //
@@ -115,6 +118,15 @@ async function evalJS(expr) {
 const clickSel = sel => evalJS(
   `(document.querySelector(${JSON.stringify(sel)})||{click(){}}).click(),'ok'`);
 
+// 真按键：CDP 的 key event 走浏览器输入管线，落到当前焦点元素上（与真人敲键
+// 同一条线；page 里 el.dispatchEvent(new KeyboardEvent) 是绕过焦点的假路径）。
+const KEYCODE = { Tab: 9, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
+async function press(key) {
+  const kc = KEYCODE[key];
+  await cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code: key, windowsVirtualKeyCode: kc });
+  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: kc });
+}
+
 // 面板快照：全部断言读这一份。plot 内省 SVG 形状（polyline/圆点/文案），
 // tip 内省 tooltip；侧栏读每行的 cost 单元格。
 const snapshot = () => evalJS(`(() => {
@@ -122,9 +134,13 @@ const snapshot = () => evalJS(`(() => {
   const svg = plot && plot.querySelector('svg');
   const tip = document.getElementById('trend-tip');
   const cards = document.getElementById('stat-cards');
+  const hit = svg && svg.querySelector('rect[tabindex]');
+  const desc = svg && svg.querySelector('desc');
+  const pic = svg && svg.querySelector('[role="img"]');
   return {
     plotText: plot ? plot.textContent : '',
     hasSvg: !!svg,
+    probe: !!svg && svg.hasAttribute('data-probe'),
     n: svg ? Number(svg.dataset.n) : -1,
     cur: svg ? svg.dataset.cur : '',
     polylines: svg ? svg.querySelectorAll('polyline').length : 0,
@@ -132,6 +148,25 @@ const snapshot = () => evalJS(`(() => {
     guideVisible: svg ? [...svg.querySelectorAll('.tguide')].some(g => g.getAttribute('visibility') === 'visible') : false,
     tipHidden: tip ? tip.hidden : true,
     tipText: tip ? tip.textContent : '',
+    tipRole: tip ? tip.getAttribute('role') : '',
+    // 焦点是否落在窗口钮上（趋势卡被整块换成提示时的交还落点）。
+    onWinBtn: !!document.activeElement.closest('#trend-tools .tbtn'),
+    // 读数面的可访问树切片（c_3yepjb）：role=img 只在内层 <g>（名字 / <desc> 摘要），
+    // hit rect 是 svg 根下的兄弟（slider / 焦点态 / valuenow）。
+    a11y: svg ? {
+      rootRole: svg.getAttribute('role') || '',
+      picRole: pic ? pic.getAttribute('role') : '',
+      name: pic ? pic.getAttribute('aria-label') : '',
+      descBy: pic ? pic.getAttribute('aria-describedby') : '',
+      desc: desc ? desc.textContent : '',
+      hasTitle: !!svg.querySelector('title'),
+      hitTabindex: hit ? hit.getAttribute('tabindex') : '',
+      hitRole: hit ? hit.getAttribute('role') : '',
+      siblings: !!pic && !!hit && pic.parentElement === hit.parentElement,
+      valuemax: hit ? hit.getAttribute('aria-valuemax') : '',
+      valuenow: hit ? hit.getAttribute('aria-valuenow') : '',
+      focused: !!hit && document.activeElement === hit,
+    } : null,
     winBtns: [...document.querySelectorAll('#trend-tools .tbtn')].map(b => ({ w: b.dataset.win, on: b.classList.contains('on') })),
     cardText: cards ? cards.textContent : '',
     costCells: [...document.querySelectorAll('#sess-list .sess-row')].map(r => (r.title.match(/\\$[\\d.]+/) || [''])[0]),
@@ -210,13 +245,121 @@ if (MODE === 'multi') {
     const off = await until('悬停收起', x => x.tipHidden, 5000);
     ck('移出：tooltip 收起、guide 隐藏', off.tipHidden && !off.guideVisible, JSON.stringify(off));
 
+    // 读数面（c_3yepjb，1.1.1 文本替代 + 2.1.1 键盘可达）之一：<desc> 摘要挂上
+    // svg；真 Tab（先聚焦窗口钮再 Tab）落到 hit rect——同一张图里游标续着最后
+    // 悬停的点；再 Tab 离开即收起。
+    const a = off.a11y;
+    ck('a11y：role=img 只在内层 <g>（可访问名 + <desc> 摘要经 aria-describedby 挂上），svg 根不带 role，不写 <title>',
+      a.picRole === 'img' && a.rootRole === '' && a.name === '近 4 个会话的 tokens / 成本 / 缓存命中趋势'
+      && a.descBy === 'trend-desc' && a.desc.startsWith('时间范围 ') && a.desc.endsWith('逐点查看。') && !a.hasTitle, JSON.stringify(a));
+    // 夹具 4 点单调递增：每条线「首 / 末 / 峰」即 idx 0 / 3 / 3 的值。
+    ck('a11y：<desc> 带三条线各自的首 / 末 / 峰',
+      ['tok', '成本', '缓存'].every(k => new RegExp(k + '：[^；。]* / [^；。]* / [^；。]*（[^）]*）').test(a.desc))
+      && a.desc.includes('tok：1K / 4K / 4K（'), a.desc);
+    ck('a11y：hit rect 是 role=img 的兄弟、tabindex=0、role=slider；tip role=status',
+      a.siblings && a.hitTabindex === '0' && a.hitRole === 'slider' && a.valuemax === '4' && off.tipRole === 'status',
+      JSON.stringify(a) + ' tipRole=' + off.tipRole);
+    await evalJS(`document.querySelector('#trend-tools .tbtn[data-win="50"]').focus(),'ok'`);
+    await press('Tab');
+    const fr = await until('Tab 落到 hit rect', x => x.a11y.focused, 5000);
+    ck('a11y：Tab 落到 hit rect，续在最后悬停的点（末点），读数同悬停',
+      !fr.tipHidden && fr.cur === '3' && fr.a11y.valuenow === '4' && fr.tipText === hov.tipText,
+      JSON.stringify(fr.a11y) + ' tip=' + fr.tipText);
+    await press('Tab');
+    const out0 = await until('Tab 离开 hit rect', x => !x.a11y.focused, 5000);
+    ck('a11y：Tab 离开即收起 tooltip、guide 隐藏', out0.tipHidden && !out0.guideVisible && out0.cur === '-1', JSON.stringify(out0.a11y));
+
     // 窗口切换：点「近 50」→ 重新拉取（夹具 4 个，点数不变）、按钮态跟随。
+    // 按钮态是点击时同步翻的，图要等 rpc 回来才重绘：给旧 svg 打探针、等探针
+    // 消失才算重绘落地（只看按钮态，后面的键盘断言就落在旧图上）。
+    await evalJS(`document.querySelector('#trend-plot svg').setAttribute('data-probe','1'),'ok'`);
     await clickSel('#trend-tools .tbtn[data-win="50"]');
-    const w50 = await until('窗口 50 生效', x => x.winBtns.find(b => b.on)?.w === '50', 8000);
-    ck('窗口切换：近 50 点亮、图仍 4 个点', w50.n === 4, `n=${w50.n}`);
+    const w50 = await until('窗口 50 生效', x => x.winBtns.find(b => b.on)?.w === '50' && x.hasSvg && !x.probe, 8000);
+    ck('窗口切换：近 50 点亮、图重绘仍 4 个点', w50.n === 4, `n=${w50.n}`);
+    await evalJS(`document.querySelector('#trend-plot svg').setAttribute('data-probe','1'),'ok'`);
     await clickSel('#trend-tools .tbtn[data-win="10"]');
-    const w10 = await until('窗口 10 生效', x => x.winBtns.find(b => b.on)?.w === '10', 8000);
-    ck('窗口切换：近 10 点亮、图仍 4 个点', w10.n === 4, `n=${w10.n}`);
+    const w10 = await until('窗口 10 生效', x => x.winBtns.find(b => b.on)?.w === '10' && x.hasSvg && !x.probe, 8000);
+    ck('窗口切换：近 10 点亮、图重绘仍 4 个点', w10.n === 4, `n=${w10.n}`);
+
+    // 读数面之二：重绘出的新图从首点起——聚焦即出读数；←/→/Home/End 逐点驱动
+    // tooltip；resize 重绘后焦点与当前点还在；再 Tab 离开即收起。
+    await evalJS(`document.querySelector('#trend-tools .tbtn[data-win="50"]').focus(),'ok'`);
+    await press('Tab');
+    const f0 = await until('Tab 落到 hit rect', x => x.a11y.focused, 5000);
+    ck('a11y：新图 Tab 落到 hit rect，聚焦即出首点读数（valuenow=1、guide 可见）',
+      !f0.tipHidden && f0.cur === '0' && f0.a11y.valuenow === '1' && f0.guideVisible, JSON.stringify(f0.a11y) + ' tip=' + f0.tipText);
+    ck('a11y：首点读数 = 首会话（oldest：tok 1K / 缓存 0%）',
+      f0.tipText.startsWith('20261118') && f0.tipText.includes('tok 1K') && f0.tipText.includes('缓存 0%'), f0.tipText);
+    await press('ArrowRight');
+    await press('ArrowRight');
+    const f2 = await until('→ 逐点到第 3 点', x => x.cur === '2', 5000);
+    ck('a11y：→ ×2 到第 3 点，tooltip 跟随、valuenow=3、焦点仍在',
+      !f2.tipHidden && f2.a11y.valuenow === '3' && f2.a11y.focused && f2.tipText.includes('tok 3K'),
+      JSON.stringify(f2.a11y) + ' tip=' + f2.tipText);
+    await press('ArrowLeft');
+    const f1 = await until('← 回退', x => x.cur === '1', 5000);
+    ck('a11y：← 回退到第 2 点', !f1.tipHidden && f1.a11y.valuenow === '2' && f1.tipText.includes('tok 2K'),
+      JSON.stringify(f1.a11y) + ' tip=' + f1.tipText);
+    await press('End');
+    const f3 = await until('End 到末点', x => x.cur === '3', 5000);
+    ck('a11y：End 到末点，读数 = 悬停末点时的同一条', f3.a11y.valuenow === '4' && f3.tipText === hov.tipText,
+      JSON.stringify(f3.a11y) + ' want tip=' + hov.tipText);
+    await press('ArrowRight');
+    const stay = await snapshot();
+    ck('a11y：末点再 → 不越界', stay.cur === '3' && stay.a11y.valuenow === '4' && !stay.tipHidden, JSON.stringify(stay.a11y));
+    await press('Home');
+    const home = await until('Home 回首点', x => x.cur === '0', 5000);
+    ck('a11y：Home 回首点', home.a11y.valuenow === '1' && home.tipText === f0.tipText, JSON.stringify(home.a11y));
+    await press('ArrowRight');
+    await press('ArrowRight');
+    // 给旧 svg 打个探针再触发 resize：等探针消失 = 新 svg 已画好，再查焦点。
+    // （不等重绘就直接读的话，读到的是重绘前的旧态——假绿。）
+    await evalJS(`document.querySelector('#trend-plot svg').setAttribute('data-probe','1');
+      window.dispatchEvent(new Event('resize')),'ok'`);
+    const rz = await until('resize 重绘出新的 svg', x => x.hasSvg && !x.probe, 5000);
+    ck('a11y：resize 重绘后焦点与当前点（第 3 点）都还在',
+      rz.a11y.focused && rz.cur === '2' && rz.a11y.valuenow === '3' && !rz.tipHidden, JSON.stringify(rz.a11y) + ' cur=' + rz.cur);
+    // 焦点还在、鼠标划出：读数收起（data-cur=-1）但游标位置不丢——此时重绘照样
+    // 恢复焦点与当前点（位置读的是 aria-valuenow，不是 data-cur）。先进后出：
+    // 键盘进图后指针本来就停在图外，不先进一次就没有 pointerleave。
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: hx, y: hy, buttons: 0 });
+    await until('指针进图', x => !x.tipHidden && x.cur === '3', 5000);
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(box.left - 40), y: hy, buttons: 0 });
+    const po = await until('焦点态下鼠标划出', x => x.tipHidden, 5000);
+    ck('a11y：焦点在图上时鼠标划出，读数收起但焦点不丢', po.a11y.focused && po.cur === '-1' && po.a11y.valuenow === '4', JSON.stringify(po.a11y));
+    await evalJS(`document.querySelector('#trend-plot svg').setAttribute('data-probe','1');
+      window.dispatchEvent(new Event('resize')),'ok'`);
+    const rz2 = await until('划出后重绘出新的 svg', x => x.hasSvg && !x.probe, 5000);
+    ck('a11y：划出后重绘，焦点与当前点（末点）仍在', rz2.a11y.focused && rz2.cur === '3' && rz2.a11y.valuenow === '4' && !rz2.tipHidden,
+      JSON.stringify(rz2.a11y) + ' cur=' + rz2.cur);
+    // 焦点在图上时切窗口（Safari 点按钮不转移焦点，这条路走得通）：重绘后焦点
+    // 与当前点照旧。.click() 不动焦点，正合这条路径。
+    await evalJS(`document.querySelector('#trend-plot svg').setAttribute('data-probe','1'),'ok'`);
+    await clickSel('#trend-tools .tbtn[data-win="20"]');
+    const ws = await until('焦点态下切窗口重绘', x => x.hasSvg && !x.probe && x.winBtns.find(b => b.on)?.w === '20', 8000);
+    ck('a11y：焦点在图上时切窗口，重绘后焦点与当前点（末点）照旧',
+      ws.a11y.focused && ws.cur === '3' && ws.a11y.valuenow === '4', JSON.stringify(ws.a11y) + ' cur=' + ws.cur);
+    // 窗口收窄后旧序号越界的钳位：夹具三档窗口都是 4 点，UI 走不到，直接把
+    // 序列截成 2 点再喂 renderTrend（游标停在第 4 点 → 钳到末点第 2 点）。
+    await evalJS(`(() => {
+      document.querySelector('#trend-plot svg').setAttribute('data-probe','1');
+      trend.data = trend.data.slice(0, 2);
+      renderTrend();
+      return 'ok';
+    })()`);
+    const cl = await until('钳位重绘', x => x.hasSvg && !x.probe, 5000);
+    ck('a11y：序列变短后旧序号钳到新末点，不崩、焦点还在',
+      cl.n === 2 && cl.a11y.focused && cl.cur === '1' && cl.a11y.valuenow === '2' && !cl.tipHidden,
+      JSON.stringify(cl.a11y) + ' n=' + cl.n + ' cur=' + cl.cur);
+    // 趋势卡被整块换成提示（空态 / 拉取失败）时，游标若正持有焦点，焦点还给当前
+    // 窗口钮——不然掉回 body，Tab 得从页首重来。此刻游标正持有焦点（上一条断言）。
+    await evalJS(`(() => { trend.data = []; renderTrend(); return 'ok'; })()`);
+    const eh = await until('空态提示', x => !x.hasSvg && x.plotText.includes('还没有历史会话'), 5000);
+    ck('a11y：游标持有焦点时图变空态，焦点还给窗口钮', eh.onWinBtn && eh.tipHidden && eh.a11y === null,
+      JSON.stringify({ onWinBtn: eh.onWinBtn, tipHidden: eh.tipHidden, plot: eh.plotText }));
+    // 把图恢复成服务端数据（上面改过 trend.data），后续断言读的是同一张卡。
+    await clickSel('#trend-tools .tbtn[data-win="10"]');
+    await until('窗口 10 恢复', x => x.winBtns.find(b => b.on)?.w === '10' && x.n === 4, 8000);
 
     // 单会话快照是加法：趋势卡下面三张卡片仍在。
     const cards = await until('快照卡片仍在', x => x.cardText.includes('前缀缓存'), 8000);
@@ -244,6 +387,10 @@ if (MODE === 'single') {
     ck('单会话：文案「折线需要 ≥2 个点」', s.plotText.includes('折线需要 ≥2 个点'), s.plotText);
     ck('单会话：不是空态', !s.plotText.includes('还没有历史会话'), s.plotText);
     ck('单会话：快照卡片仍渲染', s.cardText.includes('前缀缓存'), s.cardText.slice(0, 80));
+    // 单点没有趋势可言：<desc> 只报值，不带「首 / 末 / 峰」。
+    ck('单会话：<desc> 只报值（c_3yepjb）',
+      s.a11y.descBy === 'trend-desc' && s.a11y.desc.startsWith('仅 1 个会话（') && s.a11y.desc.includes('tok 1K') && !s.a11y.desc.includes(' / '),
+      s.a11y.desc);
   } catch (e) { ck('single 景', false, e.message); await dump(); }
 }
 

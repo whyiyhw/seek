@@ -2899,6 +2899,10 @@ type acpBackend struct {
 	// noticeSeq mints the messageId of each visible stop notice
 	// (acp_maxturns.go) so successive notices never share an id.
 	noticeSeq int
+	// compacting records that a compaction is summarising right now. Read by
+	// the mid-turn "/compact" refusal (acp_compact_cmd.go) on the read loop
+	// while the turn goroutine writes it — hence mu, not the gate.
+	compacting bool
 	// The slot invariant (why mu reaches into b.sess, which the turn
 	// side already serialises via the gate): session/new is dispatched
 	// INLINE in the read loop without the turn gate, so its reads of
@@ -2911,11 +2915,21 @@ type acpBackend struct {
 	// the transport rejects it while any prompt is in flight and the
 	// read loop is serial, so it overlaps neither a turn nor a new.
 	// sessions maps ACP sessionId (= durable transcript id) → state.
-	// Entries live for the process lifetime: ACP v1 has no
-	// session/delete (seek deliberately does not advertise it), so
-	// "session end" is the process ending — the table is bounded by
-	// however many conversations the client opens, each a few structs.
+	// Entries are freed by session/close (close.go, card c_qi3l36) —
+	// before that they lived for the process lifetime, and 29 closes in
+	// 14h all came back -32601, so a long-running Paseo child grew with
+	// every conversation it opened (144MB RSS after 7h). A closed id is
+	// BOTH gone from this table and not silently re-created: Prompt on it
+	// fails loud (see closed-session handling there), and session/load of
+	// the same id still works because close never deletes the transcript.
 	sessions map[string]*acpSession
+	// closedIDs + closedOrder remember ids freed by session/close
+	// (acp_close.go) so a prompt for one fails loud instead of silently
+	// re-creating it from the installed session. Bounded at closedCap;
+	// both cleared for an id the moment session/new or session/load
+	// hands it out again. Guarded by mu.
+	closedIDs   map[string]struct{}
+	closedOrder []string
 	// installed is the session whose state currently sits in the shared
 	// machine. nil until the first session/new / session/load (or in
 	// --no-save tests that never create one — Prompt then runs bare, on
@@ -2971,6 +2985,9 @@ type acpSession struct {
 	// send-dedupe cache, not state (the title itself is derived from the
 	// transcript every time; acp_commands.go announceTitle).
 	title string
+	// unsaved: this entry is ahead of its transcript (a pick made since the
+	// last save, or a turn whose save failed). session/close writes only then.
+	unsaved bool
 	// cwdGone marks a session/load whose cwd no longer exists: the
 	// transcript was replayed for viewing, but the session is never
 	// installed and every prompt is refused until the directory is back
@@ -3007,7 +3024,14 @@ func (b *acpBackend) Initialize(p acp.InitializeParams) acp.InitializeResult {
 	persisted := b.store != nil && b.sess != nil
 	var sessCaps *acp.SessionCapabilities
 	if persisted {
-		sessCaps = &acp.SessionCapabilities{List: &acp.SessionListCapabilities{}}
+		// list + close share the persistence gate: listing transcripts no
+		// client can load is a menu of dead ends, and close's contract is
+		// "the transcript is already on disk" (acp_close.go). Both are
+		// OBJECT-shaped sub-capabilities ({} on the wire = supported).
+		sessCaps = &acp.SessionCapabilities{
+			List:  &acp.SessionListCapabilities{},
+			Close: &acp.SessionCloseCapabilities{},
+		}
 	}
 	version, matched := acp.NegotiateVersion(p.ProtocolVersion)
 	if !matched || version != p.ProtocolVersion {
@@ -3063,11 +3087,16 @@ func (b *acpBackend) Initialize(p acp.InitializeParams) acp.InitializeResult {
 			// with nothing behind it turns "continue this conversation"
 			// into a hard error at the client.
 			LoadSession: persisted,
-			// sessionCapabilities.list advertises session/list, gated on
-			// the SAME store: listing transcripts no client can then
-			// load would be a menu of dead ends. Shape note: the schema
-			// defines list as an OBJECT where presence = advertised
-			// ({} on the wire), not a boolean.
+			// sessionCapabilities.list advertises session/list and
+			// sessionCapabilities.close advertises session/close, both
+			// gated on the SAME store: listing transcripts no client can
+			// then load would be a menu of dead ends, and close promises
+			// "the transcript is already on disk, only memory goes". Paseo
+			// gates its closeLoadedSession on `sessionCapabilities.close`
+			// (acp-agent.js) — unadvertised, it never called close at all,
+			// which is how 29 closes in 14h were all -32601 (c_qi3l36).
+			// Shape note: the schema defines both as OBJECTS where presence
+			// = advertised ({} on the wire), not booleans.
 			SessionCapabilities: sessCaps,
 			// Advertise image so editors (Zed) offer image attachment;
 			// on a vision model the bytes attach natively, otherwise an
@@ -3160,6 +3189,16 @@ func (b *acpBackend) NewSession(p acp.NewSessionParams) (acp.NewSessionResult, e
 		b.sessions = make(map[string]*acpSession)
 	}
 	b.sessions[st.id] = st
+	// A leftover closed-id memory on this id (impossible for a minted id,
+	// but a no-store literal can hand out the project name again) must not
+	// outlive the new entry: drop it so its prompts are not refused as
+	// "was closed" (acp_close.go). Note the first branch's id comes from
+	// b.sess, which close re-keyed to a brand-new session — so a closed id
+	// is never handed out here again and its transcript can never be
+	// overwritten by a new conversation.
+	if b.closedIDs != nil {
+		b.forgetClosedLocked(st.id)
+	}
 	if first {
 		b.installed = st
 		b.sessionID = st.id
@@ -3273,6 +3312,12 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 		b.sessions = make(map[string]*acpSession)
 	}
 	b.sessions[originalID] = st
+	// Resuming a transcript that this process closed earlier makes the id
+	// live again — the transcript is the source of truth, so the "was
+	// closed" memory must not survive a successful load (acp_close.go).
+	if b.closedIDs != nil {
+		b.forgetClosedLocked(originalID)
+	}
 	b.installed = st
 	b.sessionID = originalID
 	b.mu.Unlock()
@@ -3354,6 +3399,9 @@ func (b *acpBackend) loadDetached(p acp.LoadSessionParams, loaded *session.Sessi
 		b.sessions = make(map[string]*acpSession)
 	}
 	b.sessions[loaded.ID] = st
+	if b.closedIDs != nil {
+		b.forgetClosedLocked(loaded.ID)
+	}
 	b.mu.Unlock()
 	for _, u := range acpReplayUpdates(loaded.ID, loaded.Messages, abs, b.imageLoad) {
 		sendU(u)
@@ -3533,6 +3581,7 @@ func (b *acpBackend) SetConfigOption(p acp.SetConfigOptionParams) (acp.SetConfig
 		return acp.SetConfigOptionResult{}, fmt.Errorf("switch to %s: %w", prov, err)
 	}
 	st.menuValue = p.Value
+	st.unsaved = true
 	if st.sess != nil {
 		st.sess.Model = model
 	}
@@ -3826,14 +3875,24 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 	// Unknown ids fall back to the installed session — the pre-P1-2
 	// semantics where every prompt runs on the one live session (probe
 	// "smoke" in acp-smoke-test.sh rides this). Known ids switch the
-	// machine first.
+	// machine first. One exception (card c_qi3l36): an id this process
+	// CLOSED is not unknown, it is finished — resurrecting it from the
+	// installed session would hand the client a conversation it believes
+	// was freed, so that prompt fails loud and the client can session/load
+	// the transcript (still on disk) if it wants the session back.
 	b.mu.Lock()
 	st := b.sessions[p.SessionID]
-	if st == nil {
+	closed := st == nil && p.SessionID != "" && b.wasClosed(p.SessionID)
+	if st == nil && !closed {
 		st = b.installed
 	}
 	switching := st != nil && st != b.installed
 	b.mu.Unlock()
+	if closed {
+		err := fmt.Errorf("session %s was closed in this process: its transcript is still on disk — start a new conversation, or session/load %s to resume it", p.SessionID, p.SessionID)
+		turnStop(acp.FrameStopFromError(err), err.Error(), "")
+		return acp.PromptResult{}, err
+	}
 	// A session loaded with a vanished cwd (loadDetached) is viewable,
 	// not runnable. Re-checked per prompt under the gate so restoring
 	// the directory revives it; never falls back to another directory.
@@ -3867,6 +3926,25 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 	// anchored at session/new (D-1) so this is the project root.
 	cwd, _ := os.Getwd()
 	text, images, files := buildACPPromptText(ctx, b.ag.Model(), resourceCwd(st, cwd), p, b.route, b.froute)
+	// A builtin lane verb ("/compact") is answered by the lane itself: it
+	// never becomes a model turn (acp_compact_cmd.go, card c_bhoej5).
+	if acpBuiltinCommand(text) {
+		detail := b.runCompactCommand(ctx, p.SessionID, images, files, sendU)
+		if ctx.Err() == nil {
+			turnStop(acp.FrameStopEndTurn, detail, "")
+			return acp.PromptResult{StopReason: acp.StopEndTurn}, nil
+		}
+		// The client cancelled (or the driver's deadline ran out) while the
+		// /compact summariser was in flight. Same verdict the ordinary turn
+		// path gives below: cancelled; a deadline names silent_timeout. The
+		// session was left untouched and detail does not say "failed".
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			turnStop(acp.FrameStopSilentTimeout, detail, "")
+		} else {
+			turnStop(acp.FrameStopCancelled, detail, "")
+		}
+		return acp.PromptResult{StopReason: acp.StopCancelled}, nil
+	}
 	// An advertised skill command ("/<skill> task") becomes the TUI's
 	// /skill use text; anything else passes through byte-for-byte.
 	text = acpExpandSkillCommand(text, b.skills)
@@ -3938,7 +4016,25 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 	// that moves it is announced with current_mode_update (the spec's
 	// agent-initiated mode change — docs/design/acp-plan-execute.md).
 	wireMode := acpWireMode(b.policy.Workflow())
+	// thought coalesces the main lane's reasoning / streaming-tool deltas
+	// into 160-byte-or-line agent_thought_chunk frames (card c_dyhkjm):
+	// one frame per token was 78% of outbound bytes while the text was 11%.
+	// Paseo accumulates chunk text per (kind, messageId), so merging is
+	// invisible to the client. Every non-delta event flushes first, and the
+	// final flush runs right after the stream closes — before any
+	// termination frame, cancel included.
+	thought := newACPThoughtPump(func(text string) {
+		sendU(acpThoughtChunkUpdate(p.SessionID, text))
+	})
 	for ev := range b.ag.PromptFiles(ctx, text, images, files) {
+		if key, delta, isThought := acpThoughtDelta(ev); isThought {
+			thought.write(key, delta)
+			continue
+		}
+		// Any other event is a boundary (tool_call, mode update, compaction,
+		// turn end…): emit pending thought text first so wire order stays
+		// identical to the one-frame-per-delta era.
+		thought.flush()
 		if m, ok := acpModeAfterPlanEvent(ev, b.policy.Workflow(), wireMode); ok {
 			wireMode = m
 			sendU(acp.SessionUpdate{SessionID: p.SessionID, Update: acp.CurrentModeUpdate{SessionUpdate: "current_mode_update", CurrentModeID: m}})
@@ -3983,7 +4079,7 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 		}
 		cards.observe(ev, u, ok)
 		if e, isImg := ev.(agent.ToolImageAttached); isImg {
-			if iu, ok := cards.imageUpdate(p.SessionID, e, b.imageLoad); ok {
+			if iu, ok := cards.imageUpdate(ctx, p.SessionID, e, b.imageLoad); ok {
 				sendU(iu)
 			}
 		}
@@ -4020,6 +4116,12 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 			b.saveTurn()
 		}
 	}
+	// Drain the last partial line of thought text before any exit frame:
+	// a normal turn, a cancel or a fatal error all end with the terminator
+	// (and a cancelled turn has already set ctx.Err — flush still emits the
+	// coalesced text that arrived before the cancel, never a half-frame
+	// after the terminator).
+	thought.flush()
 	// The advisory verdict: an error that the agent itself carried past
 	// (AgentEnd present) AND whose finish says token-limit truncation is
 	// the length notice, not a turn failure. The finish guard is
@@ -4216,6 +4318,17 @@ func (b *acpBackend) PromptDuringTurn(_ context.Context, p acp.PromptParams, sen
 		}
 	}
 	text, scan := joinACPSegments(segs, nil)
+	// A builtin lane verb arriving mid-turn is declined loudly: compaction
+	// rewrites the transcript, and a running turn owns it until it ends
+	// (acp_compact_cmd.go). The visible notice carries the reason; the error
+	// makes the transport answer its between-turns rejection, so no
+	// "injected" frame is ever sent for a prompt that was not injected.
+	if acpBuiltinCommand(text) {
+		stderr, notice := b.midTurnCompactRefusal()
+		fmt.Fprintf(os.Stderr, "acp: /compact declined mid-turn: %s\n", stderr)
+		b.compactVerbNotice(p.SessionID, notice, sendU)
+		return acp.PromptResult{}, errCompactMidTurn
+	}
 	text = acpExpandSkillCommand(text, b.skills)
 	if refs := filerefs.Detect(scan); len(refs) > 0 {
 		return acp.PromptResult{}, fmt.Errorf("mid-turn injection: prompt references %s — documents need a full turn (send it between turns)", refs[0])
@@ -4260,9 +4373,14 @@ func (b *acpBackend) saveTurn() {
 	b.sess.Model = b.ag.Model()
 	b.sess.Effort = b.ag.Effort()
 	c := *b.sess
+	st := b.installed
 	b.mu.Unlock()
-	if err := b.store.Save(&c); err != nil {
+	err := b.store.Save(&c)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "acp: warning: session save failed: %v\n", err)
+	}
+	if st != nil {
+		st.unsaved = err != nil
 	}
 }
 
@@ -4289,6 +4407,13 @@ func (b *acpBackend) saveTurn() {
 // acpToolContent for why text content blocks are never sent), and
 // content as edit-only diff blocks. Wire shapes reverse-engineered
 // from the @agentclientprotocol/sdk schema + paseo's own bundle.
+//
+// The live Prompt loop no longer calls this for the thought channel's
+// streaming deltas (MessageDelta{Reasoning} / ToolDelta): acpThoughtPump
+// coalesces those into ≤160B-or-line agent_thought_chunk frames first
+// (c_dyhkjm). The two cases below stay as the pure single-delta mapping
+// (acp_test.go pins them); every other event — tool calls, mode updates,
+// turn end — still maps here unchanged.
 func acpUpdate(sessionID, cwd string, ev agent.Event, termID func(callID string) string) (acp.SessionUpdate, bool) {
 	switch e := ev.(type) {
 	case agent.MessageDelta:
@@ -4574,13 +4699,13 @@ func acpToolLocations(args, cwd string) []map[string]any {
 	return []map[string]any{loc}
 }
 
-// Text content blocks are NOT SENT AT ALL, and that is load-bearing
+// FLAT text blocks ({type:"content", text}) are NOT SENT, and that is load-bearing
 // (2026-11-19, user-reported stuck spinners): paseo's runtime zod is `content:
 // z.array(zToolCallContent)` with NO skip-invalid wrapper — one item failing
 // the (never-satisfiable) text union makes the ENTIRE tool_call_update fail
 // validation, so status:"completed" and rawOutput never land and the call
-// spins forever. Do not reintroduce text blocks without a client that provably
-// parses them.
+// spins forever. The nested
+// {type:"content", content:{…}} form does validate (acp_toolimage.go).
 func acpToolContent(name, args, result string, err error) []map[string]any {
 	if name != "edit" || err != nil {
 		return nil

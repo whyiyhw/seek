@@ -46,6 +46,41 @@ func UnifiedContext(oldContent, newContent, filename string, ctx int) string {
 	return sb.String()
 }
 
+// Halves splits a unified diff body into the text before and after it: the
+// shape ACP's `{type:"diff", path, oldText, newText}` block carries.
+//
+//   - Unchanged lines go to BOTH halves. Without them a moved line leaves two
+//     equal halves, and a blank line two empty ones: a real edit that the
+//     client would show as no change.
+//   - The hunks are joined with nothing in between, so the pair is what the
+//     patch shows of the file, not the file. Unified stops at MaxHunks, and so
+//     does the pair.
+//
+// ok means "the body changes at least one line". The halves carry no trailing
+// newline.
+func Halves(udiff string) (oldText, newText string, ok bool) {
+	var old, new []string
+	inHunk := false
+	for _, l := range strings.Split(udiff, "\n") {
+		switch {
+		case strings.HasPrefix(l, "@@"):
+			inHunk = true
+		case !inHunk || l == "":
+			// The file headers, or what follows the last newline.
+		case l[0] == '-':
+			old, ok = append(old, l[1:]), true
+		case l[0] == '+':
+			new, ok = append(new, l[1:]), true
+		case l[0] == ' ':
+			old, new = append(old, l[1:]), append(new, l[1:])
+		}
+	}
+	if !ok {
+		return "", "", false
+	}
+	return strings.Join(old, "\n"), strings.Join(new, "\n"), true
+}
+
 // ---- internal types -------------------------------------------------------
 
 type opKind byte

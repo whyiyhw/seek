@@ -38,8 +38,13 @@ type Image struct {
 	OrigW, OrigH  int    // as declared by the source header
 }
 
-// Error is a fit refusal; Reason is English and LLM-visible.
-type Error struct{ Reason string }
+// Error is a fit refusal; Reason is English and LLM-visible. TooBig marks
+// the one refusal that a smaller MaxEdge can cure ("still over N after
+// re-encoding"): the caller may retry with one.
+type Error struct {
+	Reason string
+	TooBig bool
+}
 
 func (e *Error) Error() string { return e.Reason }
 
@@ -176,7 +181,7 @@ func Fit(ctx context.Context, data []byte, lim Limits) (Image, error) {
 			return out, nil
 		}
 	}
-	return Image{}, refuse("image still over %d MiB after re-encoding", lim.MaxBytes>>20)
+	return Image{}, &Error{Reason: fmt.Sprintf("image still over %d MiB after re-encoding", lim.MaxBytes>>20), TooBig: true}
 }
 
 // scaled shrinks w×h so the long edge is edge, keeping the aspect ratio

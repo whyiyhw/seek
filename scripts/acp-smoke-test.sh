@@ -54,7 +54,11 @@
 #             session id (one process, N conversations), its anchor line
 #             lands on stderr, and its first prompt activates it (the
 #             stderr switch line) and terminates with a frame tagged by
-#             ITS sessionId → stdin EOF → clean exit rc=0 → [P0-4, c_uzlczr]
+#             ITS sessionId → [c_qi3l36] session/close answers a result
+#             (never -32601), frees the entry, refuses a later prompt on
+#             the closed id loudly, refuses an unknown id with -32000, and
+#             leaves the transcript loadable → stdin EOF → clean exit rc=0
+#             → [P0-4, c_uzlczr]
 #             context-window frames in TWO states — low usage and
 #             near-full — each a fresh `seek acp` process driving one
 #             real session/prompt turn against a loopback fake GLM
@@ -152,7 +156,7 @@ echo "acp-smoke: building ./cmd/seek ..."
 # rpc-2 session; the seed pins the deterministic title/mtime assertions.
 SEED_ID="20260101-000000-abcdef0123456789"
 mkdir -p "$SMOKE_HOME/sessions"
-{ printf '{"schema_version":3,"id":"%s","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:01Z","model":"deepseek-v4.1-flash","cwd":"%s","turns":1}\n' "$SEED_ID" "$WS"
+{ printf '{"schema_version":3,"id":"%s","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:01Z","model":"deepseek-flash","cwd":"%s","turns":1}\n' "$SEED_ID" "$WS"
   printf '{"role":"user","content":"smoke history question"}\n'
 } > "$SMOKE_HOME/sessions/$SEED_ID.jsonl"
 cd "$LAUNCH" || fail "cd launch dir"
@@ -185,11 +189,14 @@ wait_for '"id":1' 'initialize' 30
 grep -q '"protocolVersion":1'        "$OUT" || fail 'initialize: protocolVersion != 1'
 grep -q '"agentCapabilities"'        "$OUT" || fail 'initialize: no agentCapabilities'
 grep -q '"image":true'               "$OUT" || fail 'initialize: promptCapabilities.image not advertised'
-# sessionCapabilities.list: object shape — `"list":{}` (presence IS the
-# advertisement; a boolean here would be schema-invalid).
-grep -q '"sessionCapabilities":{"list":{}}' "$OUT" \
-  || fail "initialize: sessionCapabilities.list not advertised as {} (got: $(grep '"id":1' "$OUT"))"
-echo "acp-smoke: initialize ok (protocolVersion=1, image + sessionCapabilities.list advertised)"
+# sessionCapabilities.list + .close: object shape — `"list":{}` and
+# `"close":{}` (presence IS the advertisement; a boolean here would be
+# schema-invalid). `close` is the c_qi3l36 addition: Paseo gates its
+# closeLoadedSession on exactly that field, so its absence kept every
+# close call from ever being made (29 in 14h, all -32601).
+grep -q '"sessionCapabilities":{"list":{},"close":{}}' "$OUT" \
+  || fail "initialize: sessionCapabilities.list+close not advertised as {} (got: $(grep '"id":1' "$OUT"))"
+echo "acp-smoke: initialize ok (protocolVersion=1, image + sessionCapabilities.list/close advertised)"
 
 # --- 1b. P1-3: protocolVersion is NEGOTIATED, not echoed ---------------------
 # Before card c_4pczu3 the server returned whatever integer the client sent,
@@ -488,6 +495,66 @@ grep -qF "acp: session switched id=$SID2" "$SMOKE_ERR" \
   || fail "second session's first prompt did not activate it (no switch line)"
 kill -0 "$SEEKPID" 2>/dev/null || fail 'second session: server died'
 echo "acp-smoke: two-session process ok (activation + per-session termination frame, read loop alive)"
+
+# --- 3h. session/close (c_qi3l36) ---------------------------------------------
+# Before this card seek neither advertised nor served session/close, so
+# every close a client sent came back -32601 and the session table grew
+# for the process lifetime (field: 144MB RSS after 7h23m). The probe
+# pins the four behaviours on the REAL binary, none of which needs an
+# LLM:
+#   a) close of a live session answers a RESULT (never -32601),
+#      and the entry leaves the table ("live sessions" stderr line);
+#   b) a prompt for the closed id answers a LOUD error naming the close
+#      (not the pre-P1-2 silent fallback onto the installed session);
+#   c) close of an id the backend never held is -32000 "unknown session"
+#      (the method is served — the id is what failed);
+#   d) close is not a tombstone: session/load of the seeded transcript
+#      still works, and so does closing it afterwards.
+# (probe ids 15-20; 1-14 and 21 are taken on main — see the
+# smoke-probe-ids pitfall.)
+rpc 15 session/close "{\"sessionId\":\"$SID2\"}"
+wait_for '"id":15,' 'session/close' 15
+grep '"id":15,' "$OUT" | grep -q '"result":{}' \
+  || fail "session/close must answer the empty result, got: $(grep '"id":15,' "$OUT")"
+grep '"id":15,' "$OUT" | grep -q 'method not handled' \
+  && fail 'session/close answered -32601 (still unhandled)'
+grep -qF "acp: session closed id=$SID2" "$SMOKE_ERR" \
+  || fail "session/close did not free the entry (no 'session closed' line)"
+echo "acp-smoke: session/close ok (result, entry freed)"
+
+rpc 16 session/prompt "{\"sessionId\":\"$SID2\",\"prompt\":[{\"type\":\"text\",\"text\":\"\"}]}"
+wait_for '"id":16,' 'prompt on a closed session' 15
+grep '"id":16,' "$OUT" | grep -q 'was closed' \
+  || fail "prompt after close must name the close, got: $(grep '"id":16,' "$OUT")"
+echo "acp-smoke: prompt on a closed id refused loudly (no silent resurrection)"
+
+rpc 17 session/close '{"sessionId":"no-such-session"}'
+wait_for '"id":17,' 'session/close(unknown id)' 15
+grep '"id":17,' "$OUT" | grep -q '"code":-32000' \
+  || fail "close of an unknown id must be -32000, got: $(grep '"id":17,' "$OUT")"
+grep '"id":17,' "$OUT" | grep -q 'unknown session' \
+  || fail "close of an unknown id must say so: $(grep '"id":17,' "$OUT")"
+echo "acp-smoke: session/close on an unknown id is a server error, not unknown-method"
+
+# The seeded transcript (probe 9's session/list entry) survives a close:
+# load it, close it, load it again.
+rpc 18 session/load "{\"sessionId\":\"$SEED_ID\",\"cwd\":\"$WS\",\"mcpServers\":[]}"
+wait_for '"id":18,' 'session/load(seeded)' 15
+if grep '"id":18,' "$OUT" | grep -q '"error"'; then
+  fail "session/load of the seeded transcript failed: $(grep '"id":18,' "$OUT")"
+fi
+rpc 19 session/close "{\"sessionId\":\"$SEED_ID\"}"
+wait_for '"id":19,' 'session/close(seeded)' 15
+grep '"id":19,' "$OUT" | grep -q '"result":{}' \
+  || fail "close of the loaded session failed: $(grep '"id":19,' "$OUT")"
+[ -f "$SMOKE_HOME/sessions/$SEED_ID.jsonl" ] \
+  || fail 'close deleted the transcript (it must free memory only)'
+rpc 20 session/load "{\"sessionId\":\"$SEED_ID\",\"cwd\":\"$WS\",\"mcpServers\":[]}"
+wait_for '"id":20,' 'session/load after close' 15
+if grep '"id":20,' "$OUT" | grep -q '"error"'; then
+  fail "session/load after close must still work (close is not a tombstone): $(grep '"id":20,' "$OUT")"
+fi
+echo "acp-smoke: close frees memory only (transcript loadable again after close)"
 
 # --- 4. stdin EOF → clean shutdown --------------------------------------------
 exec 3>&-

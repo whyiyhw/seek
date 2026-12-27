@@ -181,7 +181,7 @@
 #  主会话在主检出重跑 gate 自会落回该值。
 #  本次同时结清 ①+② 而非只抬 ①：合并闸是绝对字节数对 pin，留着 ② 不抬则闸
 #  恒红且无从 --force 之外落地（先例 c_vxh4ro 一次吸收 62 提交漂移，同姿势）。
-23690194
+23742656
 # 2026-12-03 c_tlkp4n 向下棘轮：−106288B（DELTA-added，32140336 → 32034048）。
 # 同路径非 -trimpath 实测（linux/amd64 CGO_ENABLED=0，本 worktree）：
 # 32228037B → 32121749B（−106288B）；-trimpath 交叉核：32150971B → 32048371B
@@ -428,3 +428,10 @@
 # 口径：等长短路径（/tmp/wg-sec/{base,upgr,fea2}）各构建一次（linux/amd64 CGO_ENABLED=0，
 # 非 -trimpath）：23794761B → 23870071B → 23881852B。抬 pin 23603103 → 23690194 后本分支
 # over 191,658B（预算 204,800B），与 main 今日同口径同水位。此后记账走 1.27.5 线。
+#
+# 2026-12-27 合并五张 ACP 卡（本次 delta +52,462B，只按 delta 抬 pin）：增量全在 Go 侧
+# ——/compact 动词 +17,001B（c_bhoej5）、思考流合帧 +6,647B（c_dyhkjm）、工具卡图像封顶
+# +12,438B（c_ibzxbo）、审批卡结构化 diff +3,757B（c_hqitww）、session/close +12,619B
+# （c_qi3l36）。同批两张页面卡的 +4,104B（c_7tnsay、c_3yepjb）不入 pin，照记前端预算。
+# 口径：同一条 28 字符路径上逐个 merge commit 构建（linux/amd64 CGO_ENABLED=0，非
+# -trimpath）：23890506B → 23942968B。抬 pin 23690194 → 23742656。

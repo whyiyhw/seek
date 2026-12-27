@@ -195,7 +195,7 @@ func ImageSinkFrom(ctx context.Context) func(ImageCandidate) // nil = 不附图
 |---|---|---|
 | **TUI** | `↳ read(shot.png)` 工具行之下一行暗色 `image attached · 1280x800 · 214 KiB`（或 not-attached 原因） | `update_agent.go` 处理 `ToolImageAttached`；replay 规则（§6） |
 | **`-p` / `--json`（butler）** | 主要受益者。新增一行 `{"type":"tool_image","id":<call>,"name":"read","path":…,"asset":…,"width":…,"height":…,"bytes":…,"attached":true}`（未附时只带 `"reason"`）。`tool_end` 字段集与内容不变；print 模式 stderr 一行 | `jsonLine` 加字段，**只增不改**。本仓 fold（`webfrontend_stream.go` `default: return nil`）已核实丢弃未知 type；**butler 自己的解析器未核实**（不在本仓） |
-| **ACP（Paseo / Zed）** | 工具卡的 `rawOutput` 照旧是文本。**c_a4k65o 起**另发图：该调用收尾 `tool_call_update` 之后，再发一条只带 `content` 的 `tool_call_update`，项为 `{"type":"content","content":{"type":"image","data":<资产 base64>,"mimeType":…}}`；`session/load` 从标记行 `from <tool> <callID>` 配对重建 | `cmd/seek/acp_toolimage.go`。原"不发"的依据（2026-11-19 Paseo 校验失败）查实是当年发了扁平 `{type:"content",text}`；嵌套形对 Paseo 0.21.1 内置的三代 zod 都合法 |
+| **ACP（Paseo / Zed）** | 工具卡的 `rawOutput` 照旧是文本。**c_a4k65o 起**另发图：该调用收尾 `tool_call_update` 之后，再发一条只带 `content` 的 `tool_call_update`，项为 `{"type":"content","content":{"type":"image","data":<base64，≤256 KiB>,"mimeType":…}}`；`session/load` 从标记行 `from <tool> <callID>` 配对重建 | `cmd/seek/acp_toolimage.go`。原"不发"的依据（2026-11-19 Paseo 校验失败）查实是当年发了扁平 `{type:"content",text}`；嵌套形对 Paseo 0.21.1 内置的三代 zod 都合法 |
 | **serve / web** | 子进程是 `seek -p --json`（`internal/controlplane/executor.go`），工具卡显示 `tool_end` 文本；`tool_image` 行被忽略（是否安全忽略需核 `webfrontend_stream.go`）。Web 在 v8 §10 冻结期，**不加缩略图** | 无（冻结期后可用资产面显示缩略图） |
 | **子代理** | 子 agent 用自己的模型判能力（路由可能换车道） | 已补 `ImageLoader` + `ToolImages` + `ToolImageStore`（`subagentRunnerOpts`）。资产库与父会话同项目共享 |
 | **autopilot / goal** | 走同一 agent loop，无特殊处理 | 无 |

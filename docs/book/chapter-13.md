@@ -357,12 +357,14 @@ OpenAI / DeepSeek 的 chat completions 协议里，`finish_reason` 可以是 `"s
 // pkg/agent/agent.go
 if finish == "length" {
     out <- ErrorEvent{Err: fmt.Errorf(
-        "agent: response truncated (finish_reason=length, max_tokens=%d) — use /compact to free context or ask me to continue",
+        "agent: response truncated (finish_reason=length, max_tokens=%d) — the answer above is incomplete; say \"continue\" to carry on from here, or start a new conversation if the context is full",
         a.cfg.MaxTokens)}
 }
 ```
 
-把 `length` 当作 `ErrorEvent` 发到 TUI，让用户看到"截断了"的明确信息，附带建议（继续 / compact）。
+把 `length` 当作 `ErrorEvent` 发到 TUI，让用户看到"截断了"的明确信息，附带建议（继续 / 开新会话）。
+
+> **文案修订（c_bhoej5）**：最初这句建议是「use /compact to free context or ask me to continue」。问题不在建议本身，而在**它说给谁听**：这段文字由所有车道共用，`/compact` 却只在 TUI 存在——ACP（Paseo）的命令清单里只有 skill，用户被告知去按一个客户端没有的按钮，而窗口已经到了 100%。改动两半：ACP 车道现在受理 `/compact` 作为 prompt 前缀（就地压缩、不占模型回合，见 [guide-zed.md](../guide-zed.md) §5.3），共用文案则改成两个**所有车道都成立**的动作——「说 continue」或「开新会话」。这条规则是通用的：可执行提示是跨车道契约。
 
 > **坑 #16：API 协议里的非 `stop` 完成原因都要显式处理，否则会变成静默截断**
 >

@@ -138,6 +138,7 @@ func (b *acpBackend) setEffort(st *acpSession, installed bool, value string) (ac
 		return acp.SetConfigOptionResult{}, fmt.Errorf("unknown effort value %q (want off|high|max)", value)
 	}
 	st.effort = effort
+	st.unsaved = true
 	if st.sess != nil {
 		st.sess.Effort = effort
 	}

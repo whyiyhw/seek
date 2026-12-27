@@ -127,3 +127,50 @@ func TestUnified_EmptyNew(t *testing.T) {
 		t.Errorf("expected deletion to empty: %s", out)
 	}
 }
+
+// ---- Halves: the ACP diff block's {oldText,newText} pair ------------------
+
+func TestHalves(t *testing.T) {
+	for name, tc := range map[string]struct{ before, after, old, new string }{
+		"change":                        {"keep\nold\n", "keep\nnew\n", "keep\nold", "keep\nnew"},
+		"insertion":                     {"a\n", "a\nb\n", "a", "a\nb"},
+		"deletion":                      {"a\nb\n", "a\n", "a\nb", "a"},
+		"blank line added":              {"a\nb\n", "a\n\nb\n", "a\nb", "a\n\nb"},
+		"blank line removed":            {"a\n\nb\n", "a\nb\n", "a\n\nb", "a\nb"},
+		"moved line":                    {"check\nrun\n", "run\ncheck\n", "check\nrun", "run\ncheck"},
+		"line that looks like a header": {"-- keep me\n", "-- changed\n", "-- keep me", "-- changed"},
+	} {
+		old, new_, ok := Halves(Unified(tc.before, tc.after, "f.go"))
+		if !ok || old != tc.old || new_ != tc.new {
+			t.Errorf("%s: Halves = (%q, %q, %v), want (%q, %q, true)", name, old, new_, ok, tc.old, tc.new)
+		}
+	}
+}
+
+func TestHalves_EveryHunkIsIncluded(t *testing.T) {
+	var before, after strings.Builder
+	for i := 0; i < 40; i++ {
+		b, a := "ctx\n", "ctx\n"
+		if i == 2 || i == 30 {
+			b, a = "OLD\n", "NEW\n"
+		}
+		before.WriteString(b)
+		after.WriteString(a)
+	}
+	udiff := Unified(before.String(), after.String(), "f.go")
+	if strings.Count(udiff, "@@ -") != 2 {
+		t.Fatalf("fixture must produce two hunks: %s", udiff)
+	}
+	old, new_, ok := Halves(udiff)
+	if !ok || strings.Count(old, "OLD") != 2 || strings.Count(new_, "NEW") != 2 || strings.Contains(old+new_, "@@") {
+		t.Errorf("halves = (%q, %q, %v)", old, new_, ok)
+	}
+}
+
+func TestHalves_NoChangeLines(t *testing.T) {
+	for _, body := range []string{"", "--- a/f.go\n+++ b/f.go\n", "@@ -1,1 +1,1 @@\n keep\n"} {
+		if _, _, ok := Halves(body); ok {
+			t.Errorf("body %q reported a change", body)
+		}
+	}
+}

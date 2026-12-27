@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/whyiyhw/seek/internal/acp"
+	"github.com/whyiyhw/seek/internal/diff"
 	"github.com/whyiyhw/seek/internal/permission"
 )
 
@@ -118,8 +119,24 @@ func acpPermToolKind(k permission.Kind) string {
 }
 
 // acpPermToolContent carries the machine-readable detail (command / path /
-// diff) as the toolCall's text content — the analogue of the JSONL
-// card's command/diff fields.
+// diff) as the toolCall's content — the analogue of the JSONL card's
+// command/diff fields.
+//
+// Edit (and any write that arrives with a diff) sends the STRUCTURED
+// `{type:"diff", path, oldText, newText}` block, the same shape
+// acpToolContent puts on tool_call_update frames (card c_hqitww). It
+// replaced a plain-text block holding the unified diff, and that change
+// is load-bearing: Paseo's approval card maps the toolCall through the
+// same buildEditToolDetail as a tool card (acp-agent.js mapToolDetail),
+// which reads oldText/newText ONLY from a type=="diff" block
+// (extractDiffContent) and otherwise treats `textContent` — every text
+// block, newline-joined — as the raw `unifiedDiff` string. So the old
+// content (one text block with the path, one with the unified diff)
+// arrived as a single block of prose whose first line was the bare path
+// sitting above a `--- a/x` header; the client rendered it as text.
+//
+// The halves come from diff.Halves, because the block carries a pair, not a
+// patch. internal/diff caps a patch at 8 hunks, so a longer edit is a PREVIEW.
 func acpPermToolContent(a permission.Action) []acp.ToolCallContentWrap {
 	wrap := func(text string) acp.ToolCallContentWrap {
 		return acp.ToolCallContentWrap{Type: "content", Content: acp.ContentBlock{Type: "text", Text: text}}
@@ -128,9 +145,15 @@ func acpPermToolContent(a permission.Action) []acp.ToolCallContentWrap {
 	case permission.KindBash:
 		return []acp.ToolCallContentWrap{wrap(a.Command)}
 	case permission.KindWrite, permission.KindEdit:
-		if a.Display.Diff != "" {
+		old, new, ok := diff.Halves(a.Display.Diff)
+		if old != new {
+			return []acp.ToolCallContentWrap{acp.DiffBlock(a.Path, old, new)}
+		}
+		if ok { // a blank line in an empty file: only the patch shows it
 			return []acp.ToolCallContentWrap{wrap(a.Path), wrap(a.Display.Diff)}
 		}
+		// No diff on the action (write, which never reads the target's
+		// current bytes): the path is the only detail there is.
 		return []acp.ToolCallContentWrap{wrap(a.Path)}
 	case permission.KindMCP:
 		return []acp.ToolCallContentWrap{wrap("mcp:" + a.Display.MCPServer + "/" + a.Display.MCPTool)}

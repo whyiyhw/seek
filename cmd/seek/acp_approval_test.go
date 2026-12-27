@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/whyiyhw/seek/internal/acp"
+	"github.com/whyiyhw/seek/internal/diff"
 	"github.com/whyiyhw/seek/internal/permission"
 )
 
@@ -122,6 +123,24 @@ func (h *acpApprovalHarness) answerPermission(t *testing.T, optionID string) {
 
 func acpBashAction() permission.Action {
 	return permission.Action{Kind: permission.KindBash, Command: "echo hi"}
+}
+
+// answerPermissionFrame answers an ALREADY-READ frame — the shape a test
+// needs when it inspects the frame before replying (nextFrame consumes
+// the channel, so answerPermission would wait for a frame that already
+// arrived and deadlock until the permission timeout denies).
+func (h *acpApprovalHarness) answerPermissionFrame(t *testing.T, m map[string]json.RawMessage, optionID string) {
+	t.Helper()
+	if string(m["method"]) != `"session/request_permission"` {
+		t.Fatalf("method = %s, want session/request_permission", m["method"])
+	}
+	_ = h.enc.Encode(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      json.RawMessage(m["id"]),
+		"result": map[string]any{
+			"outcome": map[string]any{"outcome": "selected", "optionId": optionID},
+		},
+	})
 }
 
 // checkAsync runs policy.Check in the background (the ask inside it
@@ -307,7 +326,131 @@ func TestACPApproval_KindMapping(t *testing.T) {
 		t.Errorf("memory kind = %q", k)
 	}
 	c := acpPermToolContent(permission.Action{Kind: permission.KindBash, Command: "git status"})
-	if len(c) != 1 || c[0].Content.Text != "git status" {
+	if len(c) != 1 || c[0].Type != "content" || c[0].Content.Text != "git status" {
 		t.Errorf("bash content = %+v", c)
+	}
+}
+
+// TestACPApproval_EditsCarryStructuredDiff pins acceptance ① of card
+// c_hqitww: an edit's approval toolCall.content carries a type=="diff"
+// block with non-empty oldText AND newText — never the plain-text
+// unified diff it used to. Paseo's approval card reads oldText/newText
+// only from that block (extractDiffContent) and renders a coloured
+// add/remove view from it; a text block degrades to one block of prose.
+func TestACPApproval_EditsCarryStructuredDiff(t *testing.T) {
+	udiff := "--- a/x.go\n+++ b/x.go\n@@ -1,3 +1,3 @@\n keep\n-old line\n+new line\n"
+	c := acpPermToolContent(permission.Action{
+		Kind: permission.KindEdit, Path: "x.go",
+		Display: permission.Display{Diff: udiff},
+	})
+	if len(c) != 1 {
+		t.Fatalf("edit content = %+v, want exactly one diff block (it carries the path itself)", c)
+	}
+	b := c[0]
+	if b.Type != "diff" || b.Path != "x.go" {
+		t.Fatalf("edit content block = %+v, want {type:diff, path:x.go}", b)
+	}
+	if b.OldText == "" || b.NewText == nil || *b.NewText == "" {
+		t.Fatalf("edit diff halves: oldText=%q newText=%v — both must be non-empty for the client to colourise", b.OldText, b.NewText)
+	}
+	// Halves, not the patch: headers go, the unchanged lines stay in both.
+	if b.OldText != "keep\nold line" || *b.NewText != "keep\nnew line" {
+		t.Errorf("halves = %q → %q", b.OldText, *b.NewText)
+	}
+	// A pure deletion still has to render as a deletion: newText is
+	// REQUIRED on the schema's diff block, so an emptied range sends ""
+	// rather than dropping the key.
+	del := acpPermToolContent(permission.Action{
+		Kind: permission.KindEdit, Path: "x.go",
+		Display: permission.Display{Diff: "--- a/x.go\n+++ b/x.go\n@@ -1,1 +0,0 @@\n-gone\n"},
+	})
+	if len(del) != 1 || del[0].NewText == nil || *del[0].NewText != "" {
+		t.Fatalf("deletion content = %+v, want newText:\"\" (a present, empty newText)", del)
+	}
+	// Write has no diff on the action (it never reads the target), so
+	// the fallback stays the path text block.
+	w := acpPermToolContent(permission.Action{Kind: permission.KindWrite, Path: "/tmp/a.txt"})
+	if len(w) != 1 || w[0].Type != "content" || w[0].Content.Text != "/tmp/a.txt" {
+		t.Errorf("write content = %+v", w)
+	}
+	// A diff that carries no change line at all must not fabricate an
+	// empty diff block (a client would render a zero-line edit).
+	if e := acpPermToolContent(permission.Action{
+		Kind: permission.KindEdit, Path: "x.go",
+		Display: permission.Display{Diff: "--- a/x.go\n+++ b/x.go\n"},
+	}); len(e) != 1 || e[0].Type != "content" {
+		t.Errorf("changeless diff → %+v, want the path text fallback", e)
+	}
+}
+
+// What the human sees must differ whenever the file will: a moved line and a
+// blank line used to arrive as two equal halves, i.e. as "no change".
+func TestACPApproval_EveryEditShowsADifference(t *testing.T) {
+	for name, tc := range map[string]struct{ before, after, want string }{
+		"moved line":         {"check()\nrun()\n", "run()\ncheck()\n", "diff"},
+		"blank line added":   {"a\nb\n", "a\n\nb\n", "diff"},
+		"blank line removed": {"a\n\nb\n", "a\nb\n", "diff"},
+		// Nothing around it: both halves are empty, only the patch can tell.
+		"only a blank line": {"", "\n", "content"},
+	} {
+		udiff := diff.Unified(tc.before, tc.after, "x.go")
+		c := acpPermToolContent(permission.Action{
+			Kind: permission.KindEdit, Path: "x.go",
+			Display: permission.Display{Diff: udiff},
+		})
+		last := c[len(c)-1]
+		switch {
+		case last.Type != tc.want:
+			t.Errorf("%s: type = %q, want %q", name, last.Type, tc.want)
+		case last.Type == "diff" && last.OldText == *last.NewText:
+			t.Errorf("%s: both halves are %q", name, last.OldText)
+		case last.Type == "content" && last.Content.Text != udiff:
+			t.Errorf("%s: text = %q, want the patch", name, last.Content.Text)
+		}
+	}
+}
+
+// TestACPApproval_EditFrameHasDiffBlock drives the whole ask lane over
+// real pipes and asserts on the ACTUAL session/request_permission frame:
+// a JSON-shaped `content` array is one thing, but only the encoded frame
+// proves the key elision (omitzero on the text variant, the required
+// newText on the diff one) came out right.
+func TestACPApproval_EditFrameHasDiffBlock(t *testing.T) {
+	h := newACPApprovalHarness(t, 5*time.Second)
+	outside := filepath.Join(t.TempDir(), "x.go")
+	res := h.checkAsync(permission.Action{
+		Kind: permission.KindEdit, Path: outside,
+		Display: permission.Display{Diff: "--- a/x.go\n+++ b/x.go\n@@ -1,1 +1,1 @@\n-a\n+b\n"},
+	})
+	m := h.nextFrame(t)
+	var p struct {
+		ToolCall struct {
+			Content []map[string]any `json:"content"`
+		} `json:"toolCall"`
+	}
+	if err := json.Unmarshal(m["params"], &p); err != nil {
+		t.Fatalf("permission params: %v", err)
+	}
+	if len(p.ToolCall.Content) != 1 {
+		t.Fatalf("content = %v, want one block", p.ToolCall.Content)
+	}
+	b := p.ToolCall.Content[0]
+	if b["type"] != "diff" || b["path"] != outside {
+		t.Fatalf("content[0] = %v, want {type:diff, path:%s}", b, outside)
+	}
+	if s, _ := b["oldText"].(string); s != "a" {
+		t.Errorf("oldText = %v, want \"a\"", b["oldText"])
+	}
+	if s, ok := b["newText"].(string); !ok || s != "b" {
+		t.Errorf("newText = %v (type %T), want \"b\" present as a JSON string", b["newText"], b["newText"])
+	}
+	// The text variant of the same wire type must keep its exact two
+	// keys — an extra diff field would break the client's union match.
+	if _, ok := b["content"]; ok {
+		t.Error("diff block must not carry the text variant's content key")
+	}
+	h.answerPermissionFrame(t, m, acp.OptionRejectOnce)
+	if err := <-res; !errors.Is(err, permission.ErrDenied) {
+		t.Fatalf("Check after reject_once = %v, want ErrDenied", err)
 	}
 }
