@@ -1,0 +1,26 @@
+v0.18.2 — a security release. Skill downloads can no longer touch files outside their folders, `go` and `git` commands that run unasked no longer pick up programs from the project through your `PATH`, and seek is built with patched Go libraries.
+
+Everyone should upgrade: v0.18.1 and earlier are affected, in the interactive UI, `seek -p`, `seek acp` and plan mode. `seek --upgrade` installs this release.
+
+Security fixes:
+
+- **A skill download could move, delete or overwrite your files.** `skill_fetch` runs without asking, in plan mode too. The folder the model names inside a repository, links in that repository, the skill's name, and a linked install record could all lead outside seek's own folders. All of these are now refused or dropped. Links that stay inside a skill keep working.
+- **Programs inside the project could run without a question.** If a folder of the project is on your `PATH`, the `go` commands that run unasked, and the `git` that seek starts itself, could pick up programs from it. They now look for their helper programs on a `PATH` without the project's folders. If `go` itself comes from the project, the command needs your approval; if `git` does, seek refuses to run it. The macOS sandbox launcher, `env` for editor terminals and Windows' `cmd.exe` are started from fixed paths. Commands you approve keep your own `PATH`.
+- **Patched libraries.** Built with Go 1.27.5 and `golang.org/x/net` v0.65.0. `govulncheck` found five published vulnerabilities that seek's code reaches in v0.18.1; it finds none in this release for Linux, macOS or Windows.
+
+Behaviour changes:
+
+- If the first `git` on your `PATH` lies inside the project, seek does not run it, even if another `git` comes later on the `PATH`. The error message says why.
+- If the first `go` on your `PATH` lies inside the project, commands such as `go vet` now need your approval.
+- A skill's name must be a plain folder name. Names with a path in them are refused.
+
+Prefix cache: tool schemas, descriptions and the system prompt are unchanged.
+
+Verification: `go test -race ./...` passes on Linux, macOS and Windows in CI. Each new protection was switched off in turn, and a test caught every one except the fixed path of Windows' `cmd.exe`, which was not checked that way.
+
+Known limitations:
+
+- The permission rules are guardrails, not a security boundary. For code or prompts you don't trust, use a container without secrets.
+- Links and names can no longer lead a downloaded skill out of its folder, but its text is still instructions for the model. Read a skill before you use it.
+
+Binary size (darwin/arm64, `-trimpath -ldflags "-s -w"`): 15,997,122 B with Go 1.27.5, +49,968 B vs v0.18.1 with Go 1.27.3.
