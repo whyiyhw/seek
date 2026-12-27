@@ -803,6 +803,8 @@
                border: 1px solid var(--seek-line); border-radius: 8px; padding: 4px 8px;
                font-size: 12px; color: var(--seek-fg); pointer-events: none;
                white-space: nowrap; }
+  /* 键盘游标（hit rect）的焦点指示器：SVG 子元素上 outline 各家渲染不一，用 stroke 画框 */
+  #trend-plot rect[tabindex]:focus-visible { stroke: var(--seek-line-focus); stroke-width: 2; }
 
   #settings { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
               z-index: 41; display: none; flex-direction: column; overflow: hidden;
@@ -4970,7 +4972,7 @@ async function loadTrend() {
     renderTrend();
   } catch (e) {
     trend.data = null;
-    paneHint(trendPlot, 'stats/trend 失败：' + e.message);
+    trendHint('stats/trend 失败：' + e.message, trendPlot.contains(document.activeElement));
   } finally {
     trend.busy = false;
     if (trend.win !== win) loadTrend();   // 期间换过窗口：补拉一次
@@ -4983,11 +4985,25 @@ function svgEl(tag, attrs) {
   return el;
 }
 
+// 趋势卡被整块换成提示（空态 / 拉取失败）时，键盘游标若正持有焦点，把焦点还给
+// 当前窗口钮——不然掉回 body，Tab 得从页首重来。held 由调用方给：renderTrend 的
+// 空态分支走到时 replaceChildren 已经做过了，activeElement 已不是游标。
+function trendHint(text, held) {
+  paneHint(trendPlot, text);
+  if (held) trendTools.querySelector('.tbtn.on').focus();
+}
+
 function renderTrend() {
   const pts = trend.data || [];
+  // 重绘（resize / 切窗口）会换掉整棵 svg：键盘游标若正持有焦点，记下它停在第几个
+  // 点，画完还回去。位置读旧 rect 的 aria-valuenow 而不是 data-cur——后者在「焦点
+  // 还在、鼠标划出」时已被 hide() 置成 -1。
+  const prevSvg = trendPlot.querySelector('svg');
+  const prevHit = prevSvg && prevSvg.querySelector('rect[tabindex]');
+  const keep = prevHit && prevSvg.contains(document.activeElement) ? Number(prevHit.getAttribute('aria-valuenow')) - 1 : -1;
   trendPlot.replaceChildren();
   if (!pts.length) {
-    return paneHint(trendPlot, '还没有历史会话，先跑几个会话再来看');
+    return trendHint('还没有历史会话，先跑几个会话再来看', keep >= 0);
   }
   const BAND = 38, R = 4, T = 4, B = 12, LAB = 16;
   const H = T + BAND * 3 + B;
@@ -4999,8 +5015,18 @@ function renderTrend() {
     { cls: '', label: '成本', v: p => p.cost_usd || 0, f: fmtUSD },   // fmtUSD 自带 $：标签别再写 '$'
     { cls: 'cache', label: '缓存', v: p => (p.hit_ratio || 0) * 100, f: v => v.toFixed(0) + '%' },
   ];
-  const svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H,
-    role: 'img', 'aria-label': '近 ' + pts.length + ' 个会话的 tokens / 成本 / 缓存命中趋势' });
+  // 1.1.1 文本替代：role=img 把图内 <text>（峰值标签等）挡在可访问树外，读屏
+  // 只拿得到一句名字，所以图形整体下沉到内层 <g role="img">：aria-label 给
+  // 名字，<desc> 给三条线各一句首/末/峰摘要，aria-describedby 显式指过去（不赌
+  // 读屏会不会映射 <desc>）；逐点数值走下方的键盘游标。role=img 只挂内层 <g>、
+  // 不挂 svg 根——它令后代对读屏不存在，「可聚焦后代豁免」各家不一，游标必须
+  // 留在它外面。名字不写 <title>：浏览器会把 svg 的 <title> 当原生 tooltip，
+  // 悬停时与 #trend-tip 出双气泡。
+  const alt = '近 ' + pts.length + ' 个会话的 tokens / 成本 / 缓存命中趋势';
+  const svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H });
+  const pic = svgEl('g', { role: 'img', 'aria-label': alt, 'aria-describedby': 'trend-desc' });
+  const desc = svgEl('desc', { id: 'trend-desc' });
+  pic.appendChild(desc);
   const guides = [];
   rows.forEach((row, ri) => {
     const y0 = T + BAND * ri + LAB, y1 = T + BAND * (ri + 1) - 2;
@@ -5008,52 +5034,78 @@ function renderTrend() {
     let max = row.cls === 'cache' ? 100 : Math.max.apply(null, vals);
     if (!(max > 0)) max = 1;
     const y = v => y1 - ((y1 - y0) * Math.min(Math.max(v, 0), max)) / max;
-    svg.appendChild(svgEl('line', { x1: 0, y1: y1, x2: W - R, y2: y1, class: 'axis' }));
+    pic.appendChild(svgEl('line', { x1: 0, y1: y1, x2: W - R, y2: y1, class: 'axis' }));
     const name = svgEl('text', { x: 0, y: T + BAND * ri + 11, class: 'tlab' });
     name.textContent = row.label + ' ' + row.f(Math.max.apply(null, vals));
-    svg.appendChild(name);
+    pic.appendChild(name);
     const d = pts.map((p, i) => x(i) + ',' + y(row.v(p))).join(' ');
     if (pts.length > 1) {
-      svg.appendChild(svgEl('polyline', { points: d, class: 'tline ' + row.cls }));
+      pic.appendChild(svgEl('polyline', { points: d, class: 'tline ' + row.cls }));
     }
     if (pts.length <= 60) {
       pts.forEach((p, i) => {
-        svg.appendChild(svgEl('circle', { cx: x(i), cy: y(row.v(p)), r: 1.8,
+        pic.appendChild(svgEl('circle', { cx: x(i), cy: y(row.v(p)), r: 1.8,
           class: 'tdot ' + row.cls }));
       });
     }
     guides.push(svgEl('line', { x1: x(0), y1: y0, x2: x(0), y2: y1, class: 'tguide',
       visibility: 'hidden' }));
-    svg.appendChild(guides[guides.length - 1]);
+    pic.appendChild(guides[guides.length - 1]);
   });
   const day = fmtDay;
   const xl = svgEl('text', { x: 0, y: H - 2, class: 'tlab' });
   xl.textContent = day(pts[0].at);
-  svg.appendChild(xl);
+  pic.appendChild(xl);
   if (pts.length > 1) {
     const xr = svgEl('text', { x: W - R, y: H - 2, class: 'tlab', 'text-anchor': 'end' });
     xr.textContent = day(pts[pts.length - 1].at);
-    svg.appendChild(xr);
+    pic.appendChild(xr);
   }
   if (pts.length === 1) {
     const one = svgEl('text', { x: plotW / 2, y: H - 2, class: 'tlab', 'text-anchor': 'middle' });
     one.textContent = '只有 1 个会话，折线需要 ≥2 个点';
-    svg.appendChild(one);
+    pic.appendChild(one);
   }
+
+  // <desc> 正文：时间范围 + 三条线各一句 首 / 末 / 峰（峰并列取最早）。单点没有
+  // 趋势可言，只报值。
+  const last = pts.length - 1;
+  desc.textContent = (last ? '时间范围 ' + day(pts[0].at) + ' 至 ' + day(pts[last].at)
+      + '，每条线依次为 首 / 末 / 峰值（峰值日期）。' : '仅 1 个会话（' + day(pts[0].at) + '）。')
+    + rows.map(r => {
+      const vs = pts.map(r.v);
+      let pk = 0;
+      vs.forEach((v, i) => { if (v > vs[pk]) pk = i; });
+      return last ? r.label + '：' + r.f(vs[0]) + ' / ' + r.f(vs[last]) + ' / ' + r.f(vs[pk])
+          + '（' + day(pts[pk].at) + '）'
+        : r.label + ' ' + r.f(vs[0]);
+    }).join('；') + '。聚焦图上后用左右方向键逐点查看。';
 
   // 悬停层：透明 rect + 最近点反算；guide 线与 tooltip 同步。data-cur 是
   // 交付给无头验收的观察位（命中索引），绘制细节不靠它。
   const tip = document.createElement('div');
   tip.id = 'trend-tip';
+  tip.setAttribute('role', 'status');   // 2.1.1：键盘驱动时读屏逐点播报读数
   tip.hidden = true;
+  // 2.1.1 键盘可达：同一块 hit rect 进 tab 序，←/→（↑/↓ 同义）与 Home/End 驱动
+  // show(i)。role=slider 是冲着读屏选的：浏览模式把方向键留给虚拟光标，只有
+  // 滑块类控件能让 NVDA/JAWS 这类读屏自动切到焦点模式、把按键放行给页面；
+  // valuenow 从 1 起，读出来是「第几个点」。
   const hit = svgEl('rect', { x: 0, y: T, width: plotW, height: H - T - B,
-    fill: 'transparent' });
+    fill: 'transparent', tabindex: '0', role: 'slider', 'aria-label': '趋势数据点',
+    'aria-valuemin': '1', 'aria-valuemax': String(pts.length), 'aria-valuenow': '1' });
+  // 游标起点：同一张图里续着最后悬停 / 键盘停过的点；重绘带过来的旧序号要
+  // 按新窗口钳位（切到更窄的窗口时点数会变少，越界即崩）。
+  let cur = Math.min(Math.max(keep, 0), last);
   const show = i => {
+    cur = i;
     const p = pts[i];
     const when = fmtWhen(p.at);
+    // 先让 live region 进树、再改文案：隐藏态下写入的内容，部分读屏/浏览器组合
+    // 不当作 live 变更播报（首条读数会丢）。同一 tick 内完成，没有闪烁。
+    tip.hidden = false;
     tip.textContent = (p.sid || '').slice(0, 8) + ' · ' + when + ' · '
       + rows.map(r => r.label + ' ' + r.f(r.v(p))).join(' · ');
-    tip.hidden = false;
     const left = Math.min(Math.max(x(i) - 40, 0), Math.max(W - 210, 0));
     tip.style.left = left + 'px';
     tip.style.top = '2px';
@@ -5063,6 +5115,12 @@ function renderTrend() {
       g.setAttribute('visibility', 'visible');
     });
     svg.setAttribute('data-cur', String(i));
+    hit.setAttribute('aria-valuenow', String(i + 1));
+  };
+  const hide = () => {
+    tip.hidden = true;
+    guides.forEach(g => g.setAttribute('visibility', 'hidden'));
+    svg.setAttribute('data-cur', '-1');
   };
   hit.addEventListener('pointermove', ev => {
     const rect = svg.getBoundingClientRect();
@@ -5073,16 +5131,25 @@ function renderTrend() {
     }
     show(best);
   });
-  hit.addEventListener('pointerleave', () => {
-    tip.hidden = true;
-    guides.forEach(g => g.setAttribute('visibility', 'hidden'));
-    svg.setAttribute('data-cur', '-1');
+  hit.addEventListener('pointerleave', hide);
+  hit.addEventListener('focus', () => show(cur));
+  hit.addEventListener('blur', hide);
+  hit.addEventListener('keydown', ev => {
+    let i = cur;
+    if (ev.key === 'ArrowRight' || ev.key === 'ArrowUp') i = Math.min(cur + 1, last);
+    else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowDown') i = Math.max(cur - 1, 0);
+    else if (ev.key === 'Home') i = 0;
+    else if (ev.key === 'End') i = last;
+    else return;
+    ev.preventDefault();
+    show(i);
   });
   svg.setAttribute('data-n', String(pts.length));
   svg.setAttribute('data-cur', '-1');
-  svg.appendChild(hit);
+  svg.append(pic, hit);   // 图形在下、游标在上：role=img 的 <g> 与可聚焦 rect 是兄弟
   trendPlot.appendChild(tip);
   trendPlot.appendChild(svg);
+  if (keep >= 0) hit.focus();
 }
 
 window.addEventListener('resize', () => {
