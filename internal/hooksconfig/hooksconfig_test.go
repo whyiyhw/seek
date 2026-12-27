@@ -150,10 +150,7 @@ func TestStaticCheck_SkipsBadShell(t *testing.T) {
 }
 
 func TestStaticCheck_DefaultsToDefaultChecker(t *testing.T) {
-	// nil checker shouldn't panic — it picks DefaultSyntaxChecker.
-	// Use a trivially-good command so we don't depend on bash being
-	// installed; if bash is missing the checker returns an err but
-	// won't panic, satisfying the test name's intent.
+	// If bash is missing the checker returns an error but must not panic.
 	cfg := Config{PreTool: []Hook{{Name: "x", Command: "true"}}}
 	defer func() {
 		if r := recover(); r != nil {
@@ -173,8 +170,6 @@ func TestSha256Hex_Stable(t *testing.T) {
 		t.Errorf("hex len: %d", len(a))
 	}
 }
-
-// ---- TrustStore ----
 
 func TestTrustStore_FreshIsEmpty(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "trust.json")
@@ -224,8 +219,6 @@ func TestTrustStore_Reset(t *testing.T) {
 		t.Errorf("Reset should clear trust")
 	}
 }
-
-// ---- AuditLog ----
 
 func TestAuditLog_Append(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "audit.jsonl")
@@ -299,8 +292,6 @@ func TestAverageDurationByHook(t *testing.T) {
 		t.Errorf("b avg: got %v want 50", avg["b"])
 	}
 }
-
-// ---- Gate ----
 
 type fakePrompt struct {
 	answer  bool
@@ -379,7 +370,6 @@ command = "echo p"
 	if len(cfg.PreTool) != 1 {
 		t.Fatalf("expected 1 hook after approval, got %d (warnings: %v)", len(cfg.PreTool), warnings)
 	}
-	// Same SHA -> should NOT re-prompt
 	prompt2 := &fakePrompt{answer: false}
 	_, _ = Gate(filepath.Join(dir, "user.toml"), projPath, "/abs/proj", store, prompt2, func(string) error { return nil })
 	if atomic.LoadInt32(&prompt2.called) != 0 {
@@ -449,10 +439,7 @@ command = "true"
 }
 
 func TestGate_NoBashExecBeforeTrust(t *testing.T) {
-	// The PRD says "trust 询问之前**不会**调用任何 bash -c". The Gate path is
-	// supposed to never call a syntax checker before trust completes.
-	// We verify this by passing a checker that records calls and
-	// asserting the recorder is empty when trust is refused.
+	// No syntax checker (bash) may run before trust completes.
 	dir := t.TempDir()
 	projPath := filepath.Join(dir, "project.toml")
 	writeFile(t, projPath, `[[pre_tool]]
@@ -471,8 +458,6 @@ command = "true"
 		t.Errorf("syntax checker (bash -n) called %d times before/after trust refusal; want 0", called.Load())
 	}
 }
-
-// ---- Summarize ----
 
 func TestSummarize_OrderAndSkipReason(t *testing.T) {
 	cfg, _ := DecodeBytes([]byte(sampleTOML), SourceUser)
@@ -498,8 +483,6 @@ func TestSortByName(t *testing.T) {
 	}
 }
 
-// ---- time round trip sanity ----
-
 func TestAuditLog_TimestampUsesClock(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "audit.jsonl")
 	a, _ := NewAuditLog(p)
@@ -512,8 +495,6 @@ func TestAuditLog_TimestampUsesClock(t *testing.T) {
 		t.Errorf("clock not honored: %q", entries[0].TS)
 	}
 }
-
-// ---- P3 observer events (feature-orchestration §6 D15) ----
 
 const sampleP3TOML = `
 [[subagent_start]]
@@ -612,11 +593,6 @@ func TestSummarize_IncludesP3EventsInOrder(t *testing.T) {
 	}
 }
 
-// TestAuditEntry_SubagentSIDWireShape: subagent_sid is omitempty — a
-// row without it marshals exactly like the pre-M-O3.1 wire shape
-// (web W4.6's hooks/audit/tail re-marshals these entries into RPC
-// results; old rows must not grow the key), and a row with it keeps
-// the documented spelling.
 func TestAuditEntry_SubagentSIDWireShape(t *testing.T) {
 	old, err := json.Marshal(AuditEntry{TS: "t", Event: EventPreTool, Hook: "h", SessionID: "s"})
 	if err != nil {
@@ -641,8 +617,6 @@ func TestAuditEntry_SubagentSIDWireShape(t *testing.T) {
 		t.Errorf("round-trip drifted: %+v", back)
 	}
 }
-
-// ---- pre_prompt_inject (feature-hooks-injection §4.5, M-O3.2) ----
 
 const sampleInjectTOML = `
 [[pre_prompt_inject]]
@@ -788,10 +762,6 @@ command = "true"
 	}
 }
 
-// TestAuditEntry_InjectedBytesWireShape: injected_bytes is omitempty —
-// rows from every other event marshal exactly like the pre-M-O3.2 wire
-// shape (web W4.6's reader must not see the key), and inject rows keep
-// the documented spelling.
 func TestAuditEntry_InjectedBytesWireShape(t *testing.T) {
 	old, err := json.Marshal(AuditEntry{TS: "t", Event: EventPreTool, Hook: "h", SessionID: "s"})
 	if err != nil {

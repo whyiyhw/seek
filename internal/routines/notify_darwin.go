@@ -10,16 +10,6 @@ import (
 	"time"
 )
 
-// DefaultNotifier on macOS shells out to osascript with the
-// `display notification` AppleScript command. Renders as a
-// Notification Center banner — no popup window, no focus
-// stealing, no PowerShell wartiness.
-//
-// Both title + body are AppleScript-quoted (double-quotes
-// escaped) so a prompt containing quotes doesn't break the
-// script. Cap at 4 KB to defend against a runaway "summary" —
-// banners would be truncated by macOS anyway, no need to feed
-// it the full thing.
 var DefaultNotifier Notifier = osascriptNotify
 
 func osascriptNotify(title, body string) error {
@@ -37,10 +27,6 @@ func osascriptNotify(title, body string) error {
 	return nil
 }
 
-// escapeForAppleScript escapes the two characters that break
-// a double-quoted AppleScript string literal: `\` and `"`.
-// Newlines are tolerated by `display notification`; we leave
-// them alone so multi-line bodies render readably.
 func escapeForAppleScript(s string) string {
 	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `"`, `\"`)

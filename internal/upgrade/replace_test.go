@@ -11,25 +11,10 @@ import (
 	"testing"
 )
 
-// TestReplaceBinary_PermissionDeniedHintsSudo is the load-bearing pin for
-// the user-experience fix: when seek -upgrade can't write to its install
-// directory (the common /usr/local/bin case for any user who didn't run
-// the upgrade with sudo), the error must say "try: sudo seek -upgrade"
-// rather than the raw "permission denied" that Go's os.Rename returns by
-// default. The previous error required users to recognize EACCES and
-// independently figure out the elevation path.
-//
-// Strategy: make a target directory read-only via chmod 0o555, then try
-// to rename a file INTO it. POSIX requires write permission on the
-// parent dir to create / replace / delete entries, so the rename fails
-// with EACCES — which Go's stdlib maps to fs.ErrPermission, which
-// replaceBinary now detects and converts to the helpful message.
+// POSIX needs write permission on the parent directory to create or replace
+// entries, so a 0o555 dir makes the rename fail with EACCES.
 func TestReplaceBinary_PermissionDeniedHintsSudo(t *testing.T) {
 	if os.Geteuid() == 0 {
-		// root bypasses the directory's write-bit check entirely; the
-		// rename would succeed and the test would prove nothing. The
-		// real bug only ever surfaces for non-root users, which is also
-		// the only audience that needs the sudo hint.
 		t.Skip("test must run as non-root user; root bypasses directory write bits")
 	}
 
@@ -81,11 +66,6 @@ func TestReplaceBinary_PermissionDeniedHintsSudo(t *testing.T) {
 	}
 }
 
-// TestReplaceBinary_NonPermissionErrorPreservesWrap covers the inverse
-// branch: when the rename fails for a NON-permission reason (e.g. the
-// source file doesn't exist), the original error wrap is preserved so
-// the underlying cause stays visible via errors.Is / errors.As. We
-// don't want the sudo-hint code path to swallow other errors.
 func TestReplaceBinary_NonPermissionErrorPreservesWrap(t *testing.T) {
 	dir := t.TempDir()
 	// src doesn't exist — rename will fail with fs.ErrNotExist.

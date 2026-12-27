@@ -34,14 +34,13 @@ func transientErr(err error, notFound bool) bool {
 	return false
 }
 
-// rename retries FILE_NOT_FOUND too: the source is our own just-closed
-// temp, so a not-found is spurious by construction.
+// rename retries FILE_NOT_FOUND too: the source is our own just-closed temp,
+// so a not-found is spurious by construction.
 //
 // Renames onto the same target from one process are serialised first:
-// in-process writers would otherwise only contend with each other, and
-// under load a writer can lose every retry for the whole bound (seen on
-// a busy CI runner with 16 goroutines on one file). Cross-process
-// contention is left to the bounded retry.
+// in-process writers would otherwise only contend with each other, and under
+// load a writer can lose every retry for the whole bound (seen on a busy CI
+// runner with 16 goroutines on one file).
 func rename(oldpath, newpath string) error {
 	mu := renameLock(newpath)
 	mu.Lock()

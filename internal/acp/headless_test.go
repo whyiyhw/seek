@@ -82,15 +82,6 @@ func TestProviderModelFromEnv(t *testing.T) {
 	}
 }
 
-// TestACPHeadlessPrefBashGate covers the two runtime paths the `seek acp`
-// lane takes through the permission gate (D-2, docs/prd/
-// feature-paseo-provider.md §3.3): env unset → the lane initialises at
-// PrefDeny (bash denied — read-only whitelisted inspectors still pass),
-// SEEK_ACP_YOLO truthy → PrefYolo (bash allowed, same posture as goal /
-// autopilot "no human to ask"). Mirrors cmd/seek's wiring exactly:
-// resolve the pref from env, THEN permission.New — so the gate verdict
-// and the sysprompt Mode label can't disagree. Asserts Check's verdict
-// only; nothing is ever executed.
 func TestACPHeadlessPrefBashGate(t *testing.T) {
 	const dangerous = "git commit -am 'card work'" // what drive cards need and Deny blocks
 	for _, tc := range []struct {
@@ -117,10 +108,6 @@ func TestACPHeadlessPrefBashGate(t *testing.T) {
 				if !errors.Is(err, permission.ErrDenied) {
 					t.Fatalf("Check(bash %q) under %v = %v, want ErrDenied", dangerous, pref, err)
 				}
-				// Deny still lets whitelisted read-only bash through
-				// (ReadOnly is set only by the bash tool's readonly.go;
-				// step 0 of Check honours it regardless of pref) — the
-				// headless lane's floor, not total paralysis.
 				if err := policy.Check(permission.Action{Kind: permission.KindBash, ReadOnly: true, Command: "go vet ./..."}); err != nil {
 					t.Fatalf("Check(read-only bash) under Deny = %v, want nil", err)
 				}

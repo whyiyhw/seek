@@ -1,11 +1,5 @@
 package main
 
-// Card c_uzlczr (ACP P0-4): context-window reporting on the ACP lane.
-// These tests pin the two things the frame must get right and one it must
-// not: the numbers come from budget (same authority as the TUI/Web
-// meters), the alert fires once per crossing rather than every turn, and
-// nothing is sent when the window is unusable.
-
 import (
 	"testing"
 
@@ -58,11 +52,6 @@ func TestACPCtxMeter_LowUsage(t *testing.T) {
 	}
 }
 
-// TestACPCtxMeter_NearFullAlertsOncePerCrossing walks the meter up
-// through the thresholds: the first critical turn adds the alert frame
-// (with the /compact nudge, formatBudget's wording), the next critical
-// turn is plain again, and dropping below the line then re-crossing it
-// alerts a second time.
 func TestACPCtxMeter_NearFullAlertsOncePerCrossing(t *testing.T) {
 	m := &acpCtxMeter{alerts: true}
 	turn := func(prompt, completion int) []acp.SessionUpdate {
@@ -137,11 +126,6 @@ func TestACPCtxMeter_AlertsDisabled(t *testing.T) {
 	}
 }
 
-// TestACPCtxMeter_UnknownModelFallsBackToBudgetDefault: an id the table
-// has never heard of still gets a real window (budget.Default), so the
-// client sees a meter rather than silence. Zero window is the only
-// silent case the code has, and budget.Limit cannot return one — the
-// guard is defensive.
 func TestACPCtxMeter_UnknownModelFallsBackToBudgetDefault(t *testing.T) {
 	m := &acpCtxMeter{}
 	ups := m.update("s1", "some-unlisted-model", deepseek.Usage{PromptTokens: 1_000})

@@ -18,13 +18,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// Background-completion → main-session transcript integration
-// (feature-orchestration PRD §4.1 D2, card c_bickfj acceptance):
-// a background subagent's terminal notice must reach the PARENT
-// agent's message history via the Notifier PrePrompt hook — the
-// same history persistSession snapshots into the session JSONL, so
-// this is the "完成事件写入主会话 transcript（事件溯源，resume 可重建）"
-// link proven end-to-end against a fake DeepSeek backend.
 func TestPrompt_BackgroundNoticePrependedToHistory(t *testing.T) {
 	// Backend: capture each request's messages, answer with one
 	// final assistant text so the turn completes in a single round.

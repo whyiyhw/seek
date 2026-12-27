@@ -1,28 +1,7 @@
 package servecli
 
-// TestServePlane_WebSmoke is the scripted web smoke (scripts/
-// serve-smoke-test.sh) in Go form — card c_snerqc, reworked per the
-// 2026-11-15 security ruling. The three HTTP contract assertions run
-// against the REAL serve assembly: servePlane is the exact body
-// `seek serve` dispatches to, the web frontend gets a real listener,
-// and the M2 router answers the unbound prompt — HTTP → Inbound →
-// router → Send → SSE, no fake anywhere in the chain.
-//
-// The listen address (web_addr) is injected test-side through
-// WebConfig.Addr on a random loopback port. Production outlets are
-// serve.web_addr and --listen (W1.1) — both folded into WebConfig.Addr
-// and both scope-checked by checkWebAddr (loopback + tailnet CGNAT
-// only, card c_x7ehom). The earlier SEEK_WEB_ADDR env seam stays
-// removed: a test seam must not add an UNSCOPED listen-address escape
-// to shipped code.
-//
-//	① GET  /       no token → 200 + the embedded HTML page
-//	② POST /msg    no token → 401
-//	③ SSE  /events subscribed with the token; a tokened POST /msg
-//	                     round-trips the router: unbound conversation →
-//	                     unboundHint back on SSE (executor never runs)
-//	plus the drain contract: ctx cancel (the SIGTERM stand-in) →
-//	servePlane returns nil → exit code 0.
+// The listen address is injected through WebConfig.Addr: a test seam must not
+// add an unscoped listen-address escape to shipped code.
 
 import (
 	"bufio"
@@ -159,10 +138,8 @@ func TestServePlane_WebSmoke(t *testing.T) {
 		}
 	}()
 
-	// The retry line is written BEFORE the subscriber registers, and the
-	// MVP Send drops events for unregistered subscribers — half a second
-	// covers that microsecond window (the prior shell smoke used the
-	// same budget; re-POST below is the safety net, not the plan).
+	// The retry line is written before the subscriber registers, and Send
+	// drops events for unregistered subscribers.
 	time.Sleep(500 * time.Millisecond)
 	deadline = time.Now().Add(10 * time.Second)
 	sawReply := false
@@ -217,10 +194,8 @@ func drainEvents(events <-chan string) []string {
 	}
 }
 
-// freeLoopbackAddr grabs an OS-assigned loopback port and gives it
-// back: the test-side web_addr injection seam (WebConfig.Addr). The
-// listen-close-reuse race is accepted — test-only, and a lost race
-// fails loudly as a plane startup error, never as a false green.
+// The listen-close-reuse race is accepted — test-only, and a lost race fails
+// loudly as a plane startup error, never as a false green.
 func freeLoopbackAddr(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

@@ -1,35 +1,13 @@
-// Package worktree manages seek-owned git worktrees for v5 柱 G
-// subagent isolation (PRD docs/prd/archive/feature-subagent.md §3.8).
+// Package worktree manages seek-owned git worktrees for v5 柱 G subagent
+// isolation (PRD docs/prd/archive/feature-subagent.md §3.8).
 //
-// Each worktree lives at ~/.seek/projects/<pid>/worktrees/<wt-id>/
-// on the filesystem and is anchored by a git ref under
-// refs/seek/worktrees/<wt-id>. The refs/seek/ namespace is shared
-// with v3 checkpoint — it's intentionally out of the user's
-// default refspec so `git push` doesn't surface these refs, and
-// git's gc.reflogExpire eventually reaps them.
+// Each worktree lives at ~/.seek/projects/<pid>/worktrees/<wt-id>/ and is
+// anchored by a git ref under refs/seek/worktrees/<wt-id>.
 //
 // Dirty-discard safety net: when exit_worktree is called with
 // if_dirty="discard", the current contents are stashed to
-// refs/seek/discarded/<ts> BEFORE hard-resetting, giving the user
-// a 48-hour window to recover an accidental discard. Manager.
-// PruneDiscarded handles GC (no daemon — called from seek startup
-// and the `seek worktree gc` CLI per PRD §3.8 "zero常驻进程"
-// constraint). PruneOrphans is the age-based fallback for the
-// other failure shape: sessions that died BEFORE exit_worktree
-// leave no discarded marker, so PruneDiscarded never sees them
-// and the ref/worktree would live forever (2026-11-14 incident:
-// six June worktrees lingered five months until manual cleanup).
-// It collects only age-expired, non-active refs with no unmerged
-// commits (merge-base --is-ancestor vs HEAD) and lets git refuse
-// dirty/locked directories — see PruneOrphans for the guard list.
-//
-// The package does NOT couple to internal/subagent. The agent
-// orchestration sits in cmd/seek / internal/tools/agent and calls
-// Manager.Create / Cleanup directly with whatever ID it wants for
-// the worktree (sub_sid for the agent path; auto-generated for
-// model-driven enter_worktree calls). This separation keeps the
-// worktree primitive useful even when there's no subagent in
-// play.
+// refs/seek/discarded/<ts> BEFORE hard-resetting, giving the user a 48-hour
+// window to recover an accidental discard.
 package worktree
 
 import (
@@ -47,31 +25,19 @@ import (
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
-// Worktree is the public record of one managed worktree. Returned
-// from Create + Status + lookups; everything callers need to refer
-// back to the worktree (Path for cwd-pinning, Branch for git
-// operations, SubSid for cross-reference in subagents.jsonl).
 type Worktree struct {
-	// ID is the seek-internal identifier (timestamp + 6 hex chars —
-	// the one remaining short-suffix generator; session/subagent/
-	// run IDs were widened to 16-hex suffixes for entropy). Used for
-	// the on-disk dir name AND the git ref namespace, so the two
-	// stay aligned.
+	// Used for the on-disk dir name AND the git ref namespace, so the two stay
+	// aligned.
 	ID string
 	// Path is the absolute path to the worktree's root directory.
 	// Callers pinning a child agent's cwd / tool execution
 	// directory hand this to the consumer.
 	Path string
-	// Branch is the git branch name the worktree is checked out
-	// at. Auto-generated as "seek/wt/<id>" when the Create
-	// caller didn't supply one — the seek/ prefix keeps these
-	// branches out of the user's default tab-completion.
+	// Auto-generated as "seek/wt/<id>" when the Create caller didn't supply
+	// one — the seek/ prefix keeps these branches out of the user's default
+	// tab-completion.
 	Branch string
-	// Base is the commit SHA the worktree was branched off (the
-	// HEAD of the project at Create time). Stored so the user can
-	// reason about "what state was this branched from" when
-	// browsing /worktrees later.
-	Base string
+	Base   string
 }
 
 // CleanupResult is the public outcome of Manager.Cleanup. Status
@@ -85,14 +51,10 @@ type CleanupResult struct {
 	StashRef string // populated when Status == "discarded" and Changes > 0
 }
 
-// Manager owns the per-project worktree state. Single instance per
-// seek invocation, constructed by cmd/seek at startup.
-//
-// Concurrency: the active map is mu-protected; git command calls
-// happen WITHOUT the lock (they're slow and don't touch the map's
-// invariants). Concurrent Create from parallel tool dispatch is
-// safe — each call generates a fresh ID + path so they don't
-// collide on filesystem state.
+// Concurrency: the active map is mu-protected; git command calls happen
+// WITHOUT the lock (they're slow and don't touch the map's invariants).
+// Concurrent Create from parallel tool dispatch is safe — each call generates
+// a fresh ID + path so they don't collide on filesystem state.
 type Manager struct {
 	mu     sync.Mutex
 	root   string              // abs project working tree path
@@ -105,11 +67,8 @@ type Manager struct {
 	homeProjectDir string
 }
 
-// Root returns the project working tree path this Manager was
-// constructed with — the MAIN tree worktrees are branched from.
-// Consumers that police main-tree isolation (the v8 R2 verifier's
-// scope check) need it to snapshot/diff the tree the workers were
-// forbidden to touch.
+// Root returns the project working tree path this Manager was constructed with
+// — the MAIN tree worktrees are branched from.
 func (m *Manager) Root() string {
 	if m == nil {
 		return ""
@@ -117,25 +76,16 @@ func (m *Manager) Root() string {
 	return m.root
 }
 
-// NewManager constructs a Manager. projectRoot must be the
-// absolute path to the user's project working tree (the git repo
-// root); ENOENT or non-git inputs are NOT detected here — the
-// failure surfaces when Create runs git from that cwd. Failing
-// late lets callers construct a Manager even in non-git
-// directories so the tool registration path doesn't need to
-// branch.
+// projectRoot must be the absolute path to the user's project working tree
+// (the git repo root); ENOENT or non-git inputs are NOT detected here — the
+// failure surfaces when Create runs git from that cwd. Failing late lets
+// callers construct a Manager even in non-git directories so the tool
+// registration path doesn't need to branch.
 func NewManager(projectRoot string) (*Manager, error) {
 	return NewManagerWithRunner(projectRoot, runGitReal)
 }
 
-// NewManagerWithRunner is the test seam — wires a caller-supplied
-// GitRunner instead of the real `git` binary. Production code uses
-// NewManager which calls this internally with runGitReal.
-//
-// Exported only so tests in OTHER packages (e.g. internal/tools/
-// enterworktree) can mock git invocations. Calling this from
-// production paths defeats every concurrency / process-isolation
-// guarantee runGitReal provides; resist the temptation.
+// Test seam; production code must use NewManager.
 func NewManagerWithRunner(projectRoot string, run GitRunner) (*Manager, error) {
 	if run == nil {
 		return nil, fmt.Errorf("worktree: NewManagerWithRunner: nil GitRunner")
@@ -156,13 +106,6 @@ func NewManagerWithRunner(projectRoot string, run GitRunner) (*Manager, error) {
 	}, nil
 }
 
-// newID returns a fresh worktree ID. Timestamp + 6 hex chars (same
-// sortable scheme as subagent IDs, which now carry 16-hex suffixes —
-// worktree keeps the short suffix; widen it too if concurrent
-// worktree creation ever collides) so visual inspection of
-// ~/.seek/projects/<pid>/worktrees/ shows chronology. Falling back
-// to nanosecond suffix on entropy exhaustion mirrors
-// internal/session.generateID.
 func newID(now time.Time) string {
 	var rnd [3]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
@@ -175,25 +118,11 @@ func newID(now time.Time) string {
 		hex.EncodeToString(rnd[:]))
 }
 
-// Create makes a new worktree branched off `base` (default HEAD).
-// `branch` is the branch name; empty string → auto-generate
-// "seek/wt/<id>" under the seek/ prefix so it stays out of the
-// user's default branch listings.
+// Create makes a new worktree branched off `base` (default HEAD). `branch` is
+// the branch name; empty string → auto-generate "seek/wt/<id>" under the seek/
+// prefix so it stays out of the user's default branch listings.
 //
-// Steps:
-//
-//  1. Generate a fresh ID + resolve the on-disk path.
-//  2. Resolve base SHA (rev-parse base — default HEAD).
-//  3. `git worktree add -b <branch> <path> <base>` creates the
-//     branch + checks it out at path.
-//  4. Update-ref refs/seek/worktrees/<id> → base SHA, so seek's
-//     namespace owns a pin even if the user later git-branch -D's
-//     the worktree's branch.
-//  5. Register in m.active under mu.
-//
-// Errors are surfaced verbatim from git stderr so the calling tool
-// can return a useful message to the model. Failure paths NEVER
-// leave a half-created worktree in m.active.
+// Failure paths NEVER leave a half-created worktree in m.active.
 func (m *Manager) Create(ctx context.Context, branch, base string) (Worktree, error) {
 	if m == nil {
 		return Worktree{}, errors.New("worktree: nil Manager")
@@ -251,10 +180,7 @@ func (m *Manager) Create(ctx context.Context, branch, base string) (Worktree, er
 	return wt, nil
 }
 
-// Status reports the dirty file count at the worktree path. 0
-// means clean (no `git status --porcelain` output). Used by
-// Cleanup to decide between cleaned/kept/discarded paths and by
-// /worktrees panel rendering.
+// 0 means clean (no `git status --porcelain` output).
 func (m *Manager) Status(ctx context.Context, path string) (int, error) {
 	if m == nil {
 		return 0, errors.New("worktree: nil Manager")
@@ -270,21 +196,15 @@ func (m *Manager) Status(ctx context.Context, path string) (int, error) {
 	return strings.Count(out, "\n") + 1, nil
 }
 
-// Cleanup removes (or keeps) a worktree per ifDirty. Three result
-// shapes per PRD §3.8:
+// Three result shapes per PRD §3.8:
 //
-//   - "cleaned": no dirty files → git worktree remove + ref delete.
-//   - "kept" (ifDirty=keep, default): worktree left in place;
-//     caller surfaces path+branch so user can manually finish.
 //   - "discarded" (ifDirty=discard): dirty contents stashed to
 //     refs/seek/discarded/<ts> (NOT in default refspec; GC'd by
 //     PruneDiscarded), then hard-reset + git worktree remove.
 //
-// Cleanup ALWAYS removes the worktree from m.active before
-// returning successfully, even on the "kept" path — keeping it
-// in active would mean a re-cleanup attempt could hit a stale
-// path. The user holds the worktree via filesystem state, not
-// Manager state.
+// Cleanup ALWAYS removes the worktree from m.active before returning
+// successfully, even on the "kept" path — keeping it in active would mean a
+// re-cleanup attempt could hit a stale path.
 func (m *Manager) Cleanup(ctx context.Context, path string, ifDirty string) (CleanupResult, error) {
 	if m == nil {
 		return CleanupResult{}, errors.New("worktree: nil Manager")
@@ -322,7 +242,6 @@ func (m *Manager) Cleanup(ctx context.Context, path string, ifDirty string) (Cle
 	}
 
 	if changes == 0 {
-		// Clean removal path.
 		if err := m.removeWorktree(ctx, found); err != nil {
 			return CleanupResult{}, err
 		}
@@ -331,10 +250,6 @@ func (m *Manager) Cleanup(ctx context.Context, path string, ifDirty string) (Cle
 	}
 
 	if ifDirty == "keep" {
-		// Leave the worktree in place; just deregister so the
-		// caller knows seek's bookkeeping has moved on. The user
-		// can now manually `git worktree remove` or finish their
-		// work in the directory.
 		m.unregister(foundID)
 		return CleanupResult{
 			Status:  "kept",
@@ -374,11 +289,10 @@ func (m *Manager) Cleanup(ctx context.Context, path string, ifDirty string) (Cle
 	}, nil
 }
 
-// stashForDiscard creates a tree-snapshot commit of the dirty
-// worktree and pins it under refs/seek/discarded/<ts>. Returns
-// the ref so CleanupResult can echo it to the user. Uses `git
-// stash create` (no stash-list mutation, no working-tree change)
-// — same primitive v3 checkpoint uses.
+// stashForDiscard creates a tree-snapshot commit of the dirty worktree and
+// pins it under refs/seek/discarded/<ts>. Uses `git stash create` (no
+// stash-list mutation, no working-tree change) — same primitive v3 checkpoint
+// uses.
 func (m *Manager) stashForDiscard(ctx context.Context, path string) (string, error) {
 	out, errOut, err := m.runGit(ctx, path, "stash", "create",
 		"seek discarded worktree "+time.Now().UTC().Format(time.RFC3339))
@@ -429,13 +343,10 @@ func (m *Manager) unregister(id string) {
 	m.mu.Unlock()
 }
 
-// List returns a snapshot of currently-active worktrees. Order
-// is insertion order is NOT guaranteed — callers that care sort
-// by Path / ID themselves.
+// List returns a snapshot of currently-active worktrees. Order is insertion
+// order is NOT guaranteed — callers that care sort by Path / ID themselves.
 //
-// "Active" means "created by THIS seek process and not yet
-// cleaned up". For cross-session visibility (worktrees a prior
-// seek run created and the user didn't remove) use ListFromDisk.
+// "Active" means "created by THIS seek process and not yet cleaned up".
 func (m *Manager) List() []Worktree {
 	if m == nil {
 		return nil
@@ -449,28 +360,11 @@ func (m *Manager) List() []Worktree {
 	return out
 }
 
-// ListFromDisk enumerates every seek-managed worktree currently
-// registered with git, regardless of which seek process created
-// it. Used by `seek worktree list` CLI and the /worktrees TUI
-// panel so prior-session worktrees show up in the user's view.
+// ListFromDisk enumerates every seek-managed worktree currently registered
+// with git, regardless of which seek process created it.
 //
-// Implementation:
-//
-//  1. `git worktree list --porcelain` enumerates ALL worktrees
-//     git knows about (main repo + every `worktree add`-created
-//     dir, regardless of who created it).
-//  2. Filter to entries whose worktree path is under
-//     ~/.seek/projects/<pid>/worktrees/ — those are seek's.
-//  3. For each, parse the porcelain block's branch + HEAD into
-//     a Worktree{ID, Path, Branch, Base}.
-//
-// The ID is recovered from the path basename
-// (worktrees/<id>/) — since seek creates path + ID together,
-// the round-trip is lossless.
-//
-// Returns an empty slice (not nil) on no matches, so callers can
-// `for range` without a nil check. Errors propagate verbatim
-// from git stderr.
+// Returns an empty slice (not nil) on no matches, so callers can `for range`
+// without a nil check.
 func (m *Manager) ListFromDisk(ctx context.Context) ([]Worktree, error) {
 	if m == nil {
 		return nil, errors.New("worktree: nil Manager")
@@ -490,10 +384,6 @@ func (m *Manager) ListFromDisk(ctx context.Context) ([]Worktree, error) {
 			return
 		}
 		if after, ok := strings.CutPrefix(cur.Path, seekRoot); ok {
-			// Recover ID from the path's first segment under
-			// worktrees/. Tail segments (e.g. nested files)
-			// shouldn't occur — git's worktree list only emits
-			// the root.
 			rel := after
 			cur.ID = strings.SplitN(rel, string(filepath.Separator), 2)[0]
 			found = append(found, cur)
@@ -529,16 +419,12 @@ func (m *Manager) ListFromDisk(ctx context.Context) ([]Worktree, error) {
 	return found, nil
 }
 
-// MapToProject rewrites an absolute path under a registered
-// worktree to the project-root-equivalent path. Used by v5 §5.3
-// hooks path-matching: a hook rule "deny writes to docs/prd/**"
-// should fire when a subagent in a worktree writes to
-// <worktree>/docs/prd/foo, not just <project>/docs/prd/foo.
+// MapToProject rewrites an absolute path under a registered worktree to the
+// project-root-equivalent path.
 //
-// Returns the input unchanged when path doesn't fall under any
-// active worktree. Lookup is by path-prefix match — if you have
-// two nested worktrees (shouldn't happen, but defensive) the
-// longest prefix wins.
+// Returns the input unchanged when path doesn't fall under any active
+// worktree. Lookup is by path-prefix match — if you have two nested worktrees
+// (shouldn't happen, but defensive) the longest prefix wins.
 func (m *Manager) MapToProject(path string) string {
 	if m == nil || path == "" {
 		return path
@@ -572,11 +458,8 @@ func isPrefix(path, root string) bool {
 	return rel == "." || (!strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel))
 }
 
-// InRepo reports whether the project root sits inside a git working
-// tree and git itself runs. Startup GC asks first so a non-git
-// directory (or a host without git) starts silently instead of
-// printing "fatal: not a git repository" twice (c_f4qtz3); the
-// explicit `seek worktree gc` path still surfaces git's error.
+// InRepo reports whether the project root sits inside a git working tree and
+// git itself runs.
 func (m *Manager) InRepo(ctx context.Context) bool {
 	if m == nil {
 		return false
@@ -585,22 +468,13 @@ func (m *Manager) InRepo(ctx context.Context) bool {
 	return err == nil && strings.TrimSpace(out) == "true"
 }
 
-// PruneDiscarded removes refs/seek/discarded/<ts> refs older than
-// olderThan. Called from seek startup (best-effort, errors
-// logged) and the `seek worktree gc` CLI. Returns the count
-// removed.
-//
-// The 48h default (PRD §3.8) is the caller's choice — we accept
-// any duration so the CLI can force-prune everything via
-// olderThan=0.
+// PruneDiscarded removes refs/seek/discarded/<ts> refs older than olderThan.
 func (m *Manager) PruneDiscarded(ctx context.Context, olderThan time.Duration) (int, error) {
 	if m == nil {
 		return 0, errors.New("worktree: nil Manager")
 	}
-	// Enumerate via for-each-ref. Format gives us "<ref> <ts>"
-	// per line where <ts> is the ref's tagged timestamp; but
-	// `update-ref` doesn't set a reflog-friendly time. Instead
-	// we parse the ref NAME (which encodes UTC YYYYMMDD-HHMMSS).
+	// The timestamp is parsed from the ref NAME (UTC YYYYMMDD-HHMMSS):
+	// update-ref records no usable time.
 	out, errOut, err := m.runGit(ctx, m.root, "for-each-ref", "--format=%(refname)", "refs/seek/discarded/")
 	if err != nil {
 		return 0, fmt.Errorf("worktree: for-each-ref discarded: %v: %s", err, strings.TrimSpace(errOut))
@@ -632,11 +506,9 @@ func (m *Manager) PruneDiscarded(ctx context.Context, olderThan time.Duration) (
 	return pruned, nil
 }
 
-// parseDiscardedRefTS extracts the YYYYMMDD-HHMMSS suffix from a
-// refs/seek/discarded/<ts> ref name and parses it as UTC time.
-// Returns ok=false for any ref that doesn't match the expected
-// shape (defensive: future schema changes or manual ref pollution
-// shouldn't crash GC).
+// Returns ok=false for any ref that doesn't match the expected shape
+// (defensive: future schema changes or manual ref pollution shouldn't crash
+// GC).
 func parseDiscardedRefTS(ref string) (time.Time, bool) {
 	const prefix = "refs/seek/discarded/"
 	if !strings.HasPrefix(ref, prefix) {
@@ -650,20 +522,10 @@ func parseDiscardedRefTS(ref string) (time.Time, bool) {
 	return ts.UTC(), true
 }
 
-// DefaultOrphanAge is the age-based fallback threshold used by
-// seek startup: a refs/seek/worktrees/<id> pin older than 7 days
-// whose owning session is long gone is collected by PruneOrphans.
-// Long enough that a week-long worktree session survives a
-// parallel seek's startup GC; short enough that the 2026-11-14
-// failure shape (six June zombies, five months) is impossible.
 const DefaultOrphanAge = 7 * 24 * time.Hour
 
-// PruneOrphans is the age-based GC fallback for worktrees whose
-// session died BEFORE exit_worktree ran: no discarded marker, no
-// Cleanup, so PruneDiscarded never sees them and the ref+branch+
-// directory would live forever. Enumerates refs/seek/worktrees/
-// (seek's own registry — the ID embeds the creation timestamp) and
-// collects entries that pass ALL guards:
+// PruneOrphans enumerates refs/seek/worktrees/ (seek's own registry — the ID
+// embeds the creation timestamp) and collects entries that pass ALL guards:
 //
 //  1. Age: ref older than olderThan (timestamp parsed from the
 //     ref name, mirroring parseDiscardedRefTS; malformed names
@@ -685,11 +547,6 @@ const DefaultOrphanAge = 7 * 24 * time.Hour
 //     with the directory still on disk skips the whole entry; a
 //     failure with the directory already gone (stale metadata,
 //     e.g. after manual cleanup) proceeds to the ref deletion.
-//
-// Branch seek/wt/<id> is deleted when it exists (verify-then-D,
-// best-effort). Returns the count of refs removed; every skip is
-// reported through logf (nil-safe) so `seek worktree gc` and
-// startup can surface WHY something survived.
 func (m *Manager) PruneOrphans(ctx context.Context, olderThan time.Duration, logf func(format string, args ...any)) (int, error) {
 	if m == nil {
 		return 0, errors.New("worktree: nil Manager")
@@ -752,9 +609,7 @@ func (m *Manager) PruneOrphans(ctx context.Context, olderThan time.Duration, log
 	return pruned, nil
 }
 
-// parseWorktreeRefID splits refs/seek/worktrees/<id> into the
-// worktree ID and its embedded creation timestamp. ID shape is
-// newID's: YYYYMMDD-HHMMSS-<6 hex>; ok=false for anything else
+// ID shape is newID's: YYYYMMDD-HHMMSS-<6 hex>; ok=false for anything else
 // (custom or polluted refs are never aged by guesswork).
 func parseWorktreeRefID(ref string) (id string, ts time.Time, ok bool) {
 	const prefix = "refs/seek/worktrees/"

@@ -1,27 +1,5 @@
 package main
 
-// c_wi7hzl acceptance, end to end through the REAL binary: the no-remote
-// guard's posture is per-lane and configuration-driven.
-//
-// The four shapes (both directions the card demands):
-//
-//	① acp (SEEK_ACP_YOLO=1), no config      → push REACHES the shell
-//	② acp (SEEK_ACP_YOLO=1), lanes.acp=true → refusal, named acp
-//	③ autopilot, no config                  → refusal, named autopilot
-//	                                          (pinned in autopilot_lane_e2e_test.go)
-//	④ autopilot, lanes.autopilot=false      → push REACHES the shell
-//	⑤ goal, a SUB-AGENT's push, no config   → refusal, named goal
-//	⑥ goal, same, lanes.goal=false          → push REACHES the shell
-//
-// ①/④ are the proof the switch is consulted rather than a hardcoded
-// table moved somewhere else: the command runs and git answers with its
-// own error (there is no remote in these throwaway repos, so nothing
-// leaves the machine — the assertion is "the guard did not fire", not
-// "a push happened").
-//
-// Sandbox-only: httptest backend + temp SEEK_HOME/HOME, no keys, no
-// network.
-
 import (
 	"bytes"
 	"context"
@@ -43,10 +21,6 @@ import (
 // scratch repos anyway).
 const remoteOpCommand = "git push --dry-run origin main"
 
-// oneShotBashBackend answers the first request with ONE bash tool call
-// carrying command, then "done" — the same shape approvalBackend uses,
-// parameterised by the command so the guard's matching surface is what
-// the test controls.
 type oneShotBashBackend struct {
 	srv     *httptest.Server
 	command string
@@ -122,7 +96,7 @@ func TestRemoteGuardE2E_ACPDefaultAllows(t *testing.T) {
 }
 
 // ② the opt-in half: lanes.acp=true restores the old strict behaviour on
-// the acp lane, and the refusal still names its lane (c_ajza7r).
+// the acp lane, and the refusal still names its lane.
 func TestRemoteGuardE2E_ACPConfigTurnsGuardOn(t *testing.T) {
 	workDir := t.TempDir()
 	writeGuardConfig(t, workDir, map[string]bool{"acp": true})
@@ -155,10 +129,6 @@ func TestRemoteGuardE2E_AutopilotConfigDisables(t *testing.T) {
 		if strings.Contains(tr, "no-remote guard on the autopilot lane") {
 			sawGuard = true
 		}
-		// git's own answer is the proof the command RAN (the scratch repo
-		// has no remote at all, so nothing can leave the machine). Both
-		// shapes are git's: a worktree without the remote configured, or a
-		// repo with no push destination.
 		if strings.Contains(tr, "does not appear to be a git repository") ||
 			strings.Contains(tr, "No configured push destination") {
 			sawExec = true

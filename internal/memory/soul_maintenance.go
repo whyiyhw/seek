@@ -20,13 +20,6 @@ const promoteMinAge = 14 * 24 * time.Hour
 // a false positive or something the user doesn't care about.
 const pendingExpiry = 30 * 24 * time.Hour
 
-// EvaluatePending inspects the rendered Pending markdown section and returns
-// the set of candidates to promote (move to Stable), keep (stay in Pending),
-// and drop (delete). Decision rules:
-//
-//   - 来源项目 ≥ promoteSourceThreshold AND 首次观察 ≥ promoteMinAge → promote
-//   - 最近确认 > pendingExpiry → drop
-//   - everything else → keep
 func EvaluatePending(pendingMarkdown string, now time.Time) (promoted, kept []LCandidate) {
 	candidates := parseLMarkdown(pendingMarkdown)
 	for _, c := range candidates {
@@ -68,12 +61,7 @@ func distinctSourceCount(sources []string) int {
 	return len(seen)
 }
 
-// ApplyMaintenance takes the promoted candidates and writes them to the
-// Stable section of the Soul, while replacing the Pending section with the
-// kept candidates. Previous Stable content is preserved — promoted candidates
-// are APPENDED to existing Stable traits, not replacing them.
-//
-// The updated soul is saved to disk. Returns an error only if the save fails.
+// Promoted candidates are appended to Stable; Pending is replaced by kept.
 func (s *Soul) ApplyMaintenance(promoted, kept []LCandidate) error {
 	newStable := s.Stable
 	if len(promoted) > 0 {

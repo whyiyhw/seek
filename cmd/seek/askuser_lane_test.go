@@ -1,29 +1,5 @@
 package main
 
-// Headless lanes must answer ask_user / propose with ErrDisabled — "no
-// interactive channel here, rephrase as prose" — NOT ErrNoCallback
-// ("… (programming error)").
-//
-// The distinction is load-bearing, not cosmetic: the two texts tell the
-// model different things. ErrDisabled is an instruction (ask in your
-// reply instead); ErrNoCallback reads as our bug, and a model that reads
-// "programming error" retries the same call.
-//
-// The regression this pins: askPolicy was born ModeAsk and only the TUI
-// path ever installed a callback, so every headless lane (print/json,
-// rpc, acp, goal, autopilot, benchmark) hit ErrNoCallback. The fix
-// inverts the default — askPolicy starts ModeDisabled and each lane that
-// HAS a human opts in at its wiring block. These tests drive the REAL
-// binary on two lanes, because the bug lived in the wiring between them.
-//
-// Card c_7bqiq5 moved the ACP half: an ACP session always has a human, so
-// that lane now asks over session/request_permission instead of failing.
-// What remains pinned here is the PRINT lane (no human → ErrDisabled) and
-// the ACP lane's no-answer ending (timeout → cancelled, never a hang).
-//
-// Sandbox-only: httptest backend + temp SEEK_HOME/HOME, no keys, no
-// network.
-
 import (
 	"bufio"
 	"encoding/json"
@@ -38,11 +14,9 @@ import (
 	"time"
 )
 
-// askToolBackend answers the first request with one call to `tool`
-// (arguments fixed by the caller) and "done." afterwards. It
-// discriminates on request count, which is safe here: each child runs
-// exactly one prompt, so there is no conversation history to mistake
-// for a fresh call.
+// askToolBackend discriminates on request count, which is safe here: each child runs
+// exactly one prompt, so there is no conversation history to mistake for a
+// fresh call.
 func askToolBackend(t *testing.T, tool, args string) *httptest.Server {
 	t.Helper()
 	var reqs int
@@ -65,7 +39,6 @@ func askToolBackend(t *testing.T, tool, args string) *httptest.Server {
 }
 
 const (
-	// askUserArgs is a schema-valid single-question ask_user call.
 	askUserArgs = `{"question":"Which scope?","options":[{"id":"user","label":"user"},{"id":"project","label":"project"}]}`
 	// proposeArgs is a schema-valid propose call (done_when is required).
 	proposeArgs = `{"problem":"Add a widget.","done_when":["go test ./... is green"],"steps":["Add the widget"]}`
@@ -73,7 +46,7 @@ const (
 	// noCallbackText must never reach the model (it reads as our bug).
 	noCallbackText = "no callback registered"
 	// unknownText is the registry's answer once the picker tools are
-	// unmounted (c_agq2v4) — it carries the known tool list so the model
+	// unmounted — it carries the known tool list so the model
 	// can see they are simply not on this lane.
 	unknownText = "unknown tool"
 )
@@ -109,7 +82,7 @@ func startAskLaneChild(t *testing.T, backendURL, workDir string) *askLaneChild {
 		"HOME="+workDir,
 		"OPENAI_API_KEY=e2e-key",
 		// Same seam as startACPChild: the startup catalogue gate keys off
-		// the OpenCode CREDENTIAL (c_nfeloo), so an ambient
+		// the OpenCode CREDENTIAL, so an ambient
 		// OPENCODE_API_KEY in the developer's shell must not make these
 		// children fetch the catalogue from opencode.ai.
 		"OPENCODE_API_KEY=",
@@ -150,10 +123,6 @@ func startAskLaneChild(t *testing.T, backendURL, workDir string) *askLaneChild {
 	return c
 }
 
-// TestAskUserLane_PrintModeSaysRephrase is the print lane: the tool call
-// happens (ask_user is not permission-gated), and the tool result must
-// be the actionable ErrDisabled text rather than the programming-error
-// text.
 func TestAskUserLane_PrintModeSaysRephrase(t *testing.T) {
 	for _, tc := range []struct{ name, tool, args string }{
 		{"ask_user", "ask_user", askUserArgs},
@@ -171,7 +140,7 @@ func TestAskUserLane_PrintModeSaysRephrase(t *testing.T) {
 					if !ok {
 						// Reap first, then read stderr: printing stderr
 						// before Wait truncated the lines that explain the
-						// exit (c_ybvcj5).
+						// exit.
 						err, reaped := reapThenSnapshot(c.done, 10*time.Second)
 						t.Fatalf("stdout closed before %s finished (child %s)\nstderr:\n%s",
 							tc.tool, exitPhrase(err, reaped, 10*time.Second), c.stderr.String())
@@ -183,12 +152,6 @@ func TestAskUserLane_PrintModeSaysRephrase(t *testing.T) {
 					if strings.Contains(l.Error, noCallbackText) {
 						t.Fatalf("%s error = %q — a headless lane must never report a programming error", tc.tool, l.Error)
 					}
-					// c_agq2v4: the picker tools are not mounted on this
-					// lane, so the contract is "unknown tool, here is the
-					// known set" — the model reads that as "this lane has
-					// no picker" and answers in prose. (Before c_agq2v4 the
-					// same call answered ErrDisabled; the tool schema rode
-					// every request just to say so.)
 					if !strings.Contains(l.Error, unknownText) {
 						t.Fatalf("%s error = %q, want %q — the picker tools are not mounted on the print lane", tc.tool, l.Error, unknownText)
 					}
@@ -203,12 +166,6 @@ func TestAskUserLane_PrintModeSaysRephrase(t *testing.T) {
 	}
 }
 
-// TestAskUserLane_ACPTimeoutsToCancelled is the ACP lane's no-ANSWER
-// ending (card c_7bqiq5 changed what this lane does: an ACP session
-// always has a human, so the question now travels over
-// session/request_permission instead of failing as ErrDisabled). A client
-// that never answers must not wedge the turn: SEEK_ACP_ASK_TIMEOUT=1
-// bounds the wait and the tool result becomes a cancelled answer.
 func TestAskUserLane_ACPTimeoutsToCancelled(t *testing.T) {
 	workDir := t.TempDir()
 	b := askToolBackend(t, "ask_user", askUserArgs)

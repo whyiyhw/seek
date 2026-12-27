@@ -1,24 +1,6 @@
-// tracelog.go — the SEEK_ACP_LOG protocol trace file.
-//
-// Paseo runs one `seek acp` per agent and users point every one of them
-// at the same SEEK_ACP_LOG path, so the file is a many-process append
-// log: it grew to 222 MB unrotated, and lines carried no pid, making
-// interleaved processes indistinguishable. Every line is therefore
-// prefixed "<UTC ts> pid=<pid> <tag>" and batched into a single write(2)
-// on an O_APPEND fd (whole lines from different processes do not
-// splice); the file is rotated by size at open time.
-//
-// One line is ONE frame (c_jisow4). The tee writers sit on a byte
-// stream — a stdin read can cut mid-frame — so bytes are buffered per
-// tag until the '\n' ending the frame arrives and only then rendered
-// with the prefix. Terminating the cut as its own line (the old
-// behaviour) made the trace unreadable exactly when it was needed:
-// 26–54 % of inbound lines in real logs failed json.loads, and an
-// `initialize` frame cut at 64 B became `…{"protoco"` plus a
-// continuation line. A frame is stamped when its last byte arrives; a
-// SIGKILL mid-frame loses that one unterminated frame — the price of
-// frame-aligned lines (an exit that makes Serve return — stdin EOF —
-// flushes it via Close; SIGTERM alone with stdin still open does not).
+// The SEEK_ACP_LOG trace file is shared by many processes, so each frame is
+// one pid-prefixed line written with a single write(2) on O_APPEND. A SIGKILL
+// mid-frame loses that unterminated frame.
 package acp
 
 import (
@@ -36,11 +18,8 @@ import (
 // .1) and a fresh file is started. Documented in docs/guide-zed.md §6.
 const TraceLogMaxBytes int64 = 64 << 20
 
-// tracePendingMax bounds one tag's unterminated buffer. Real single-line
-// JSON-RPC frames stay far below it (19 KB max measured over ~450k
-// frames in /tmp/seek-acp.log*); a stream that never delivers '\n'
-// (a broken client) is emitted as a line of its own at the bound and the
-// buffer restarts, so memory stays bounded and the stall stays visible.
+// tracePendingMax bounds one tag's unterminated buffer, so a stream that never
+// sends '\n' cannot grow memory without limit.
 const tracePendingMax = 4 << 20
 
 // TraceLog is an open SEEK_ACP_LOG file shared by the inbound and
@@ -55,20 +34,9 @@ type TraceLog struct {
 	open    bool
 }
 
-// OpenTraceLog rotates path if it exceeds maxBytes, then opens it for
-// append. Rotation is best-effort and concurrency-safe in the only way
-// that matters: rename is atomic, so another process still writing the
-// old file keeps writing it (now named .1) — nothing is truncated, and
-// two processes racing the rotation at worst both start the new file
-// (or one rotates the other's just-created file; a lost trace, never a
-// crash). A rotation failure is ignored; only the open can fail.
-//
-// Windows: a rename fails while any handle lacks FILE_SHARE_DELETE, so
-// openTraceAppend opens with it (tracelog_windows.go) and rotation works
-// while other seek processes hold the log. Still best-effort there:
-// replacing an existing .1 that another process holds open can fail
-// (no POSIX unlink) — then this start appends to the oversize file and
-// a later start rotates it.
+// OpenTraceLog rotates path if it exceeds maxBytes, then opens it for append.
+// Rotation is best-effort: rename never truncates what another process is
+// writing.
 func OpenTraceLog(path string, maxBytes int64) (*TraceLog, error) {
 	if maxBytes > 0 {
 		if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() && fi.Size() > maxBytes {
@@ -107,12 +75,8 @@ func (l *TraceLog) Printf(format string, args ...any) {
 	l.emitLocked()
 }
 
-// Close flushes the unterminated frames still buffered, then closes the
-// file; later writes are dropped. An exit that makes Serve return (stdin
-// EOF → runACP's deferred Close) therefore keeps a last frame that was
-// mid-write instead of losing it. SIGTERM alone does not: Serve checks
-// ctx only before Decode, so a signal while blocked reading stdin leaves
-// Serve — and the deferred Close — waiting for the next frame or EOF.
+// Close flushes buffered partial frames and closes the file. SIGTERM alone
+// does not reach it: Serve stays blocked on stdin until a frame or EOF.
 func (l *TraceLog) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -137,12 +101,8 @@ func (w tagWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// write buffers p under tag, emitting every frame it completes as one
-// prefixed line; the tail after the last '\n' waits for the write that
-// ends it. A chunk cut mid-frame (a stdin read) is therefore a single
-// line once complete instead of two fragments (c_jisow4). An empty write
-// still emits a blank prefixed line: a turn with no frames must still
-// show the process alive.
+// write buffers p per tag and emits each completed frame as one line; an empty
+// write still emits a blank line to show the process alive.
 func (l *TraceLog) write(tag string, p []byte) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

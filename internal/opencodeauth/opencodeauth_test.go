@@ -374,11 +374,8 @@ func TestToken_RefreshFailureSurfaces(t *testing.T) {
 	}
 }
 
-// TestToken_ConcurrentRefreshesOnce is the regression guard for the bug
-// that killed a live token family: several goroutines seeing an expiring
-// token must produce exactly ONE refresh. A second refresh would reuse
-// the (now rotated) refresh token, which the console treats as theft and
-// answers by revoking the whole family.
+// A second refresh would reuse the rotated token and get the whole token
+// family revoked.
 func TestToken_ConcurrentRefreshesOnce(t *testing.T) {
 	t.Setenv("SEEK_HOME", t.TempDir())
 	f, srv := newFakeConsole(t)

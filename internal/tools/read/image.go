@@ -13,12 +13,10 @@ import (
 // fitSlots caps concurrent image decodes process-wide.
 var fitSlots = make(chan struct{}, 2)
 
-// offerImage hands the image read just described to the agent's sink
-// (docs/prd/feature-read-vision.md §4.1). It reads the SAME open file
-// that the permission check and Resolve already vetted — no second path
-// lookup, so the boundary cannot drift. read's own output does not
-// change: the status line is the agent's, written after it adjudicates
-// the whole batch in call order.
+// offerImage reads the SAME open file that the permission check and Resolve already
+// vetted — no second path lookup, so the boundary cannot drift. read's own
+// output does not change: the status line is the agent's, written after it
+// adjudicates the whole batch in call order.
 func offerImage(ctx context.Context, sink *tools.ImageSink, f *os.File, path string, info os.FileInfo) {
 	c := tools.ImageCandidate{Path: path}
 	defer func() { sink.Put(c) }()

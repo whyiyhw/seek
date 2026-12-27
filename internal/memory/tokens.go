@@ -10,18 +10,9 @@ import (
 // safety margin for the <context> wrapper and estimation error.
 const maxSoulTokens = 450
 
-// maxMIndexTokens is the token budget for the M-index injected by
-// PrePromptHook. 1500 tokens is generous enough to hold ~75–100 taglines
-// (the expected ceiling for a single project) while bounding worst-case
-// injection. When the index exceeds this budget, low-score entries are
-// dropped first.
 const maxMIndexTokens = 1500
 
-// estimateTokens returns a rough token count for a string.
-// DeepSeek has no public tokenizer; this is a CJK-aware character
-// approximation: ASCII/Latin ~4 chars/token, CJK ~3 chars/token
-// (roughly 1.5 tokens/char for CJK in DeepSeek's sentencepiece
-// vocabulary, per empirical testing).
+// CJK-aware character approximation; DeepSeek has no public tokenizer.
 func estimateTokens(s string) int {
 	var ascii, cjk int
 	for _, r := range s {
@@ -35,13 +26,8 @@ func estimateTokens(s string) int {
 	return ascii/4 + cjk/3
 }
 
-// truncateSoulStable limits a markdown section body to ~maxSoulTokens
-// by dropping trailing bullet entries. It preserves well-formed output:
-// each entry (bullet + its indented continuation lines) is kept or
-// dropped as a unit. Non-bullet preamble text before the first bullet
-// is always kept.
-//
-// Returns the original string unchanged if already within budget.
+// Each bullet with its continuation lines is kept or dropped as a unit;
+// preamble is always kept.
 func truncateSoulStable(s string) string {
 	if estimateTokens(s) <= maxSoulTokens {
 		return s
@@ -51,12 +37,6 @@ func truncateSoulStable(s string) string {
 		lines []string
 	}
 
-	// Split into blocks: each bullet line (starts with "- ", "* ", "+ ")
-	// begins a new block; everything before the first bullet is preamble.
-	//
-	// Block lines include the bullet line itself and any subsequent
-	// non-bullet continuation lines (indented sub-bullets, blank lines
-	// between entries, etc.).
 	lines := strings.Split(s, "\n")
 	var preamble []string
 	var blocks []block

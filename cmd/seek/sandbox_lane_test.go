@@ -8,10 +8,6 @@ import (
 	"github.com/whyiyhw/seek/internal/permission"
 )
 
-// TestResolveSandboxGate_DisabledIsNoOp pins the shipped posture: no
-// `sandbox` section (or `"enabled": false`) wires NO gate at all, so every
-// command the yolo lane runs stays exactly as it was before this card
-// (card c_5hdekz).
 func TestResolveSandboxGate_DisabledIsNoOp(t *testing.T) {
 	p, err := permission.New(t.TempDir(), permission.PrefYolo)
 	if err != nil {
@@ -28,12 +24,6 @@ func TestResolveSandboxGate_DisabledIsNoOp(t *testing.T) {
 	}
 }
 
-// TestResolveSandboxGate_FailIfUnavailable is the failIfUnavailable
-// contract: `"enabled": true` on a host with no backend refuses startup
-// instead of running the yolo lane unconfined — a security switch that can
-// silently no-op is worse than no switch, because the user stops checking by
-// hand. The refusal must name the platform and the remedy (that is what makes
-// it actionable on a headless machine nobody is watching).
 func TestResolveSandboxGate_FailIfUnavailable(t *testing.T) {
 	p, err := permission.New(t.TempDir(), permission.PrefYolo)
 	if err != nil {

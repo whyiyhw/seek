@@ -11,17 +11,12 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// Tests in this file pin the automatic /compact trigger
-// (Options.AutoCompactAt → maybeAutoCompact → startCompactCmd). The
-// feature rewrites the conversation history on its own, so the gates
-// matter as much as the firing: every "must NOT fire" case below is a
-// real way an unattended rewrite would land at the wrong moment.
+// The feature rewrites the conversation history on its own, so the gates
+// matter as much as the firing: every "must NOT fire" case below is a real way
+// an unattended rewrite would land at the wrong moment.
 
-// autoCompactModel builds a model at rest with a real history and a
-// tracker whose LAST turn already sits at used tokens — the shape a
-// stream-end leaves behind. Session+Store are wired through a tempdir
-// store: auto-compact refuses to run without persistence (there would be
-// no snapshot to fall back to).
+// Auto-compact refuses to run without persistence, so Session and Store are
+// wired.
 func autoCompactModel(t *testing.T, at, used int) (*Model, *fakeAgent) {
 	t.Helper()
 	store := persistSessionTestFixture(t)
@@ -138,10 +133,7 @@ func TestAutoCompact_NoReentryWhileInFlight(t *testing.T) {
 	}
 }
 
-// TestAutoCompact_DoesNotReTriggerOnTheFreshHistory: right after a
-// successful compaction the tracker is sealed (ctx% re-bases to ~0), but
-// the very next turn can push it straight back over a low trigger. The
-// post-compact floor keeps one exchange from immediately re-summarising
+// The post-compact floor keeps one exchange from immediately re-summarising
 // the three-message history the previous compaction just produced.
 func TestAutoCompact_DoesNotReTriggerOnTheFreshHistory(t *testing.T) {
 	m, fa := autoCompactModel(t, 350_000, 400_000)
@@ -182,10 +174,6 @@ func TestAutoCompact_DoesNotReTriggerOnTheFreshHistory(t *testing.T) {
 	}
 }
 
-// TestAutoCompact_SkipsShortHistory: ≤2 messages is [system, maybe one
-// user msg] — nothing to summarise, so the trigger stays quiet even when
-// the tracker says the context is large (a resumed session with a
-// fresh-but-large measurement).
 func TestAutoCompact_SkipsShortHistory(t *testing.T) {
 	m, fa := autoCompactModel(t, 1000, 500_000)
 	fa.SetMessages([]deepseek.Message{{Role: deepseek.RoleUser, Content: "only"}})
@@ -195,10 +183,6 @@ func TestAutoCompact_SkipsShortHistory(t *testing.T) {
 	}
 }
 
-// TestAutoCompact_RefusesWithoutPersistence pins the --no-save guard:
-// without a Session+Store there is no fork-snapshot, so an automatic
-// compaction would destroy the only copy of the history. Manual
-// /compact stays available there — the user asked for it.
 func TestAutoCompact_RefusesWithoutPersistence(t *testing.T) {
 	m, _ := autoCompactModel(t, 350_000, 400_000)
 	m.opts.Session = nil
@@ -313,10 +297,8 @@ func TestStatusBar_AutoCompactMovesEscalation(t *testing.T) {
 	}
 }
 
-// TestStatusBar_AutoCompactDoesNotChangeFractionPct pins that the
-// displayed percentage is still measured against the MODEL window, not
-// the trigger: "ctx 40%" with a 350k trigger on a 1M model is the
-// honest reading, and the trigger only decides the colour.
+// The percentage is measured against the model window, not the auto-compact
+// trigger; the trigger only decides the colour.
 func TestStatusBar_AutoCompactDoesNotChangeFractionPct(t *testing.T) {
 	t.Parallel()
 

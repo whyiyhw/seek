@@ -1,11 +1,5 @@
 package servecli
 
-// c_7lsngm: the /resume read seam — servecli's adapter from the router's
-// LookupSession hook onto the session store. The router tests cover the
-// DECISION (bind here, keep project, refuse bad ids); this file covers the
-// ADAPTER: it answers the session's recorded cwd, errors on an unknown id,
-// and survives concurrent calls (Handle runs one goroutine per inbound).
-
 import (
 	"path/filepath"
 	"strings"

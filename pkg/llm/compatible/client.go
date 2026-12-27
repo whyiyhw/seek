@@ -1,8 +1,5 @@
-// Package compatible provides a pkg/llm.Provider wrapper for
-// OpenAI-compatible endpoints (vLLM, Ollama, SiliconFlow, etc.).
-//
-// Under the hood it delegates to pkg/llm/provider/openai with a custom
-// base URL; only the Name() label is overridden.
+// Package compatible provides a pkg/llm.Provider wrapper for OpenAI-compatible
+// endpoints (vLLM, Ollama, SiliconFlow, etc.).
 package compatible
 
 import (

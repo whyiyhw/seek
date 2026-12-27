@@ -1,23 +1,5 @@
 package tui
 
-// Trace wiring tests: every keystroke path that writes a ui-trace row.
-//
-// What these pin, and why each matters:
-//
-//  1. The row is written for each interaction kind (inject / queue /
-//     steer / withdraw / cancel / compact / goal). Without per-kind
-//     coverage, deleting one call site is invisible — the trace still
-//     "works", it just silently stops counting that mechanism.
-//  2. Chars carries the text length, not the text. The trace's stated
-//     contract is "counting, not reading"; a future edit that pastes
-//     content in would violate it silently.
-//  3. SID comes from the live session, so a /branch (which swaps
-//     opts.Session) is attributed to the NEW session — rows from a
-//     forked session must not be credited to the parent.
-//  4. A nil UITrace disables everything without touching the keystroke
-//     path (the --no-save and test default).
-//  5. The turn counter is the same one the status bar shows.
-
 import (
 	"context"
 	"errors"
@@ -216,11 +198,8 @@ func TestTrace_CompactRowCarriesTrigger(t *testing.T) {
 	}
 }
 
-// TestTrace_CompactRowCarriesDuration: dur_ms is how long the user waited
-// for the summarsiser. It used to be hard-coded 0, which left "is compact
-// slow?" unanswerable from the ledger — the exact question a budget pass
-// asks. Asserted from an explicit elapsed value rather than a sleep: a
-// real-time span is exactly 0 across sub-tick gaps on Windows.
+// Asserted from an explicit elapsed value: a real-time span is exactly 0
+// across sub-tick gaps on Windows.
 func TestTrace_CompactRowCarriesDuration(t *testing.T) {
 	t.Parallel()
 	m, path := tracedModel(t, false, false)
@@ -242,10 +221,6 @@ func TestTrace_CompactRowCarriesDuration(t *testing.T) {
 	}
 }
 
-// TestCompactDone_FailureWritesNoCompactRow: a failed summariser is not a
-// compaction. The row's tokens carry the pre-compact context size and its
-// duration carries the wait — recording either on a 400 would inflate the
-// "how often does history get rewritten" count with attempts.
 func TestCompactDone_FailureWritesNoCompactRow(t *testing.T) {
 	t.Parallel()
 	m, path := tracedModel(t, false, false)
@@ -263,11 +238,6 @@ func TestCompactDone_FailureWritesNoCompactRow(t *testing.T) {
 	}
 }
 
-// TestStartCompactCmd_MeasuresElapsedFromTheCmdRun: the span must start
-// inside the tea.Cmd (that is when the hook + summariser actually run),
-// not when the caller built it — otherwise the number includes UI idle
-// time. clockFn pins both ends, so no sleep is involved and the assertion
-// is exact under -race and on every platform.
 func TestStartCompactCmd_MeasuresElapsedFromTheCmdRun(t *testing.T) {
 	t.Parallel()
 	fa := newFakeAgent()
@@ -345,7 +315,6 @@ func TestTrace_GoalVerdictRow(t *testing.T) {
 	m.goalTurns = 3
 	m.goalStart = time.Now()
 
-	// Met → stop → one goal row with detail=met.
 	m.handleGoalVerdict(goalVerdictMsg{v: goal.Verdict{Met: true, Reason: "done"}})
 
 	rows := readTrace(t, path)

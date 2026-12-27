@@ -9,10 +9,9 @@ import (
 	"github.com/whyiyhw/seek/pkg/agent"
 )
 
-// assetImageStore backs agent.ToolImageStore with the project asset
-// library human-attached images already use (docs/prd/feature-read-vision.md
-// §6): a read image is snapshotted by content, so resume re-sends the same
-// bytes even after the file on disk changes or disappears.
+// assetImageStore snapshots read images by content into the project asset
+// library, so resume re-sends the same bytes after the file changes or
+// disappears.
 type assetImageStore struct{ dir string }
 
 func (s assetImageStore) Put(ext string, data []byte) (string, error) {
@@ -42,7 +41,6 @@ func toolImageStore(projectAbs string) agent.ToolImageStore {
 	return assetImageStore{dir: dir}
 }
 
-// toolImageLine is the --json tool_image line for one verdict.
 func toolImageLine(e agent.ToolImageAttached) jsonLine {
 	l := jsonLine{Type: "tool_image", ID: e.CallID, Name: e.Name, Path: e.Path, Reason: e.Reason}
 	if e.Attached {

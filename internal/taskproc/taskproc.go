@@ -1,22 +1,11 @@
 // Package taskproc is the on-disk registry for lifetime-detached task
-// processes (v8 柱 V1, docs/prd/archive/feature-task-lifetime.md). It is the
-// deliberate sibling — NOT a replacement — of internal/bgjob:
+// processes (v8 柱 V1, docs/prd/archive/feature-task-lifetime.md).
 //
-//   - bgjob is session-scoped, lives in memory, and its Shutdown kills
-//     every survivor. Its life contract is "dies with the seek process".
-//   - taskproc is process-detached: the task outlives the seek process
-//     that started it, so its ONLY durable home is
-//     $SEEK_HOME/tasks/<id>.jsonl plus <id>.log. Nothing here holds
-//     runtime state — `seek ps` reads the record and folds a status from
-//     it (facts on disk, status computed), which is the same discipline
-//     AGENTS.md applies to plan state.
-//
-// The record is an append-only JSONL fact log, not a mutated JSON
-// object: three independent writers contribute facts (the spawner
-// writes `start`, the wrapper writes `exit`, `seek kill` writes
-// `killed`) and O_APPEND keeps them from clobbering each other. Folding
-// is order-independent, so a late `killed` never erases a real
-// `exit_code`.
+// The record is an append-only JSONL fact log, not a mutated JSON object:
+// three independent writers contribute facts (the spawner writes `start`, the
+// wrapper writes `exit`, `seek kill` writes `killed`) and O_APPEND keeps them
+// from clobbering each other. Folding is order-independent, so a late `killed`
+// never erases a real `exit_code`.
 package taskproc
 
 import (
@@ -49,10 +38,8 @@ const (
 type Status string
 
 const (
-	// StatusStarting is the sub-second window between the spawner writing
-	// the record and the wrapper reporting its pid. It exists so that
-	// window never reads as `lost` — misreporting a live task as dead is
-	// the one direction an operator cannot recover from.
+	// StatusStarting covers the window before the wrapper reports its pid, so
+	// a live task never reads as `lost`.
 	StatusStarting Status = "starting"
 	StatusRunning  Status = "running"
 	StatusExited   Status = "exited" // exit code 0
@@ -179,16 +166,10 @@ func OpenAtHome(home string) *Store {
 // Dir returns the store root.
 func (s *Store) Dir() string { return s.dir }
 
-// HomeDir is the SEEK_HOME a spawned wrapper must be told about, so it
-// appends its exit fact to the same registry (the wrapper's environment
-// is otherwise scrubbed of SEEK_* — see docs/prd/archive/feature-task-lifetime.md
-// §1.2).
 func (s *Store) HomeDir() string { return filepath.Dir(s.dir) }
 
-// RecordPath is <dir>/<id>.jsonl.
 func (s *Store) RecordPath(id string) string { return filepath.Join(s.dir, id+".jsonl") }
 
-// LogPath is <dir>/<id>.log.
 func (s *Store) LogPath(id string) string { return filepath.Join(s.dir, id+".log") }
 
 // NewID mints a sortable, collision-resistant id: t-<unix>-<6 hex>.
@@ -247,10 +228,9 @@ func (s *Store) Read(id string, probe ProbeFunc) (Task, error) {
 	return fold(id, s.LogPath(id), evs, probe, s.now())
 }
 
-// List folds every record in the store, newest first. An unreadable or
-// corrupt record is skipped rather than failing the whole listing —
-// `seek ps` is a diagnostic surface and must not be taken down by one
-// bad file.
+// An unreadable or corrupt record is skipped rather than failing the whole
+// listing — `seek ps` is a diagnostic surface and must not be taken down by
+// one bad file.
 func (s *Store) List(probe ProbeFunc) ([]Task, error) {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
@@ -323,9 +303,8 @@ func (s *Store) now() time.Time {
 	return time.Now()
 }
 
-// fold turns facts into a Task with a computed status. Rule order is
-// deliberate: a real `exit` fact outranks `killed` (the process told us
-// how it ended), and both outrank a live probe — a pid can be recycled
+// Rule order is deliberate: a real `exit` fact outranks `killed` (the process
+// told us how it ended), and both outrank a live probe — a pid can be recycled
 // after the process is gone.
 func fold(id, logPath string, evs []Event, probe ProbeFunc, now time.Time) (Task, error) {
 	t := Task{ID: id, LogPath: logPath}
@@ -376,11 +355,9 @@ func fold(id, logPath string, evs []Event, probe ProbeFunc, now time.Time) (Task
 		return t, nil
 	}
 
-	// No terminal fact: the wrapper may not have reported its pid yet,
-	// or the process is alive, a zombie, or gone with no record of why.
-	// PID==0 must read as `starting`, never as `lost` — the spawn window
-	// is microseconds wide and reporting a live task as dead is the one
-	// direction an operator cannot recover from.
+	// PID==0 must read as `starting`, never as `lost` — the spawn window is
+	// microseconds wide and reporting a live task as dead is the one direction
+	// an operator cannot recover from.
 	if t.PID == 0 {
 		t.Status = StatusStarting
 		return t, nil

@@ -23,14 +23,8 @@ import (
 
 const defaultBaseURL = "https://api.openai.com/v1/chat/completions"
 
-// seekUserAgent identifies seek to every endpoint this client POSTs to.
-// The OpenCode Go lane requires a self-identifying User-Agent — a
-// generic client-library name (or none at all) routes Go-plan requests
-// to per-token billing — and it is good etiquette elsewhere. Derived
-// from build info so it needs no per-release bump: "seek/v0.11.0" for
-// release builds, "seek/dev" for local ones. Deliberately not
-// internal/tui's VersionString: pkg/ stays clean of internal deps, and
-// the " · hash+" suffix there is human-banner formatting, not UA fuel.
+// OpenCode Go requires a self-identifying User-Agent, or Go-plan requests are
+// billed per token.
 var seekUserAgent = func() string {
 	v := "dev"
 	if info, ok := debug.ReadBuildInfo(); ok {
@@ -57,22 +51,11 @@ type Client struct {
 	// means retry.Default; constructors set it explicitly so a test can
 	// pin a schedule (Base/Jitter must be exact to measure a gap).
 	policy retry.Policy
-	// reasoningEffort opts this client into forwarding
-	// ChatRequest.ReasoningEffort as the wire's reasoning_effort key. Off
-	// by default: only a lane whose endpoint is KNOWN to take the key
-	// turns it on (the OpenCode Go constructors in cmd/seek), so every
-	// other openai-compatible caller (OpenAI, GLM, --provider=compatible)
-	// keeps sending its pre-knob bytes untouched even when the agent
-	// carries an effort value. Set before the first request.
+	// Off by default: only endpoints known to accept reasoning_effort opt in.
+	// Set before the first request.
 	reasoningEffort bool
 }
 
-// newHTTPClient builds the client every constructor uses. The transport
-// itself lives in pkg/llm (llm.NewHTTPClient), so OpenAI / Anthropic /
-// Gemini adapters all share one handshake budget and one connection pool;
-// pkg/deepseek keeps an identical copy because it may not import pkg/llm
-// (CI layer-lint). Tests substitute a client with a short handshake
-// deadline via newWithClient.
 func newHTTPClient() *http.Client {
 	return llm.NewHTTPClient()
 }
@@ -102,11 +85,8 @@ func newWithPolicy(apiKey, baseURL string, hc *http.Client, p retry.Policy) *Cli
 	return &Client{apiKey: apiKey, baseURL: baseURL, http: hc, policy: p}
 }
 
-// SetTokenSource replaces the static apiKey with a per-request credential
-// source. Used by the OpenCode OAuth lane, whose bearer rotates. An error
-// from the source aborts the request rather than sending an empty bearer
-// (the gateway would answer 401 and the user would see a misleading
-// "invalid key").
+// SetTokenSource replaces the static apiKey with a per-request credential; a
+// source error aborts the request rather than sending an empty bearer.
 func (c *Client) SetTokenSource(fn func(ctx context.Context) (string, error)) {
 	c.tokenSource = fn
 }
@@ -129,8 +109,6 @@ func (c *Client) SetReasoningEffort(on bool) {
 // Name satisfies llm.Provider.
 func (c *Client) Name() string { return "OpenAI" }
 
-// --- wire types ---
-
 type openAIRequest struct {
 	Model         string          `json:"model"`
 	Messages      []openAIMessage `json:"messages"`
@@ -142,11 +120,8 @@ type openAIRequest struct {
 	// different wires: nil omits the key, keeping text-only requests
 	// byte-identical to their pre-knob form (prefix-cache contract).
 	Temperature *float64 `json:"temperature,omitempty"`
-	// ReasoningEffort rides the wire only when the client opted in (see
-	// Client.SetReasoningEffort) and the request carries one; empty is
-	// omitted, so a caller that never sets it sends the pre-knob bytes.
-	// Placed after Temperature so an effort-bearing body appends one key
-	// and never reorders the existing ones.
+	// Omitted unless the client opted in; placed after Temperature so existing
+	// keys are never reordered (prefix cache).
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
@@ -162,20 +137,15 @@ type openAIMessage struct {
 	Name       string           `json:"name,omitempty"`
 }
 
-// openAIContentPart is one block of the array-form `content` the
-// multimodal Chat-Completions wire accepts (OpenAI, and every
-// compatible endpoint that speaks it — the OpenCode Go gateway among
-// them). Text-only messages keep the plain-string form, so their bytes
-// are unchanged.
+// Array-form `content` block; text-only messages keep the plain string so
+// their bytes are unchanged.
 type openAIContentPart struct {
 	Type     string          `json:"type"`
 	Text     string          `json:"text,omitempty"`
 	ImageURL *openAIImageURL `json:"image_url,omitempty"`
-	// File carries one document attachment (type:"file" parts). The
-	// Chat-Completions file part is PDF-only per OpenAI's file-inputs
-	// guide; file_data holds the data: URL verbatim, filename rides
-	// alongside (both fields per the API reference's content-part
-	// object).
+	// The Chat-Completions file part is PDF-only per OpenAI's file-inputs
+	// guide; file_data holds the data: URL verbatim, filename rides alongside
+	// (both fields per the API reference's content-part object).
 	File *openAIFileRef `json:"file,omitempty"`
 }
 
@@ -225,13 +195,8 @@ type streamChoice struct {
 type streamDelta struct {
 	Content   *string        `json:"content"`
 	ToolCalls []tcDeltaChunk `json:"tool_calls,omitempty"`
-	// ReasoningContent and Reasoning are one concept under two gateway
-	// spellings: DeepSeek / GLM say `reasoning_content`, the OpenDesign
-	// Cloud gateway says `reasoning` (seen live 2026-12-03). Some
-	// servers send BOTH with the same text during a rename, so the two
-	// are alternatives, never concatenated (see reasoning()). Lenient:
-	// an optional field of an unexpected type must not fail the decode
-	// of a chunk that also carries the answer.
+	// Two gateway spellings of one concept (`reasoning_content`, `reasoning`);
+	// some send both, so never concatenate.
 	ReasoningContent lenientText `json:"reasoning_content,omitempty"`
 	Reasoning        lenientText `json:"reasoning,omitempty"`
 }
@@ -271,10 +236,6 @@ type tcFnChunk struct {
 	Arguments string `json:"arguments,omitempty"`
 }
 
-// streamUsage mirrors the OpenAI usage block. prompt_tokens_details is
-// how OpenAI-compatible providers (GLM's paas/v4 among them) report
-// server-side prompt-cache hits; providers that don't cache simply omit
-// it and CachedTokens stays 0.
 type streamUsage struct {
 	PromptTokens        int `json:"prompt_tokens"`
 	CompletionTokens    int `json:"completion_tokens"`
@@ -298,8 +259,6 @@ type toolAccum struct {
 	name string
 	args bytes.Buffer
 }
-
-// --- conversion helpers ---
 
 func convertMessages(msgs []llm.Message) []openAIMessage {
 	out := make([]openAIMessage, len(msgs))
@@ -326,11 +285,8 @@ func convertMessages(msgs []llm.Message) []openAIMessage {
 	return out
 }
 
-// contentFor renders one message's content: the plain string when
-// there are no images or files (byte-identical to the pre-vision wire
-// shape, so text-only prompts keep their prefix-cache behaviour), else
-// the array form — text block first, then one image_url block per
-// image, then one file block per document.
+// Without images or files this stays a plain string (prefix cache); else text,
+// then images, then files.
 func contentFor(m llm.Message) any {
 	if len(m.Images) == 0 && len(m.Files) == 0 {
 		return m.Content
@@ -380,40 +336,8 @@ func convertTools(tools []llm.ToolDef) []openAITool {
 	return out
 }
 
-// --- ChatStream ---
-
-// Retry policy for the second-tier OpenAI-compatible lanes. Both halves
-// exist on the first-tier lane (pkg/deepseek) and neither existed here,
-// which is why one HTTP/2 stream reset killed an entire unattended round:
-//
-//   - openStream retries a transient OPEN failure — transport errors
-//     (connection reset, EOF before a status line, HTTP/2
-//     PROTOCOL_ERROR), 5xx and 429. Other 4xx are configuration problems
-//     retrying cannot fix.
-//   - pumpStream re-opens the stream when a body that DID open breaks (or
-//     ends cleanly) before producing a single event. Nothing reached the
-//     caller, so the re-open is invisible — the same shape as
-//     pkg/deepseek's pumpChatStream.
-//
-// Both draw from ONE ladder (pkg/retry, the same budget pkg/deepseek
-// uses) rather than each getting its own retry: the previous code gave
-// the read phase a fresh one-retry budget nested inside the open phase's,
-// so a broken endpoint saw up to four POSTs for a "two attempt" policy and
-// the annotation under-reported it.
-//
-// Every attempt re-sends the SAME marshalled bytes (see newRequest): a
-// retry must be byte-identical on the wire or the gateway's prompt cache
-// misses, which costs ~10× the tokens of a hit. Upstream may have billed
-// the discarded half-generation; that is the trade the first-tier lane
-// makes too, and the ladder's ceiling bounds it.
-//
-// The waits are failure-class-dependent (pkg/retry.ClassOf): a fast
-// rejection (reset, EOF, a 5xx body) is a blip and earns the doubling
-// ladder; a TIMEOUT — a stalled TLS handshake, a hung CONNECT, a dead
-// proxy — already consumed its whole deadline, so it gets one retry after
-// 3s instead of a ladder that would spend 20s per rung. A 429/503 naming
-// Retry-After is honoured verbatim (and gives up rather than waiting past
-// pkg/retry.Default.Max).
+// Open and read phases share ONE retry ladder, and every attempt re-sends the
+// same marshalled bytes, or the prompt cache misses.
 func (c *Client) newLadder() *retry.Ladder {
 	p := c.policy
 	if p.Attempts < 1 {
@@ -451,11 +375,8 @@ func (c *Client) ChatStream(ctx context.Context, req llm.ChatRequest) (<-chan ll
 		}
 	}
 
-	// newRequest rebuilds the wire request from the SAME marshalled
-	// bytes for every attempt. Never a shared *http.Request or an already
-	// consumed bytes.Reader — the body is re-read by each attempt, and
-	// re-Marshalling would be free to drift (map ordering, tool schema
-	// whitespace) and break the prefix cache.
+	// Every attempt reads the SAME marshalled bytes: re-marshalling could
+	// drift and break the prefix cache.
 	newRequest := func() (*http.Request, error) {
 		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL, bytes.NewReader(buf))
 		if err != nil {
@@ -466,12 +387,8 @@ func (c *Client) ChatStream(ctx context.Context, req llm.ChatRequest) (<-chan ll
 		for k, v := range c.headers {
 			httpReq.Header.Set(k, v)
 		}
-		// Self-identify on every lane (see seekUserAgent). The session
-		// header is the OpenCode Go lane's routing/prompt-cache contract:
-		// one stable value per conversation, so it rides the per-request
-		// ChatRequest rather than the client — an absent SessionID (deepseek
-		// lane, --no-save, older callers) sends nothing, byte-identical to
-		// the pre-opencode wire shape.
+		// x-opencode-session is OpenCode Go's routing and prompt-cache
+		// contract; an empty SessionID sends no header.
 		httpReq.Header.Set("User-Agent", seekUserAgent)
 		if req.SessionID != "" {
 			httpReq.Header.Set("x-opencode-session", req.SessionID)
@@ -493,10 +410,10 @@ func (c *Client) ChatStream(ctx context.Context, req llm.ChatRequest) (<-chan ll
 	return out, nil
 }
 
-// statusError is a non-2xx answer. It is typed (rather than a formatted
-// string) because the retry ladder needs two facts the message cannot
-// supply: the code (to decide transient vs configuration) and the
-// Retry-After header (a 429/503 rate limit names its own wait).
+// statusError is typed (rather than a formatted string) because the retry ladder needs
+// two facts the message cannot supply: the code (to decide transient vs
+// configuration) and the Retry-After header (a 429/503 rate limit names its
+// own wait).
 type statusError struct {
 	code       int
 	body       []byte
@@ -507,10 +424,9 @@ func (e *statusError) Error() string {
 	return fmt.Sprintf("openai: status %d: %s", e.code, e.body)
 }
 
-// Unwrap exposes the status as the provider-neutral llm.HTTPStatusError
-// (same Error text), so callers outside this package read it with
-// errors.As / llm.HTTPStatusOf. statusError itself stays private: the
-// Retry-After it also carries is this package's retry ladder's business.
+// Unwrap exposes the status as the provider-neutral llm.HTTPStatusError (same
+// Error text), so callers outside this package read it with errors.As /
+// llm.HTTPStatusOf.
 func (e *statusError) Unwrap() error {
 	return &llm.HTTPStatusError{Provider: "openai", Status: e.code, Body: string(e.body)}
 }
@@ -522,13 +438,10 @@ func (e *statusError) transient() bool {
 	return e.code/100 == 5 || e.code == http.StatusTooManyRequests
 }
 
-// openStream issues the request and returns the response once a 2xx is
-// observed, drawing retries from the request's shared ladder. On
-// exhaustion the error is annotated with the number of attempts made
-// ("… (after N attempts)") so a caller can tell a one-shot upstream blip
-// from an endpoint that stayed down across every attempt. ctx
-// cancellation returns immediately, unannotated (the caller already knows
-// why it stopped).
+// On exhaustion the error is annotated with the number of attempts made ("…
+// (after N attempts)") so a caller can tell a one-shot upstream blip from an
+// endpoint that stayed down across every attempt. ctx cancellation returns
+// immediately, unannotated (the caller already knows why it stopped).
 func (c *Client) openStream(ctx context.Context, l *retry.Ladder, newRequest func() (*http.Request, error)) (*http.Response, error) {
 	var lastErr error
 	for {
@@ -563,11 +476,8 @@ func (c *Client) openStream(ctx context.Context, l *retry.Ladder, newRequest fun
 		raw, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusGone {
-			// 410 is the subscription gateways' "this model id is gone"
-			// answer. Typed so the caller can migrate to the replacement
-			// the vendor named instead of surfacing raw JSON — see
-			// llm.ModelDeprecatedError. Never retried: the same id would
-			// answer 410 again.
+			// 410 means the model id is retired; typed so the caller can
+			// migrate, never retried.
 			return nil, modelDeprecatedErr(raw)
 		}
 		serr := &statusError{
@@ -596,13 +506,10 @@ func retryAfterOf(err error) time.Duration {
 	return 0
 }
 
-// modelDeprecatedWire is the 410 envelope both subscription gateways
-// send. Only the three fields seek acts on are modelled; everything else
-// is ignored so a richer envelope can't break the parse.
+// {"type":"error",
 //
-//	{"type":"error",
-//	 "error":{"type":"ModelDeprecated","message":"…"},
-//	 "metadata":{"model":"<id>","replacement":"<id>"}}
+//	"error":{"type":"ModelDeprecated","message":"…"},
+//	"metadata":{"model":"<id>","replacement":"<id>"}}
 type modelDeprecatedWire struct {
 	Error struct {
 		Type    string `json:"type"`
@@ -614,14 +521,8 @@ type modelDeprecatedWire struct {
 	} `json:"metadata"`
 }
 
-// modelDeprecatedErr turns a 410 body into a typed model-retired error.
-// The body is best-effort: a gateway (or proxy) that answers 410 with
-// plain text still yields the typed error, just without a replacement —
-// the caller then reports the fact instead of migrating.
-//
-// requestedModel is filled in by the caller afterwards (openStream has
-// no view of the request body); without metadata.model the error's Model
-// is left empty for that fill.
+// A non-JSON 410 body still yields the typed error, without a replacement; the
+// caller fills in an empty Model.
 func modelDeprecatedErr(raw []byte) error {
 	var w modelDeprecatedWire
 	_ = json.Unmarshal(raw, &w)
@@ -636,11 +537,7 @@ func modelDeprecatedErr(raw []byte) error {
 	}
 }
 
-// pumpStream owns the response body and drives one or more read passes.
-// A break (or a clean-but-empty body) before the first text delta reached
-// the caller discards nothing visible, so the ladder re-opens the request —
-// the same shape as pkg/deepseek's pumpChatStream, and the same ladder the
-// open phase spent its attempts from.
+// Re-opening is safe only before the first text delta reaches the caller.
 func (c *Client) pumpStream(ctx context.Context, l *retry.Ladder, initial *http.Response, newRequest func() (*http.Request, error), out chan<- llm.Event) {
 	defer close(out)
 
@@ -648,11 +545,8 @@ func (c *Client) pumpStream(ctx context.Context, l *retry.Ladder, initial *http.
 	for {
 		res := readStreamBody(ctx, resp.Body, out)
 
-		// The read failure's own class decides the ceiling: a body that
-		// broke on a stalled read is a Timeout (one retry), a body that
-		// broke fast or died decoding is Fast (the ladder), and a body
-		// that ended cleanly with nothing in it is Empty (two attempts,
-		// because each re-bills the whole prompt).
+		// Empty bodies get only two attempts because each re-bills the whole
+		// prompt.
 		class := retry.Fast
 		switch {
 		case res.isEmpty():
@@ -692,11 +586,10 @@ func (c *Client) pumpStream(ctx context.Context, l *retry.Ladder, initial *http.
 	}
 }
 
-// streamOutcome is the result of one SSE read pass. emittedAny is the
-// load-bearing field: once true a delta has reached the caller, the
-// partial stream is committed and re-opening would duplicate visible
-// output. Tool-call fragments accumulate in memory and reach the caller
-// only at the terminal event, so a break before the FIRST text delta is
+// emittedAny is the load-bearing field: once true a delta has reached the
+// caller, the partial stream is committed and re-opening would duplicate
+// visible output. Tool-call fragments accumulate in memory and reach the
+// caller only at the terminal event, so a break before the FIRST text delta is
 // still invisible and safe to re-open.
 type streamOutcome struct {
 	emittedAny                              bool
@@ -706,26 +599,14 @@ type streamOutcome struct {
 	streamErr                               error // transport read / scanner failure
 }
 
-// isEmpty reports a pass that produced nothing the caller could act on —
-// the "model said nothing" case the agent's empty-response guard exists
-// to catch. The client retries it once first so a caller never sees it
-// on the first attempt. Same definition as pkg/deepseek's
-// streamReadResult.isEmpty (an empty finish_reason is part of it, so a
-// gateway that DID answer finish=stop with no content still reaches the
-// agent's empty guard on the first attempt it produces).
+// Same definition as pkg/deepseek's streamReadResult.isEmpty: an empty
+// finish_reason is required.
 func (o streamOutcome) isEmpty() bool {
 	return o.streamErr == nil && !o.emittedAny && len(o.accum) == 0 && o.lastFinish == ""
 }
 
-// readStreamBody parses ONE SSE body. It closes the body and emits data
-// events only — the terminal TurnDone/ErrorEvent belongs to emitTerminal,
-// so the retry policy can decide between them.
-//
-// sc.Err() is load-bearing: no check means an HTTP/2 stream reset mid-
-// body looks exactly like a normal EOF, and the turn is reported as a
-// clean (freshly empty) completion whose real transport error vanished
-// (card c_koutux). anthropic's client already checks it; gemini's
-// parseStream had the same hole.
+// Emits data events only; emitTerminal owns the terminal event. sc.Err() must
+// be checked, or a mid-body reset looks like a normal EOF.
 func readStreamBody(ctx context.Context, body io.ReadCloser, out chan<- llm.Event) streamOutcome {
 	defer body.Close()
 
@@ -798,40 +679,17 @@ func readStreamBody(ctx context.Context, body io.ReadCloser, out chan<- llm.Even
 	return res
 }
 
-// decodeFailure wraps a malformed SSE chunk so the terminal event can
-// tell a decode error apart from a transport error (the DeepSeek lane
-// emits "decode_error:" for the former — agent.go's canRetry matches
-// both prefixes).
+// Distinguishes "decode_error:" from transport errors; agent.go's canRetry
+// matches both prefixes.
 type decodeFailure struct{ cause error }
 
 func (d *decodeFailure) Error() string { return "openai: decode chunk: " + d.cause.Error() }
 func (d *decodeFailure) Unwrap() error { return d.cause }
 
-// emitTerminal writes the accumulated tool calls and the terminal event.
-//
-// Mid-stream break semantics — one rule, chosen to mirror pkg/deepseek's
-// pumpChatStream + emitTerminalDone exactly, because that is the shape
-// agent.go already handles on the first-tier lane:
-//
-//   - pumpStream re-opens the request once when the break happened
-//     before ANY event reached the caller (no text delta, no buffered
-//     tool call). Nothing visible is discarded, so the re-open is free.
-//   - After that budget (or when a delta already reached the caller)
-//     the stream ends with a TurnDone carrying the "stream_error:" /
-//     "decode_error:" sentinel in FinishReason — never a silent empty
-//     finish (that was the bug: a real transport error looked like an
-//     empty completion and vanished), and never an ErrorEvent for the
-//     eventless case (an ErrorEvent from runTurnLLM ends the whole
-//     round, while the sentinel routes through Prompt's existing
-//     empty-with-odd-finish self-heal).
-//   - The assembled calls ARE emitted even on a break, so runTurnLLM
-//     sees ToolCalls > 0 and agent.go's canRetry recognises "stream died
-//     while the model was calling tools" and re-issues the turn.
-//
-// A clean EOF with no error is left untouched (some OpenAI-compatible
-// gateways never send [DONE]); the empty-completion guard owns that case.
-// ctx cancellation is reported as an ErrorEvent (anthropic's shape):
-// the caller already knows why it stopped.
+// A mid-stream break ends in TurnDone with a "stream_error:"/"decode_error:"
+// finish, not an ErrorEvent (that ends the round); assembled tool calls are
+// still emitted so the agent can retry. A clean EOF without [DONE] is not an
+// error.
 func emitTerminal(ctx context.Context, out chan<- llm.Event, res streamOutcome, openErr error, attempts int) {
 	if ctx.Err() != nil {
 		out <- llm.ErrorEvent{Err: ctx.Err()}
@@ -840,11 +698,8 @@ func emitTerminal(ctx context.Context, out chan<- llm.Event, res streamOutcome, 
 
 	finish := res.lastFinish
 	if finish == "" {
-		// Only a break WITHOUT a declared finish is a stream failure. If
-		// the upstream already sent a finish_reason chunk, the turn's
-		// outcome is known and only the [DONE] trailer was lost —
-		// overwriting a declared "tool_calls" with a sentinel would make
-		// the agent refuse to commit a complete turn.
+		// Only a break without a declared finish is a failure: overwriting a
+		// declared "tool_calls" would make the agent refuse a complete turn.
 		switch {
 		case openErr != nil:
 			finish = sentinel("stream_error:", openErr, attempts)
@@ -858,12 +713,7 @@ func emitTerminal(ctx context.Context, out chan<- llm.Event, res streamOutcome, 
 		}
 	}
 
-	// Emit assembled calls in index order. The indices are NOT
-	// guaranteed to be contiguous: a gateway that dropped or coalesced
-	// one delta (or a strict-schema provider that renumbers after a
-	// retry) leaves a hole, and a forward-only loop with `break` on the
-	// first missing index discarded every call AFTER the hole — silently,
-	// which made the turn look like an empty completion (card c_lh6tlq).
+	// Indices may have holes, so never stop at the first missing one.
 	idx := make([]int, 0, len(res.accum))
 	for i := range res.accum {
 		idx = append(idx, i)
@@ -888,11 +738,6 @@ func truncate(s string, n int) string {
 	return s[:n] + "…"
 }
 
-// sentinel renders a stream-failure FinishReason: the DeepSeek lane's
-// prefix vocabulary (so agent.go's canRetry matches on every lane) plus
-// the "… (after N attempts)" annotation when more than one attempt was
-// made, which is how an operator tells a one-shot blip from a broken
-// endpoint.
 func sentinel(prefix string, cause error, attempts int) string {
 	msg := cause.Error()
 	if attempts > 1 {
@@ -901,12 +746,7 @@ func sentinel(prefix string, cause error, attempts int) string {
 	return prefix + truncate(msg, 128)
 }
 
-// traceRetry logs one line to stderr when SEEK_LLM_TRACE is set. The
-// retry is silent by design (nothing reached the caller), but a silent
-// recovery is undebuggable from the outside — an unattended round that
-// used to fail now just works, and nothing in the transcript says a
-// transport blip happened. Opt-in so the default (TUI, print mode, ACP)
-// wire stays byte-for-byte as it was.
+// Opt-in via SEEK_LLM_TRACE so default output stays byte-for-byte unchanged.
 func traceRetry(phase string, attempt int, lastErr error) {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("SEEK_LLM_TRACE"))) {
 	case "1", "true", "yes", "on":

@@ -1,13 +1,5 @@
-// asr.go — the standalone ASR API (POST /v1/tools/asr), part of the
-// tool-API family opened 2026-11-13. Non-streaming BY DESIGN: the
-// complete clip goes up in one multipart request and the transcription
-// comes back whole — the voice-frontend "voice bar" shape (record
-// ≤120s, then send), never live streaming (the API offers none).
-// Audio is billed per second of clip duration rounded up — pricing
-// lives in internal/pricing.ASRCost, not the ModelPricing token table.
-//
-// Same key / base URL as chat; same retryCall policy as Search
-// (transient 5xx / 429 / transport retry once, other 4xx fail fast).
+// Standalone ASR API (POST /v1/tools/asr): non-streaming only, billed per
+// second of clip duration rounded up.
 package deepseek
 
 import (
@@ -34,10 +26,8 @@ const (
 	ASRMaxSeconds = 120.0
 )
 
-// ASRRequest is the audio clip to transcribe. Container format is
-// detected from the payload's magic bytes; the server remains the
-// authority on everything beyond container level (16-bit PCM depth,
-// sample rates, Opus vs other Ogg codecs).
+// ASRRequest is the audio clip to transcribe; the container is detected from
+// magic bytes and the server is the authority on the rest.
 type ASRRequest struct {
 	// Audio is the complete audio file: 16-bit PCM WAV or Ogg Opus.
 	Audio []byte
@@ -54,12 +44,8 @@ type ASRResponse struct {
 	DurationMS int64 `json:"duration_ms"`
 }
 
-// ASR transcribes one audio clip. Transient failures (5xx, 429,
-// transport) retry once via the same retryCall policy as Chat and
-// Search; other 4xx are configuration errors (bad format, oversize
-// audio, auth) and fail fast. Like Search, only a 2xx counts as
-// billable — cost accounting must key off this returning nil and price
-// resp.DurationMS, not off "a request was attempted".
+// ASR transcribes one audio clip, retrying transient failures once. Only a nil
+// error is billable: price resp.DurationMS.
 func (c *Client) ASR(ctx context.Context, req *ASRRequest) (*ASRResponse, error) {
 	if req == nil {
 		return nil, errors.New("deepseek: nil asr request")
@@ -113,12 +99,8 @@ func (c *Client) ASR(ctx context.Context, req *ASRRequest) (*ASRResponse, error)
 	})
 }
 
-// doASR POSTs the audio as a one-field multipart form (field "file",
-// per the published reference). The package's only non-JSON transport,
-// so it lives here rather than in client.go's do — the multipart body
-// is rebuilt per attempt, which keeps retryCall simple and the retries
-// byte-identical in content (only the boundary differs, which servers
-// do not see as content).
+// doASR POSTs the audio as a one-field multipart form (field "file"),
+// rebuilding the body per attempt.
 func (c *Client) doASR(ctx context.Context, audio []byte, filename string) (*http.Response, error) {
 	if c.apiKey == "" {
 		return nil, errors.New("deepseek: missing api key (set DEEPSEEK_API_KEY)")
@@ -162,15 +144,9 @@ func looksLikeOgg(b []byte) bool {
 	return bytes.HasPrefix(b, []byte("OggS"))
 }
 
-// wavDurationSeconds returns the playback duration implied by a
-// RIFF/WAVE header, or ok=false when the header doesn't yield one
-// (zero byte rate, missing data chunk, or sizes running past the
-// buffer — streaming writers emit placeholder sizes). Callers treat
-// ok=false as "cannot pre-check", never as rejection.
-//
-// Chunks are WALKED rather than read at fixed offsets: LIST/INFO
-// metadata chunks between fmt and data are common in encoder output,
-// and every chunk is word-aligned (odd sizes carry one pad byte).
+// ok=false means "cannot pre-check", never rejection. Chunks are walked, not
+// read at fixed offsets: metadata chunks and word-alignment padding are
+// common.
 func wavDurationSeconds(b []byte) (seconds float64, ok bool) {
 	// Caller has verified the 12-byte RIFF/WAVE magic.
 	var byteRate, dataLen uint64

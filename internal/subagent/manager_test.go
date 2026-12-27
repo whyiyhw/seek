@@ -108,10 +108,8 @@ func TestSpawn_HappyPath(t *testing.T) {
 		t.Errorf("Summary missing body content:\n%s", res.Summary)
 	}
 
-	// Cost rollup: parent Tracker did NOT have its own Record
-	// calls, but the child's Record (would be invoked by Runner
-	// in production — our stub didn't, so the child Tracker is
-	// empty). Verify the adoption wiring at least:
+	// The stub Runner records no child Usage, so this only checks the adoption
+	// wiring.
 	if mgr.opts.ParentTracker.CumulativeCost() < 0 {
 		t.Error("CumulativeCost gone negative")
 	}
@@ -444,7 +442,6 @@ func TestSpawn_IndexPathUsesPathsHelper(t *testing.T) {
 	}
 }
 
-// TestList_FilterByStatus: List honours the Status filter.
 func TestList_FilterByStatus(t *testing.T) {
 	mgr := newManager(t, func(ctx context.Context, j RunnerJob) (RunnerResult, error) {
 		return RunnerResult{Summary: "ok", Turns: 1}, nil

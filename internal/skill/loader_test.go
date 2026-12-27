@@ -20,10 +20,6 @@ func writeSkill(t *testing.T, path, name, desc, body string) {
 	}
 }
 
-// writePackageSkill drops a directory-package skill at <parent>/<name>/<entry>
-// where entry is typically "SKILL.md" or "skill.md". Extras lets callers add
-// sibling files (e.g. "references/foo.md" -> "...") to mimic real Anthropic
-// Agent Skills layouts.
 func writePackageSkill(t *testing.T, parent, name, entry, desc, body string, extras map[string]string) {
 	t.Helper()
 	dir := filepath.Join(parent, name)
@@ -64,15 +60,8 @@ func TestLoad_BuiltinAlwaysAvailable(t *testing.T) {
 	if set.Get("go-test-runner") == nil {
 		t.Errorf("builtin go-test-runner not present; loaded: %v", listNames(set))
 	}
-	// dual-model was retired 2026-11-22 with the think tool — its whole
-	// loop (think → execute → think(reflect)) orbited a tool real
-	// sessions called twice in 109 projects. Do NOT re-add a
-	// reasoner-pairing skill without a fresh usage case.
+	// Do NOT re-add a reasoner-pairing skill without a fresh usage case.
 
-	// plan-mode (PRD docs/prd/archive/feature-plan-mode.md, P5) describes the
-	// analyze → propose → execute loop the propose tool participates
-	// in. Same load-bearing pattern: presence + trigger
-	// keywords in the description.
 	pm := set.Get("plan-mode")
 	if pm == nil {
 		t.Fatalf("builtin plan-mode not present; loaded: %v", listNames(set))
@@ -94,13 +83,6 @@ func TestLoad_BuiltinAlwaysAvailable(t *testing.T) {
 		t.Errorf("code-review description should mention the command or its flags so it loads at the right time; got %q", cr.Description)
 	}
 
-	// plan-contract carries the plan's *content* rules (completion
-	// conditions as assertions, gate placement, 检/查/定 routing).
-	// Same load-bearing test as the others: it must fire on the propose
-	// trigger, and it must not be silently shadowed by plan-mode — the
-	// two are complementary (mechanism vs content), not duplicates, so
-	// a future edit that merges them should have to delete this test
-	// deliberately.
 	pc := set.Get("plan-contract")
 	if pc == nil {
 		t.Fatalf("builtin plan-contract not present; loaded: %v", listNames(set))
@@ -111,11 +93,6 @@ func TestLoad_BuiltinAlwaysAvailable(t *testing.T) {
 	if pc.Type != TypeBuiltin {
 		t.Errorf("plan-contract.Type = %v, want TypeBuiltin", pc.Type)
 	}
-	// The body is only read on demand, so the two things that must
-	// survive any future edit are the vocabulary (so the model and the
-	// user name the same mechanism the same way) and the closing rule
-	// (§8: rules are a liability; a lesson with no evidence becomes a
-	// dated pending entry, not another permanent rule).
 	for _, want := range []string{"done_when", "pending entry", "Review by"} {
 		if !strings.Contains(pc.Body, want) {
 			t.Errorf("plan-contract body lost %q — it is a contract term, not prose", want)
@@ -278,11 +255,6 @@ func TestLoad_DirectoryPackage_PrefersUppercaseWhenBothPresent(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// On case-insensitive filesystems (macOS APFS default, Windows
-	// NTFS) the two filenames collide into one inode — the scenario
-	// the loader has to handle simply can't be reproduced. Skip
-	// rather than test a fictional state. Linux ext4/btrfs CI still
-	// exercises it.
 	if !caseSensitiveFS(t, dir) {
 		t.Skip("filesystem is case-insensitive; SKILL.md + skill.md can't coexist as distinct files")
 	}
@@ -383,10 +355,6 @@ func TestLoad_SingleFileAndPackageCoexist(t *testing.T) {
 }
 
 func TestLoad_PackageWithReferencesSubdir(t *testing.T) {
-	// Mimic real Anthropic Agent Skills layout (zero-skills, etc.) —
-	// SKILL.md at top, references/ and examples/ subdirs containing
-	// supplementary markdown. The loader must ignore subdirs and only
-	// parse SKILL.md.
 	proj := t.TempDir()
 	userSkills := t.TempDir()
 	extras := map[string]string{
@@ -423,10 +391,6 @@ func TestLoad_PackageWithReferencesSubdir(t *testing.T) {
 }
 
 func TestLoad_InstallSourceSidecar(t *testing.T) {
-	// PRD v2 §4.2 — .install.json sidecar is read at load time and
-	// populated into Skill.InstallSource. Manual `cp -r` skills (no
-	// sidecar) leave InstallSource nil — that's the signal that
-	// `seek skill update` is unavailable for them.
 	proj := t.TempDir()
 	userSkills := t.TempDir()
 	dir := filepath.Join(proj, ".seek", "skills", "tracked")

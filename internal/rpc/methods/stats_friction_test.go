@@ -1,13 +1,5 @@
 package methods
 
-// stats/friction tests (card c_2i6sm6 acceptance): dispatch-level
-// behaviour over a fixture sessions store in a temp SEEK_HOME — the
-// fold's numbers through the registry, and the sid contract (explicit /
-// default-to-newest / unknown → -32001 naming it). The HTTP /rpc round
-// trip lives in controlplane's webfrontend_rpc_friction_test.go, where
-// the real handler is in-package reachable. All sandbox: temp dirs
-// only, nothing touches ~/.seek/sessions.
-
 import (
 	"context"
 	"encoding/json"
@@ -25,10 +17,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// frictionFixture writes one session whose transcript exercises every
-// counter through the producers' own constants: a denied write (Errors
-// + Denied), a failing bash call repeated identically (Calls + Errors +
-// Repeats), and a healthy read.
 func frictionFixture(t *testing.T, store *session.Store, sid string) {
 	t.Helper()
 	denied := fmt.Errorf("%w: user declined write", permission.ErrDenied)

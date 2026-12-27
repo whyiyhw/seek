@@ -12,22 +12,19 @@ import (
 // cannot take the same join).
 func useRawCmdLine(cmd *exec.Cmd, shellArgs []string) {}
 
-// detachStdin ensures the child process can't read from the controlling
-// terminal (/dev/tty) directly. Without this, commands that open /dev/tty
-// (sudo, ssh, git credential helpers, docker login, npm init, etc.) steal
-// keystrokes from seek's TUI — the user hits Esc but the child process
-// consumes it, so the TUI never sees the cancel and appears frozen.
+// Without this, commands that open /dev/tty (sudo, ssh, git credential
+// helpers, docker login, npm init, etc.) steal keystrokes from seek's TUI —
+// the user hits Esc but the child process consumes it, so the TUI never sees
+// the cancel and appears frozen.
 //
-// Setsid (create new session) detaches from the controlling terminal,
-// so the child gets ENXIO on /dev/tty. Stdin is inherited from the
-// parent (seek's stdin). Inherited stdin is harmless because seek
-// itself never feeds input to child processes.
+// Setsid (create new session) detaches from the controlling terminal, so the
+// child gets ENXIO on /dev/tty.
 //
-// NOTE: Setsid creates a new session where the child can fork
-// grandchildren that inherit the stdout/stderr pipe fds. The parent
-// (bash.go) must kill the process group (negative PID) on context
-// cancellation, NOT just the direct child PID — otherwise grandchildren
-// keep the pipes open and cmd.Wait() deadlocks.
+// NOTE: Setsid creates a new session where the child can fork grandchildren
+// that inherit the stdout/stderr pipe fds. The parent (bash.go) must kill the
+// process group (negative PID) on context cancellation, NOT just the direct
+// child PID — otherwise grandchildren keep the pipes open and cmd.Wait()
+// deadlocks.
 func detachStdin(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}

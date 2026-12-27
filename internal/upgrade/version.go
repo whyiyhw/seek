@@ -6,13 +6,12 @@ import (
 )
 
 // IsDev reports whether v is a development build identifier. seek's
-// banner.formatVersion collapses pseudo-versions and (devel) to "dev",
-// so callers comparing against the embedded version use this to decide
-// "should we upgrade unconditionally?".
+// banner.formatVersion collapses pseudo-versions and (devel) to "dev", so
+// callers comparing against the embedded version use this to decide "should we
+// upgrade unconditionally?".
 //
-// Accepts both the raw module version ("v0.9.0", "dev", "(devel)") and
-// the formatted banner string ("dev · abc1234+", "v0.9.0 · abc1234").
-// Only the first whitespace-separated token is examined.
+// Accepts both the raw module version ("v0.9.0", "dev", "(devel)") and the
+// formatted banner string ("dev · abc1234+", "v0.9.0 · abc1234").
 func IsDev(v string) bool {
 	v = coreVersion(v)
 	if v == "" || v == "dev" || v == "unknown" || v == "(devel)" {
@@ -50,11 +49,9 @@ func UpToDate(current, tag string) bool {
 	return compareSemver(current, tag) >= 0
 }
 
-// compareSemver returns -1, 0, or +1 for a < b, a == b, a > b.
-// Accepts both "v0.9.0" and "0.9.0". Pre-release suffix (e.g. "-rc.1")
-// makes a version strictly LESS than the same version without it. This
-// is a deliberately small subset of semver — enough to decide
-// "should we upgrade?" without pulling in golang.org/x/mod.
+// compareSemver returns -1, 0, or +1 for a < b, a == b, a > b. Pre-release
+// suffix (e.g. "-rc.1") makes a version strictly LESS than the same version
+// without it.
 func compareSemver(a, b string) int {
 	if IsDev(a) && !IsDev(b) {
 		return -1 // any release is newer than a dev build
@@ -98,10 +95,9 @@ func compareSemver(a, b string) int {
 	}
 }
 
-// splitSemver pulls "v1.2.3-rc.1+build" into ([1,2,3], "rc.1"). Build
-// metadata is dropped — it doesn't affect ordering by semver §10. A
-// malformed segment parses as 0; the function is best-effort and the
-// caller treats "couldn't decide" as "treat them as equal".
+// Build metadata is dropped — it doesn't affect ordering by semver §10. A
+// malformed segment parses as 0; the function is best-effort and the caller
+// treats "couldn't decide" as "treat them as equal".
 func splitSemver(v string) ([]int, string) {
 	v = strings.TrimPrefix(coreVersion(v), "v")
 	if plus := strings.IndexByte(v, '+'); plus >= 0 {

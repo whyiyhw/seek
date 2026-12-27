@@ -152,12 +152,6 @@ func TestRunTurnLLM_CancelMidReasoning(t *testing.T) {
 	}
 }
 
-// reasoningWireServer scripts three compatible-gateway responses and
-// records every request body:
-//
-//	req 1: (reasoning) + text answer               — text-only turn
-//	req 2: (reasoning) + tool call                 — the V4 "tool turn"
-//	req 3: text answer                             — body under test
 func reasoningWireServer(t *testing.T, withReasoning bool) (*httptest.Server, func() [][]byte) {
 	t.Helper()
 	var mu sync.Mutex
@@ -197,12 +191,8 @@ func reasoningWireServer(t *testing.T, withReasoning bool) (*httptest.Server, fu
 	}
 }
 
-// TestRunTurnLLM_ReasoningNeverOnWire is the prefix-cache guard: filling
-// ReasoningContent on second-tier assistant messages must not change a
-// single request byte on that lane — for a text-only turn AND for a
-// tool-call turn (the one the DeepSeek lane keeps reasoning on). The
-// compatible wire has no reasoning field, so the follow-up request must
-// be byte-identical to a run whose gateway streamed no reasoning at all.
+// Prefix-cache guard: the compatible wire has no reasoning field, so filling
+// ReasoningContent must not change any request byte.
 func TestRunTurnLLM_ReasoningNeverOnWire(t *testing.T) {
 	t.Parallel()
 	run := func(withReasoning bool) [][]byte {

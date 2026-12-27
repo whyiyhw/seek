@@ -1,30 +1,9 @@
 package controlplane
 
-// Remote approval cards (W5 card c_n37tnr, feature-web-frontend §3.4
-// + §13.1): the permission y/N decision delivered to the browser. The
-// serve-side hub of the contract — producer side: RunEvent
-// approval_request / approval_cancel (SendStream translates) or the
-// exported RequestApproval / CancelApproval for in-process producers;
-// consumer side: the SSE named event `approval` on the conv stream
-// plus /rpc approval/list (pending snapshot, the reconnect resync)
-// and approval/decide (y|n|a — the plane's only state-mutating RPC
-// method: the asset plane stays read-only, this is the interactive
-// control surface, a different class).
-//
-// Idempotency is structural: the decide callback fires exactly once
-// per id (a second decide observes state != pending, answers
-// applied:false, never touches the callback); a producer retry with a
-// known id never resurrects a resolved card.
-//
-// Child half (landed with this card): `seek -p … --json
-// --approval-stdin` registers an askFn that emits approval_request
-// jsonLines and blocks on the decision line its host writes to stdin
-// (cmd/seek/approval_stdin.go). The plane's executor passes the flag,
-// holds the child's stdin pipe and routes each hub decision into it
-// keyed by req_id (executor.go's ApprovalRouter seam) — the decide
-// callback installed here is that stdin write. "a" maps to
-// permission's always-allow, denial stays a tool result. Wire contract:
-// §13.1's c_n37tnr row in feature-web-frontend.md.
+// Idempotency is structural: the decide callback fires exactly once per id (a
+// second decide observes state != pending, answers applied:false, never
+// touches the callback); a producer retry with a known id never resurrects a
+// resolved card.
 
 import (
 	"context"
@@ -43,36 +22,25 @@ const (
 	approvalStateCancelled = "cancelled"
 )
 
-// approvalDecisions is the closed decision set — the card's four
-// buttons (allow / deny / always allow / always deny), spelled exactly
-// as the child's --approval-stdin contract spells them. "d" (c_x56oce)
-// mirrors "a": deny now, refuse the Kind for the rest of the run's
-// session without asking.
+// approvalDecisions is the closed decision set — the card's four buttons
+// (allow / deny / always allow / always deny), spelled exactly as the child's
+// --approval-stdin contract spells them.
 var approvalDecisions = map[string]bool{"y": true, "n": true, "a": true, "d": true}
 
-// Payload caps (SSE frame discipline — the card is a glanceable
-// prompt, not a transcript): summary one line, command a few, diff a
-// small hunk. Producers keep longer context out of the card by
-// design; over-cap input is truncated with a marker, not rejected.
+// Producers keep longer context out of the card by design; over-cap input is
+// truncated with a marker, not rejected.
 const (
 	approvalSummaryCap = 200
 	approvalCommandCap = 400
 	approvalDiffCap    = 2048
 )
 
-// approvalRetained bounds the resolved/cancelled entries kept for
-// idempotent late decides (a second tab's click racing the first
-// receipt). Beyond it the oldest terminal entry is evicted — a decide
-// against an evicted id reads as unknown, which the client already
-// treats as "card is gone".
+// Beyond it the oldest terminal entry is evicted — a decide against an evicted
+// id reads as unknown, which the client already treats as "card is gone".
 const approvalRetained = 256
 
-// ApprovalPayload is one approval request's decision-relevant content:
-// permission.Action's subset (Kind/Command) plus Display's rendering
-// hints (Summary/Diff), already flattened for the wire. ID is the
-// producer-minted request id (the child's req_id); empty → the server
-// mints one. Run is the originating run id when known (informational
-// on the card, the keying stays ReqID).
+// ID is the producer-minted request id (the child's req_id); empty → the
+// server mints one.
 type ApprovalPayload struct {
 	ID      string
 	Run     string
@@ -170,10 +138,9 @@ func (f *WebFrontend) RequestApproval(conv ConvID, p ApprovalPayload, decide fun
 	return e.id
 }
 
-// decideApproval applies one decision. Unknown id and a decision
-// outside {y,n,a} are caller errors (the RPC layer answers -32602);
-// an already-terminal entry is the IDEMPOTENT path: the recorded
-// decision comes back with applied=false and the callback is NOT
+// Unknown id and a decision outside {y,n,a} are caller errors (the RPC layer
+// answers -32602); an already-terminal entry is the IDEMPOTENT path: the
+// recorded decision comes back with applied=false and the callback is NOT
 // re-fired — a second tab racing the receipt reads the same outcome.
 func (f *WebFrontend) decideApproval(id, decision string) (approvalView, bool, error) {
 	if !approvalDecisions[decision] {
@@ -199,11 +166,10 @@ func (f *WebFrontend) decideApproval(id, decision string) (approvalView, bool, e
 	f.mu.Unlock()
 
 	// Receipt frame BEFORE the delivery callback. The callback is the
-	// executor's stdin write; the child answers it with its own output,
-	// and an unstructured delta that overtakes the receipt is a frame
-	// order no client can reason about (TestWeb_ApprovalChildRoundTrip
-	// asserts the receipt comes first). Ordering here is cheap because
-	// broadcast only enqueues on the SSE channel.
+	// executor's stdin write; the child answers it with its own output, and an
+	// unstructured delta that overtakes the receipt is a frame order no client
+	// can reason about (TestWeb_ApprovalChildRoundTrip asserts the receipt
+	// comes first).
 	v := e.view()
 	f.broadcastApproval(e)
 	if decide != nil {
@@ -212,10 +178,9 @@ func (f *WebFrontend) decideApproval(id, decision string) (approvalView, bool, e
 	return v, true, nil
 }
 
-// CancelApproval withdraws a pending card (producer-initiated — the
-// run died, the child gave up). No decide callback fires: there is no
-// decision, and the producer already knows. Unknown or terminal ids
-// are a no-op (cancel is advisory cleanup, not an error path).
+// No decide callback fires: there is no decision, and the producer already
+// knows. Unknown or terminal ids are a no-op (cancel is advisory cleanup, not
+// an error path).
 func (f *WebFrontend) CancelApproval(id string) {
 	f.mu.Lock()
 	e, ok := f.approvals[id]
@@ -254,22 +219,14 @@ func (f *WebFrontend) pendingApprovals(conv ConvID) []approvalView {
 	return out
 }
 
-// broadcastApproval pushes one entry's view as the named `approval`
-// SSE event on its own conv — pending pops the card in every tab of
-// that conv, terminal withdraws it everywhere (the tab that clicked
-// also gets its RPC receipt; the broadcast is the multi-tab half).
 func (f *WebFrontend) broadcastApproval(e *webApproval) {
 	f.broadcast(e.conv, sseFrame{name: "approval", data: webJSON(e.view())})
 }
 
-// ---- child-half wiring (the executor's ApprovalRouter seam) ----
-
-// approvalDeliver is one run's decision sink, keyed by req_id: the
-// executor's stdin-write closure for a child awaiting that id. The
-// map is hub state (guarded by f.mu) and holds only ids of a LIVE run
-// — Route adds, the decision or the run's Cancel removes. Two runs
-// never collide on a key: the executor's per-conv gate means one live
-// run per conv, and req_ids are child-minted per process.
+// The map is hub state (guarded by f.mu) and holds only ids of a LIVE run —
+// Route adds, the decision or the run's Cancel removes. Two runs never collide
+// on a key: the executor's per-conv gate means one live run per conv, and
+// req_ids are child-minted per process.
 type runApprovals struct {
 	f    *WebFrontend
 	mu   sync.Mutex
@@ -277,10 +234,6 @@ type runApprovals struct {
 	seen map[string]bool
 }
 
-// ApprovalRoute returns a per-run ApprovalRouter for the executor
-// (controlplane.ApprovalRouter): Route registers the child's stdin
-// writer, Cancel withdraws the run's leftover cards. Called by the
-// plane's router for a frontend that implements ApprovalFrontend.
 func (f *WebFrontend) ApprovalRoute() ApprovalRouter {
 	return &runApprovals{f: f, seen: make(map[string]bool)}
 }
@@ -304,10 +257,8 @@ func (r *runApprovals) Route(reqID string, deliver func(decision string)) {
 	r.mu.Unlock()
 }
 
-// Cancel implements ApprovalRouter: withdraw every card this run filed
-// and forget its delivery sinks. Resolved/cancelled cards are no-ops
-// inside CancelApproval, so this is safe for a run that ended cleanly
-// after the human answered.
+// Resolved/cancelled cards are no-ops inside CancelApproval, so this is safe
+// for a run that ended cleanly after the human answered.
 func (r *runApprovals) Cancel() {
 	r.mu.Lock()
 	ids := r.ids
@@ -322,26 +273,17 @@ func (r *runApprovals) Cancel() {
 	}
 }
 
-// deliverFor returns the delivery sink filed for reqID (nil when the
-// run has none — a producer that speaks the event without the executor
-// seam, e.g. the sandbox stub). Not consumed on read: a duplicate
-// approval_request for the same id must not orphan the child's sink.
-// Entries live until the run's Cancel or the next run's registration —
-// per-conv serialisation means no two live runs share a conv.
+// Not consumed on read: a duplicate approval_request for the same id must not
+// orphan the child's sink. Entries live until the run's Cancel or the next
+// run's registration — per-conv serialisation means no two live runs share a
+// conv.
 func (f *WebFrontend) deliverFor(reqID string) func(string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.approvalDeliver[reqID]
 }
 
-// RegisterApprovalMethods hangs the two approval methods on reg (the
-// servecli web constructor calls it pre-Run, same §3.2 phase contract
-// as the asset families — the hub is frontend-native state, so the
-// methods live here rather than in internal/rpc/methods).
-//
-//	approval/list   {"conv":"<browser conv id>"} → {approvals:[pending…]}
-//	approval/decide {"id":"…","decision":"y|n|a|d"}
-//	                → {id, state, decision, applied} (applied=false = replay)
+// Must be called before Run.
 func (f *WebFrontend) RegisterApprovalMethods(reg *rpc.Registry) {
 	reg.Register("approval/list", func(_ context.Context, params json.RawMessage) (any, error) {
 		var p struct {

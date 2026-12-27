@@ -77,10 +77,6 @@ func TestWriteArtifact_WritesFileWithExpectedShape(t *testing.T) {
 			t.Errorf("artifact body missing %q\nFULL:\n%s", want, s)
 		}
 	}
-	// Section order is a contract for human readers: completion
-	// conditions come before the work items, because that is the
-	// question "is this plan closeable?" — and Reviewed by before Why
-	// now, since it is a gate decision while Why now is rationale.
 	if strings.Index(s, "## Done when") > strings.Index(s, "## Steps") {
 		t.Errorf("Done when must precede Steps in the artifact:\n%s", s)
 	}

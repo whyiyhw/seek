@@ -76,7 +76,6 @@ func TestMemoryCLI_AddAndList(t *testing.T) {
 		t.Fatalf("LoadOrCreate: %v", err)
 	}
 
-	// Add an entry.
 	stdout, stderr := runCLI(t, cwd, "add", "test-entry", "-tagline", "a test entry", "-content", "test content body", "-tags", "test,example")
 	if stderr != "" {
 		t.Fatalf("add stderr: %s", stderr)
@@ -85,7 +84,6 @@ func TestMemoryCLI_AddAndList(t *testing.T) {
 		t.Errorf("add should confirm, got: %s", stdout)
 	}
 
-	// List should show it.
 	stdout, stderr = runCLI(t, cwd, "list")
 	if stderr != "" {
 		t.Fatalf("list stderr: %s", stderr)
@@ -102,7 +100,6 @@ func TestMemoryCLI_AddMissingRequiredFields(t *testing.T) {
 		t.Fatalf("LoadOrCreate: %v", err)
 	}
 
-	// Missing content should show usage.
 	stdout, stderr := runCLI(t, cwd, "add", "test-entry", "-tagline", "x")
 	if !strings.Contains(stdout, "usage:") && !strings.Contains(stderr, "usage:") {
 		t.Errorf("missing fields should show usage, got stdout=%q stderr=%q", stdout, stderr)
@@ -192,7 +189,6 @@ func TestMemoryCLI_Search(t *testing.T) {
 		t.Errorf("search 'testing' should find test-pref, got:\n%s", stdout)
 	}
 
-	// No match.
 	stdout, stderr = runCLI(t, cwd, "search", "zzzzz")
 	if stderr != "" {
 		t.Fatalf("search stderr: %s", stderr)
@@ -233,7 +229,6 @@ func TestMemoryCLI_Archive(t *testing.T) {
 		t.Errorf("archived entry should not appear in list, got:\n%s", stdout)
 	}
 
-	// But LoadArchived should have it.
 	archived, err := p.LoadArchived()
 	if err != nil {
 		t.Fatalf("LoadArchived: %v", err)
@@ -307,7 +302,6 @@ func TestMemoryCLI_RoundTrip_AddThroughCLI(t *testing.T) {
 		t.Fatalf("LoadOrCreate: %v", err)
 	}
 
-	// Add via CLI.
 	stdout, stderr := runCLI(t, cwd, "add", "cli-entry", "-tagline", "added from CLI", "-content", "this was added via seek memory add")
 	if stderr != "" {
 		t.Fatalf("add stderr: %s", stderr)
@@ -388,15 +382,7 @@ func TestMemoryCLI_ListArchived(t *testing.T) {
 	}
 }
 
-// TestMemoryCLI_NoProjectOnDisk is the regression for the nil-dereference
-// that made every read-only verb a SIGSEGV in a directory that had never
-// stored memory (docs/pitfalls/go: "a (nil, nil) return means nothing yet").
-//
-// The distinguishing detail is what the fixture does NOT do: no
-// memory.LoadOrCreate(cwd) call anywhere, so LoadReadOnly takes its
-// documented "no project on disk — return (nil, nil)" branch. Every other
-// list/show/search/archive test in this file loads the project first, which
-// is exactly why none of them ever reached the nil handle.
+// No LoadOrCreate here on purpose, so LoadReadOnly returns (nil, nil).
 func TestMemoryCLI_NoProjectOnDisk(t *testing.T) {
 	cwd := withTempProject(t) // SEEK_HOME pinned; no LoadOrCreate on purpose
 
@@ -422,10 +408,6 @@ func TestMemoryCLI_NoProjectOnDisk(t *testing.T) {
 		})
 	}
 
-	// show / archive answer "not found" through stderr and exit 0 — the
-	// same sentence they produce for a real but absent name, so a caller
-	// cannot tell "no project" from "no such entry" (which is correct:
-	// both mean the entry is not there).
 	for _, args := range [][]string{{"show", "nope"}, {"archive", "nope"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			_, stderr := runCLI(t, cwd, args...)

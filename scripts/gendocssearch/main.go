@@ -1,25 +1,6 @@
-// Command gendocssearch builds the client-side search index for the static
-// docs site (examples/docs/). It scans every *.html page, pulls the page
-// title (<h1>, both en + zh data-lang variants) and all section headings
-// (<h2>/<h3>, bilingual), and writes examples/docs/search-index.js as a
-// single `window.SEEK_DOCS_INDEX = [...]` assignment that search.js consumes.
-//
-// It is a build-time tool, NOT part of the binary: the docs site has no
-// runtime index (zero-daemon, works on file://), so this must be re-run
-// whenever docs content changes:
-//
-//	go run ./scripts/gendocssearch
-//
-// Output is deterministic (pages sorted by filename, headings de-duped in
-// document order) so re-running with unchanged input produces byte-identical
-// output — no spurious diffs. Stdlib only.
-//
-// It also validates relative href targets: every <a href="..."> in the scanned
-// pages must point at a file that exists (resolved against the page's own
-// directory). Scheme links (http:, https:, //, mailto:, data:, …), fragments
-// (#...) and root-relative paths (/...) are skipped — they are not local files.
-// A dangling link is a hard error, so a typo like href="guide-goal.html" (the
-// .md filename) fails `go run ./scripts/gendocssearch` instead of shipping 404s.
+// Command gendocssearch builds examples/docs/search-index.js from the docs
+// pages (go run ./scripts/gendocssearch), with deterministic output; a
+// dangling relative link is a hard error.
 package main
 
 import (
@@ -55,9 +36,8 @@ type brokenLink struct {
 }
 
 // checkLinks returns every relative href in pages that does not resolve to an
-// existing file. External schemes, fragments, root-relative paths and
-// query-only hrefs are not local files and are skipped. Targets may carry a
-// #fragment or ?query suffix; only the path part is checked.
+// existing file. Targets may carry a #fragment or ?query suffix; only the path
+// part is checked.
 func checkLinks(pages []string) []brokenLink {
 	var broken []brokenLink
 	for _, p := range pages {

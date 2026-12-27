@@ -15,8 +15,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// ---- input contract -------------------------------------------------
-
 func TestParseEntries_Table(t *testing.T) {
 	const good = `{"id":"a1","text":"hello","meta":{"source":"hn"}}`
 	cases := []struct {
@@ -192,8 +190,6 @@ func TestExcerpt_BoundsLongReplies(t *testing.T) {
 	}
 }
 
-// ---- reply parsing --------------------------------------------------
-
 func TestParseReply_Table(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -294,14 +290,6 @@ func TestParseReply_Table(t *testing.T) {
 	}
 }
 
-// ---- fake DeepSeek backend ------------------------------------------
-
-// fakeBackend serves canned replies keyed by the entry text found in the
-// user message, so a batch test can make one entry behave badly while
-// the rest succeed. It is httptest-backed: no real key, no network.
-//
-// It also records every request so tests can assert on the WIRE shape —
-// the judge kernel's contract lives in the bytes it sends.
 type fakeBackend struct {
 	mu        sync.Mutex
 	replies   map[string]string // text → raw model content
@@ -407,8 +395,6 @@ func (fb *fakeBackend) client() *deepseek.Client {
 }
 
 const testRubric = "KEEP if it cites a specific primary source.\nDROP if it is marketing.\nOtherwise GRAY."
-
-// ---- batch behaviour ------------------------------------------------
 
 func TestBatch_HappyPath_MetaAndOrder(t *testing.T) {
 	fb := newFakeBackend(t, map[string]string{
@@ -531,10 +517,6 @@ func TestBatch_WireShape(t *testing.T) {
 	}
 }
 
-// TestBatch_ReplyIDNeverOverridesCallerID is the "model invented an id"
-// half of the malformed-reply test bar: the reply is never asked for an
-// id, and a stray one is dropped — the row's id always comes from the
-// caller's input line (invariant 1: id, not position or model output).
 func TestBatch_ReplyIDNeverOverridesCallerID(t *testing.T) {
 	fb := newFakeBackend(t, map[string]string{
 		"x": `{"id":"invented-by-the-model","verdict":"keep","reasons":["ok"]}`,
@@ -654,10 +636,6 @@ func jBatch(t *testing.T, fb *fakeBackend, input string) *Result {
 	return j.Batch(context.Background(), ParseEntries([]byte(input)))
 }
 
-// TestBatch_CancelledContextStillEmitsEveryEntry: cancellation stops
-// new calls but must not truncate the output — every remaining entry
-// still gets a complete error row (PRD §6 test bar: "半截输出必须是合法
-// 的行").
 func TestBatch_CancelledContextStillEmitsEveryEntry(t *testing.T) {
 	fb := newFakeBackend(t, nil, "")
 	j, err := New(fb.client(), "", testRubric)
@@ -779,8 +757,6 @@ func TestJudge_ConcurrentBatches(t *testing.T) {
 	}
 }
 
-// ---- output contract ------------------------------------------------
-
 // TestResult_JSONL_MetaIsLastLineAndRowsAreCompact pins the file shape:
 // N row lines in input order, then exactly one `_meta` line, and every
 // line decodes independently.
@@ -855,8 +831,6 @@ func TestResult_JSONL_MetaIsLastLineAndRowsAreCompact(t *testing.T) {
 	}
 }
 
-// TestResult_JSONL_ErrorRowShape pins the error row: id + error only —
-// no verdict, no reasons, no zero-valued noise.
 func TestResult_JSONL_ErrorRowShape(t *testing.T) {
 	res := &Result{
 		Rows: []Row{
@@ -920,10 +894,6 @@ func TestResult_JSONL_UnattributableLineKeepsIDKey(t *testing.T) {
 	}
 }
 
-// TestResult_JSONL_MarshalErrorSurfaces: a row carrying invalid raw
-// JSON (possible only via a caller-built Row — the judge itself only
-// stores raw bytes it decoded from the model) surfaces as an error
-// instead of rendering a corrupt line.
 func TestResult_JSONL_MarshalErrorSurfaces(t *testing.T) {
 	res := &Result{
 		Rows: []Row{{ID: "a1", Verdict: VerdictKeep,
@@ -966,8 +936,6 @@ func TestResult_JSONL_EmptyBatchStillHasMeta(t *testing.T) {
 		t.Errorf("rubric hash missing on empty batch: %+v", env.Meta)
 	}
 }
-
-// ---- construction ---------------------------------------------------
 
 func TestNew_Validation(t *testing.T) {
 	fb := newFakeBackend(t, nil, "")
@@ -1099,13 +1067,8 @@ func TestBatch_NoChoices(t *testing.T) {
 	}
 }
 
-// ---- zero-state -----------------------------------------------------
-
-// TestNoStateImports is the structural half of acceptance criterion ④
-// (零状态): the kernel cannot write ~/.seek because it cannot reach a
-// filesystem writer at all. An AST import whitelist — not a convention,
-// not a "we promise not to" — so a future edit that pulls in os/paths/
-// session fails here before it can ship.
+// An AST import whitelist, so a future edit pulling in os/paths/session fails
+// here.
 func TestNoStateImports(t *testing.T) {
 	files, err := parsePackageFiles()
 	if err != nil {
@@ -1121,10 +1084,9 @@ func TestNoStateImports(t *testing.T) {
 		"regexp":        true,
 		"strings":       true,
 		"unicode":       true,
-		// Deliberately absent (the !allowed branch rejects them):
-		// os / os/*, io, path/filepath, text/template, net/http, and any
-		// seek package other than pricing — every one is a state door or
-		// a second provider path.
+		// os, io, path/filepath, text/template, net/http and other seek
+		// packages are deliberately absent: each is a state door or a second
+		// provider path.
 		"github.com/whyiyhw/seek/pkg/deepseek":     true,
 		"github.com/whyiyhw/seek/internal/pricing": true,
 	}
@@ -1151,10 +1113,6 @@ func TestNoStateImports(t *testing.T) {
 	}
 }
 
-// TestNoWriteCallSites is the behavioural belt to the import whitelist's
-// braces: even with a permissible import, no non-test file may mention a
-// filesystem write/mkdir API. Catches a future os.WriteFile smuggled in
-// through an existing allowed import path.
 func TestNoWriteCallSites(t *testing.T) {
 	files, err := parsePackageFiles()
 	if err != nil {
@@ -1171,8 +1129,6 @@ func TestNoWriteCallSites(t *testing.T) {
 		}
 	}
 }
-
-// ---- cost accounting -------------------------------------------------
 
 // TestPriceUsage_Table: an omitted cache split is charged as MISS, never
 // as free input — cost is an audit field and over-reporting is the safe
@@ -1236,10 +1192,6 @@ func TestPriceUsage_Table(t *testing.T) {
 	}
 }
 
-// TestMeta_ReconcilesAgainstRows is the acceptance-criterion ① half:
-// the aggregate must be auditable against the file itself, i.e.
-// items == kept+dropped+gray+errorRows, and the token/cost fields must
-// equal the sum of the rows actually judged.
 func TestMeta_ReconcilesAgainstRows(t *testing.T) {
 	fb := newFakeBackend(t, map[string]string{
 		"k": `{"verdict":"keep","reasons":["r"]}`,
@@ -1349,7 +1301,5 @@ func TestMeta_TemperatureAndEffortAlwaysPresent(t *testing.T) {
 		}
 	}
 }
-
-// ---- helpers ---------------------------------------------------------
 
 func ptrTo[T any](v T) *T { return &v }

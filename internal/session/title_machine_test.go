@@ -6,11 +6,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// TestFirstUserTitle_SkipsMachineUserTurns: with memory on, a session's
-// first user message is the injected <context source="memory.soul">
-// block, so the fallback title read "<context source=…>". Seek-written
-// user turns are skipped; a human who typed "continue" still titles the
-// session, and a session with no human turn gets no label.
 func TestFirstUserTitle_SkipsMachineUserTurns(t *testing.T) {
 	for _, tc := range []struct {
 		name string

@@ -9,12 +9,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// Tests for the ExpandFiles submit hook (feature-deepseek-app-api F3):
-// document parts ride the prompt through the optional filePrompter
-// sibling interface, and a fake agent WITHOUT that interface keeps
-// working (fallback branch — files just don't ride, which only ever
-// happens to test fakes in production).
-
 // docAgent is a fakeAgent that also implements filePrompter.
 type docAgent struct {
 	*fakeAgent
@@ -62,10 +56,6 @@ func TestSubmit_ExpandFiles_RidesPrompt(t *testing.T) {
 	}
 }
 
-// TestSubmit_ExpandFiles_FakeWithoutPromptFiles: the optional-interface
-// fallback — an AgentClient without PromptFiles (every test fake predating
-// F3) still receives the routed text via plain Prompt. No panic, no drop
-// of the submit itself.
 func TestSubmit_ExpandFiles_FakeWithoutPromptFiles(t *testing.T) {
 	t.Parallel()
 

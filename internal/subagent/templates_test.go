@@ -9,13 +9,8 @@ import (
 	"github.com/whyiyhw/seek/internal/permission"
 )
 
-// TestBuiltinTemplatesByteIdentical locks the P2-a migration
-// (feature-orchestration.md D11): the hardcoded template map retired
-// into agenttypes.Builtins and templates here are adapted from it.
-// With this test, the adapter's output is pinned to the historical
-// hardcoded values — any accidental edit to builtin.go (a role-prompt
-// reword, a tool-list reshuffle) fails here instead of silently
-// resetting every spawned subagent's prompt cache.
+// builtin.go edits must not silently reset every spawned subagent's prompt
+// cache.
 func TestBuiltinTemplatesByteIdentical(t *testing.T) {
 	gp, ok := TemplateFor(TypeGeneralPurpose)
 	if !ok || gp.ToolNames != nil || gp.Extra != "" ||
@@ -43,11 +38,6 @@ func TestBuiltinTemplatesByteIdentical(t *testing.T) {
 	}
 }
 
-// TestTemplatesMatchBuiltinNames guards the other direction of the
-// adapter: agenttypes.Builtins must declare exactly the three Type
-// constants — no more (an extra builtin would flow into templates
-// without the schema enum noticing), no fewer (IsValid would silently
-// drop a constant).
 func TestTemplatesMatchBuiltinNames(t *testing.T) {
 	want := []string{string(TypeGeneralPurpose), string(TypeExplore), string(TypePlan)}
 	got := make([]string, 0)
@@ -82,11 +72,6 @@ func TestTemplateFor_UnknownType(t *testing.T) {
 	}
 }
 
-// TestTemplate_ExploreForcesPlanAnalyze: load-bearing for the
-// "PrefYolo + explore" safety property — even if a future bug lets
-// parent Yolo leak into the Restriction, the explore template's
-// hardcoded Workflow=PlanAnalyze stops mutating ops at the
-// permission gate.
 func TestTemplate_ExploreForcesPlanAnalyze(t *testing.T) {
 	tmpl, _ := TemplateFor(TypeExplore)
 	if tmpl.Restriction.Workflow == nil {
@@ -111,11 +96,6 @@ func TestTemplate_GeneralPurposeInherits(t *testing.T) {
 	}
 }
 
-// TestTemplate_FilterExcludesAgentAndAskUser is the universal
-// exclusion check — ALL three templates must drop `agent` (no
-// nested spawn) and `ask_user` (no subagent picker disambiguation
-// in v5). Tested per-template so a future template that forgets the
-// universal exclusion gets caught.
 func TestTemplate_FilterExcludesAgentAndAskUser(t *testing.T) {
 	parent := []string{
 		"read", "grep", "write", "edit", "bash", "git",
@@ -162,15 +142,8 @@ func TestTemplate_FilterIntersectsWhitelistForExplore(t *testing.T) {
 	}
 }
 
-// TestTemplate_FilterPlanIsReadOnly: lock in the C.2 redesign —
-// plan must NOT include write/edit/bash even when the parent has
-// them. If anyone "fixes" plan back to inheriting parent全集 (per
-// the original PRD v1 wording) this test fails, prompting them to
-// re-read the templates.go rationale before merging.
-//
-// Without this gate, the PRD §2.3 monotonic-收紧 promise quietly
-// degrades to soft-enforcement-via-system-prompt for plan
-// subagents.
+// plan must not get write/edit/bash, or read-only degrades to enforcement by
+// system prompt alone.
 func TestTemplate_FilterPlanIsReadOnly(t *testing.T) {
 	tmpl, _ := TemplateFor(TypePlan)
 	parent := []string{
@@ -198,11 +171,6 @@ func TestTemplate_FilterPlanIsReadOnly(t *testing.T) {
 	}
 }
 
-// TestTemplate_PlanAndExploreHaveSameToolSubset: plan and explore
-// share the same tool set by design (C.2). The framing difference
-// lives in the Extra clause, not the registry. If a future change
-// adds a tool to one but not the other (intentional divergence),
-// this test fails and the author must justify in the PRD.
 func TestTemplate_PlanAndExploreHaveSameToolSubset(t *testing.T) {
 	plan, _ := TemplateFor(TypePlan)
 	explore, _ := TemplateFor(TypeExplore)

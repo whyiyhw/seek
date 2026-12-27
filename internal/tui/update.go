@@ -26,28 +26,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// IME/terminal bridges can deliver Enter/Backspace as character
 		// events; rewrite them to their key equivalents before routing.
 		msg = normalizeControlRunes(msg)
-		// Inline mode: PgUp/PgDn/Home/End and the mouse wheel all go
-		// to the terminal's native scrollback — we don't capture mouse
-		// events, and the viewport widget is gone. handleKey only
-		// owns key bindings the textarea / overlays care about.
+		// PgUp/PgDn/Home/End and the mouse wheel go to the terminal's native
+		// scrollback; mouse events are not captured.
 		return m.handleKey(msg)
 
 	case tea.PasteMsg:
-		// Bracketed-paste content is real payload — inject wholesale so
-		// embedded \r bytes never arrive as separate Enter keys between
-		// lines. v2 delivers paste as a dedicated message type instead
-		// of a key with a Paste flag.
-		//
-		// An EMPTY paste is the signature of a terminal-level paste on
-		// an image-only clipboard: the terminal (Windows Terminal et al.)
-		// intercepts the paste chord itself, finds no text format to
-		// inject, and emits just the empty bracketed-paste wrappers. That
-		// is the user's image-paste intent reaching us by the only
-		// channel it can — route it to the clipboard-image grab
-		// (tryClipboardPaste grabs the bitmap, or no-ops when the
-		// clipboard truly holds nothing). Verified against a real
-		// Windows Terminal: Ctrl+V with an image-only clipboard delivers
-		// PasteMsg{Content:""} and never a keypress.
+		// An EMPTY paste is the signature of a terminal-level paste on an
+		// image-only clipboard: the terminal (Windows Terminal et al.)
+		// intercepts the paste chord itself, finds no text format to inject,
+		// and emits just the empty bracketed-paste wrappers. Verified against
+		// a real Windows Terminal: Ctrl+V with an image-only clipboard
+		// delivers PasteMsg{Content:""} and never a keypress.
 		if msg.Content == "" {
 			if pasted, ok := m.tryClipboardPaste(); ok {
 				m = pasted
@@ -85,11 +74,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleGoalVerdict(msg)
 
 	case suggestionReadyMsg:
-		// v4 柱 D side-channel prediction landed. Drop stale results
-		// (user submitted another turn while the goroutine was in
-		// flight) and "no prediction" sentinels. Otherwise stash for
-		// rendering + persist to agent so calibration sees it next
-		// turn.
 		if m.opts.Agent == nil {
 			return m, nil
 		}
@@ -114,11 +98,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case titleReadyMsg:
-		// One-shot auto-title landed off the UI thread. Drop stale results
-		// (a /clear /branch /compact swapped the session while the call was
-		// in flight) and empty results (generator failed / refused — the
-		// derived first-user-line label stays). Otherwise write the header
-		// and persist via the session's single write path.
 		if msg.Title == "" || m.opts.Session == nil || m.opts.Session.ID != msg.SID {
 			return m, nil
 		}
@@ -171,21 +150,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Single-select picker uses keyboard nav, not textarea; blur.
 		// We re-focus when the user picks "Other" so they can type.
 		m.input.Blur()
-		// Notification observer (feature-orchestration D15): a picker
-		// popping up is one of the two "surfaced outside the text
-		// plane" events. Rides a Cmd so a shell hook's timeout can't
-		// freeze the picker.
+		// Rides a Cmd so a shell hook's timeout can't freeze the picker.
 		if cmd := askUserNotificationCmd(m.opts.Hooks, req.Question.Question); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
 
 	case askUserBatchRequestMsg:
-		// New v2 batch request — initialise stack state at Q1.
-		// Per-question picker state (cursor / selected / freeText)
-		// is shared with the single-question path; we reset it
-		// here for Q1 and again each time we advance to Q_(i+1).
-		// Re-arming happens at completion via completeBatch, same
-		// pattern as askUserRequestMsg.
 		req := msg.req
 		m.pendingBatch = &req
 		m.pendingBatchIdx = 0
@@ -194,10 +164,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.pendingQuestionCursor = 0
 		m.pendingQuestionFreeText = false
 		m.input.Blur()
-		// Notification observer — same seam as the v1 picker above.
-		// Title names the batch by its first question (that is what
-		// the user is being asked right now) with a count suffix when
-		// the batch has more, so a hook can tell 1-of-1 from 1-of-4.
 		if cmd := askUserNotificationCmd(m.opts.Hooks, batchNotificationTitle(req.Batch)); cmd != nil {
 			cmds = append(cmds, cmd)
 		}

@@ -68,8 +68,6 @@ func TestSkillCmd_UnknownSubcommand(t *testing.T) {
 	}
 }
 
-// ---------- install ----------
-
 func TestSkillCmd_Install_HappyPath(t *testing.T) {
 	skillsDir := withSeekHome(t)
 	src := writeFixtureSkill(t, t.TempDir(), "pkg", "cli-skill", "test")
@@ -116,8 +114,6 @@ func TestSkillCmd_Install_BadType(t *testing.T) {
 	}
 }
 
-// ---------- uninstall ----------
-
 func TestSkillCmd_Uninstall_HappyPath(t *testing.T) {
 	skillsDir := withSeekHome(t)
 	src := writeFixtureSkill(t, t.TempDir(), "pkg", "to-remove", "x")
@@ -158,8 +154,6 @@ func TestSkillCmd_Uninstall_Aliases(t *testing.T) {
 		}
 	}
 }
-
-// ---------- update ----------
 
 func TestSkillCmd_Update_NoArgs(t *testing.T) {
 	_, _, err := runSkill("update")
@@ -209,8 +203,6 @@ func TestSkillCmd_Update_AllEmpty(t *testing.T) {
 		t.Errorf("expected 'no managed skills' message; got %q", out)
 	}
 }
-
-// ---------- create ----------
 
 func TestSkillCmd_Create_HappyPath(t *testing.T) {
 	skillsDir := withSeekHome(t)
@@ -273,17 +265,6 @@ func TestSkillCmd_Create_Alias_New(t *testing.T) {
 	}
 }
 
-// ---------- end-to-end ----------
-
-// TestEndToEnd_AnthropicStyleZeroSkillsLayout exercises PRD v2 §7
-// acceptance #11b: an Anthropic Agent Skills layout — SKILL.md +
-// references/ + examples/ — installs zero-modification, loads with
-// extended frontmatter parsed, and survives uninstall cleanly.
-//
-// The fixture mirrors what `zero-skills/` and similar published
-// packages look like in the wild. If a future change breaks this
-// path, the loader is no longer compatible with the ecosystem we
-// promised in PRD v2 §3 ("zero format invention").
 func TestEndToEnd_AnthropicStyleZeroSkillsLayout(t *testing.T) {
 	withSeekHome(t)
 	// loadAll uses CWD as ProjectDir; pin to a tempdir so the test
@@ -329,7 +310,6 @@ See [API reference](references/api.md) and [example](examples/hello.md).
 		}
 	}
 
-	// install
 	stdout, _, err := runSkill("install", src)
 	if err != nil {
 		t.Fatalf("install failed: %v", err)
@@ -345,7 +325,6 @@ See [API reference](references/api.md) and [example](examples/hello.md).
 		}
 	}
 
-	// list
 	stdout, _, err = runSkill("list")
 	if err != nil {
 		t.Fatal(err)

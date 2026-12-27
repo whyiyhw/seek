@@ -1,14 +1,5 @@
 package acp
 
-// Elicitation lane fixtures (acp_askuser.go / elicitation.go): the
-// outcome decoder, the capability gate, and the wire shape of the params
-// seek emits.
-//
-// The gate is the load-bearing part: ask_user on the ACP lane is armed
-// ONLY when the client advertises `elicitation.form`, so a wrong answer
-// here flips an entire lane's behaviour between "ask the human" and
-// "tell the model to rephrase".
-
 import (
 	"encoding/json"
 	"testing"
@@ -72,10 +63,6 @@ func TestElicitationResponse_TypedAccessors(t *testing.T) {
 	}
 }
 
-// TestClientCapabilities_SupportsElicitationForm is the gate table. The
-// "null form object" and "absent elicitation" rows are the ones a
-// permissive decoder would get wrong (the schema allows both spellings of
-// "not supported").
 func TestClientCapabilities_SupportsElicitationForm(t *testing.T) {
 	cases := []struct {
 		name string
@@ -102,10 +89,6 @@ func TestClientCapabilities_SupportsElicitationForm(t *testing.T) {
 	}
 }
 
-// TestInitializeParams_SupportsElicitationForm_NilSafe covers the
-// initialize-level gate: a client that omits clientCapabilities entirely
-// (the shape every pre-existing test and every Paseo build sends) must
-// answer false without dereferencing anything.
 func TestInitializeParams_SupportsElicitationForm_NilSafe(t *testing.T) {
 	if (InitializeParams{ProtocolVersion: 1}).SupportsElicitationForm() {
 		t.Error("no capabilities block must not enable the ask lane")
@@ -125,10 +108,8 @@ func TestInitializeParams_SupportsElicitationForm_NilSafe(t *testing.T) {
 	}
 }
 
-// TestCreateElicitationParams_WireShape pins the JSON seek sends: the
-// schema's field names (mode / message / requestedSchema / sessionId) and
-// the "object" schema discriminator. A rename here breaks every client
-// silently — the request just fails validation on their side.
+// A field rename here breaks every client silently: the request just fails
+// validation on their side.
 func TestCreateElicitationParams_WireShape(t *testing.T) {
 	p := CreateElicitationParams{
 		SessionID: "sess-1",
@@ -178,18 +159,8 @@ func TestCreateElicitationParams_WireShape(t *testing.T) {
 	}
 }
 
-// TestElicitationItems_BranchExclusion pins the wire form of the two
-// MultiSelectItems branches: the TITLED one (`anyOf`) carries no `type` at
-// all, the UNTITLED one (`type`+`enum`) carries no `anyOf` (c_w5afz4).
-//
-// The "no type" half is load-bearing, and NOT because a stray tag would be
-// rejected — on 1.9.0/1.4.0 it is not. `""` is not the tag "string", so those
-// unions hand the payload to MultiSelectItems' third branch, the
-// forward-compatibility catch-all `{type: string; [k]: unknown}`, where `anyOf`
-// stays RAW and unvalidated and the titled branch is never consulted (they
-// accept `{anyOf:"garbage", type:""}`). 0.22.1 has no catch-all: it strips the
-// tag and lands in titled. Same bytes, different meaning per client — so the
-// only safe wire form is the ABSENT key, which is what this test pins.
+// `"type":""` is not rejected by SDK 1.9.0/1.4.0 but parks the payload in the
+// catch-all branch, so only an absent key is safe.
 func TestElicitationItems_BranchExclusion(t *testing.T) {
 	titled, err := json.Marshal(ElicitationItems{AnyOf: []EnumOption{{Const: "a", Title: "A"}}})
 	if err != nil {

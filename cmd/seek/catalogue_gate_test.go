@@ -1,20 +1,5 @@
 package main
 
-// Startup gate for the OpenCode Go catalogue (card c_nfeloo).
-//
-// The bug shape these tests pin: the catalogue used to be seeded only
-// when the process LAUNCHED on the OpenCode lane, yet Snapshot.Install
-// is what pushes the gateway's `modalities.input` into modelcap's
-// vision/files grants. Launch on deepseek, switch the session onto
-// `opencode:<catalogue-only id>` (what an ACP host does through
-// session/set_config_option), paste a screenshot → modelcap answered
-// deny-by-default and the image became a "当前模型不支持图片输入" note.
-//
-// Every case below launches on a NON-OpenCode lane on purpose (the
-// config carries a DeepSeek key and no provider pin, so buildProvider
-// auto-detects deepseek — exactly group A of the card's repro). The only
-// axis that may move is "does this MACHINE have an OpenCode credential".
-
 import (
 	"testing"
 	"time"
@@ -32,12 +17,8 @@ import (
 // budget / modelcap tables have never heard of them, so a true answer
 // from modelcap can only come from the installed grants.
 const (
-	// Both are ids the COMPILED tables have never heard of, so a true
-	// answer from modelcap can only come from the installed grants. The
-	// vision one used to be hy4-flash-free, which the 2026-12-01 pool
-	// sweep retired (hy4-flash replaced it) — the fixture follows the
-	// live catalogue so it keeps proving the grant path rather than a
-	// dead id.
+	// Both are ids the COMPILED tables have never heard of, so a true answer
+	// from modelcap can only come from the installed grants.
 	grantVisionID = "step-5"      // catalogue: vision, no files
 	grantFilesID  = "longcat-2.5" // catalogue: vision (the fixture adds files)
 )
@@ -105,12 +86,6 @@ func isolateHome(t *testing.T) string {
 	return home
 }
 
-// TestInitCatalogueAtStartup_GrantGateOnCredential is acceptance ①: the
-// startup gate reads the machine's OpenCode credential, not the launch
-// lane. Credential present ⇒ catalogue installed ⇒ modelcap grants
-// cover catalogue-only ids (and the rows the ACP dropdown / TUI picker
-// read stop being nil). Credential absent ⇒ exactly the old behaviour:
-// no catalogue, no grants, no refresh, no panic.
 func TestInitCatalogueAtStartup_GrantGateOnCredential(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -118,11 +93,8 @@ func TestInitCatalogueAtStartup_GrantGateOnCredential(t *testing.T) {
 		envKey  string                    // OPENCODE_API_KEY
 		auth    *opencodeauth.Credentials // stored browser login
 		catalog string                    // SEEK_OPENCODE_CATALOG
-		// wantGrants: the catalogue's capability grants reach modelcap.
-		// wantCatalogue: a Catalogue object exists (the compiled baseline
-		// is seeded). They differ under SEEK_OPENCODE_CATALOG=off, where
-		// the baseline is still seeded but neither the cache nor the
-		// network is read — the pre-existing "off keeps baseline" posture.
+		// The two differ under SEEK_OPENCODE_CATALOG=off: the baseline is still
+		// seeded, but neither the cache nor the network is read.
 		wantGrants    bool
 		wantCatalogue bool
 	}{

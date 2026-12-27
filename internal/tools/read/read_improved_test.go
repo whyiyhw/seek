@@ -1,29 +1,5 @@
 package read
 
-// L1 spec tests for the read-tool improvements — see
-// docs/test-plan-read-tool.md §1 (I1–I4) and §5.
-//
-// These tests encode the IMPROVED behaviour and MUST FAIL on the baseline
-// implementation; they turn green when the improvements land (Phase 3).
-// Do not edit them to match current behaviour — they are the spec.
-//
-// Spec decisions pinned here (the implementation must match exactly):
-//   - I1 EOF marker: the header ends with ", EOF at line N" whenever the
-//     scan reached EOF, so the model can distinguish "file ends here"
-//     from "more pages exist" without a probing read.
-//   - I2 whole-read: files with ≤ 200 lines are emitted in full in one
-//     call regardless of any limit, so small files are always complete
-//     and never carry a TRUNCATED notice.
-//   - I4 byte cap: a read result stays ≤ 64 KiB; over-long single lines
-//     are elided in-band with a marker containing "elided" instead of
-//     failing the whole read (baseline: bufio token-too-long hard error).
-//   - I3 observation: fsobserve marks a file observed only after a FULL
-//     read; a partial read must not vouch for the whole file, so the
-//     write guard still refuses a blind whole-file overwrite.
-//
-// Deliberately NOT here (cannot compile against the baseline — Phase 3):
-//   - TestRead_LimitConfigurable (needs the read.maxLimit config key).
-
 import (
 	"context"
 	"encoding/json"
@@ -70,11 +46,6 @@ func writeLines(t *testing.T, dir string, n int) string {
 	return p
 }
 
-// writeLongLines writes n lines with ~200-byte content each, so the file
-// exceeds the whole-read size threshold (32 KiB) and limit/offset
-// windowing actually applies. Used by the I3 tests: with a short-line
-// fixture the whole-read path would ignore limit entirely and the
-// "partial read" half of the test would vacuously observe the file.
 func writeLongLines(t *testing.T, dir string, n int) string {
 	t.Helper()
 	var sb strings.Builder
@@ -142,17 +113,10 @@ func TestRead_SmallFileReadWhole(t *testing.T) {
 	}
 }
 
-// I2 must not override an EXPLICIT limit: a small file (<= 32 KiB) read
-// with limit=N returns exactly N lines, carries a TRUNCATED notice, and
-// does NOT vouch for the file (the model asked for a window, the write
-// guard must not treat it as a full read). Omitted limit still reads whole.
-// Measured 2026-12-18/19: 532 of 1,115 reads (48%) got more lines than
-// the caller asked for because the whole-read path ignored a given limit.
 func TestRead_SmallFileExplicitLimitIsHonored(t *testing.T) {
 	tool, obs, dir := testObservedTool(t)
 	p := writeLines(t, dir, 150) // small: well under the 32 KiB whole-read threshold
 
-	// Explicit limit: honored even on a small file.
 	out, err := tool.Execute(context.Background(), mustArgs(t, map[string]any{"path": p, "limit": 10}))
 	if err != nil {
 		t.Fatal(err)
@@ -183,7 +147,6 @@ func TestRead_SmallFileExplicitLimitIsHonored(t *testing.T) {
 		t.Errorf("limit=200 covering the whole file should vouch for it: Check = %v, want StatusOK", got)
 	}
 
-	// Omitted limit: small file still comes back whole (I2 unchanged).
 	out, err = tool.Execute(context.Background(), mustArgs(t, map[string]any{"path": p}))
 	if err != nil {
 		t.Fatal(err)
@@ -323,7 +286,6 @@ func TestWrite_PartialReadDenied_Integration(t *testing.T) {
 		t.Fatalf("whole-file write after a PARTIAL read must be refused (I3); err = %v", werr)
 	}
 
-	// After a full read the same write is legal.
 	if _, err := r.Execute(context.Background(), mustArgs(t, map[string]any{"path": target})); err != nil {
 		t.Fatal(err)
 	}
@@ -331,16 +293,6 @@ func TestWrite_PartialReadDenied_Integration(t *testing.T) {
 		t.Fatalf("whole-file write after a FULL read must be allowed (I3): %v", werr)
 	}
 }
-
-// ---- I3×I4 interaction (landed after the A/B battery) ----
-//
-// The tests below pin the invariant the original I3 wording already
-// claimed but the first implementation missed: "only a read that covered
-// the WHOLE file vouches for it". A read can cover the whole file (scan
-// reached EOF, nothing truncated) while the MODEL still has not seen
-// every byte, because I4 elided parts of the result — in-band (an
-// over-long line) or at the result level (the 64 KiB middle cut). Such
-// a read must record an elided note, not an observation.
 
 // writeHugeLines writes n lines of ~len bytes each, so the file is above
 // the whole-read threshold and every line is under the 1 KiB in-band
@@ -363,10 +315,8 @@ func writeHugeLines(t *testing.T, dir string, n, lineLen int) string {
 // for the file: the model never saw the elided middle.
 func TestRead_ResultElidedFullReadDoesNotVouch(t *testing.T) {
 	tool, obs, dir := testObservedTool(t)
-	// 100 × 800 B ≈ 78 KiB: above the 32 KiB whole-read threshold, under
-	// the 200-line default limit (so the default read reaches EOF), each
-	// line under the 1 KiB line cap (no in-band elision) — the result
-	// alone exceeds 64 KiB and triggers the middle cut.
+	// 100 × 800 B: above the whole-read threshold, under the line limit and
+	// line cap, so only the 64 KiB middle cut fires.
 	p := writeHugeLines(t, dir, 100, 800)
 
 	out, err := tool.Execute(context.Background(), mustArgs(t, map[string]any{"path": p}))
@@ -403,10 +353,6 @@ func TestRead_LineElidedFullReadDoesNotVouch(t *testing.T) {
 	}
 }
 
-// I3×I4 — integration: after an elided full read the whole-file write is
-// refused, and the refusal must NOT tell the model to read again (that
-// can never clear an elided note — the same parts get elided); it must
-// point at `edit` instead.
 func TestWrite_ElidedReadDenied_Integration(t *testing.T) {
 	dir := t.TempDir()
 	p, err := permission.New(dir, permission.PrefYolo)

@@ -1,11 +1,5 @@
 package acp
 
-// Compaction-marker channel wire tests (/internal/acp/compaction.go): the
-// capability gate (session.compaction as an object on the wire; absent /
-// null / non-object = not advertised) and the exact compaction_update bytes
-// the schema (zCompactionUpdate) validates. The lane wiring — which shape
-// gets emitted when — is tested in cmd/seek's acp_compact_test.go.
-
 import (
 	"encoding/json"
 	"strings"
@@ -54,10 +48,6 @@ func TestClientCapabilities_SupportsCompaction(t *testing.T) {
 	}
 }
 
-// TestNewCompactionUpdate_WireShapes pins the exact JSON the schema
-// validates: sessionUpdate FIRST, compactionId + status required, summary
-// only on completed (as content blocks), error only on failed, and nothing
-// else (omitted members are the schema's "leave unchanged" patch).
 func TestNewCompactionUpdate_WireShapes(t *testing.T) {
 	cases := []struct {
 		name     string

@@ -1,10 +1,5 @@
 package main
 
-// resource_link / embedded resource blocks through buildACPPromptText
-// (card c_u2urne). The renderers are unit-tested in internal/acp; these
-// pin the cmd/seek half: paragraph layout, the document-router scan
-// boundary, and byte-identity of text-only prompts.
-
 import (
 	"context"
 	"encoding/base64"
@@ -26,10 +21,8 @@ func uriOf(p string) string {
 	return "file://" + p
 }
 
-// Text-only prompts must produce the exact bytes they did before
-// resource support: the pre-c_u2urne join was PromptText's ("\n"
-// between non-empty text blocks). Anything else would move the user
-// message's bytes and, from the next turn on, the cached prefix.
+// Anything else would move the user message's bytes and, from the next turn
+// on, the cached prefix.
 func TestBuildACPPromptText_TextOnlyBytesUnchanged(t *testing.T) {
 	vroute := visionRouter{assetsDir: t.TempDir()}
 	for _, blocks := range [][]acp.ContentBlock{

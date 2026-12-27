@@ -2,17 +2,8 @@ package bgjob
 
 import "sync"
 
-// ringBuffer is a bounded, monotonic-offset output buffer for one
-// background job. Writes append; once the buffer exceeds cap the oldest
-// bytes are dropped from the front (recording how many) so total memory
-// stays bounded — this is the write-time cap that keeps long-running
-// jobs from ballooning history (PRD §3 "输出 write-time cap").
-//
-// Reads use an absolute monotonic cursor (total bytes ever written): a
-// reader passes the cursor it last saw and gets back everything since,
-// plus a gap count when the requested start fell into already-dropped
-// territory. Concurrency-safe: stdout and stderr pipe goroutines both
-// write here while the agent goroutine reads.
+// ringBuffer is a bounded output buffer read by absolute offset (total bytes
+// ever written). Concurrency-safe.
 type ringBuffer struct {
 	mu      sync.Mutex
 	data    []byte

@@ -133,10 +133,7 @@ func TestGCRuns_TwoAxisCombined(t *testing.T) {
 	}
 }
 
-// TestGCRuns_PreservesLocks is the load-bearing safety pin: runs/
-// holds BOTH <id>.jsonl history files AND <job>.lock advisory
-// locks. GC must NEVER delete locks — that would race with a
-// concurrent goroutine holding the lock via flock.
+// GC must never delete locks: that races with a goroutine holding one.
 func TestGCRuns_PreservesLocks(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC)
@@ -183,7 +180,6 @@ func TestGCRuns_SkipsSubdirs(t *testing.T) {
 	if removed != 1 {
 		t.Errorf("removed = %d, want 1 (real.jsonl only; subdir skipped)", removed)
 	}
-	// Subdir survives.
 	got := listNames(t, dir)
 	if !slices.Contains(got, "subdir-shaped.jsonl") {
 		t.Errorf("subdir was deleted: survivors = %v", got)
@@ -205,11 +201,6 @@ func TestGCRuns_MissingDirIsNotError(t *testing.T) {
 	}
 }
 
-// TestGCRuns_DefaultsApplied pins the zero-value semantics in
-// GCRunsOptions: KeepRecent=0 + MaxAge=0 → use package defaults.
-// We don't materialise 100 fake files; instead we rely on the
-// behaviour that with defaults applied, 5 files (none old) all
-// survive.
 func TestGCRuns_DefaultsApplied(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC)
@@ -248,10 +239,6 @@ func TestGCRuns_EmptyDirRequired(t *testing.T) {
 	}
 }
 
-// TestGCMalformedTriggers_OnlyJSONSuffix verifies the parallel
-// safety property: the .malformed/ dir might one day contain
-// per-trigger sidecar files (reason.txt etc.); GC must only sweep
-// the .json payloads, not those.
 func TestGCMalformedTriggers_OnlyJSONSuffix(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC)
@@ -275,10 +262,6 @@ func TestGCMalformedTriggers_OnlyJSONSuffix(t *testing.T) {
 	}
 }
 
-// TestGCRuns_TieBreakByName covers the same-mtime case: two files
-// with identical second-resolution mtime (1Hz filesystem clock)
-// must have a deterministic outcome — the lex-greater name wins
-// (approximates "later id").
 func TestGCRuns_TieBreakByName(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC)
@@ -299,8 +282,6 @@ func TestGCRuns_TieBreakByName(t *testing.T) {
 	if removed != 2 {
 		t.Errorf("removed = %d, want 2", removed)
 	}
-	// "c-run.jsonl" is the lex-greater; it should be the
-	// survivor when mtimes are identical.
 	got := listNames(t, dir)
 	if len(got) != 1 || got[0] != "c-run.jsonl" {
 		t.Errorf("survivor = %v, want [c-run.jsonl] (lex-greater wins on mtime tie)", got)

@@ -6,10 +6,6 @@ import (
 	"github.com/whyiyhw/seek/internal/permission"
 )
 
-// TestYoloSandboxGate_GatesOnLivePreference proves the gate is a function of
-// the LIVE posture, not of a startup snapshot (card c_5hdekz): the same tool
-// value must stop confining the moment the policy leaves yolo, and start
-// again when it returns. The TUI's /yolo toggle is exactly this transition.
 func TestYoloSandboxGate_GatesOnLivePreference(t *testing.T) {
 	p, err := permission.New(t.TempDir(), permission.PrefYolo)
 	if err != nil {

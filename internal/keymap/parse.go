@@ -11,35 +11,13 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// fileSchema mirrors the on-disk keybindings.toml. Schema:
-//
-//	[bindings]
-//	submit     = "ctrl+enter"
-//	clear-screen = "ctrl+x"
-//
-// Everything outside [bindings] is currently ignored (room for future
-// keys like [profiles.vim] without breaking forward-compat). The
-// underlying map type lets us preserve action names verbatim for
-// "unknown action" warnings — toml struct tagging would silently drop
-// them.
+// A map, not struct tags, so unknown action names survive to be warned about.
 type fileSchema struct {
 	Bindings map[string]string `toml:"bindings"`
 }
 
-// Load parses a keybindings.toml file and applies user overrides on
-// top of the defaults. Validation errors emit human-readable lines
-// on warn (one per problem) but do NOT return an error — Load always
-// returns a usable KeyMap. The returned bool indicates whether the
-// file was applied (true) or fully rejected back to defaults (false).
-//
-// Rejection happens on:
-//   - hard toml syntax error → whole file ignored (PRD §4.4 rule 1)
-//   - two actions on the same key → whole file ignored (rule 4)
-//
-// Soft errors (unknown action, reserved key, unparseable key, missing
-// value) only drop the offending row and warn; other rows still apply.
-//
-// Pass io.Discard for warn to suppress warnings (the test suite does this).
+// Load always returns a usable KeyMap; a syntax error or a key conflict
+// rejects the whole file (false), other bad rows are dropped with a warning.
 func Load(path string, warn io.Writer) (*KeyMap, bool) {
 	if warn == nil {
 		warn = io.Discard
@@ -115,11 +93,8 @@ func LoadBytes(data []byte, path string, warn io.Writer) (*KeyMap, bool) {
 		accepted = append(accepted, pending{Action(actionName), key})
 	}
 
-	// Conflict detection: same key claimed by two different actions.
-	// Per PRD §4.4 rule 4 this invalidates the entire file rather than
-	// resolving by "first wins" — the user must explicitly fix the
-	// conflict, otherwise the resolved keymap depends on map iteration
-	// order which is unpredictable.
+	// A conflict invalidates the whole file: "first wins" would depend on map
+	// iteration order.
 	byKey := make(map[string][]Action)
 	for _, p := range accepted {
 		byKey[p.key] = append(byKey[p.key], p.action)
@@ -181,11 +156,6 @@ func displayPath(path string) string {
 	return path
 }
 
-// normalizeKey lowercases the key string. bubbletea's KeyMsg.String()
-// is always lowercase (e.g. "ctrl+c" / "shift+tab"), so we normalise
-// user input to match — "Ctrl+C" still works in the toml. Whitespace
-// inside the key is preserved so looksLikeKnownKey can reject obvious
-// multi-word junk like "weird key with spaces".
 func normalizeKey(key string) string {
 	return strings.ToLower(key)
 }
@@ -201,22 +171,8 @@ func knownActionsList() string {
 	return strings.Join(out, ", ")
 }
 
-// looksLikeKnownKey is a permissive heuristic — it rejects obvious
-// junk (random unicode, missing modifier, etc.) but accepts anything
-// that follows bubbletea's "modifier+name" shape. bubbletea itself
-// is the final arbiter; this layer just catches the most common
-// typos at parse time so the user gets an early warning instead of a
-// silent "binding never fires".
-//
-// Accepted shapes:
-//
-//	a              single rune
-//	?              single rune (special chars allowed)
-//	enter          named key
-//	ctrl+c         modifier + rune
-//	alt+enter      modifier + named key
-//	ctrl+shift+a   stacked modifiers
-//	f1 … f12       function keys
+// Permissive on purpose: it only catches typos early; bubbletea is the final
+// arbiter.
 func looksLikeKnownKey(key string) bool {
 	if key == "" {
 		return false

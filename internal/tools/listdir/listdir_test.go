@@ -12,14 +12,6 @@ import (
 func setup(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	// Tree:
-	//   root/
-	//     a.txt           "hello" (5 bytes)
-	//     .hidden
-	//     sub/
-	//       b.go          "package x" (9 bytes)
-	//       deeper/
-	//         c.md        "" (0 bytes)
 	mustWrite(t, filepath.Join(root, "a.txt"), "hello")
 	mustWrite(t, filepath.Join(root, ".hidden"), "x")
 	must(t, os.MkdirAll(filepath.Join(root, "sub", "deeper"), 0o755))
@@ -60,7 +52,6 @@ func TestListDir_FlatDefault(t *testing.T) {
 	if !strings.Contains(out, "sub/") {
 		t.Errorf("missing sub/: %s", out)
 	}
-	// Default hidden=false, .hidden should not appear.
 	if strings.Contains(out, ".hidden") {
 		t.Errorf("dot-file leaked at hidden=false: %s", out)
 	}
@@ -117,16 +108,6 @@ func TestListDir_MissingPath(t *testing.T) {
 	}
 }
 
-// TestListDir_UnknownFieldSurfacesActionableError is the regression
-// for the real-world failure where the model called
-//
-//	list_dir({"directory": "/path", "depth": 1})
-//
-// — using `directory` instead of `path`. Pre-fix the error was the
-// useless "list_dir: path is required" (because Go's json.Unmarshal
-// silently drops unknown fields). With DisallowUnknownFields the
-// model now sees `unknown field "directory"` plus a list of the
-// valid fields, and the next call gets it right.
 func TestListDir_UnknownFieldSurfacesActionableError(t *testing.T) {
 	_, err := newTool(t).Execute(context.Background(),
 		json.RawMessage(`{"directory":"/tmp","depth":1}`))
@@ -154,18 +135,11 @@ func TestListDir_DirsBeforeFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// sub/ should come before a.txt in the listing.
 	if strings.Index(out, "sub/") > strings.Index(out, "a.txt") {
 		t.Errorf("dirs should precede files:\n%s", out)
 	}
 }
 
-// TestListDir_DefaultDepthNamesRecovery is the regression for the
-// bash-overreach red-green alternation (eval, 2026-11): a default-depth
-// listing cannot answer recursive count-/size-questions, and without an
-// in-band pointer the model's visible recovery path was `bash find |
-// wc`. The hint names the dedicated re-call explicitly, same idiom as
-// the truncation notice.
 func TestListDir_DefaultDepthNamesRecovery(t *testing.T) {
 	root := setup(t)
 	out, err := run(t, Args{Path: root}) // default depth=1

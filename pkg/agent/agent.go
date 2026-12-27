@@ -1,13 +1,5 @@
 // Package agent is the DeepSeek-aware agent runtime: an LLM call + tool
 // dispatch loop that emits a stream of typed Events on a channel.
-//
-// Two provider paths coexist (PRD §4.1):
-//   - DeepSeek first-class: Config.Client != nil → full specialised path
-//     with cache stats, reasoner stripping, and streaming tool-call assembly.
-//   - Second-tier via llm.Provider: Config.Provider != nil → translates
-//     deepseek.Message ↔ llm.Message and drives the generic ChatStream API.
-//     DeepSeek-exclusive features (cache hit ratio, Reasoner) are not
-//     available on this path; the TUI renders a banner to make that clear.
 package agent
 
 import (
@@ -45,78 +37,53 @@ type Config struct {
 	Tools        *tools.Registry // optional — nil means no tools
 	MaxTurns     int             // safety bound; defaults to 200
 	MaxTokens    int             // completion token cap per call; 0 → defaultMaxTokens
-	// MaxTotalTokens caps the CUMULATIVE tokens one Prompt round may
-	// spend (sum of every turn's usage). <= 0 → the built-in safety
-	// default (defaultMaxTotalTokens). Checked at the turn boundary —
-	// after a tool round's results are committed and before the next
-	// model call is paid for — so a stop never leaves an assistant
-	// tool_calls message without its tool results (that would poison
-	// every later request), and a final answer turn that happens to
-	// cross the line still settles normally. The stop is planned, not
-	// an error: AgentEnd.Finish is FinishTokenBudget and no ErrorEvent
-	// fires.
+	// MaxTotalTokens caps the CUMULATIVE tokens one Prompt round may spend
+	// (sum of every turn's usage); <= 0 means the built-in safety default.
+	// Checked at the turn boundary — after a tool round's results are
+	// committed and before the next model call is paid for — so a stop never
+	// leaves an assistant tool_calls message without its tool results (that
+	// would poison every later request), and a final answer turn that happens
+	// to cross the line still settles normally. The stop is planned, not an
+	// error: AgentEnd.Finish is FinishTokenBudget and no ErrorEvent fires.
 	MaxTotalTokens int
-	// MaxWallClock caps the wall-clock duration of one Prompt round.
-	// <= 0 → the built-in safety default (defaultMaxWallClock). A
-	// deadline is derived from the caller's ctx so an in-flight model
-	// call is bounded, and the turn boundary stops the loop before the
-	// next one. A stop from this deadline reports AgentEnd.Finish =
-	// FinishWallClock; a caller-side expiry (Esc, an outer driver
-	// deadline) still takes the canceled path.
+	// MaxWallClock caps the wall-clock duration of one Prompt round; <= 0
+	// means the built-in safety default. A deadline is derived from the
+	// caller's ctx so an in-flight model call is bounded, and the turn boundary
+	// stops the loop before the next one. A stop from this deadline reports
+	// AgentEnd.Finish = FinishWallClock; a caller-side expiry (Esc, an outer
+	// driver deadline) still takes the canceled path.
 	MaxWallClock time.Duration
 
 	AutoContinue bool // if true, inject autoContinueText on text-only turns so the model resumes mid-task without user input
 
-	// Effort, when non-empty, is the per-request reasoning effort ("low" |
-	// "high" | "max"; "" = no override). Sourced from the session header
-	// so a /effort selection persists across resume (the CLI's --effort
-	// can set "low", which the TUI picker doesn't offer — card c_trrsn7).
-	// What each lane does with it:
-	//   - DeepSeek path (Client != nil): sent as reasoning_effort and
-	//     force-enables Thinking regardless of ShouldEnableThinking(Model).
-	//   - second-tier path (Provider != nil): forwarded as
-	//     llm.ChatRequest.ReasoningEffort; whether it reaches the wire is
-	//     the adapter's choice. The OpenCode Go lane's client opts in
-	//     (its gateway accepts the key); every other adapter ignores it,
-	//     so their request bytes are unchanged. Anthropic / Gemini keep
-	//     their own thinking knobs out of band.
+	// Reasoning effort ("low" | "high" | "max"; "" = no override). DeepSeek
+	// lane force-enables Thinking; second-tier adapters may ignore it.
 	Effort string
 
-	// Temperature, when non-nil, is the sampling temperature on every
-	// request, both lanes. nil = the provider's own default and NO
-	// temperature key on the wire, which is what keeps a session that
-	// never sets it byte-identical to its pre-knob form (prefix-cache
-	// discipline). A pointer, not a float: explicit 0 and "absent" are
-	// different requests (0 is the determinism pin the judge lane wants,
-	// and it must survive the zero-value collapse).
-	//
-	// Range validation lives at the boundary that accepts user input
-	// (cmd/seek --temperature checks 0..2); the agent forwards verbatim
-	// so a lane with a narrower range (Anthropic: 0..1) answers with the
-	// vendor's own 400 instead of a silently clamped number.
+	// Temperature, when non-nil, is the sampling temperature on every request,
+	// both lanes. nil = the provider's own default and NO temperature key on
+	// the wire, which is what keeps a session that never sets it
+	// byte-identical to its pre-knob form (prefix-cache discipline). A
+	// pointer, not a float: explicit 0 and "absent" are different requests (0
+	// is the determinism pin the judge lane wants, and it must survive the
+	// zero-value collapse).
 	Temperature *float64
 
-	// SafetyCheck, when non-empty, is sent as
-	// deepseek.ChatRequest.SafetyCheck on every DeepSeek-lane request
-	// ("high" — the only documented level; cmd/seek maps
-	// config.SafetyCheckLevel() into it once per session). Empty = the
-	// key is absent from the wire body so text-only requests stay
+	// SafetyCheck, when non-empty, is sent as deepseek.ChatRequest.SafetyCheck
+	// on every DeepSeek-lane request ("high" — the only documented level;
+	// cmd/seek maps config.SafetyCheckLevel() into it once per session). Empty
+	// = the key is absent from the wire body so text-only requests stay
 	// byte-identical (prefix-cache discipline). DeepSeek lane only: the
-	// second-tier llm.ChatRequest has no such field. A fixed session
-	// posture, not a per-turn knob — changing it mid-conversation would
-	// alter every subsequent request body (the discipline /lang follows).
-	//
-	// When the check flags a response, runTurnDeepSeek records the
-	// in-band safetyRefusalMarker instead of failing the turn.
+	// second-tier llm.ChatRequest has no such field. A fixed session posture,
+	// not a per-turn knob — changing it mid-conversation would alter every
+	// subsequent request body (the discipline /lang follows).
 	SafetyCheck string
 
-	// ModeLabel is the current permission mode label for per-message
-	// injection. Empty string → no reminder (the system-prompt tool
-	// descriptions already cover Ask/Deny behaviour). Non-empty values
-	// ("yolo", "plan") append a short mode reminder to every
-	// user turn so the model immediately knows when /yolo or /plan
-	// has changed the policy without invalidating the prefix
-	// cache (the reminder is at the tail of the user message — only
+	// Empty string → no reminder (the system-prompt tool descriptions already
+	// cover Ask/Deny behaviour). Non-empty values ("yolo", "plan") append a
+	// short mode reminder to every user turn so the model immediately knows
+	// when /yolo or /plan has changed the policy without invalidating the
+	// prefix cache (the reminder is at the tail of the user message — only
 	// those few bytes differ across turns).
 	ModeLabel string
 
@@ -142,19 +109,13 @@ type Config struct {
 	// the header is simply not sent.
 	SessionID func() string
 
-	// InitialMessages, if non-empty, seeds the agent's history.
-	// Used by --resume / --continue to restore a saved session. The
-	// SystemPrompt is still placed first; InitialMessages are
-	// appended after, in order.
+	// InitialMessages, if non-empty, seeds the agent's history. The
+	// SystemPrompt is still placed first; InitialMessages are appended after,
+	// in order.
 	InitialMessages []deepseek.Message
 
-	// ImageLoader, when set, materialises Asset-only image parts
-	// (feature-vision) into data: URLs on every DeepSeek-path request
-	// — the send-time sibling of StripReasoningContent's cleanup
-	// station. nil disables resolution: messages keep their Asset
-	// references and the request fails fast at marshal time if any
-	// unresolved images are present (defensive — main wires this
-	// whenever a session exists).
+	// ImageLoader materialises Asset-only image parts into data: URLs at send
+	// time. nil = unresolved images fail the request at marshal time.
 	ImageLoader deepseek.ImageLoader
 
 	// FileResolver, when set, materialises Asset-referenced documents
@@ -182,78 +143,55 @@ type Config struct {
 	// assets for the session image budget (see ToolImageStore).
 	ToolImageStore ToolImageStore
 
-	// Hooks, when non-nil, receive lifecycle callbacks: PrePrompt /
-	// PreToolUse decorators (synchronous, ordered, can mutate the
-	// request) and PreTurn / PostTurn / PostToolUse / Stop observers
-	// (read-only). In production this is a *hooks.Registry; the agent
-	// sees only the kernel-side interface (internal/agenthook) so the
-	// hook machinery stays out of the kernel. A nil interface is a
-	// no-op (see Agent.hooks); a typed-nil *hooks.Registry is too, its
+	// Hooks, when non-nil, receive lifecycle callbacks: PrePrompt / PreToolUse
+	// decorators (synchronous, ordered, can mutate the request) and PreTurn /
+	// PostTurn / PostToolUse / Stop observers (read-only). A nil interface is
+	// a no-op (see Agent.hooks); a typed-nil *hooks.Registry is too, its
 	// dispatch helpers being nil-receiver safe.
 	//
-	// Session lifecycle hooks (SessionStart / SessionEnd) are fired
-	// by the caller (typically cmd/seek/main.go), not by the agent —
-	// the agent doesn't know when its host program is "done".
+	// Session lifecycle hooks (SessionStart / SessionEnd) are fired by the
+	// caller (typically cmd/seek/main.go), not by the agent — the agent
+	// doesn't know when its host program is "done".
 	Hooks agenthook.Hooks
 
-	// PrepareMessages, when non-nil, runs as the final transform on
-	// the message slice immediately before every ChatRequest is sent
-	// — AFTER deepseek.StripReasoningContent has cleaned up
-	// reasoning_content / predicted_next, but BEFORE the bytes leave
-	// the process.
+	// PrepareMessages, when non-nil, runs as the final transform on the
+	// message slice immediately before every ChatRequest is sent — AFTER
+	// deepseek.StripReasoningContent has cleaned up reasoning_content /
+	// predicted_next, but BEFORE the bytes leave the process.
 	//
-	// Used by v4 柱 D (internal/suggester.InjectCalibration) to insert
-	// a synthetic system note before the latest user message when the
-	// prior turn's prediction missed. Kept generic — any future
-	// "tweak messages just before send" feature can use the same
-	// hook without modifying agent internals.
-	//
-	// Contract: must be PURE (no side effects); returning the input
-	// unchanged is a valid no-op; must not mutate the input slice
-	// (caller may reuse it later).
+	// Contract: must be PURE (no side effects); returning the input unchanged
+	// is a valid no-op; must not mutate the input slice (caller may reuse it
+	// later).
 	PrepareMessages func([]deepseek.Message) []deepseek.Message
 
 	// Guidance, when non-nil, is consulted once per settled turn for a
 	// deterministic hint to inject at the next turn boundary
 	// (pkg/agent/guidance.go, internal/guidance). nil = off.
 	//
-	// It runs on the agent's goroutine between turns and must not
-	// block. Returning "" is the normal case. A hint lands as a
-	// user-role message at the tail, so the prefix cache keeps hitting;
-	// a real user injection (QueueUserMessage) supersedes it in the
+	// It runs on the agent's goroutine between turns and must not block. A
+	// hint lands as a user-role message at the tail, so the prefix cache keeps
+	// hitting; a real user injection (QueueUserMessage) supersedes it in the
 	// same boundary — the human's text is always the more specific
 	// instruction.
-	//
-	// The interface is deliberately narrow (one call, one string): the
-	// decision of WHEN a hint is worth saying is internal/guidance's,
-	// and keeping it out of this package is what lets that judgement be
-	// retuned against measured trace data without touching the loop.
 	Guidance Guidance
 }
 
-// Completion-token budgets. defaultMaxTokens is the historical cap
-// (4096 → 8192 → 16384, each predating thinking-mode semantics).
-// effortMaxMaxTokens aligns /effort max with DeepSeek's own implicit
-// budget: when max_tokens is omitted the API defaults to 8K
-// non-thinking / 64K thinking (api-docs.deepseek.com, Chat
-// Completions). Reasoning tokens draw from the same budget as content
-// (pitfalls.md "side-channel suggested-reply"), so a max-effort turn
-// under the 16K cap routinely truncates with all budget spent on
-// hidden reasoning and an empty content field.
+// effortMaxMaxTokens aligns /effort max with DeepSeek's own implicit budget:
+// when max_tokens is omitted the API defaults to 8K non-thinking / 64K
+// thinking (api-docs.deepseek.com, Chat Completions). Reasoning tokens draw
+// from the same budget as content (pitfalls.md "side-channel
+// suggested-reply"), so a max-effort turn under the 16K cap routinely
+// truncates with all budget spent on hidden reasoning and an empty content
+// field.
 const (
 	defaultMaxTokens   = 16384
 	effortMaxMaxTokens = 65536
 )
 
-// Round-level safety bounds (Config.MaxTotalTokens / Config.MaxWallClock).
-// A round is one Prompt() call — an agent can chain tool turns there for
-// a long time with only MaxTurns as a backstop, and the measured tail
-// (2026-12) is expensive: of ~1085 recent sessions the 95th-percentile
-// round burned ~25M tokens and the worst ~177M. The defaults sit far
-// above healthy work (>=100M fired on ~1-2 sessions in two months) so
-// they act as a brake on runaways, not a working budget; callers that
-// want a real budget pass an explicit value (cmd/seek --max-total-tokens
-// / --max-wall-clock).
+// The defaults sit far above healthy work (>=100M fired on ~1-2 sessions in
+// two months) so they act as a brake on runaways, not a working budget;
+// callers that want a real budget pass an explicit value (cmd/seek
+// --max-total-tokens / --max-wall-clock).
 const (
 	defaultMaxTotalTokens = 100_000_000   // ~100M cumulative tokens per Prompt round
 	defaultMaxWallClock   = 2 * time.Hour // per Prompt round, model + tools
@@ -266,30 +204,23 @@ type Agent struct {
 	cfg      Config
 	messages []deepseek.Message
 
-	// explicitMaxTokens records whether Config.MaxTokens carried a
-	// real user value at New() time (vs the <=0 → default fill). It
-	// gates turnMaxTokens' effort linkage: an explicit --max-tokens
-	// must keep winning over any effort-derived budget.
+	// explicitMaxTokens gates turnMaxTokens' effort linkage: an explicit --max-tokens must
+	// keep winning over any effort-derived budget.
 	explicitMaxTokens bool
 
-	// currentEvents is the event sink for the in-flight Prompt call.
-	// Set at the start of Prompt's goroutine, cleared (via defer) when
-	// the goroutine exits. EmitEvent reads this field to forward
-	// out-of-band events from tools (e.g. propose's approve/adjust/
-	// cancel side effects). nil when no Prompt is active — EmitEvent
-	// is then a no-op.
+	// EmitEvent reads this field to forward out-of-band events from tools
+	// (e.g. propose's approve/adjust/cancel side effects). nil when no Prompt
+	// is active — EmitEvent is then a no-op.
 	//
-	// Concurrency: Prompt is single-threaded by contract (see type
-	// comment); the goroutine that sets/clears this field is the same
-	// one that dispatches tools and therefore the same one that calls
-	// EmitEvent. No mutex needed.
+	// Concurrency: Prompt is single-threaded by contract (see type comment);
+	// the goroutine that sets/clears this field is the same one that
+	// dispatches tools and therefore the same one that calls EmitEvent. No
+	// mutex needed.
 	currentEvents chan<- Event
 
-	// injectMu guards the mid-turn injection queue (inject.go). It is
-	// the ONE field written from another goroutine than Prompt's — the
-	// TUI calls QueueUserMessage while a turn streams. The rest of the
-	// struct keeps the single-threaded contract; keeping this narrow is
-	// what lets that contract stay true.
+	// injectMu guards the mid-turn injection queue (inject.go). It is the ONE
+	// field written from another goroutine than Prompt's — the TUI calls
+	// QueueUserMessage while a turn streams.
 	injectMu     sync.Mutex
 	injectQueue  []string
 	injectActive bool
@@ -313,17 +244,13 @@ func (a *Agent) SetModel(model string) {
 	a.cfg.Model = model
 }
 
-// SetLane swaps the whole provider lane — the (Provider, Client, Model)
-// triple — in one step. Provider and Client are mutually exclusive by
-// construction (nil Provider ⇒ first-class DeepSeek Client lane), so a
-// mid-provider switch (deepseek ↔ glm) must rewrite both halves together
-// or runTurn's dispatch (cfg.Provider != nil) would read a torn lane.
-// Same contract as SetModel: safe to call between (not during) turns;
-// takes effect on the next Prompt call. The ACP backend is the caller —
-// the transport layer rejects session/set_config_option while a prompt
-// is in flight, so no concurrent turn can observe the swap (see
-// internal/acp/server.go dispatch for the happens-before argument).
-// Downstream readers that resolve the lane at call time (runTurn,
+// SetLane swaps the whole provider lane — the (Provider, Client, Model) triple
+// — in one step. Provider and Client are mutually exclusive by construction
+// (nil Provider ⇒ first-class DeepSeek Client lane), so a mid-provider switch
+// (deepseek ↔ glm) must rewrite both halves together or runTurn's dispatch
+// (cfg.Provider != nil) would read a torn lane. Same contract as SetModel:
+// safe to call between (not during) turns; takes effect on the next Prompt
+// call. Downstream readers that resolve the lane at call time (runTurn,
 // summariseLLM) follow automatically; consumers that captured a client
 // reference at construction (subagent routes) deliberately do NOT.
 func (a *Agent) SetLane(provider llm.Provider, client *deepseek.Client, model string) {
@@ -332,10 +259,7 @@ func (a *Agent) SetLane(provider llm.Provider, client *deepseek.Client, model st
 	a.cfg.Model = model
 }
 
-// Model returns the active model id. Mirrors Effort()'s role: callers
-// that need the CURRENT model at a moment other than construction
-// (e.g. the ACP backend routing pasted images, runPrint picking the
-// vision gate) read it off the agent instead of holding a second copy.
+// Model returns the active model id.
 func (a *Agent) Model() string {
 	return a.cfg.Model
 }
@@ -362,10 +286,7 @@ func (a *Agent) MaxTurns() int {
 }
 
 // turnMaxTokens returns the completion cap for a turn request — the ONE
-// authority, for BOTH lanes. It used to be DeepSeek-only: runTurnLLM read
-// cfg.MaxTokens directly, so `/effort max` never raised the second-tier
-// cap and every second-tier turn went out at a flat 16K regardless of the
-// model's real ceiling (card c_rnhce7).
+// authority, for BOTH lanes.
 //
 // Two steps:
 //  1. the effort-linked base — an explicit --max-tokens wins unchanged
@@ -380,16 +301,9 @@ func (a *Agent) MaxTurns() int {
 //     8K) sending 64K is a hard 400 on the first turn — a number WE
 //     invented must never be able to fail a request.
 //
-// An explicit --max-tokens is deliberately NOT clamped. Our ceiling table
-// can be stale and under-report (the budget package accepts that: a
-// conservative table is the safe direction for CONTEXT warnings). Silently
-// shaving an explicit number would then hide a stale entry behind a
-// mysterious truncation, while sending it produces the vendor's own
-// clear "max_tokens too large" rejection the user can act on. An UNKNOWN
-// model claims no ceiling either way and keeps the base untouched.
-//
-// Read inside the request-building block under the same between-turns
-// contract as SetEffort.
+// An explicit --max-tokens is deliberately NOT clamped. Our ceiling table can
+// be stale and under-report (the budget package accepts that: a conservative
+// table is the safe direction for CONTEXT warnings).
 func (a *Agent) turnMaxTokens() int {
 	if a.explicitMaxTokens {
 		return a.cfg.MaxTokens
@@ -413,30 +327,21 @@ func (a *Agent) clampToModelLimit(n int) int {
 	return n
 }
 
-// SetModeLabel sets the per-message mode reminder label. Safe between
-// turns; takes effect on the next Prompt call. Call with "" to clear
-// (no reminder — the system-prompt tool descriptions suffice for
-// Ask/Deny behaviour).
+// SetModeLabel sets the per-message mode reminder label. Safe between turns;
+// takes effect on the next Prompt call.
 func (a *Agent) SetModeLabel(label string) {
 	a.cfg.ModeLabel = label
 }
 
-// EmitEvent forwards an out-of-band event from a tool's Execute path
-// into the active Prompt's event channel. Used by tools whose normal
-// `Result` return value is insufficient to convey their side effects
-// — propose's approve/adjust/cancel is the canonical case: the TUI
-// needs to switch permission policy / mode reminder, which can't be
-// derived from the tool result string alone.
+// EmitEvent forwards an out-of-band event from a tool's Execute path into the
+// active Prompt's event channel.
 //
-// Safe to call from inside a tool's Execute. Outside an active Prompt
-// the call is a no-op (currentEvents is nil); the agent loop's
-// single-threaded contract (see Agent type comment) means there's no
-// race between checking and using the field.
+// Outside an active Prompt the call is a no-op (currentEvents is nil); the
+// agent loop's single-threaded contract (see Agent type comment) means there's
+// no race between checking and using the field.
 //
-// The send is blocking — same semantics as the agent's own internal
-// event emissions (ToolExecStart / ToolExecEnd / etc.). A slow
-// consumer therefore back-pressures the tool's Execute, which is the
-// intended behaviour.
+// The send is blocking — same semantics as the agent's own internal event
+// emissions (ToolExecStart / ToolExecEnd / etc.).
 func (a *Agent) EmitEvent(e Event) {
 	ch := a.currentEvents
 	if ch == nil {
@@ -445,19 +350,12 @@ func (a *Agent) EmitEvent(e Event) {
 	ch <- e
 }
 
-// modeReminder returns a per-message mode reminder suffix for the
-// current permission mode. Empty string = no reminder needed (the
-// system-prompt tool descriptions already cover Ask/Deny behaviour).
-// The reminder is placed at the end of the user turn so recency bias
-// makes it effective immediately after a /yolo or /plan toggle.
+// modeReminder returns a per-message mode reminder suffix for the current
+// permission mode. The reminder is placed at the end of the user turn so
+// recency bias makes it effective immediately after a /yolo or /plan toggle.
 //
-// Plan substates ("plan-analyze" / "plan-execute") are emitted by the
-// plan-mode workflow in PRD docs/prd/archive/feature-plan-mode.md. The TUI
-// flips the label on PlanProposalApproved / PlanProposalAdjustRequested
-// events from the propose tool; the ACP lane flips it synchronously from
-// the plan bridge's substate hook (cmd/seek applyPlanSubstate). The literal "plan" label is preserved
-// for back-compat with sessions and tests that pre-date the substate
-// split — it's equivalent to plan-analyze.
+// The literal "plan" label is preserved for back-compat with sessions and
+// tests that pre-date the substate split — it's equivalent to plan-analyze.
 func modeReminder(label string) string {
 	switch label {
 	case "yolo":
@@ -473,12 +371,9 @@ func modeReminder(label string) string {
 	}
 }
 
-// modeReminderFor picks the reminder wording for this agent. On a
-// registry WITHOUT the picker tools (askTools=false) the plan reminders
-// must not name propose()/ask_user — the model would call tools that
-// answer ErrUnknownTool, burning a turn on a mechanical error. Same
-// semantics (stay read-only, define the problem, design the solution),
-// only the deliverable changes: a prose plan in the reply (card c_agq2v4).
+// On a registry WITHOUT the picker tools (askTools=false) the plan reminders
+// must not name propose()/ask_user — the model would call tools that answer
+// ErrUnknownTool, burning a turn on a mechanical error.
 func modeReminderFor(label string, askTools bool) string {
 	if askTools {
 		return modeReminder(label)
@@ -500,11 +395,8 @@ func modeReminderFor(label string, askTools bool) string {
 // picker-less lane can never leak the picker wording.
 func (a *Agent) ModeReminder() string { return modeReminderFor(a.cfg.ModeLabel, a.cfg.AskTools) }
 
-// hooks is the single read point for cfg.Hooks. A nil interface (the
-// zero Config) maps to noHooks, which returns exactly what a nil
-// *hooks.Registry returns — so "no hooks" behaves as it did when the
-// field was a nil-safe pointer. Resolved per call, not once in New:
-// tests (and any future rewiring) assign cfg.Hooks after construction.
+// Resolved per call, not once in New: tests (and any future rewiring) assign
+// cfg.Hooks after construction.
 func (a *Agent) hooks() agenthook.Hooks {
 	if a.cfg.Hooks == nil {
 		return noHooks{}
@@ -512,10 +404,9 @@ func (a *Agent) hooks() agenthook.Hooks {
 	return a.cfg.Hooks
 }
 
-// noHooks is the nil-Hooks no-op. ApplyPrePrompt must echo UserText
-// (the caller appends prePrompt.UserText verbatim — an empty echo would
-// erase the user's message); ApplyPreToolUse returns a zero Out (no
-// deny, nil Args = keep the original).
+// ApplyPrePrompt must echo UserText (the caller appends prePrompt.UserText
+// verbatim — an empty echo would erase the user's message); ApplyPreToolUse
+// returns a zero Out (no deny, nil Args = keep the original).
 type noHooks struct{}
 
 func (noHooks) ApplyPrePrompt(_ context.Context, in agenthook.PrePromptIn) (agenthook.PrePromptOut, error) {
@@ -564,12 +455,8 @@ func New(cfg Config) (*Agent, error) {
 		cfg.MaxTokens = defaultMaxTokens
 	}
 	a := &Agent{cfg: cfg, explicitMaxTokens: explicitMaxTokens}
-	// Output-side credential seam (card c_ple2ns): the values childenv
-	// classifies as credentials, captured ONCE here from the environment
-	// seek was started with (the child the bash tool spawns inherits a
-	// scrubbed copy, but a tool can still echo a value it was handed
-	// explicitly, or print one from a file it read). Redaction is
-	// name-derived and value-matched — see internal/redact.
+	// Credential values are captured once, here, from the environment seek was
+	// started with.
 	a.redactor = redact.FromEnv()
 	if cfg.SystemPrompt != "" {
 		a.messages = append(a.messages, deepseek.Message{
@@ -577,10 +464,9 @@ func New(cfg Config) (*Agent, error) {
 			Content: cfg.SystemPrompt,
 		})
 	}
-	// Restore prior conversation when resuming a session. We skip any
-	// system message in the seed (we already added the current one
-	// above; the saved one was for a previous run and may have
-	// drifted — e.g. yolo state changed, CWD changed).
+	// We skip any system message in the seed (we already added the current one
+	// above; the saved one was for a previous run and may have drifted — e.g.
+	// yolo state changed, CWD changed).
 	for _, m := range cfg.InitialMessages {
 		if m.Role == deepseek.RoleSystem {
 			continue
@@ -608,14 +494,12 @@ func (a *Agent) Messages() []deepseek.Message {
 	return out
 }
 
-// AttachPredictedNext writes text onto the PredictedNext field of the
-// most recent text-content assistant message (i.e. the one that ended
-// the last turn — len(ToolCalls)==0). No-op when no such message
-// exists. Used by v4 柱 D's TUI suggester integration to persist a
-// side-channel prediction so it round-trips through session save +
-// resume and so the next turn's calibration check can read it back.
-//
-// PRD docs/prd/archive/feature-suggested-reply.md §4.5.
+// AttachPredictedNext writes text onto the PredictedNext field of the most
+// recent text-content assistant message (i.e. the one that ended the last turn
+// — len(ToolCalls)==0). No-op when no such message exists. Used by v4 柱 D's
+// TUI suggester integration to persist a side-channel prediction so it
+// round-trips through session save + resume and so the next turn's calibration
+// check can read it back.
 func (a *Agent) AttachPredictedNext(text string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -628,13 +512,12 @@ func (a *Agent) AttachPredictedNext(text string) {
 	}
 }
 
-// Reset replaces the agent's non-system message history with the
-// provided slice. The configured SystemPrompt is re-prepended verbatim;
-// any system messages in `history` are dropped (mirrors New()'s rule
-// — system role belongs to the agent config, not the conversation).
+// Reset replaces the agent's non-system message history with the provided
+// slice. The configured SystemPrompt is re-prepended verbatim; any system
+// messages in `history` are dropped (mirrors New()'s rule — system role
+// belongs to the agent config, not the conversation).
 //
-// Used by /compact to swap a long history for a short summary, and
-// any future "rewind" UI. NOT safe to call while a Prompt is in flight.
+// NOT safe to call while a Prompt is in flight.
 func (a *Agent) Reset(history []deepseek.Message) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -653,24 +536,14 @@ func (a *Agent) Reset(history []deepseek.Message) {
 	}
 }
 
-// workflowReminder is appended to every user message before it is sent to
-// the LLM. Placing it at the end of the user turn keeps it in the recent
-// context (recency bias makes it more effective than a system-prompt-only
-// rule) while remaining a CONSTANT string so DeepSeek's prefix cache is
-// not perturbed — the bytes are identical across every turn.
+// Placing it at the end of the user turn keeps it in the recent context
+// (recency bias makes it more effective than a system-prompt-only rule) while
+// remaining a CONSTANT string so DeepSeek's prefix cache is not perturbed —
+// the bytes are identical across every turn.
 const workflowReminder = "\n\n[Workflow: grep→read(offset,limit≤50). edit→read first.]"
 
-// summariserPrompt is appended as a user turn for the one-shot Chat
-// call that produces a /compact summary. Tuned for ~400 words — long
-// enough to preserve goals and decisions, short enough that the
-// compacted history fits comfortably in the cache prefix.
-//
-// The "task in progress" line (docs/design/midturn-compact.md D3): a
-// briefing that only listed open items left a bare "continue" after
-// compaction to re-derive what was being done — a field session spent
-// ~66k tokens re-orienting (board, git log, re-reading files) before
-// acting. Naming the step in flight and the next action is what lets a
-// compacted conversation, mid-turn or at rest, pick the work back up.
+// summariserPrompt is appended as a user turn for the one-shot Chat call that
+// produces a /compact summary.
 //
 // A side-channel request: its bytes are not part of any main-conversation
 // prefix, so rewording it changes no cache hit — but it is still a prompt,
@@ -683,18 +556,15 @@ const summariserPrompt = `Summarise the conversation so far into a compact brief
 
 Keep it under ~400 words. Bullet points where they help. Do not narrate that you are summarising; output only the briefing.`
 
-// Summarise runs a one-shot non-tool Chat over the current history and
-// returns the model's summary plus usage. The agent's own history is
-// NOT modified — callers decide whether to swap in via Reset(). Tools
-// are intentionally omitted from the request: we want prose, not a
-// function call.
+// Summarise runs a one-shot non-tool Chat over the current history and returns
+// the model's summary plus usage. The agent's own history is NOT modified —
+// callers decide whether to swap in via Reset().
 //
-// When the history overflows the model's context window — the state
-// /compact exists to rescue — the full-history request itself cannot
-// fit, so the call degrades instead of failing: oversized bodies are
-// truncated and the oldest messages dropped until the request fits
-// (compact_rescue.go). Fitting histories go out byte-identical to the
-// pre-rescue shape.
+// When the history overflows the model's context window — the state /compact
+// exists to rescue — the full-history request itself cannot fit, so the call
+// degrades instead of failing: oversized bodies are truncated and the oldest
+// messages dropped until the request fits (compact_rescue.go). Fitting
+// histories go out byte-identical to the pre-rescue shape.
 func (a *Agent) Summarise(ctx context.Context) (string, deepseek.Usage, error) {
 	if a.cfg.Provider != nil {
 		return a.summariseLLM(ctx)
@@ -711,21 +581,16 @@ func (a *Agent) Summarise(ctx context.Context) (string, deepseek.Usage, error) {
 	// resolving — image bytes or document ids.
 	msgs := deepseek.WithoutFiles(deepseek.WithoutImages(deepseek.StripReasoningContent(history)))
 	budgetTokens := rescueBudget(a.cfg.Model, a.cfg.MaxTokens)
-	// Temperature is deliberately NOT inherited here: the summariser is a
-	// mechanical compression task and the session knob describes the
-	// user's main conversation, not this side channel. Same posture for
-	// every other side-channel caller (goal judge, distill).
 	req := &deepseek.ChatRequest{
 		Model:    a.cfg.Model,
 		Messages: prepareSummariseMessages(msgs, budgetTokens),
 	}
 	resp, err := a.cfg.Client.Chat(ctx, req)
 	if isContextOverflowError(err) {
-		// The estimator said the request fit; the API disagrees. Retry
-		// once at half budget — one halving absorbs far more than the
-		// estimator's worst-case drift, and both attempts failing
-		// surfaces the error unchanged. Re-derives from the original
-		// msgs so the elision note is never doubled.
+		// Retry once at half budget — one halving absorbs far more than the
+		// estimator's worst-case drift, and both attempts failing surfaces the
+		// error unchanged. Re-derives from the original msgs so the elision
+		// note is never doubled.
 		retry := *req
 		retry.Messages = prepareSummariseMessages(msgs, budgetTokens/2)
 		resp, err = a.cfg.Client.Chat(ctx, &retry)
@@ -739,10 +604,8 @@ func (a *Agent) Summarise(ctx context.Context) (string, deepseek.Usage, error) {
 	return resp.Choices[0].Message.Content, resp.Usage, nil
 }
 
-// summariseLLM is the second-tier path for Summarise: uses ChatStream
-// (no non-streaming equivalent in the llm.Provider interface). Carries
-// the same compact-overflow rescue as the DeepSeek path — the deadlock
-// shape (full history through an overflowing window) is lane-agnostic.
+// summariseLLM is the second-tier path for Summarise: uses ChatStream (no
+// non-streaming equivalent in the llm.Provider interface).
 func (a *Agent) summariseLLM(ctx context.Context) (string, deepseek.Usage, error) {
 	src := append([]deepseek.Message{}, a.messages...)
 	src = append(src, deepseek.Message{Role: deepseek.RoleUser, Content: summariserPrompt})
@@ -796,9 +659,9 @@ func drainSummariseStream(ctx context.Context, p llm.Provider, req llm.ChatReque
 	return sb.String(), usage, nil
 }
 
-// Prompt appends a user message and runs the agent loop. Events are emitted
-// on the returned channel; the channel is closed when the loop terminates
-// (final answer reached, max turns hit, ctx cancelled, or fatal error).
+// Prompt appends a user message and runs the agent loop. Events are emitted on
+// the returned channel; the channel is closed when the loop terminates (final
+// answer reached, max turns hit, ctx cancelled, or fatal error).
 //
 // The loop:
 //  1. Append the user message.
@@ -810,23 +673,16 @@ func drainSummariseStream(ctx context.Context, p llm.Provider, req llm.ChatReque
 //     SetMidTurnCompact and the round's context crossed the trigger, it
 //     is compacted here (CompactCommit handshake, midturn.go) and the
 //     loop continues on the compacted history.
-//  4. Otherwise: terminate.
 //
-// images (feature-vision) are attached to THIS user message only —
-// the API accepts images on user messages exclusively, and this is
-// the single user-message construction site. Callers that don't pass
-// images are unaffected (variadic keeps every existing call site
-// source-compatible).
+// images (feature-vision) are attached to THIS user message only — the API
+// accepts images on user messages exclusively, and this is the single
+// user-message construction site.
 func (a *Agent) Prompt(ctx context.Context, userText string, images ...deepseek.ImagePart) <-chan Event {
 	return a.PromptFiles(ctx, userText, images, nil)
 }
 
-// PromptFiles is Prompt with document parts joined on the same user
-// message (feature-deepseek-app-api F3): images and files are sibling
-// attachment families, legal on user messages only. Prompt keeps its
-// variadic signature for every existing caller; this slice-shaped
-// sibling is the one new attachment surfaces route through (Go allows
-// only one variadic, so the sibling is the non-breaking shape).
+// PromptFiles is Prompt with document parts on the same user message; images
+// and files are legal on user messages only.
 func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deepseek.ImagePart, files []deepseek.FilePart) <-chan Event {
 	out := make(chan Event, 32)
 	if ctx == nil {
@@ -844,11 +700,10 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 		// false instead of queueing into a dead round.
 		defer a.endTurnSession()
 		// Round-level wall-clock bound (Config.MaxWallClock): derive a
-		// deadline from the caller's ctx so an in-flight model call is
-		// cut at the bound, and wallClockHit can tell OUR deadline
-		// (FinishWallClock, a planned stop) from the caller's own
-		// cancellation (the canceled path below). New fills <=0 with
-		// defaultMaxWallClock.
+		// deadline from the caller's ctx so an in-flight model call is cut at
+		// the bound, and wallClockHit can tell OUR deadline (FinishWallClock,
+		// a planned stop) from the caller's own cancellation (the canceled
+		// path below).
 		callerCtx := ctx
 		roundCtx, cancelRound := context.WithTimeout(callerCtx, a.cfg.MaxWallClock)
 		defer cancelRound()
@@ -856,19 +711,13 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 		wallClockHit := func() bool {
 			return roundCtx.Err() != nil && callerCtx.Err() == nil
 		}
-		// Stop observer (feature-orchestration D15): fires ONCE per
-		// Prompt() round after the reply fully settles — final answer,
-		// max turns, ctx cancel, or fatal error. Distinct granularity
-		// from PostTurn (per model turn).
+		// Stop observer (feature-orchestration D15): fires ONCE per Prompt()
+		// round after the reply fully settles — final answer, max turns, ctx
+		// cancel, or fatal error.
 		//
-		// Defer order (LIFO): currentEvents cleared → panic recover →
-		// Stop → close(out). Stop still lands before the channel closes
-		// (callers see the hook side effect) and after the sink is
-		// detached; the recover sits between them only so a recovered
-		// panic can set stopFinish="error" before the observer reads it.
-		// The defer closes over these vars, so it reads their FINAL
-		// values (passing the values inline would capture the zero
-		// value — the classic defer-argument trap).
+		// The defer closes over these vars, so it reads their FINAL values
+		// (passing the values inline would capture the zero value — the
+		// classic defer-argument trap).
 		settledTurns := 0
 		stopFinish := "max_turns"
 		defer func() {
@@ -884,33 +733,22 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				Finish: stopFinish,
 			})
 		}()
-		// Panic containment (c_vfgeam termination inventory): a panic
-		// anywhere in the turn used to take the whole process down — on
-		// the unattended ACP lane that is a silent death the client can
-		// only attribute to a timeout. Recovered here it becomes a
-		// first-class ErrorEvent, which every consumer already routes:
-		// the TUI error view, and the ACP stopReason classifier
-		// (internal_error, stack in the detail). Registered after the
-		// Stop observer so LIFO runs it FIRST — a recovered panic still
-		// reaches NotifyStop with Finish="error", and both land before
-		// close(out).
+		// Panic containment: a panic becomes an ErrorEvent. Registered after
+		// the Stop observer so LIFO runs it first and Finish="error" lands
+		// before close(out).
 		defer func() {
 			if r := recover(); r != nil {
 				stopFinish = "error"
 				out <- ErrorEvent{Err: fmt.Errorf("agent: recovered from panic: %v\n%s", r, debug.Stack())}
 			}
 		}()
-		// Expose the channel so tools can EmitEvent during their
-		// Execute (e.g. propose pushes Plan* events on user choice).
-		// Cleared before close(out) runs (LIFO defer order) so a
-		// stale EmitEvent can't write to a soon-to-be-closed channel.
+		// Cleared before close(out) runs (LIFO defer order) so a stale
+		// EmitEvent can't write to a soon-to-be-closed channel.
 		a.currentEvents = out
 		defer func() { a.currentEvents = nil }()
 
-		// PrePromptHook: memory injection, context blocks, prompt
-		// rewriting. Decorators are synchronous and ordered; an error
-		// from any hook aborts the prompt before the user message is
-		// committed to history.
+		// Decorators are synchronous and ordered; an error from any hook
+		// aborts the prompt before the user message is committed to history.
 		prePrompt, err := a.hooks().ApplyPrePrompt(ctx, agenthook.PrePromptIn{
 			UserText: userText,
 			History:  append([]deepseek.Message{}, a.messages...),
@@ -948,11 +786,9 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 			// reason out of the loop for AgentEnd.Finish (turn-local
 			// `finish` goes out of scope each iteration).
 			lastFinish string
-			// settled is set at the settle point (a turn that produced no
-			// tool calls and is about to return). When the loop falls off
-			// MaxTurns without it, the round did NOT settle on a model
-			// answer — AgentEnd.Finish is FinishMaxTurns, never the last
-			// tool turn's upstream "tool_calls".
+			// When the loop falls off MaxTurns without it, the round did NOT
+			// settle on a model answer — AgentEnd.Finish is FinishMaxTurns,
+			// never the last tool turn's upstream "tool_calls".
 			settled bool
 			// emptyPlaceholders counts CONSECUTIVE turns that closed with
 			// emptyResponseMarker. Any turn that produces real content
@@ -970,11 +806,9 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 		)
 
 		for turn := 0; turn < a.cfg.MaxTurns; turn++ {
-			// Round-level bounds, checked at the turn boundary before
-			// the next model call is paid for: cumulative usage reached
+			// Round-level bounds, checked at the turn boundary before the next
+			// model call is paid for: cumulative usage reached
 			// Config.MaxTotalTokens, or the wall-clock deadline passed.
-			// A planned stop (no ErrorEvent) whose Finish names the
-			// bound; the turns that already settled keep their TurnEnd.
 			// Checked here so the placeholder / auto-continue / injected
 			// continuations are bounded too, not only tool rounds.
 			if turn > 0 {
@@ -985,16 +819,15 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				}
 			}
 			turns = turn + 1
-			// Mid-turn injection drain (inject.go). Turn 0 is the user's
-			// own prompt, so nothing injected may preempt it; every later
-			// turn begins after a tool batch has been committed, which is
-			// the boundary where a user message is legal (assistant
-			// tool_calls are already paired with their tool results).
+			// Turn 0 is the user's own prompt, so nothing injected may preempt
+			// it; every later turn begins after a tool batch has been
+			// committed, which is the boundary where a user message is legal
+			// (assistant tool_calls are already paired with their tool
+			// results).
 			if turn > 0 {
-				// A human break-in supersedes a machine hint: the user's
-				// text is the more specific instruction, and saying both
-				// in one breath dilutes the human one. Guidance only
-				// gets the boundary when nothing was injected.
+				// A human break-in supersedes a machine hint: the user's text
+				// is the more specific instruction, and saying both in one
+				// breath dilutes the human one.
 				if injected := a.commitInjected(turn, out); len(injected) > 0 {
 					mt.addRequest(injected)
 				} else if haveBrief {
@@ -1058,22 +891,17 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				}
 				canRetry = canRetry && attempt < agentStreamRetries && ctx.Err() == nil
 
-				// Model retirement (HTTP 410, llm.ModelDeprecatedError):
-				// the provider renamed the id out from under a saved
-				// session. The gateway names its replacement, so migrate
-				// the session onto it and re-issue the SAME turn — without
-				// spending the stream-retry budget, because the request
-				// being re-issued is a DIFFERENT one (a new model id, not
-				// a second attempt at the id that just failed).
+				// The gateway names its replacement, so migrate the session
+				// onto it and re-issue the SAME turn — without spending the
+				// stream-retry budget, because the request being re-issued is
+				// a DIFFERENT one (a new model id, not a second attempt at the
+				// id that just failed).
 				//
-				// Only the VENDOR's own instruction is followed. A 410
-				// that names no replacement is surfaced, not guessed at:
-				// silently swapping the user's model for "whatever this
-				// lane defaults to" would answer a question nobody asked.
+				// Only the VENDOR's own instruction is followed.
 				//
-				// Bounded by migrations (one per turn): a gateway that
-				// answers 410 for the id it just told us to use must
-				// surface the error rather than spin.
+				// Bounded by migrations (one per turn): a gateway that answers
+				// 410 for the id it just told us to use must surface the error
+				// rather than spin.
 				if dep, ok := asModelDeprecated(err); ok {
 					// The envelope often omits metadata.model (only the
 					// replacement is named). Fill it from the request so
@@ -1095,12 +923,9 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 					}
 				}
 
-				// Mid-turn compaction's overflow fallback (midturn.go):
-				// the request no longer fits the window, so compact and
-				// re-issue the SAME turn once. The failed attempt
-				// appended nothing, so the history is still legal; like
-				// the migration above it costs no retry budget, and
-				// justCompacted makes a second overflow surface.
+				// The failed attempt appended nothing, so the history is still
+				// legal; like the migration above it costs no retry budget,
+				// and justCompacted makes a second overflow surface.
 				if err != nil && a.midTurnOnOverflow(ctx, out, mt, turn, err) {
 					attempt--
 					continue
@@ -1121,16 +946,9 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				}
 			}
 
-			// Empty-completion exhaustion (card c_jdel6u): the retry
-			// budget is spent and the upstream still produced nothing.
-			// Returning an error here used to kill the whole turn — in
-			// practice the whole session, since the run that hit it was
-			// mid-task and half its context was unrecoverable (11-20
-			// opencode:deepseek-v4.1-flash lane, 8+ occurrences).
-			//
-			// Instead record emptyResponseMarker as a REAL assistant
-			// message and let the turn end normally. Two properties
-			// matter:
+			// An empty answer is not a fatal error: record
+			// emptyResponseMarker as a REAL assistant message and let the
+			// turn end normally. Two properties matter:
 			//   - the transcript stays valid: an assistant message with
 			//     non-empty content satisfies DeepSeek's "content or
 			//     tool_calls must be set" contract, so the next request
@@ -1139,13 +957,6 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 			//     so the UI block was never opened — open it and emit the
 			//     marker as a delta (the TUI commits deltas, not
 			//     MessageEnd's content, same as safetyRefusalMarker).
-			//
-			// Third member of the family (card c_lh6tlq):
-			// errBudgetExhaustedEmpty — nothing streamed AND finish was
-			// not stop (in practice "length": the whole completion budget
-			// went into hidden reasoning). It is booked with its own
-			// marker, because emptyResponseMarker asserts a retry that
-			// this shape never gets.
 			placeholderTurn := false
 			reasoningOnly := err != nil && errors.Is(err, errReasoningOnlyEmpty)
 			budgetEmpty := err != nil && errors.Is(err, errBudgetExhaustedEmpty)
@@ -1155,13 +966,8 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				if budgetEmpty {
 					bookedMarker = budgetExhaustedMarker
 				}
-				// Reasoning-only (card c_7kco3z, defect 2): the thinking
-				// block already streamed and was really billed, so
-				// runTurn has ALREADY booked the marker as the content
-				// and emitted the delta (it is the only place that
-				// knows whether the block was open — same shape as
-				// safetyRefusalMarker). Here we only do the loop
-				// bookkeeping: no MessageStart, or the TUI would render
+				// Reasoning-only: runTurn already booked the marker and
+				// emitted the delta. No MessageStart here, or the TUI renders
 				// a second assistant block.
 				if !reasoningOnly {
 					assistant = deepseek.Message{
@@ -1187,15 +993,12 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 			}
 
 			if err != nil {
-				// User-initiated cancellation (Esc / Ctrl+C) is the
-				// common case here. We must NOT append the partial
-				// assistant message: if it contains tool_calls (even
-				// half-streamed ones), the conversation history ends
-				// up with orphan tool_call_ids that have no matching
-				// tool result messages, and DeepSeek rejects every
-				// subsequent turn with "tool_calls must be followed
-				// by tool messages". Drop the turn entirely and let
-				// the user continue from the prior valid state.
+				// We must NOT append the partial assistant message: if it
+				// contains tool_calls (even half-streamed ones), the
+				// conversation history ends up with orphan tool_call_ids that
+				// have no matching tool result messages, and DeepSeek rejects
+				// every subsequent turn with "tool_calls must be followed by
+				// tool messages".
 				if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 					// Our own round deadline (not the caller's ctx) cut
 					// the in-flight model call: that is the planned
@@ -1217,30 +1020,17 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 			}
 			totalUsage = sumUsage(totalUsage, usage)
 
-			// Invariant: tool_calls in the assistant message MUST be
-			// confirmed by finish_reason="tool_calls". Anything else
-			// (server hang-up before [DONE], SSE decode error, server
-			// emitting finish="stop" alongside tool_calls) means the
-			// tool_call_ids are unverified and persisting them would
-			// orphan them — DeepSeek then rejects every subsequent
-			// turn with "An assistant message with 'tool_calls' must
-			// be followed by tool messages …". Drop the whole turn
-			// and surface an error; the user can retry.
+			// Invariant: tool_calls in the assistant message MUST be confirmed
+			// by finish_reason="tool_calls". Anything else (server hang-up
+			// before [DONE], SSE decode error, server emitting finish="stop"
+			// alongside tool_calls) means the tool_call_ids are unverified and
+			// persisting them would orphan them — DeepSeek then rejects every
+			// subsequent turn with "An assistant message with 'tool_calls'
+			// must be followed by tool messages …".
 			//
-			// The ctx-cancel path above is the gentle case (no error
-			// surfaced because the user already knows they hit Esc);
-			// this branch handles every other path to the same bad
-			// state (including exhausted retries).
-			//
-			// finish_reason="length" is the ONE salvageable variant (card
-			// c_7kco3z): the stream ended cleanly and the API told us why
-			// — the output budget ran out mid-tool-call (11-21 session
-			// 628903ab on the flash lane: two big Write calls hit the 16K
-			// default). The unverified calls are still dropped (invariant
-			// unchanged), but the turn is booked with a marker and the
-			// loop nudges the model to resend smaller instead of killing
-			// the session. Every other mismatched finish (stop/hang-up/
-			// decode error) keeps the original death sentence.
+			// The unverified calls are still dropped (invariant unchanged),
+			// but the turn is booked with a marker and the loop nudges the
+			// model to resend smaller instead of killing the session.
 			truncationSalvage := false
 			if len(assistant.ToolCalls) > 0 && finish != "tool_calls" {
 				if finish != "length" {
@@ -1252,13 +1042,9 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				}
 				truncationSalvage = true
 				truncatedCalls = len(assistant.ToolCalls)
-				// Drop the unverified calls, keep the text that really
-				// streamed; if the budget went entirely into arguments
-				// the block is open but blank, so stamp the in-band
-				// marker (wire format, same discipline as
-				// emptyResponseMarker) and stream it as a delta —
-				// MessageStart already fired on the first tool_call
-				// delta, so re-opening it would double the block.
+				// MessageStart already fired on the first tool_call delta, so
+				// stream the marker as a delta; re-opening would double the
+				// block.
 				assistant.ToolCalls = nil
 				if assistant.Content == "" {
 					assistant.Content = truncationMarker
@@ -1304,14 +1090,11 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 					Finish:    finish,
 				})
 				settledTurns++
-				// Truncated-tool_calls salvage (card c_7kco3z, defect 1):
-				// the marker (or the text that did stream) is already
-				// committed, so history is a legal continuation. Nudge
-				// the model instead of dying: the point of the self-heal
+				// Nudge the model instead of dying: the point of the self-heal
 				// is the corrective signal ("resend, one call at a time,
-				// smaller arguments"), not carrying on silently. Two in
-				// a row means the model can't fit its plan into the
-				// budget at all — stop loudly rather than pad forever.
+				// smaller arguments"), not carrying on silently. Two in a row
+				// means the model can't fit its plan into the budget at all —
+				// stop loudly rather than pad forever.
 				if truncationSalvage {
 					truncationStreak++
 					if truncationStreak >= truncationHardStop {
@@ -1337,14 +1120,10 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 					// as two consecutive truncations upstream.
 					truncationStreak = 0
 				}
-				// Placeholder turn: the marker is already committed above,
-				// so history is non-empty and the next request is legal.
-				// Keep going without asking the user — the point of the
-				// self-heal is that a flaky upstream stops costing a whole
-				// session. Give up after emptyPlaceholderHardStop
-				// CONSECUTIVE placeholders: at that point the upstream is
-				// not flaking, it is broken, and silently padding the
-				// transcript forever is worse than a clear error.
+				// Give up after emptyPlaceholderHardStop CONSECUTIVE
+				// placeholders: at that point the upstream is not flaking, it
+				// is broken, and silently padding the transcript forever is
+				// worse than a clear error.
 				if placeholderTurn {
 					if emptyPlaceholders >= emptyPlaceholderHardStop {
 						out <- ErrorEvent{Err: fmt.Errorf(
@@ -1352,15 +1131,13 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 							emptyPlaceholders, bookedMarker)}
 						return
 					}
-					// The placeholder is an assistant message, so history
-					// now ENDS with assistant. DeepSeek rejects a request
-					// whose last message is assistant unless beta prefix
-					// mode is on ("The last message … must be a user
-					// message, or an assistant message with prefix mode
-					// on"), so the continuation has to be a user turn —
-					// exactly what AutoContinue does. Without it the
-					// self-heal would trade a 502-ish empty response for
-					// a 400.
+					// The placeholder is an assistant message, so history now
+					// ENDS with assistant. DeepSeek rejects a request whose
+					// last message is assistant unless beta prefix mode is on
+					// ("The last message … must be a user message, or an
+					// assistant message with prefix mode on"), so the
+					// continuation has to be a user turn — exactly what
+					// AutoContinue does.
 					if turn < a.cfg.MaxTurns-1 {
 						a.appendMessage(deepseek.Message{
 							Role:    deepseek.RoleUser,
@@ -1376,29 +1153,17 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 					})
 					continue
 				}
-				// Settle-point drain (inject.go): a message queued while
-				// this turn streamed arrives here when the model wanted
-				// to stop. Turning "about to return" into "one more
-				// turn" is the whole point — dropping the text silently
-				// would make the API's false return and the TUI's
-				// "queue" feel identical to a lost message.
-				// Guidance deliberately does NOT get the settle point.
-				// A machine hint must never extend a round: the model
-				// just decided it was done, and an infinite loop is
-				// exactly what happens when a hint keeps answering
-				// "not yet" — every extra turn produces a fresh brief
-				// that qualifies again. Only a HUMAN injection earns
-				// one more turn (the user asked for something).
+				// Guidance deliberately does NOT get the settle point. A
+				// machine hint must never extend a round: the model just
+				// decided it was done, and an infinite loop is exactly what
+				// happens when a hint keeps answering "not yet" — every extra
+				// turn produces a fresh brief that qualifies again.
 				if turn < a.cfg.MaxTurns-1 {
 					if injected := a.commitInjected(turn+1, out); len(injected) > 0 {
 						mt.addRequest(injected)
 						continue
 					}
 				}
-				// The round settles HERE: this turn produced no tool
-				// calls, so Prompt() is about to return. finish is the
-				// model's own reason ("stop" for a real answer,
-				// "length" for a truncated one).
 				stopFinish = finish
 				if stopFinish == "" {
 					stopFinish = "stop"
@@ -1412,24 +1177,17 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 			// truncation streak is about CONSECUTIVE cuts.
 			truncationStreak = 0
 
-			// Partitioned dispatch: read-only calls run concurrently
-			// (one goroutine each, writing its own index) while every
-			// other call runs on ONE sequential goroutine in original
-			// order — mutating tools keep their relative order among
-			// themselves and permission prompts stay naturally serial.
-			// The two streams overlap: the model issuing calls in one
-			// batch declares them independent. Results append in
-			// ORIGINAL call order after Wait so the conversation
-			// prefix stays deterministic. StreamingTool safety: the
-			// streaming tools are not ReadOnlyTool-marked (pinned by
-			// TestNoToolStreamsAndIsReadOnly), so ToolDelta never fires
-			// from the concurrent set and the TUI's shared live
-			// buffers always have at most one writer.
+			// Partitioned dispatch: read-only calls run concurrently (one
+			// goroutine each, writing its own index) while every other call
+			// runs on ONE sequential goroutine in original order — mutating
+			// tools keep their relative order among themselves and permission
+			// prompts stay naturally serial. Results append in ORIGINAL call
+			// order after Wait so the conversation prefix stays deterministic.
+			// StreamingTool safety: the streaming tools are not
+			// ReadOnlyTool-marked (pinned by TestNoToolStreamsAndIsReadOnly),
+			// so ToolDelta never fires from the concurrent set and the TUI's
+			// shared live buffers always have at most one writer.
 			toolMsgs := make([]deepseek.Message, len(assistant.ToolCalls))
-			// toolErrs parallels toolMsgs for the guidance seam: the
-			// message content carries the error text (buildToolResultMsg
-			// folds it in with ToolErrorPrefix), but a rule that wants to
-			// count failures should not re-parse strings.
 			toolErrs := make([]error, len(assistant.ToolCalls))
 			partitioned := len(assistant.ToolCalls) >= 2
 			// Read-vision: each call gets its own image sink (or a
@@ -1477,10 +1235,6 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 				out <- MessageEnd{Message: msg}
 			}
 
-			// Record this turn's shape for the guidance seam. ToolBrief
-			// keeps the raw args (a rule needing canonical form calls
-			// tools.CanonicalArgs itself) and the result text as the
-			// model will see it, reminder suffixes included.
 			lastBrief.Tools = lastBrief.Tools[:0]
 			for i, tc := range assistant.ToolCalls {
 				if i >= len(toolMsgs) {
@@ -1524,14 +1278,6 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 			}
 		}
 
-		// Loop exit. A round that settled (break at the settle point)
-		// reports the model's own finish. Falling off the end without
-		// settling means every one of the MaxTurns iterations ended in a
-		// tool round or a continuation: the round was CUT by MaxTurns, so
-		// Finish names that bound (same vocabulary the Stop hook reports)
-		// instead of passing the last tool turn's "tool_calls" off as if
-		// the model had answered. Same FinishMaxTurns default stopFinish
-		// was seeded with — both surfaces tell one story.
 		fin := lastFinish
 		if !settled {
 			fin = FinishMaxTurns
@@ -1543,11 +1289,6 @@ func (a *Agent) PromptFiles(ctx context.Context, userText string, images []deeps
 	return out
 }
 
-// asModelDeprecated reports whether err is the provider's "this model id
-// is retired" answer, and if so, which id it says to use. Kept as one
-// helper so the migration branch in Prompt reads as one condition and a
-// future lane (a gateway that keeps the detail somewhere else in its
-// envelope) only has to change this.
 func asModelDeprecated(err error) (*llm.ModelDeprecatedError, bool) {
 	var dep *llm.ModelDeprecatedError
 	if err != nil && errors.As(err, &dep) {
@@ -1556,86 +1297,60 @@ func asModelDeprecated(err error) (*llm.ModelDeprecatedError, bool) {
 	return nil, false
 }
 
-// errEmptyResponse marks a completed stream that carried no content and
-// no tool calls — and emitted no events either. runTurn returns it only
-// in that shape, which is what makes it safe for the retry loop in
-// Prompt to re-issue the request: nothing reached the screen, so a
-// retry cannot duplicate visible output.
+// errEmptyResponse marks a completed stream with no content, no tool calls and
+// no events. That makes it safe for the retry loop in Prompt to re-issue the
+// request: nothing reached the screen, so a retry cannot duplicate visible
+// output.
 //
-// The reasoning-only variant (thinking streamed, then the response ended
-// with no content) has its own sentinel, errReasoningOnlyEmpty: same text,
-// separate identity, so the retry loop keeps re-issuing ONLY the clean
-// variant (nothing was rendered, a retry can't duplicate) while Prompt's
-// self-heal gate accepts both. finish=length is excluded from both: the
-// budget was the problem, and an identical retry would be deterministic
-// waste.
+// The reasoning-only variant (thinking streamed, then the response ended with
+// no content) has its own sentinel, errReasoningOnlyEmpty: same text, separate
+// identity, so the retry loop keeps re-issuing ONLY the clean variant (nothing
+// was rendered, a retry can't duplicate) while Prompt's self-heal gate accepts
+// both. finish=length is excluded from both: the budget was the problem, and
+// an identical retry would be deterministic waste.
 var errEmptyResponse = errors.New("agent: model returned an empty response (no content and no tool calls)")
 
-// errReasoningOnlyEmpty marks the sibling shape: thinking streamed (so the
-// UI block is already open and the tokens were really billed) and then the
-// response ended with no content and no tool calls. Same sentinel text as
-// errEmptyResponse, deliberately NOT retried — a retry would render the
-// reasoning twice (card c_geyjoo: the flash lane's natural failure pose;
-// it used to be a hard error, i.e. a session death sentence). Prompt's
-// self-heal gate accepts it alongside errEmptyResponse and books
-// emptyResponseMarker as the content.
+// Same sentinel text as errEmptyResponse, deliberately NOT retried — a retry
+// would render the reasoning twice (card c_geyjoo: the flash lane's natural
+// failure pose; it used to be a hard error, i.e. a session death sentence).
 var errReasoningOnlyEmpty = errors.New("agent: model returned an empty response (no content and no tool calls)")
 
-// errBudgetExhaustedEmpty marks the third empty shape: nothing streamed
-// (the UI block was never opened) AND the response closed with a
-// non-stop finish reason. In practice that is finish_reason="length"
-// with zero deltas — every completion token went into the provider's
-// hidden reasoning that the lane cannot see. The openai-compatible
-// adapter now streams reasoning as llm.ReasoningDelta (card c_7caqcj), so
-// there a visible-reasoning turn takes the salvage path instead; the
-// anthropic / gemini adapters still map no reasoning event.
+// errBudgetExhaustedEmpty marks the third empty shape: nothing streamed (the
+// UI block was never opened) AND the response closed with a non-stop finish
+// reason.
 //
-// Same sentinel TEXT as its siblings on purpose: it is the same user-
-// visible failure. Separate IDENTITY because both the retry decision and
-// the marker differ — an identical retry is deterministic waste (the
-// budget was the problem), and pricing it as "已重试1次" would lie.
-//
-// Before card c_lh6tlq this shape hit the `errors.New` fallback below,
-// which no errors.Is could match: Prompt's self-heal gate missed it and
-// the whole session died with `internal_error` (opencode:deepseek-v4.1-flash,
-// 11-20 ×8+, 11-24 ×2, 11-25 c_trrsn7).
+// Same sentinel TEXT as its siblings on purpose: it is the same user-visible
+// failure. Separate IDENTITY because both the retry decision and the marker
+// differ — an identical retry is deterministic waste (the budget was the
+// problem), and pricing it as "已重试1次" would lie.
 var errBudgetExhaustedEmpty = errors.New("agent: model returned an empty response (no content and no tool calls)")
 
-// budgetExhaustedMarker is the in-band booking for errBudgetExhaustedEmpty.
 // Wire format, same discipline as emptyResponseMarker — it lands in the
 // transcript and the next request carries it as ordinary assistant text.
 // Deliberately says WHICH shape this was: the clean-empty marker claims a
-// retry happened ("已重试1次"), and this shape is never retried, so reusing
-// it would misreport the transcript to every later reader (resume, judge,
-// --json consumers). No finish reason is baked in on purpose — the sentinel
-// covers any non-stop finish, and hardcoding "length" would lie whenever it
-// is another one.
+// retry happened ("已重试1次"), and this shape is never retried, so reusing it
+// would misreport the transcript to every later reader (resume, judge, --json
+// consumers).
 const budgetExhaustedMarker = "[empty: 上游结束原因非 stop 且零内容（多为输出预算耗尽于隐藏思考），未重试]"
 
-// emptyResponseMarker is the in-band assistant content recorded when the
-// clean-empty retry budget is exhausted and the upstream still returns
-// nothing. Like safetyRefusalMarker it is wire format for the transcript —
-// resume replays assistant content verbatim and the next request's history
-// carries it as ordinary text, so change the text only with a migration in
-// mind (same rule as the `[plan: …]` markers). Non-empty on purpose: an
-// assistant message with neither content nor tool_calls makes DeepSeek
-// reject the following request with "content or tool_calls must be set",
-// which is exactly the 400 this placeholder exists to prevent.
+// Like safetyRefusalMarker it is wire format for the transcript — resume
+// replays assistant content verbatim and the next request's history carries it
+// as ordinary text, so change the text only with a migration in mind (same
+// rule as the `[plan: …]` markers). Non-empty on purpose: an assistant message
+// with neither content nor tool_calls makes DeepSeek reject the following
+// request with "content or tool_calls must be set", which is exactly the 400
+// this placeholder exists to prevent.
 const emptyResponseMarker = "[empty: 上游空补全，已重试1次]"
 
-// emptyPlaceholderHardStop is the number of CONSECUTIVE placeholder turns
-// allowed before Prompt gives up. A single flake is worth self-healing
-// through; two in a row means the upstream is not flaking, and padding the
-// transcript with markers indefinitely only hides a broken lane.
+// A single flake is worth self-healing through; two in a row means the
+// upstream is not flaking, and padding the transcript with markers
+// indefinitely only hides a broken lane.
 const emptyPlaceholderHardStop = 2
 
-// truncationMarker is the in-band assistant content recorded when a turn
-// ended with finish_reason="length" mid-tool_call and no text had
-// streamed before the cut. Same wire-format discipline as
-// emptyResponseMarker: it lands in the transcript, so change the text
-// only with a migration in mind. Its job is to keep the assistant
-// message non-empty ("content or tool_calls must be set") and to make
-// the truncation visible in the transcript rather than implicit.
+// Same wire-format discipline as emptyResponseMarker: it lands in the
+// transcript, so change the text only with a migration in mind. Its job is to
+// keep the assistant message non-empty ("content or tool_calls must be set")
+// and to make the truncation visible in the transcript rather than implicit.
 const truncationMarker = "[truncated: 输出上限截断，未确认的 tool_calls 已丢弃]"
 
 // truncationHardStop is the number of CONSECUTIVE finish=length salvages
@@ -1652,20 +1367,14 @@ func (a *Agent) runTurn(ctx context.Context, out chan<- Event) (deepseek.Message
 	return a.runTurnDeepSeek(ctx, out)
 }
 
-// safetyRefusalMarker is the in-band assistant content recorded when
-// DeepSeek's model safety check refuses a response instead of producing
-// prose. It is wire format for the transcript — resume replays assistant
-// content verbatim, and `seek -resume` users (plus internal consumers
-// like the /goal judge) read it as "the model declined"; change the text
-// only with a migration in mind (same rule as the `[plan: …]` markers).
+// safetyRefusalMarker is wire format for the transcript — resume replays assistant content
+// verbatim, and `seek -resume` users (plus internal consumers like the /goal
+// judge) read it as "the model declined"; change the text only with a
+// migration in mind (same rule as the `[plan: …]` markers).
 const safetyRefusalMarker = "[safety: 拒答（safety_check 命中）]"
 
-// isSafetyRefusal reports whether a finish_reason means "the model's
-// safety filter stopped this response". DeepSeek documents "refusal"
-// (the safety_check hit signal); "content_filter" is the same class of
-// terminal outcome on adjacent OpenAI-compatible shapes. Applied in
-// runTurnDeepSeek — the lane the safety_check parameter belongs to; the
-// second-tier path passes provider stop reasons through untouched.
+// DeepSeek documents "refusal" (the safety_check hit signal); "content_filter"
+// is the same class of terminal outcome on adjacent OpenAI-compatible shapes.
 func isSafetyRefusal(finish string) bool {
 	return finish == "refusal" || finish == "content_filter"
 }
@@ -1673,14 +1382,10 @@ func isSafetyRefusal(finish string) bool {
 // runTurnDeepSeek is the original DeepSeek-specific streaming path.
 func (a *Agent) runTurnDeepSeek(ctx context.Context, out chan<- Event) (deepseek.Message, deepseek.Usage, string, error) {
 	msgs := deepseek.StripReasoningContent(a.messages)
-	// Capability gate on history replay: images are only ever legal on
-	// a vision model. The submit-time router guards NEW attachments,
-	// but /model can switch a session to a non-vision model while
-	// image-bearing messages sit in history — sending them would 400
-	// the whole turn. Drop them (in-band markers stay in Content, so
-	// the transcript remains self-describing). modelcap is the single
-	// capability authority; its static table + the OpenCode catalogue
-	// override cover every lane, not just this one.
+	// Capability gate on history replay: images are only ever legal on a
+	// vision model. The submit-time router guards NEW attachments, but /model
+	// can switch a session to a non-vision model while image-bearing messages
+	// sit in history — sending them would 400 the whole turn.
 	if len(msgs) > 0 && !modelcap.Vision(a.cfg.Model) {
 		msgs = deepseek.WithoutImages(msgs)
 	}
@@ -1705,20 +1410,17 @@ func (a *Agent) runTurnDeepSeek(ctx context.Context, out chan<- Event) (deepseek
 		MaxTokens:   a.turnMaxTokens(),
 		Temperature: a.cfg.Temperature,
 	}
-	// V4 shipped Thinking as a request parameter rather than a separate
-	// model id. Pre-V4, DeepSeek routed the "deepseek-reasoner" alias
-	// (removed 2026-07-24) to a V4 model without setting Thinking,
-	// silently falling back to non-reasoning V4-Flash behaviour — the
-	// bug users hit when they picked "reasoner" expecting CoT and got
-	// fast-chat. Opt reasoning models in here so the picker label
-	// matches reality.
+	// Pre-V4, DeepSeek routed the "deepseek-reasoner" alias (removed
+	// 2026-07-24) to a V4 model without setting Thinking, silently falling
+	// back to non-reasoning V4-Flash behaviour — the bug users hit when they
+	// picked "reasoner" expecting CoT and got fast-chat.
 	if deepseek.ShouldEnableThinking(a.cfg.Model) {
 		req.Thinking = &deepseek.ThinkingMode{Type: "enabled"}
 	}
-	// /effort overrides the model-implied default: a user pick of
-	// high/max wins over ShouldEnableThinking's silence on V4-Flash,
-	// because the explicit intent ("I want this turn to think harder")
-	// trumps the model's stock behaviour. Empty Effort = no override.
+	// /effort overrides the model-implied default: a user pick of high/max
+	// wins over ShouldEnableThinking's silence on V4-Flash, because the
+	// explicit intent ("I want this turn to think harder") trumps the model's
+	// stock behaviour.
 	if a.cfg.Effort != "" {
 		req.ReasoningEffort = a.cfg.Effort
 		req.Thinking = &deepseek.ThinkingMode{Type: "enabled"}
@@ -1817,54 +1519,42 @@ func (a *Agent) runTurnDeepSeek(ctx context.Context, out chan<- Event) (deepseek
 		}
 	}
 
-	// Surface context cancellation as an explicit error so the agent
-	// loop can drop the partial turn (see the user-cancel branch in
-	// Prompt). Without this, a stream interrupted by Esc returns a
-	// nil error here, the partial assistant message gets appended,
-	// and any tool_calls it contains have no matching tool results —
-	// poisoning the next API request.
+	// Without this, a stream interrupted by Esc returns a nil error here, the
+	// partial assistant message gets appended, and any tool_calls it contains
+	// have no matching tool results — poisoning the next API request.
 	if err := ctx.Err(); err != nil {
 		return assistant, usage, finish, err
 	}
 
-	// Safety refusal (config `safety_check: "high"`): the model declined
-	// to answer and the API terminated the stream with finish_reason
-	// "refusal". That is a legitimate terminal outcome, NOT a stream
-	// failure — the documented client contract is to replace whatever
-	// was shown with the refusal text. Record the in-band marker as the
-	// assistant content and let the turn end normally: no ErrorEvent, no
-	// retry (a retried refusal just re-triggers the filter and burns
-	// tokens). Placed BEFORE the empty-response guard so a contentless
-	// refusal isn't mistaken for a silent model.
+	// That is a legitimate terminal outcome, NOT a stream failure — the
+	// documented client contract is to replace whatever was shown with the
+	// refusal text. Record the in-band marker as the assistant content and let
+	// the turn end normally: no ErrorEvent, no retry (a retried refusal just
+	// re-triggers the filter and burns tokens). Placed BEFORE the
+	// empty-response guard so a contentless refusal isn't mistaken for a
+	// silent model.
 	if isSafetyRefusal(finish) {
 		assistant.Content = safetyRefusalMarker
-		// A refusal has no answer to act on. Drop any half-streamed
-		// tool_calls — Prompt's invariant check requires
-		// tool_calls ⇔ finish_reason="tool_calls", and a refusal can
+		// Drop any half-streamed tool_calls — Prompt's invariant check
+		// requires tool_calls ⇔ finish_reason="tool_calls", and a refusal can
 		// never carry that pairing.
 		assistant.ToolCalls = nil
 		if !started {
 			out <- MessageStart{Message: assistant}
 			started = true
 		}
-		// Surface the marker in the live stream too: usually nothing
-		// streamed before the refusal, so without this delta the TUI
-		// would commit an empty assistant block and the turn would end
-		// silently on screen. (If a partial answer did stream, the
-		// marker follows it as the "this was replaced" notice.)
+		// Surface the marker in the live stream too: usually nothing streamed
+		// before the refusal, so without this delta the TUI would commit an
+		// empty assistant block and the turn would end silently on screen.
 		out <- MessageDelta{Delta: safetyRefusalMarker}
 	}
 
-	// Empty-response guard: the assistant message has nothing to say.
-	// Committing it would leave an orphan assistant turn with no content
-	// and no tool_calls, which DeepSeek rejects on the next request as
-	// "Invalid assistant message: content or tool_calls must be set"
-	// (PRD §4.5.1, pitfalls/message-contract.md).
+	// Committing it would leave an orphan assistant turn with no content and
+	// no tool_calls, which DeepSeek rejects on the next request as "Invalid
+	// assistant message: content or tool_calls must be set" (PRD §4.5.1,
+	// pitfalls/message-contract.md).
 	//
 	// Split on `started` (did any event reach `out`?):
-	//   - nothing streamed + normal finish → retryable sentinel; the
-	//     retry loop re-issues the request, and since attempt 1 emitted
-	//     no events there is nothing to duplicate on screen;
 	//   - reasoning streamed, then silence → the partial block is
 	//     already visible, so it is NOT retried (a retry would
 	//     double-render the thinking). Since card c_7kco3z it is no
@@ -1880,15 +1570,6 @@ func (a *Agent) runTurnDeepSeek(ctx context.Context, out chan<- Event) (deepseek
 		if !started && (finish == "" || finish == "stop") {
 			return assistant, usage, finish, errEmptyResponse
 		}
-		// Only the STARTED shape is the reasoning-only salvage. A
-		// !started empty with some other finish (e.g. "length") emitted
-		// nothing at all, so there is no open block to keep — but it is
-		// still not a session death sentence: the budget went into
-		// hidden reasoning the client cannot see. Return the dedicated
-		// sentinel and let Prompt book budgetExhaustedMarker via the
-		// normal MessageStart path. (Card c_lh6tlq: this used to be a
-		// hand-built errors.New, which no errors.Is could match, so the
-		// self-heal gate missed it and the session died.)
 		if started {
 			assistant.Content = emptyResponseMarker
 			out <- MessageDelta{Delta: emptyResponseMarker}
@@ -1898,10 +1579,8 @@ func (a *Agent) runTurnDeepSeek(ctx context.Context, out chan<- Event) (deepseek
 	}
 
 	if !started {
-		// Defensive: unreachable today — every emission path sets
-		// `started`, so !started implies the guard above returned. Kept
-		// so a future emission channel that forgets to set it still
-		// opens the UI's assistant block instead of rendering nothing.
+		// Defensive: unreachable today, since every emission path sets
+		// `started`.
 		out <- MessageStart{Message: assistant}
 	}
 
@@ -1918,16 +1597,12 @@ func (a *Agent) sessionID() string {
 	return a.cfg.SessionID()
 }
 
-// runTurnLLM is the second-tier streaming path using llm.Provider.
-// It translates messages to/from the generic format and reassembles the
-// assistant turn as a deepseek.Message so the rest of the agent loop
-// (history, session save, TUI rendering) is unchanged.
+// runTurnLLM translates messages to/from the generic format and reassembles the
+// assistant turn as a deepseek.Message so the rest of the agent loop (history,
+// session save, TUI rendering) is unchanged.
 func (a *Agent) runTurnLLM(ctx context.Context, out chan<- Event) (deepseek.Message, deepseek.Usage, string, error) {
-	// Same attachment station as the DeepSeek path (see
-	// runTurnDeepSeek), in the same order: capability gate → resolve
-	// assets → PrepareMessages → convert. The gates are evaluated here,
-	// at send time, because /model can swap the model (and ACP the
-	// whole lane) between the submit and this request.
+	// The gates are evaluated here, at send time, because /model can swap the
+	// model (and ACP the whole lane) between the submit and this request.
 	prepared := a.messages
 	vision := modelcap.Vision(a.cfg.Model)
 	docs := modelcap.Files(a.cfg.Model)
@@ -1950,21 +1625,16 @@ func (a *Agent) runTurnLLM(ctx context.Context, out chan<- Event) (deepseek.Mess
 	// know about calibration semantics — and it must not decide
 	// capability itself (the gates above already did).
 	req := llm.ChatRequest{
-		Model:    a.cfg.Model,
-		Messages: msgsToLLMWithAttachments(prepared, vision, docs),
-		Tools:    toolsToLLM(a.cfg.Tools),
-		// Same cap authority as the DeepSeek path (card c_rnhce7). This
-		// used to read cfg.MaxTokens, which silently pinned every
-		// second-tier turn at 16K: /effort max could not raise it, and
-		// the value was never clamped to the model's real ceiling either.
+		Model:     a.cfg.Model,
+		Messages:  msgsToLLMWithAttachments(prepared, vision, docs),
+		Tools:     toolsToLLM(a.cfg.Tools),
 		MaxTokens: a.turnMaxTokens(),
 		// Same single-source discipline as MaxTokens: the session's
 		// temperature knob, forwarded on every second-tier lane too.
 		// nil = key absent = the pre-knob bytes.
 		Temperature: a.cfg.Temperature,
-		// Same discipline for the effort pick. "" is the common
-		// default (no override) and stays absent on every wire; an
-		// adapter whose endpoint does not take the key drops it
+		// "" is the common default (no override) and stays absent on every
+		// wire; an adapter whose endpoint does not take the key drops it
 		// (openai.Client forwards it only when opted in).
 		ReasoningEffort: a.cfg.Effort,
 		SessionID:       a.sessionID(),
@@ -1983,13 +1653,9 @@ func (a *Agent) runTurnLLM(ctx context.Context, out chan<- Event) (deepseek.Mess
 	for ev := range stream {
 		switch e := ev.(type) {
 		case llm.ReasoningDelta:
-			// Chain-of-thought, same shape as the DeepSeek lane's
-			// EventReasoningDelta: it accumulates on the assistant
-			// message (persisted, replayed by ACP session/load) and
-			// streams with Reasoning=true (TUI reasoning region, ACP
-			// agent_thought_chunk). It never reaches this lane's wire:
-			// msgsToLLMWithAttachments has no reasoning slot to copy
-			// it into, so request bytes are unchanged.
+			// Reasoning is never sent back on this lane:
+			// msgsToLLMWithAttachments has no slot for it, so request bytes
+			// are unchanged.
 			if !started {
 				out <- MessageStart{Message: assistant}
 				started = true
@@ -2034,13 +1700,9 @@ func (a *Agent) runTurnLLM(ctx context.Context, out chan<- Event) (deepseek.Mess
 		return assistant, deepseek.Usage{}, finish, ctx.Err()
 	}
 
-	// Safety refusal: same terminal outcome as the DeepSeek path, and the
-	// same placement rule — BEFORE the empty guard, or a contentless
-	// refusal gets mistaken for a silent upstream. The second-tier lanes
-	// pass provider stop reasons through verbatim ("refusal" from
-	// Anthropic, "content_filter" from OpenAI-compatible backends), so
-	// this branch is reachable on every one of them; leaving it out made
-	// a deliberate refusal a session death sentence (card c_lh6tlq).
+	// Safety refusal: same terminal outcome as the DeepSeek path, and the same
+	// placement rule — BEFORE the empty guard, or a contentless refusal gets
+	// mistaken for a silent upstream.
 	if isSafetyRefusal(finish) {
 		assistant.Content = safetyRefusalMarker
 		assistant.ToolCalls = nil
@@ -2051,27 +1713,11 @@ func (a *Agent) runTurnLLM(ctx context.Context, out chan<- Event) (deepseek.Mess
 		out <- MessageDelta{Delta: safetyRefusalMarker}
 	}
 
-	// Empty-response guard: same rationale AND same three-shape split as
-	// runTurnDeepSeek — a clean empty returns the retryable sentinel
-	// (nothing was emitted); the started-but-empty shape is not retried
-	// and, since card c_7kco3z, returns errReasoningOnlyEmpty with the
-	// marker booked as content so Prompt self-heals instead of dying; the
-	// !started + odd-finish shape is errBudgetExhaustedEmpty, which books
-	// budgetExhaustedMarker through the loop's MessageStart path (card
-	// c_lh6tlq — hidden thinking burns the budget, no delta arrives,
-	// `started` stays false, finish is "length". Since llm.ReasoningDelta
-	// (card c_7caqcj) a compatible gateway that streams its reasoning
-	// opens the block instead and lands in the salvage branch.)
 	if assistant.Content == "" && len(assistant.ToolCalls) == 0 {
 		if !started && (finish == "" || finish == "stop") {
 			return assistant, deepseek.Usage{}, finish, errEmptyResponse
 		}
 		if started {
-			// Reasoning already streamed (llm.ReasoningDelta): the block
-			// is open and the thinking is on screen, so this is the
-			// reasoning-only salvage, not a budget-exhausted empty. The
-			// reasoning stays on the message (billed and rendered; this
-			// lane never sends it back).
 			assistant.Content = emptyResponseMarker
 			out <- MessageDelta{Delta: emptyResponseMarker}
 			return assistant, deepseek.Usage{}, finish, errReasoningOnlyEmpty
@@ -2084,13 +1730,11 @@ func (a *Agent) runTurnLLM(ctx context.Context, out chan<- Event) (deepseek.Mess
 		out <- MessageStart{Message: assistant}
 	}
 
-	// Map the provider's usage onto deepseek.Usage's cache-hit/miss
-	// split so pricing.Cost prices all three buckets. Without this the
-	// hit/miss fields stay 0 and Cost — which bills input ONLY via those
-	// two buckets — reports input cost $0 on every second-tier turn
-	// (the GLM lane's "$0 statistics" bug). Providers that report no
-	// cache detail (CachedInputTokens=0) price the full input at the
-	// miss rate: conservative, never under-bills.
+	// Without this the hit/miss fields stay 0 and Cost — which bills input
+	// ONLY via those two buckets — reports input cost $0 on every second-tier
+	// turn (the GLM lane's "$0 statistics" bug). Providers that report no
+	// cache detail (CachedInputTokens=0) price the full input at the miss
+	// rate: conservative, never under-bills.
 	cached := min(cachedInput, inputTokens)
 	usage := deepseek.Usage{
 		PromptTokens:          inputTokens,
@@ -2103,9 +1747,6 @@ func (a *Agent) runTurnLLM(ctx context.Context, out chan<- Event) (deepseek.Mess
 }
 
 // dispatchTool emits ToolExecStart/End around a single tool invocation.
-// When the tool implements tools.StreamingTool, intermediate output is
-// piped through as ToolDelta events so the TUI can render reasoner
-// chain-of-thought live instead of staring at a spinner for 30+ seconds.
 func (a *Agent) dispatchTool(ctx context.Context, tc deepseek.ToolCall, out chan<- Event) (string, error) {
 	// The tool-call id rides the ctx so a tool that ties side state to the
 	// call (bash's ACP terminal runner, c_jvz5cu) can key on it without a
@@ -2137,10 +1778,8 @@ func (a *Agent) dispatchTool(ctx context.Context, tc deepseek.ToolCall, out chan
 		return "", err
 	}
 
-	// PreToolUseHook: permission gates, audit, secret redaction. Deny
-	// short-circuits — the deny text becomes the tool result (mirrors
-	// permission.ErrDenied flow). Args rewrite is reserved for narrow
-	// uses like redacting secrets out of bash commands.
+	// Deny short-circuits — the deny text becomes the tool result (mirrors
+	// permission.ErrDenied flow).
 	preTool, hookErr := a.hooks().ApplyPreToolUse(ctx, agenthook.PreToolUseIn{
 		CallID: tc.ID,
 		Name:   tc.Function.Name,
@@ -2165,12 +1804,10 @@ func (a *Agent) dispatchTool(ctx context.Context, tc deepseek.ToolCall, out chan
 		result string
 		err    error
 	)
-	// Panic containment for the tool body (c_vfgeam): tools run on
-	// dispatch goroutines of their own (partitioned dispatch), so the
-	// main loop's recover never sees a tool panic — without this one a
-	// panicking tool kills the whole process. Contained here it degrades
-	// to a failed tool call: the model sees the error, retries or
-	// works around it, and the turn still terminates observably.
+	// Panic containment for the tool body: tools run on dispatch goroutines of
+	// their own (partitioned dispatch), so the main loop's recover never sees
+	// a tool panic — without this one a panicking tool kills the whole
+	// process.
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -2179,11 +1816,9 @@ func (a *Agent) dispatchTool(ctx context.Context, tc deepseek.ToolCall, out chan
 			}
 		}()
 		if st, ok := tool.(tools.StreamingTool); ok {
-			// push is the tool's only way to surface intermediate output.
 			// The select makes the call ctx-aware: if the agent's event
-			// channel is full AND ctx gets cancelled (Esc), push returns
-			// the cancel error so the tool can bail. No pump goroutine
-			// needed — the callback IS the pump.
+			// channel is full AND ctx gets cancelled (Esc), push returns the
+			// cancel error so the tool can bail.
 			push := func(d tools.StreamDelta) error {
 				select {
 				case out <- ToolDelta{
@@ -2220,41 +1855,29 @@ func (a *Agent) dispatchTool(ctx context.Context, tc deepseek.ToolCall, out chan
 	return result, err
 }
 
-// emptyToolContentPlaceholder is the substitute for tool results that
-// resolve to "". DeepSeek strictly requires the `content` field on
-// tool-role messages, but `deepseek.Message.Content` is tagged
-// `omitempty` — an empty string disappears from the wire body and the
-// next API call fails with `messages[N]: missing field 'content'`.
-// memory_observe is the canonical offender (returns "" by design as a
-// "succeeds silently" signal); any future tool that does the same gets
-// the same treatment for free. A short, neutral string keeps the
-// LLM's history readable without faking a meaningful return value.
+// DeepSeek strictly requires the `content` field on tool-role messages, but
+// `deepseek.Message.Content` is tagged `omitempty` — an empty string
+// disappears from the wire body and the next API call fails with `messages[N]:
+// missing field 'content'`. memory_observe is the canonical offender (returns
+// "" by design as a "succeeds silently" signal); any future tool that does the
+// same gets the same treatment for free.
 const emptyToolContentPlaceholder = "(no output)"
 
-// ToolErrorPrefix is the wire-format prefix buildToolResultMsg stamps
-// on every failed tool result. It is a contract, not prose:
-// internal/friction scores a tool message as an Error by scanning for
-// this prefix verbatim, so the wording is frozen — additions to the
-// error text go after it, never by rewording it (the [plan: approved]
-// marker precedent for parsed tool-result strings).
+// ToolErrorPrefix is a contract, not prose: internal/friction scores a tool message as an
+// Error by scanning for this prefix verbatim, so the wording is frozen —
+// additions to the error text go after it, never by rewording it (the [plan:
+// approved] marker precedent for parsed tool-result strings).
 const ToolErrorPrefix = "tool error: "
 
-// buildToolResultMsg constructs the deepseek.Message for a tool result.
-// Centralised so the two dispatch paths (concurrent read-only batch +
-// sequential mixed batch) can't drift, and so the empty-content guard
-// has exactly one home. Errors always win: a non-nil terr formats into
-// the message regardless of what result the tool partially produced.
-//
-// It is ALSO the single output-side credential seam (card c_ple2ns): a
-// tool's stdout is chosen by the model or by third-party code, so
-// `npm test` printing a token or a compiler error quoting a key is
-// invisible to childenv's name-based scrub (which only guards the input
-// side) and would otherwise be persisted verbatim in the session JSONL
-// forever. Redaction runs last, after the error/placeholder shaping, so
-// ToolErrorPrefix stays the first bytes of an error result (internal/
-// friction parses it) while the values inside are masked. r may be nil —
-// a no-op for tests and for sessions started with no credential in the
-// environment.
+// buildToolResultMsg is ALSO the single output-side credential seam: a tool's stdout is chosen
+// by the model or by third-party code, so `npm test` printing a token or a
+// compiler error quoting a key is invisible to childenv's name-based scrub
+// (which only guards the input side) and would otherwise be persisted verbatim
+// in the session JSONL forever. Redaction runs last, after the
+// error/placeholder shaping, so ToolErrorPrefix stays the first bytes of an
+// error result (internal/friction parses it) while the values inside are
+// masked. r may be nil — a no-op for tests and for sessions started with no
+// credential in the environment.
 func buildToolResultMsg(callID, result string, terr error, r *redact.Redactor) deepseek.Message {
 	msg := deepseek.Message{
 		Role:       deepseek.RoleTool,
@@ -2271,10 +1894,8 @@ func buildToolResultMsg(callID, result string, terr error, r *redact.Redactor) d
 	return msg
 }
 
-// readOnlyCall reports whether tc is backed by a tools.ReadOnlyTool —
-// eligible for concurrent dispatch in a partitioned batch. Calls that
-// don't resolve (nil registry, unknown name) are NOT read-only: they
-// take the sequential stream, where dispatchTool surfaces the error.
+// Calls that don't resolve (nil registry, unknown name) are NOT read-only:
+// they take the sequential stream, where dispatchTool surfaces the error.
 func readOnlyCall(tc deepseek.ToolCall, reg *tools.Registry) bool {
 	if reg == nil {
 		return false
@@ -2293,10 +1914,8 @@ func sumUsage(a, b deepseek.Usage) deepseek.Usage {
 	}
 }
 
-// roundStopReason reports the round-level bound a Prompt round has
-// reached, or "" when the loop may continue. Checked at turn boundaries
-// only: a bound stops the NEXT model call, it never interrupts a turn's
-// settled accounting.
+// Checked at turn boundaries only: a bound stops the NEXT model call, it never
+// interrupts a turn's settled accounting.
 func (a *Agent) roundStopReason(total deepseek.Usage, wallClockHit bool) string {
 	if a.cfg.MaxTotalTokens > 0 && usageTokens(total) >= a.cfg.MaxTotalTokens {
 		return FinishTokenBudget
@@ -2307,10 +1926,9 @@ func (a *Agent) roundStopReason(total deepseek.Usage, wallClockHit bool) string 
 	return ""
 }
 
-// usageTokens is the token count Config.MaxTotalTokens is compared
-// against. TotalTokens is the wire's own sum; a lane that reports the
-// two halves but leaves TotalTokens zero still counts, so the budget
-// can never be silently bypassed by a partial usage struct.
+// TotalTokens is the wire's own sum; a lane that reports the two halves but
+// leaves TotalTokens zero still counts, so the budget can never be silently
+// bypassed by a partial usage struct.
 func usageTokens(u deepseek.Usage) int {
 	if n := u.PromptTokens + u.CompletionTokens; n > u.TotalTokens {
 		return n

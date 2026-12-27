@@ -17,10 +17,6 @@ func (f *notifyAdapterFake) OnNotification(_ context.Context, ev NotificationEve
 	f.events = append(f.events, ev)
 }
 
-// TestNotifierObserver_ReportsThenDelegates: the wrapper is pure
-// observation plus delegation — the event fires BEFORE the wrapped
-// sender runs (so the intent is recorded even when the popup fails),
-// and the sender's error is returned unchanged.
 func TestNotifierObserver_ReportsThenDelegates(t *testing.T) {
 	rec := &notifyAdapterFake{}
 	reg := NewRegistry()

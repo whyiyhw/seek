@@ -1,24 +1,5 @@
-// Package askuser is the in-process channel + policy that lets a
-// model-callable tool block on the user's choice from a small list
-// of options. Same architecture as internal/permission's askFn — the
-// tool calls Ask() which blocks on a user-supplied callback; the TUI
-// drives that callback from a pending-question UI element.
-//
-// What lives here:
-//   - Question: the shape an ask_user tool call produces (label,
-//     options, multi-select flag).
-//   - Answer: the shape the TUI sends back (chosen option ids OR
-//     free-text when the user picked "Other").
-//   - Policy: the goroutine-safe holder for the callback and the
-//     mode (Ask / Disabled). cmd/seek constructs one at startup and
-//     plumbs it into both the tool and the TUI.
-//
-// Why not bolt it onto internal/permission: permission gates "may I
-// do this?" — a boolean. askuser is "which one?" — a choice with
-// free-text fallback. Squashing them would force both UIs through a
-// common but lossy Answer shape; the cost of one ~150-line package
-// to keep the two flows distinct is well below the ongoing cost of
-// pretending they're the same thing.
+// Package askuser is the channel and policy that lets a tool block on the
+// user's choice.
 package askuser
 
 import (
@@ -34,10 +15,7 @@ const (
 	// ModeAsk consults the askFn callback. The default for the
 	// interactive TUI.
 	ModeAsk Mode = iota
-	// ModeDisabled returns an error from every Ask call. Used for
-	// non-interactive runs (print mode, -p) where there's no human
-	// in the loop; the tool surfaces the error so the model can
-	// rephrase its question as plain text instead.
+	// ModeDisabled returns an error from every Ask, for runs with no human.
 	ModeDisabled
 )
 
@@ -54,63 +32,31 @@ type Option struct {
 	// the label. Use for "what does this option mean?" — leave
 	// empty when the label is self-explanatory.
 	Description string `json:"description,omitempty"`
-	// Preview (v2) is optional plain-text content shown in a
-	// side-panel when the user hovers this option in a wide
-	// terminal (>=100 cols). Use for ASCII mockups, code snippets,
-	// or visual comparisons. Plain monospace only — no markdown.
-	// TUI truncates at ~12 lines × 80 cols with an explicit
-	// "[truncated]" marker. Narrow terminals collapse the preview
-	// to an indented block under the option row.
+	// Preview is optional plain text shown beside the hovered option.
 	Preview string `json:"preview,omitempty"`
 }
 
-// Question is what the askuser tool builds and hands to Ask. The
-// "Other / free-text" row is NOT in Options — the TUI auto-appends
-// it. Keeping the auto-row out of Options means tool code can't
-// accidentally collide ids with it.
+// Question is what Ask takes. The free-text "Other" row is not in Options; the
+// TUI appends it, so ids cannot collide.
 type Question struct {
 	// Question is the prompt the user sees as a header. Should be
 	// terse — long context belongs in the conversation, not the
 	// picker.
 	Question string
-	// Header (v2) is an optional short chip-style label shown
-	// alongside the question — useful in multi-question batches
-	// where each question needs a 1-2 word topic marker (e.g.
-	// "Framework", "Storage", "Auth"). Single-question pickers
-	// typically leave it empty (the Question line itself is the
-	// label).
+	// Header is an optional short topic label.
 	Header string
 	// Options is the model-provided list. Constrained to 2–4 rows
 	// (tool layer enforces). The "Other" row is added by the TUI.
-	Options []Option
-	// MultiSelect=true switches the picker into Space-toggle mode.
-	// Enter then confirms the set of toggled rows. Single-select
-	// (false) is the default and matches every other picker in
-	// seek (Enter on a highlighted row accepts immediately).
+	Options     []Option
 	MultiSelect bool
 }
 
-// Batch (v2) is a multi-question payload — the tool can ask 1–4
-// independent questions in one call. The TUI renders them as a
-// stack: answered questions dim out, the current one shows the
-// active picker, pending questions show as placeholders. Esc on
-// the current picker preserves prior answers and marks the
-// remainder cancelled.
-//
-// Single-question pickers go through this same path internally
-// (wrapped to a 1-element Batch by the tool layer), so the TUI
-// only deals with one shape. v1 result-shape backward-compatibility
-// lives in the tool layer, not here.
+// Batch is a multi-question payload of 1–4 independent questions.
 type Batch struct {
 	Questions []Question
 }
 
-// Answer is what the TUI sends back through the reply channel. The
-// two field families are mutually exclusive: either the user picked
-// from the offered options (ChosenIDs non-empty) OR they typed a
-// free-text response via the auto-appended "Other" row (FreeText
-// non-empty). When the user cancels (Esc on a single-select picker
-// without committing), Cancelled is true and both other fields stay
+// Answer holds either ChosenIDs or FreeText, never both; on Cancelled both are
 // empty.
 type Answer struct {
 	ChosenIDs []string
@@ -126,27 +72,15 @@ type Request struct {
 	Reply    chan<- Answer
 }
 
-// BatchRequest (v2) is what Policy.AskBatch emits. Reply receives
-// a single []Answer aligned by index with the batch's Questions.
-// Length always equals len(batch.Questions); cancelled / unasked
-// questions get zero-value Answer{Cancelled: true} entries.
+// BatchRequest is what AskBatch emits; Reply receives one Answer per question,
+// by index.
 type BatchRequest struct {
 	Batch Batch
 	Reply chan<- []Answer
 }
 
-// Policy holds the callback the tool dispatches to. Construct via
-// New; concurrency mirrors permission.Policy — mode/askFn can flip
-// at runtime from the TUI goroutine while the tool goroutine is
-// inside Ask(), so a mutex serialises the transitions.
-//
-// Two callback slots live here (v1 + v2). v2 is the canonical
-// path now (the ask_user tool always calls AskBatch); v1 askFn
-// stays for direct internal callers (e.g. propose tool) that
-// only ever ask one question at a time. When askBatchFn is nil
-// but askFn is set, AskBatch falls back to looping single Ask
-// calls — preserves backward behaviour for any caller that
-// wires only the v1 callback.
+// Policy holds the callbacks; safe for concurrent use. Without askBatchFn,
+// AskBatch loops over askFn.
 type Policy struct {
 	mu         sync.RWMutex
 	mode       Mode
@@ -160,11 +94,8 @@ func New(mode Mode) *Policy {
 	return &Policy{mode: mode}
 }
 
-// SetAskFn registers the callback that turns a Question into an
-// Answer. Called from the TUI's wiring code at startup. The
-// callback is expected to BLOCK until the user has chosen (or
-// cancelled). Called from the tool's goroutine, not the TUI's, so
-// the callback can safely use channel ops.
+// SetAskFn registers the callback; it is called from the tool's goroutine and
+// must block until the user chooses or cancels.
 func (p *Policy) SetAskFn(fn func(Question) Answer) {
 	if p == nil {
 		return
@@ -174,11 +105,8 @@ func (p *Policy) SetAskFn(fn func(Question) Answer) {
 	p.askFn = fn
 }
 
-// SetAskBatchFn (v2) registers the batch callback. Like SetAskFn
-// but takes a Batch and returns []Answer aligned by question
-// index. Called from the same TUI wire-up code; both callbacks
-// can coexist (and typically share state, e.g. the same TUI
-// request channel demuxed by type).
+// SetAskBatchFn registers the batch callback, returning answers aligned by
+// question index.
 func (p *Policy) SetAskBatchFn(fn func(Batch) []Answer) {
 	if p == nil {
 		return
@@ -219,11 +147,8 @@ var ErrDisabled = errors.New("askuser: interactive question not available in thi
 // tests if main.go forgets to wire SetAskFn.
 var ErrNoCallback = errors.New("askuser: no callback registered (programming error)")
 
-// Ask is the synchronous entry point the tool calls. Snapshots the
-// current mode + callback under the lock, releases the lock, then
-// calls the callback (which blocks). Returning the lock before the
-// blocking call is the load-bearing invariant — without it, every
-// concurrent Ask would serialise on the same RW lock.
+// Ask calls the callback, releasing the lock first so concurrent Asks do not
+// serialise on it.
 func (p *Policy) Ask(q Question) (Answer, error) {
 	if p == nil {
 		return Answer{}, ErrDisabled
@@ -242,17 +167,8 @@ func (p *Policy) Ask(q Question) (Answer, error) {
 	return fn(q), nil
 }
 
-// AskBatch (v2) is the multi-question entry point. Returns
-// []Answer with length == len(b.Questions); cancelled / unasked
-// questions have Answer{Cancelled: true}.
-//
-// Falls back to the v1 single-Ask loop when no batch callback is
-// registered — this keeps any caller that only wired SetAskFn
-// working (the answers come back sequentially via the v1
-// picker UX, just without the stack render).
-//
-// Lock semantics mirror Ask: snapshot under RLock, release
-// before invoking the callback (which blocks on user input).
+// AskBatch returns one Answer per question, falling back to the single-Ask
+// loop without a batch callback; the lock is not held during the callback.
 func (p *Policy) AskBatch(b Batch) ([]Answer, error) {
 	if p == nil {
 		return nil, ErrDisabled
@@ -271,10 +187,6 @@ func (p *Policy) AskBatch(b Batch) ([]Answer, error) {
 	}
 	if batchFn != nil {
 		ans := batchFn(b)
-		// Defensive: if the callback returns the wrong length,
-		// pad / truncate to len(Questions) with cancelled
-		// placeholders rather than crash. Programming bug in TUI,
-		// but the tool result should still be usable by the LLM.
 		switch {
 		case len(ans) == len(b.Questions):
 			return ans, nil
@@ -309,10 +221,7 @@ func (p *Policy) AskBatch(b Batch) ([]Answer, error) {
 	return answers, nil
 }
 
-// ValidateBatch (v2) checks structural rules for a Batch — 1–4
-// questions, each individually valid. Errors point at the
-// specific failing question index + the per-question error
-// (e.g. "question 2: option 0: id is required").
+// ValidateBatch checks a Batch: 1–4 questions, each valid.
 func ValidateBatch(b Batch) error {
 	n := len(b.Questions)
 	if n < 1 || n > 4 {
@@ -326,12 +235,7 @@ func ValidateBatch(b Batch) error {
 	return nil
 }
 
-// Validate checks the structural rules for a Question. Returns nil
-// for a valid question; otherwise a wrapped error pointing at the
-// specific rule that failed. Called by the tool's Execute before
-// dispatching to Ask — failing here means the model wrote bad
-// arguments and we want a clear "fix it" message back, not a
-// half-rendered picker.
+// Validate checks the structural rules for a Question.
 func Validate(q Question) error {
 	if q.Question == "" {
 		return errors.New("question is required")

@@ -1,16 +1,8 @@
 // Package methods hosts the asset-plane RPC method implementations
-// (feature-web-frontend §3.3: method code is transport-agnostic and
-// lives here; each transport hangs it off its own registry — the serve
-// process's POST /rpc today, the stdio Server when the IDE-line
-// refactor adopts internal/rpc.Registry). The W4.2–W4.6 sets are
-// read-only; the write plane opened with approval/decide (c_n37tnr,
-// frontend-native) and session/rename|archive (W5 c_rqcuaa, the
-// serve-owned presentation state in internal/sessmeta — never the
-// child-owned session JSONL, inspect-rpc §2's asset-plane concern
-// does not apply to serve-side UI facts).
-//
-// W4.2 delivered the session set; W4.3 the memory/project/stats sets
-// — same shape throughout (one type per family, RegisterAll)
+// (feature-web-frontend §3.3: method code is transport-agnostic and lives
+// here; each transport hangs it off its own registry — the serve process's
+// POST /rpc today, the stdio Server when the IDE-line refactor adopts
+// internal/rpc.Registry).
 package methods
 
 import (
@@ -30,8 +22,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// ---------- the session method set (W4.2 + W5 rename/archive) ----------
-
 // Sessions is the session/list|get|messages family over one sessions
 // store, plus the W5 rename|archive write pair over a sessmeta store.
 type Sessions struct {
@@ -41,10 +31,9 @@ type Sessions struct {
 	store *session.Store
 	err   error
 
-	// metaResolve serves rename/archive and list's override lookup.
-	// Nil (the NewSessions seam) = no meta attached: reads stay at
-	// W4.2 behaviour byte-for-byte, the write pair answers -32603 —
-	// embedders that only browse keep hermetic constructors.
+	// Nil (the NewSessions seam) = no meta attached: reads stay at W4.2
+	// behaviour byte-for-byte, the write pair answers -32603 — embedders that
+	// only browse keep hermetic constructors.
 	metaResolve func() (*sessmeta.Store, error)
 
 	metaOnce sync.Once
@@ -67,15 +56,11 @@ func NewSessionsWithMeta(store *session.Store, meta *sessmeta.Store) *Sessions {
 	return s
 }
 
-// NewSessionsFromEnv defers store resolution to the first dispatch via
-// session.NewStore (the SEEK_SESSIONS_DIR / SEEK_HOME / ~/.seek ladder
-// — the same env the serve process hands its seek subprocesses, so
-// both ends of the two-process read share one root). Deferral keeps
-// the wiring phase free of filesystem side effects: constructing the
-// frontend must not create or touch the sessions dir (buildFrontends
-// runs in tests). A resolution failure is sticky and surfaces as
-// -32603 on every call — the chat plane must not die because the
-// sessions dir is unreadable.
+// Deferral keeps the wiring phase free of filesystem side effects:
+// constructing the frontend must not create or touch the sessions dir
+// (buildFrontends runs in tests). A resolution failure is sticky and surfaces
+// as -32603 on every call — the chat plane must not die because the sessions
+// dir is unreadable.
 func NewSessionsFromEnv() *Sessions {
 	return &Sessions{
 		resolve:     session.NewStore,
@@ -98,10 +83,8 @@ func (s *Sessions) openMeta() (*sessmeta.Store, error) {
 	return s.meta, s.metaErr
 }
 
-// metaOverrides is list's read-side view: the map when the meta store
-// is wired and healthy, nil otherwise. A browse view degrades to the
-// derived W4.2 list rather than dying because a side file is
-// unreadable (sessmeta's own corruption posture, read leg).
+// A browse view degrades to the derived W4.2 list rather than dying because a
+// side file is unreadable (sessmeta's own corruption posture, read leg).
 func (s *Sessions) metaOverrides() map[string]sessmeta.Entry {
 	if s.metaResolve == nil {
 		return nil
@@ -127,28 +110,11 @@ func (s *Sessions) RegisterAll(r *rpc.Registry) {
 	r.Register("session/archive", s.archive)
 }
 
-// session/list — every session in the store, newest first (the
-// store's List order). include_subagents (inspect-rpc §3.1 sketch) is
-// NOT a param here: subagent transcripts live in the project tree
-// (~/.seek/projects/<pid>/sessions/...), not the flat store, and their
-// lane is W3.1's GET /subagents + M12.1's subagent/*. Params decoding
-// is lenient below, so the flag arriving today is a no-op, not a
-// -32602. W5 c_rqcuaa adds include_archived (default false — archived
-// sessions are a filtered-out list bit, never deleted files) and the
-// per-summary archived flag; renames override the derived title.
-
 type sessionListParams struct {
 	IncludeArchived bool `json:"include_archived,omitempty"`
 }
 
 type sessionSummary struct {
-	// Field names follow the inspect-rpc §3.1 sketch (sid / title /
-	// started_at / last_at / turns / model); tool_calls / parent_id /
-	// cwd ride along additively — result-field additions are always
-	// contract-OK. Note the stdio session/list ships `id`/`updated_at`
-	// (its own switch, untouched per §3.3); this family is the
-	// panel-facing shape the IDE line converges on when it adopts the
-	// registry.
 	SID       string    `json:"sid"`
 	Title     string    `json:"title"`
 	StartedAt time.Time `json:"started_at"`
@@ -159,10 +125,8 @@ type sessionSummary struct {
 	ParentID  string    `json:"parent_id,omitempty"`
 	CWD       string    `json:"cwd,omitempty"`
 	Archived  bool      `json:"archived,omitempty"` // W5: only true rows carry it
-	// CostUSD is the header Usage priced server-side at the tier in
-	// effect at query time (c_6xktw4: the sidebar's per-session cost
-	// column). Same rule as stats/cache — rate cards live only in
-	// internal/pricing, the page never prices (§2.5).
+	// CostUSD is priced server-side at the tier in effect at query time; rate
+	// cards live only in internal/pricing.
 	CostUSD float64 `json:"cost_usd"`
 }
 
@@ -249,11 +213,8 @@ func (s *Sessions) get(ctx context.Context, params json.RawMessage) (any, error)
 	return sessionGetResult{Header: hdr, Turns: hdr.Turns, CumulativeUsage: hdr.Usage}, nil
 }
 
-// session/messages — cursor-paginated message lines, raw bytes from
-// the JSONL (unknown fields like predicted_next pass through). The
-// cursor is the next message index ("based on line offset", inspect-
-// rpc §3.1): stable under appends, opaque enough to change later only
-// by mutual agreement of both ends reading this comment.
+// The cursor is the next message index, stable under appends; lines are raw
+// JSONL bytes, so unknown fields pass through.
 
 const (
 	messagesDefaultLimit = 50
@@ -312,8 +273,6 @@ func (s *Sessions) messages(ctx context.Context, params json.RawMessage) (any, e
 	return res, nil
 }
 
-// ---------- shared helpers ----------
-
 type sidParams struct {
 	SID string `json:"sid"`
 }
@@ -360,11 +319,3 @@ func mapReadError(sid string, err error) error {
 	}
 	return err
 }
-
-// ---------- list titling ----------
-//
-// Title derivation + precedence live in internal/session.ResolveTitle;
-// this family used to carry a firstUserTitle wrapper, but the generated
-// header title made the fallback chain shared across three surfaces,
-// so the chain moved to the store package (same single-source reason
-// the derivation was extracted here in the first place).

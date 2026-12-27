@@ -1,25 +1,7 @@
 package controlplane
 
-// 占位符颜色的对比度守卫（卡 c_f6jjze）。
-//
-// 背景（page-review 2026-12-12，镜头 19/24/25 与亮色 05）：页面 <style> 里
-// ::placeholder 规则 0 条，占位符一律是浏览器默认灰 #757575——暗色 composer
-// 底 3.74:1、设置输入框与审计过滤框底 3.96:1、亮色 composer 底 4.41:1，
-// 破 references/color.md「对比度硬底」正文/UI 文本 4.5:1（阈值含等号、
-// 不许四舍五入）。这些占位符承载的是说明（「/ 看指令」「留空 = 按已配 key
-// 自动选」「token 数，≥1000」），不是装饰，所以按正文文本判。
-//
-// manifest 的 visual.low_contrast_pairs 只查 7×4 个 token 配对，看不见
-// UA 默认色，所以一直报 0——这条通道得由这组守卫补上。
-//
-// 两半：
-//
-//	P 载体：全页有一条 ::placeholder 规则走调色板 token（不是字面色），且带
-//	  opacity: 1（Firefox 对只给 color 的占位符还会再淡一档）；别处不得再
-//	  给占位符换色。
-//	C 数值：两套主题的该 token 对占位符实际落座的底面（composer 表单的
-//	  --seek-panel、输入框的 --seek-inset、次级底的 --seek-soft）实算
-//	  >= 4.5:1。token 改值只要守住底线就放行，掉过线就红。
+// 这些占位符承载的是说明（「/ 看指令」「留空 = 按已配 key 自动选」「token 数，
+// ≥1000」），不是装饰，所以按正文文本判。
 
 import (
 	"fmt"
@@ -158,10 +140,6 @@ func TestWeb_PlaceholderGuardDetects(t *testing.T) {
 	}
 }
 
-// TestWeb_PlaceholderRatioBites: the numeric half is only worth anything if its
-// floor can fail. The retired UA default grey and the pre-fix light composer
-// surface go through the same 4.5:1 floor and come out red on exactly the
-// pairs the review measured; the shipped token clears every surface.
 func TestWeb_PlaceholderRatioBites(t *testing.T) {
 	for _, c := range []struct {
 		name, fg, bg string

@@ -1,22 +1,5 @@
 package hooks
 
-// P3 shell-event coverage (feature-orchestration §6 D15 /
-// feature-hooks-injection §3.3): the five observer-only events —
-// subagent_start / subagent_stop / stop / pre_compact / notification.
-//
-// Per acceptance: every observation point gets a triggered path (hook
-// runs, env contract holds, audit row lands) and a not-triggered path
-// (no config / other event fires → no exec, no audit row). Plus the
-// two cross-cutting contracts:
-//
-//   - observer-only: timeout / non-zero exit log + audit + status but
-//     never deny (there is no return value to deny through), and the
-//     next hook in the chain still runs;
-//   - audit shape: rows written by these events round-trip through
-//     hooksconfig.ReadAuditLog — the exact reader web W4.6's
-//     hooks/audit/tail uses — side by side with pre-M-O3.1 lines that
-//     lack subagent_sid entirely.
-
 import (
 	"context"
 	"os"
@@ -228,11 +211,6 @@ func TestP3Events_NotTriggered(t *testing.T) {
 	}
 }
 
-// TestP3Events_ObserverOnly_TimeoutAndFailure: non-zero exit and
-// timeout surface as audit rows but never veto anything, and the NEXT
-// hook in the chain still runs (no short-circuit — only pre_tool
-// denies). Status-event plumbing was removed with the emitStatus chain
-// (card c_z4mn6y L2 knife: onStatus had no writer in production).
 func TestP3Events_ObserverOnly_TimeoutAndFailure(t *testing.T) {
 	cfg := hooksconfig.Config{
 		Stop: []hooksconfig.Hook{
@@ -298,13 +276,8 @@ func TestP3Events_RegistryWiring(t *testing.T) {
 	}
 }
 
-// TestP3AuditShape_W4_6ReaderCompatibility: audit rows from the new
-// events must coexist with pre-M-O3.1 lines in the very file web
-// W4.6's hooks/audit/tail reads via hooksconfig.ReadAuditLog. The
-// first two lines below are copied shape-for-shape from the W4.6
-// reader's own fixture (internal/rpc/methods/hooks_test.go
-// auditFixture): no subagent_sid key at all. The runner then appends
-// subagent rows; the reader must parse all of them.
+// The first two lines copy the shape from the reader's fixture
+// (internal/rpc/methods/hooks_test.go auditFixture): no subagent_sid key.
 func TestP3AuditShape_W4_6ReaderCompatibility(t *testing.T) {
 	fe := newFakeExec()
 	fe.Set("p3 cmd", fakeResponse{Exit: 0})
@@ -352,7 +325,6 @@ func TestP3AuditShape_W4_6ReaderCompatibility(t *testing.T) {
 			t.Errorf("old row %d grew a subagent_sid: %q", i, e.SubagentSID)
 		}
 	}
-	// New rows carry subagent_sid and the new event names.
 	if entries[2].Event != hooksconfig.EventSubagentStart || entries[2].SubagentSID != "sub-7" {
 		t.Errorf("subagent_start row = %+v", entries[2])
 	}

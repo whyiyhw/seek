@@ -1,19 +1,5 @@
-// Package servecli implements the `seek serve` command (remote
-// control plane, docs/prd/feature-remote-control-plane.md — M1b CLI
-// skeleton). Mirrors routinescli / keyscli structure: Run(args,
-// stdout, stderr) entry, dispatched ahead of flag.Parse in cmd/seek.
-//
-// What it owns: flag parsing (--frontend multi-value, --listen), frontend
-// construction from the registry, config loading (the `serve` section
-// with top-level backward compat), SIGINT/SIGTERM → graceful drain,
-// and the exit-code handoff — controlplane.ExitCode is the single
-// mapping (0 clean / 1 work dropped / 2 frontend-layer or bad
-// config); cmd/seek routes serve errors through it verbatim.
-//
-// What it deliberately does NOT own: routing and reply delivery —
-// those are controlplane.Router's. servePlane wires the frontends,
-// binding store, executor and config into one Router and hands it to
-// Serve as the inbound handler (M2).
+// Package servecli implements the `seek serve` command (remote control plane,
+// docs/prd/feature-remote-control-plane.md — M1b CLI skeleton).
 package servecli
 
 import (
@@ -36,24 +22,16 @@ import (
 	"github.com/whyiyhw/seek/internal/session"
 )
 
-// frontends maps --frontend names to constructors. The default build
-// registers the fake (M1b acceptance) and the web frontend (net/http
-// is stdlib, so the D-F1 SDK gate does not apply — card c_qucxtu).
-// SDK-backed adapters live behind their own build tags (D-F1): a chat
-// frontend registers itself from its `//go:build <name>` file's init()
-// in THIS package, so the default binary stays SDK-free while tagged
-// builds gain the frontend here. (The feishu adapter M4/M5 was descoped
-// 2026-11-13 — the slot stays open for any channel.)
+// SDK-backed adapters live behind their own build tags (D-F1): a chat frontend
+// registers itself from its `//go:build <name>` file's init() in THIS package,
+// so the default binary stays SDK-free while tagged builds gain the frontend
+// here.
 //
-// Constructors take the serve section (nil = absent) so config-file
-// settings reach every frontend: web maps serve.web_addr onto
-// WebConfig.Addr ("" → DefaultWebAddr). The section they get is
-// already flag-folded — Run's --listen overrides web_addr before
-// construction (effectiveServe) — so the one mapping serves both
-// sources. The address is scope-gated to loopback + tailnet CGNAT
-// (controlplane.checkWebAddr); what slips past the gate dies at the
-// listen — startup fails loud either way, never a silent fallback to
-// the default.
+// The section they get is already flag-folded — Run's --listen overrides
+// web_addr before construction (effectiveServe) — so the one mapping serves
+// both sources. The address is scope-gated to loopback + tailnet CGNAT
+// (controlplane.checkWebAddr); what slips past the gate dies at the listen —
+// startup fails loud either way, never a silent fallback to the default.
 var frontends = map[string]func(*config.ServeConfig) controlplane.Frontend{
 	"fake": func(*config.ServeConfig) controlplane.Frontend { return fake.New() },
 	"web": func(sc *config.ServeConfig) controlplane.Frontend {
@@ -62,22 +40,16 @@ var frontends = map[string]func(*config.ServeConfig) controlplane.Frontend{
 			addr = sc.WebAddr
 		}
 		fe := controlplane.NewWeb(controlplane.WebConfig{Addr: addr})
-		// W4.2/W4.3/W4.6: hang the asset-plane method sets on /rpc
-		// before Run (the §3.2 phase contract — NewWeb itself registers
-		// nothing, so its empty-registry contract test stays true).
-		// Store resolution is lazy inside the methods, so this wiring
-		// stays free of filesystem side effects (buildFrontends runs
-		// in tests).
+		// Register before Run; store resolution is lazy, so this wiring has no
+		// filesystem side effects.
 		reg := fe.RPCRegistry()
 		methods.NewSessionsFromEnv().RegisterAll(reg)
 		methods.NewMemories().RegisterAll(reg)
 		methods.NewProjectsFromEnv().RegisterAll(reg)
 		methods.NewStatsFromEnv().RegisterAll(reg)
 		methods.NewHooksFromEnv().RegisterAll(reg)
-		// c_heffj3: fs/list — the /bind picker's read-only directory
-		// enumeration. Reach is the browsable root set (project_roots ∪
-		// projects ∪ memory roots, + HOME while project_roots is empty);
-		// nil serve section passes nil slices — HOME-only reach.
+		// fs/list reach: project_roots ∪ projects ∪ memory roots, plus HOME
+		// while project_roots is empty.
 		fsProjectRoots, fsProjects := []string(nil), []string(nil)
 		if sc != nil {
 			fsProjectRoots, fsProjects = sc.ProjectRoots, sc.Projects
@@ -91,23 +63,12 @@ var frontends = map[string]func(*config.ServeConfig) controlplane.Frontend{
 		// state (not a disk-backed asset family), so they register on
 		// the frontend itself — still pre-Run, same phase contract.
 		fe.RegisterApprovalMethods(reg)
-		// W5 c_ni7mzw: the settings panel's method is registered here
-		// (frontend-native, like approval/*); its PAYLOAD is filled in
-		// Run via SetSettings once config.Load has produced the snapshot.
-		// c_rek5gq adds the write half: settings/set gets its config
-		// writer here (the whitelist + validation + unknown-key-preserving
-		// file write live in settings_write.go — controlplane never
-		// touches config.json).
 		fe.RegisterSettingsMethods(reg)
 		fe.SetSettingsWriter(newSettingsWriter())
 		return fe
 	},
-	// Voice v2 push-to-talk (feature-deepseek-app-api §4.3 V2): rides
-	// the web page's recorder UI, so it only starts together with web
-	// (buildFrontends attaches the two below). The ASR adapter reads
-	// DEEPSEEK_API_KEY like every other DeepSeek consumer; a missing
-	// key fails per upload with a visible error in the page, not at
-	// startup.
+	// Voice needs the web page's recorder UI. A missing DEEPSEEK_API_KEY fails
+	// per upload, not at startup.
 	"voice": func(*config.ServeConfig) controlplane.Frontend {
 		return controlplane.NewVoice(controlplane.NewDeepSeekVoiceASR())
 	},
@@ -124,18 +85,11 @@ func (f *frontendList) Set(v string) error {
 	return nil
 }
 
-// Run is the public entry. args is everything after `seek serve`.
-// Every error returned is already printed to stderr — cmd/seek maps
-// it onto the process exit code via controlplane.ExitCode WITHOUT
-// re-printing.
+// Every error returned is already printed to stderr — cmd/seek maps it onto
+// the process exit code via controlplane.ExitCode WITHOUT re-printing.
 func Run(args []string, stdout, stderr io.Writer) error {
-	// Help is honoured anywhere before the "--" terminator, not just at
-	// args[0]: `seek serve --frontend=web -h` used to fall through to
-	// flag.Parse, whose -h comes back as flag.ErrHelp — routed through
-	// badConfig that read as exit 2 with the usage text buried on
-	// stderr. A requested help is a clean exit 0 on stdout (the
-	// skillcli/keyscli posture). "help" stays first-position-only: it
-	// is the verb alias, and a stray positional must keep failing as one.
+	// Help is honoured anywhere before "--": flag.Parse's -h returns
+	// flag.ErrHelp, which badConfig would turn into exit 2.
 	for i, a := range args {
 		if a == "--" {
 			break
@@ -155,11 +109,7 @@ func Run(args []string, stdout, stderr io.Writer) error {
 	fs.Usage = func() { printHelp(stderr) }
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			// Belt and braces: the scan above covers -h/--help, so this
-			// is unreachable today — but if a future flag-set change
-			// lets one through, fs.Usage has already printed the text,
-			// and a help request must still be a clean exit 0, never
-			// badConfig's exit 2.
+			// A help request must exit 0, never badConfig's exit 2.
 			return nil
 		}
 		// flag already printed the error + help to fs.Output().
@@ -184,18 +134,9 @@ func Run(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return badConfig(stderr, err)
 	}
-	// W5 c_ni7mzw / W6-6 / c_o4v4h7: the web page's settings panel is
-	// EDITABLE and reads what THIS process actually resolved. The startup
-	// snapshot fills the non-editable half (the effective listen address
-	// after --listen folding, the candidate projects the running plane
-	// uses); the projector re-reads config.json on every settings/get so a
-	// settings/set is visible on the next read. Filled here rather than in
-	// the constructor because default_provider / model / auto_compact are
-	// top-level config fields the frontend registry never sees.
-	//
-	// settings/models rides modelcap's curated lane menus (credential
-	// filtered) — the same table the ACP dropdown renders, so the page
-	// never carries a model list of its own.
+	// Filled here, not in the constructor: default_provider / model /
+	// auto_compact are top-level config fields the frontend registry never
+	// sees.
 	for _, fe := range srcs {
 		if w, ok := fe.(*controlplane.WebFrontend); ok {
 			w.SetSettings(webSettings(cfg))
@@ -216,32 +157,9 @@ func Run(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// webSettings projects the loaded config into the panel's settings
-// snapshot (W5 c_ni7mzw; the panel EDITS it since c_o4v4h7). The values
-// are the FILE's, with the documented defaults resolved — because that
-// is what the panel edits, and "write then read back" has to answer what
-// the file now says:
-//
-//   - max_concurrency 0/absent → the executor's default (4), read off
-//     controlplane.NewExecutor so the number keeps one home.
-//   - web_addr "" → DefaultWebAddr.
-//   - auto_compact is projected RAW (at_tokens / at_fraction, both zero
-//     = off): the panel edits those two keys, and a display string would
-//     be a second representation to keep in step.
-//   - model / temperature come from the top-level config keys (c_c2hckz);
-//     Temperature stays a pointer so "unset" keeps meaning "no
-//     temperature key on the wire". Empty Model still means "no
-//     preference" — the child resolves the lane default.
-//
-// The --listen fold is deliberately NOT applied here: it is a startup
-// flag, not a persisted value, and letting it override an editable row
-// would make a web_addr write invisible on the next read. The restart
-// note on those rows is the honest place for "this needs a restart";
-// the actual listening address is on the startup banner.
-//
-// The same function backs SettingsProjector (re-run on every
-// settings/get), so the panel reads the CURRENT file, not a startup
-// snapshot: that is what makes a settings/set visible on the next read.
+// Projects the current file values with defaults resolved; the --listen fold
+// is deliberately not applied, or a web_addr write would be invisible on the
+// next read.
 func webSettings(cfg config.Config) controlplane.ServeSettings {
 	ss := controlplane.ServeSettings{
 		Version:         buildinfo.Version(),
@@ -269,7 +187,7 @@ func webSettings(cfg config.Config) controlplane.ServeSettings {
 }
 
 // projectSettings re-reads config.json for the panel's settings/get
-// (c_o4v4h7): a settings/set that just landed must be visible on the
+// : a settings/set that just landed must be visible on the
 // next read, and a cached startup snapshot cannot do that.
 func projectSettings() (controlplane.ServeSettings, error) {
 	cfg, err := config.Load()
@@ -279,14 +197,8 @@ func projectSettings() (controlplane.ServeSettings, error) {
 	return webSettings(cfg), nil
 }
 
-// effectiveServe folds the --listen flag over the loaded serve
-// section: an empty flag returns the section untouched (nil included —
-// the absent-section compat path), a set one wins over serve.web_addr
-// (flag > config, core's --provider-over-default_provider posture) by
-// copy, never mutation — cfg stays the file's truth for servePlane.
-// The folded WebAddr walks the exact same constructor path as the
-// config value, so the scope gate (checkWebAddr) and the listen own
-// bad --listen values with the same exit-2, no-fallback posture.
+// --listen wins over serve.web_addr, by copy and never mutation: cfg stays the
+// file's truth.
 func effectiveServe(sc *config.ServeConfig, listen string) *config.ServeConfig {
 	if listen == "" {
 		return sc
@@ -299,11 +211,8 @@ func effectiveServe(sc *config.ServeConfig, listen string) *config.ServeConfig {
 	return folded
 }
 
-// buildFrontends resolves --frontend names against the registry.
-// Duplicates are left to Serve to reject (it owns the "two frontends
-// sharing a ConvID prefix is crosstalk" rule); unknown names die here.
-// After construction, cross-frontend wiring runs: voice hosts its
-// upload endpoint on web (pre-Run only, the mount contract).
+// Duplicates are left to Serve to reject (it owns the "two frontends sharing a
+// ConvID prefix is crosstalk" rule); unknown names die here.
 func buildFrontends(names []string, sc *config.ServeConfig) ([]controlplane.Frontend, error) {
 	if len(names) == 0 {
 		return nil, errors.New("no frontends selected — pass --frontend=<name> (v1: fake, web, voice)")
@@ -317,10 +226,6 @@ func buildFrontends(names []string, sc *config.ServeConfig) ([]controlplane.Fron
 		out = append(out, ctor(sc))
 	}
 
-	// V2 wiring pass: the voice frontend has no transport of its own —
-	// attach it to the web frontend built in THIS call (the page is its
-	// recorder UI). Voice without web is a config mistake: fail here,
-	// not later as a dead frontend.
 	var web *controlplane.WebFrontend
 	for _, f := range out {
 		if w, ok := f.(*controlplane.WebFrontend); ok {
@@ -347,27 +252,13 @@ func registeredNames() string {
 	return strings.Join(names, ", ")
 }
 
-// executorConfig maps the loaded config onto the executor's config —
-// the plane's single child-argv surface, extracted so a test can
-// assert the wiring without booting a plane.
-//
-// MaxParallel is the ONLY config value that rides here. config `model` /
-// `temperature` are deliberately NOT copied: each `seek -p` child re-reads
-// ~/.seek/config.json at startup (cmd/seek's runCfg.ModelOr /
-// runCfg.TemperatureValue — the single read point), which is what makes
-// a settings/set write land on the very next message. Snapshotting them
-// into an argv flag at serve startup made the panel's "live" classification
-// a lie (the stale flag shadowed the child's re-read until a serve
-// restart); c_rek5gq's rework removed that path.
+// Config model / temperature are deliberately not copied into child argv: each
+// `seek -p` child re-reads config.json, so a settings/set lands on the next
+// message.
 func executorConfig(maxParallel int) controlplane.ExecutorConfig {
 	return controlplane.ExecutorConfig{MaxParallel: maxParallel}
 }
 
-// servePlane runs the plane to completion: frontends fan into the
-// Serve supervisor, the Router answers each inbound (commands, bound
-// prompts via the executor), ctx cancellation (signal or test)
-// triggers the drain. Split from Run so tests drive it with their own
-// ctx instead of real signals.
 func servePlane(ctx context.Context, fes []controlplane.Frontend, cfg config.Config, stderr io.Writer) error {
 	// Config → plane wiring. MaxConcurrency passes through as-is: the
 	// zero value means "unset" and controlplane.NewExecutor owns the
@@ -393,12 +284,8 @@ func servePlane(ctx context.Context, fes []controlplane.Frontend, cfg config.Con
 		LookupSession: sessionLookup(),
 	})
 
-	// c_sbiect: the composer's model chip — conv/models (menu) +
-	// conv/model (write). Registered here rather than in buildFrontends
-	// because the write MUST ride the ROUTER's binding store (the
-	// process's sole writer; a second handle would carry its own mutex
-	// and could lose a concurrent session writeback). Still pre-Run: Serve
-	// is what builds the route tables.
+	// The model write must use the router's binding store, the sole writer; a
+	// second handle has its own mutex and could lose a session writeback.
 	for _, fe := range fes {
 		if w, ok := fe.(*controlplane.WebFrontend); ok {
 			w.RegisterConvModelMethods(w.RPCRegistry(), store)
@@ -423,14 +310,8 @@ func servePlane(ctx context.Context, fes []controlplane.Frontend, cfg config.Con
 	return err
 }
 
-// sessionLookup adapts the sessions store to the router's /resume seam.
-// A store is resolved per call rather than cached: session.NewStore is
-// stateless (env ladder + MkdirAll, both idempotent), /resume is a
-// user-initiated action far from any hot path, and a cached store would
-// need synchronisation — Router.Handle runs one goroutine per inbound, so
-// two conversations can /resume concurrently. Only the header is read: a
-// resume needs the session's cwd, not its messages. Resolution happens at
-// CALL time, so serve still touches no filesystem before a frontend exists.
+// The store is resolved per call: Router.Handle runs a goroutine per inbound,
+// and a cached store would need synchronisation.
 func sessionLookup() func(string) (string, error) {
 	return func(id string) (string, error) {
 		store, err := session.NewStore()
@@ -445,10 +326,6 @@ func sessionLookup() func(string) (string, error) {
 	}
 }
 
-// badConfig prints (unless out is nil — the flag package already
-// printed) and returns a usage/config-shaped error wrapped so
-// controlplane.ExitCode routes it to exit 2 (frontend-layer / bad
-// config) instead of the generic 1.
 func badConfig(out io.Writer, err error) error {
 	if out != nil {
 		fmt.Fprintf(out, "serve: %v\n", err)

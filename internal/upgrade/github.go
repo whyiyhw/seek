@@ -14,10 +14,9 @@ import (
 // Options.APIBase field; never read directly outside this file.
 const githubAPIBase = "https://api.github.com"
 
-// userAgent is what we send for both API + asset downloads. GitHub
-// requires a non-empty UA for the API; the asset CDN accepts anything
-// but seeing "seek-upgrader/..." in their logs is friendlier than the
-// default Go-http-client ID.
+// GitHub requires a non-empty UA for the API; the asset CDN accepts anything
+// but seeing "seek-upgrader/..." in their logs is friendlier than the default
+// Go-http-client ID.
 const userAgent = "seek-upgrader"
 
 // ghAsset is the subset of the /releases/latest asset payload we use.

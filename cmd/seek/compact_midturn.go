@@ -1,18 +1,8 @@
 package main
 
-// compact_midturn.go — the shared arming seam for mid-turn compaction on the
-// lanes that answer the CompactStart / CompactCommit / CompactEnd handshake:
-// ACP (acp_compact.go), the TUI (internal/tui/midturn.go) and print/json
-// (this file's midTurnStart / midTurnCommit / midTurnEnd).
-// docs/design/midturn-compact.md §3.1.
-//
-// Arming is deliberately a call from each lane that CONSUMES the handshake,
-// never a Config field: Config is copied into every lane's agent
-// (rebuildAgentConfig), and a lane that does not answer CompactCommit would
-// block its round forever. internal/guards/midturn_test.go pins the callers
-// of SetMidTurnCompact to this helper and the helper's callers to the lanes
-// that answer the handshake. Off without a store (--no-save: no archive, no
-// way back) or without a configured trigger.
+// Lanes that answer the CompactStart/Commit/End handshake arm mid-turn
+// compaction here, never via a Config field: a lane that does not answer
+// CompactCommit would block its round forever.
 
 import (
 	"context"
@@ -34,10 +24,8 @@ import (
 // too tight for the size that triggers it.
 const midTurnSummariseTimeout = 120 * time.Second
 
-// armLaneMidTurnCompact switches mid-turn compaction on for one lane's
-// agent. noSave (--no-save), nil store or nil resolver (auto_compact off)
-// leaves the agent unarmed, so its main-conversation requests stay
-// byte-identical.
+// noSave (--no-save), nil store or nil resolver (auto_compact off) leaves the
+// agent unarmed, so its main-conversation requests stay byte-identical.
 func armLaneMidTurnCompact(ag *agent.Agent, store *session.Store, noSave bool, at func(model string) int) {
 	if ag == nil || noSave || store == nil || at == nil {
 		return
@@ -59,15 +47,12 @@ func midTurnStart(ctx context.Context, hooksReg *hooks.Registry, e agent.Compact
 	fmt.Fprintf(os.Stderr, "↻ ctx %d ≥ auto-compact at %d — compacting mid-turn; the turn will continue automatically…\n", e.Used, e.At)
 }
 
-// midTurnCommit answers agent.CompactCommit on the synchronous print/json
-// lanes. It runs on the same goroutine that saveTurn runs on, so the last
-// TurnEnd's save is already done and the snapshot lands before the agent is
-// reset (internal/compact's ordering rule). Returns the child session the run
-// continues on (nil when nothing changed — the Ack carries the error) and the
-// report for the lane's notice.
+// midTurnCommit runs on the same goroutine that saveTurn runs on, so the last TurnEnd's
+// save is already done and the snapshot lands before the agent is reset
+// (internal/compact's ordering rule).
 //
-// The summariser call is billed whether or not the fork lands, so its usage
-// is recorded first; Seal (which re-bases ctx% on the new history) only on
+// The summariser call is billed whether or not the fork lands, so its usage is
+// recorded first; Seal (which re-bases ctx% on the new history) only on
 // success — a failed fork leaves the history in place, so its reading must
 // stay the old one.
 func midTurnCommit(ctx context.Context, ag *agent.Agent, store *session.Store, tracker *cache.Tracker, model string, sess *session.Session, e agent.CompactCommit) (*session.Session, compactReport) {

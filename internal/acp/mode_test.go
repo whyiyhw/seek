@@ -1,12 +1,5 @@
 package acp
 
-// Session-mode transport tests (ACP·P2, backlog ④): session/set_mode
-// dispatch, the current_mode_update notification, the between-turns
-// rejection, the no-ModeSwitcher -32601, and the `modes` capability
-// echo on session/new. The prompt-behavior half of the feature (plan
-// state denies writes, no disk write, propose reminder rides the
-// prompt) lives in cmd/seek's real-binary e2e (acp_mode_e2e_test.go).
-
 import (
 	"context"
 	"encoding/json"
@@ -15,10 +8,6 @@ import (
 	"testing"
 )
 
-// modeFake is a fakeBackend that opts INTO ModeSwitcher. fakeBackend
-// itself deliberately does not implement it — half these tests need a
-// backend that never heard of modes (the -32601 lane), which is exactly
-// what a bare fakeBackend now is.
 type modeFake struct {
 	fakeBackend
 	setMode func(p SetModeParams) error
@@ -159,10 +148,6 @@ func TestServer_SetMode_RejectedWhilePromptInFlight(t *testing.T) {
 		t.Fatalf("error message = %q, want the between-turns guidance", e.Message)
 	}
 	close(released)
-	// The in-flight turn finishes normally — the rejection killed
-	// nothing (denials are results, never fatal). No other frames are
-	// pending (the fake prompt sends no updates), so the next frame is
-	// the prompt response itself.
 	promptResp := readMsg(t, dec)
 	var res struct {
 		StopReason string `json:"stopReason"`

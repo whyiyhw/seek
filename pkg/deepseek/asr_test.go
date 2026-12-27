@@ -62,10 +62,6 @@ func writeASRJSON(w http.ResponseWriter) {
 	_, _ = w.Write([]byte(`{"request_id": "asr-req-1", "text": "上海今天天气怎么样？", "duration_ms": 3200}`))
 }
 
-// wavBytes builds a minimal canonical mono 16-bit PCM WAV whose data
-// chunk holds dataLen payload bytes at the given byte rate. byteRate
-// and dataLen are independent knobs so duration (dataLen/byteRate) and
-// total size vary freely in tests.
 func wavBytes(byteRate uint32, dataLen int) []byte {
 	hdr := make([]byte, 44)
 	copy(hdr[0:4], "RIFF")
@@ -212,19 +208,8 @@ func TestASR_RetriesOnceThenGivesUp(t *testing.T) {
 	}
 }
 
-// TestASR_ContextCanceled is the ctx.Done path (AGENTS.md "Testing":
-// any ctx-aware function gets one). The handler parks until the
-// client aborts so the cancellation lands mid-flight; the abort must
-// surface as context.Canceled through the "deepseek: http:" wrap and
-// retryCall must NOT retry a cancelled context (retry.go:43 returns
-// unannotated on ctx.Err() != nil).
-//
-// The body MUST be drained before parking: on HTTP/1.1 the server
-// only cancels r.Context() on client disconnect once a background
-// connection read is active, and net/http defers starting it until
-// the request body hits EOF (registerOnHitEOF). A handler that parks
-// with the body unread never learns the client left, so httptest's
-// srv.Close() — which waits for outstanding handlers — hangs forever.
+// The handler must drain the body before parking: otherwise HTTP/1.1 never
+// notices the client disconnect and srv.Close() hangs.
 func TestASR_ContextCanceled(t *testing.T) {
 	srv, n := asrServer(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -313,10 +298,6 @@ func TestASR_MissingAPIKey(t *testing.T) {
 	}
 }
 
-// TestWavDurationSeconds pins the header parser against real-world WAV
-// quirks: LIST/INFO metadata chunks between fmt and data, and
-// streaming writers' placeholder data sizes that must clamp to the
-// bytes actually present.
 func TestWavDurationSeconds(t *testing.T) {
 	// Canonical file: 3200 payload bytes at 32 kB/s = 0.1 s.
 	if got, ok := wavDurationSeconds(wavBytes(32000, 3200)); !ok || got != 0.1 {

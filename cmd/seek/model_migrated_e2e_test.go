@@ -1,17 +1,5 @@
 package main
 
-// Card: a retired OpenCode Go model id (HTTP 410 ModelDeprecated) used to
-// kill the whole turn — the user's chat pane showed three lines of raw
-// gateway JSON and the saved session kept pinning the dead id forever.
-//
-// This is the end-to-end pin, through the REAL binary on the opencode
-// lane: a local OpenAI-compatible fake answers 410 for the retired id and
-// streams normally for the replacement. The round must survive, the
-// `model_migrated` line must name both ids, the session header must be
-// written with the NEW id, and stderr must never carry the raw envelope.
-//
-// Sandbox-only: httptest backend, temp SEEK_HOME/HOME, loopback base-url.
-
 import (
 	"bufio"
 	"encoding/json"

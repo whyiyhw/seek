@@ -1,13 +1,5 @@
-// artifact.go — write a markdown snapshot of an approved plan to
-// ~/.seek/projects/<id>/plans/<YYYYMMDD>-<HHMM>-<slug>.md.
-//
-// The artifact is a **write-once** document — a contract between the
-// user and the model captured at the moment of approval. It does NOT
-// participate in runtime state reconstruction (that's transcript
-// event-sourcing's job, see reconstruct.go) and never gets updated.
-// Step progress, adjustments, cancellation — none of these touch the
-// file. The artifact's value is purely for human consumption: open
-// it in vim, browse the plans directory, reuse it on another project.
+// The artifact is a **write-once** document — a contract between the user and
+// the model captured at the moment of approval.
 //
 // Design constraints (PRD docs/prd/archive/feature-plan-mode.md §八):
 //
@@ -19,9 +11,6 @@
 //   - **Atomic write.** internal/atomicfile: uniquely named sibling
 //     temp, then rename. Partial writes (e.g. SIGKILL mid-flush)
 //     leave only a *.tmp behind, never a corrupt .md.
-//
-//   - **No external deps.** strings + regexp for slug extraction; no
-//     NLP, no stemming. The slug is a hint, not a contract.
 
 package plan
 
@@ -37,18 +26,9 @@ import (
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
-// ArtifactMetadata is the input to WriteArtifact. Every field that
-// shows up in the file's front-matter is here so the call site is
-// the single source of truth — there's no implicit "pull from
-// ambient state" inside the writer.
 type ArtifactMetadata struct {
-	// Problem is the propose tool's problem statement verbatim.
 	Problem string
-	// DoneWhen is the propose tool's completion conditions verbatim,
-	// in order. Rendered as `## Done when` with numbered checkboxes:
-	// each entry is meant to be ticked off against something concrete,
-	// so the checkbox shape (`- [ ] 1. …`) is deliberate — it reads as
-	// a checklist in a markdown preview instead of prose.
+	// DoneWhen is the propose tool's completion conditions verbatim, in order.
 	DoneWhen []string
 	// Steps is the propose tool's steps verbatim.
 	Steps []string
@@ -76,21 +56,16 @@ type ArtifactMetadata struct {
 	ApprovedAt time.Time
 }
 
-// maxConflictSuffix bounds the conflict-resolution loop so a hostile
-// filesystem (every name exists) can't spin forever. 99 distinct
-// plans approved in the same minute on the same project is far
-// beyond plausible.
 const maxConflictSuffix = 99
 
 // WriteArtifact writes a markdown snapshot of meta to
-// ~/.seek/projects/<id>/plans/<YYYYMMDD>-<HHMM>-<slug>.md and returns
-// the resulting absolute path. Failures are returned for the caller
-// to log + surface; the artifact is observational, so callers should
-// not treat an error as fatal to the plan workflow.
+// ~/.seek/projects/<id>/plans/<YYYYMMDD>-<HHMM>-<slug>.md and returns the
+// resulting absolute path. Failures are returned for the caller to log +
+// surface; the artifact is observational, so callers should not treat an error
+// as fatal to the plan workflow.
 //
-// The write is atomic: a uniquely named *.tmp sibling is written
-// first, then renamed into place. A partial write therefore leaves at
-// most a *.tmp turd, never a corrupt final file.
+// The write is atomic: a uniquely named *.tmp sibling is written first, then
+// renamed into place.
 func WriteArtifact(meta ArtifactMetadata) (string, error) {
 	if strings.TrimSpace(meta.ProjectAbsPath) == "" {
 		return "", fmt.Errorf("plan artifact: ProjectAbsPath is required")
@@ -132,10 +107,8 @@ func WriteArtifact(meta ArtifactMetadata) (string, error) {
 	return path, nil
 }
 
-// resolveNonConflictingPath returns dir/<base>.md if that doesn't
-// exist; otherwise appends -2, -3, … up to maxConflictSuffix.
-// Errors when the filesystem reports too many distinct same-minute
-// plans (essentially never in practice).
+// resolveNonConflictingPath returns dir/<base>.md if that doesn't exist;
+// otherwise appends -2, -3, … up to maxConflictSuffix.
 func resolveNonConflictingPath(dir, base string) (string, error) {
 	candidate := filepath.Join(dir, base+".md")
 	if !fileExists(candidate) {
@@ -176,11 +149,6 @@ func renderArtifact(meta ArtifactMetadata, slug string) string {
 	sb.WriteString("\n## Problem\n\n")
 	sb.WriteString(strings.TrimSpace(meta.Problem))
 
-	// Done when sits between Problem and Steps on purpose: it is the
-	// section that decides whether the plan can be closed, so it reads
-	// before the work items rather than after them. Checkboxes because
-	// the artifact is meant to be ticked off by hand — one assertion,
-	// one `- [ ]`.
 	if len(meta.DoneWhen) > 0 {
 		sb.WriteString("\n\n## Done when\n\n")
 		for i, d := range meta.DoneWhen {
@@ -211,10 +179,6 @@ func renderArtifact(meta ArtifactMetadata, slug string) string {
 	return sb.String()
 }
 
-// Stopwords removed from slug candidates. Intentionally small — the
-// goal isn't NLP-grade keyword extraction, just trimming the most
-// obvious filler so "Refactor the auth middleware to use a per-request
-// token store" doesn't produce a slug like "refactor-the-auth".
 var slugStopwords = map[string]bool{
 	"the": true, "a": true, "an": true, "and": true, "or": true,
 	"but": true, "is": true, "are": true, "was": true, "were": true,
@@ -230,11 +194,9 @@ var slugStopwords = map[string]bool{
 	"so": true, "if": true, "than": true, "then": true, "such": true,
 }
 
-// slugAlphanumRE matches runs of non-alphanumeric ASCII; used both to
-// tokenise the problem and to strip remaining junk from each token.
-// Unicode letters intentionally collapse to space — slugs are
-// filename-safe ASCII only (we don't trust every shell + fs to
-// preserve multibyte filenames identically across copy / sync / zip).
+// Unicode letters intentionally collapse to space — slugs are filename-safe
+// ASCII only (we don't trust every shell + fs to preserve multibyte filenames
+// identically across copy / sync / zip).
 var slugAlphanumRE = regexp.MustCompile(`[^a-z0-9]+`)
 
 const (
@@ -243,10 +205,8 @@ const (
 	fallbackSlug = "plan"
 )
 
-// extractSlug picks up to maxSlugWords keywords from problem, dropping
-// stopwords and very short tokens, and joins them kebab-case. The
-// result is filename-safe ASCII. Returns fallbackSlug when nothing
-// usable comes out (empty problem, all-stopwords, all-non-ascii).
+// Returns fallbackSlug when nothing usable comes out (empty problem,
+// all-stopwords, all-non-ascii).
 func extractSlug(problem string) string {
 	tokens := slugAlphanumRE.Split(strings.ToLower(problem), -1)
 	var keywords []string

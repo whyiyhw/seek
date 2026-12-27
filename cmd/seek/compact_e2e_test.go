@@ -1,36 +1,9 @@
 package main
 
-// c_to53xf end-to-end acceptance, through the REAL binary.
-//
-// What this pins (the card's (a)-(f)):
-//
-//	(a) an over-threshold run: agent_end.session_id names the NEW child, and a
-//	    `compact` line rides the stream;
-//	(a′) the HUMAN print lane (`-p` without --json) compacts too — the same
-//	    fork happens, announced on stderr instead of as a JSONL line;
-//	(b) on disk: the child session holds exactly the 2-message bootstrap pair,
-//	    the snapshot holds the full history, child.parent_id → snapshot;
-//	(c) an under-threshold run: session_id is the run's own (unchanged) id —
-//	    the ONLY transcript on disk, and it is the one agent_end named — and
-//	    the stub saw exactly ONE request (no extra summariser call);
-//	(d) --no-save: no compaction and no session at all;
-//	(e) summariser 400: session unchanged, exit code 0, one stderr warning;
-//	(f) resuming a compacted child (2 messages) and running one more turn does
-//	    NOT compact again.
-//
-// The backend is one httptest server serving the OpenAI-compatible SSE
-// endpoint. It recognises the summariser request by its prompt text (the
-// agent's own `summariserPrompt` is appended as the last user turn), which is
-// also how it can script a summariser-only 400.
-//
 // Honest note on (f): a real provider reports a SMALL prompt for a 2-message
 // child, so the trigger's token gate is what stops the re-compaction. The stub
 // scripts that same small usage (60 tokens) rather than pretending the context
 // is huge — anything else would test a state that cannot occur.
-//
-// Timeout is covered at the seam instead (compact_lane_test.go): driving a
-// real binary through a 60s summariser ceiling would make this suite pay a
-// minute for a property the unit test already asserts in 300ms.
 
 import (
 	"encoding/json"
@@ -144,7 +117,6 @@ func jsonLinesOf(t *testing.T, stdout string) []jsonLine {
 	return out
 }
 
-// sessionsDir is the child's session store under the hermetic home.
 func sessionsDir(workDir string) string { return filepath.Join(workDir, "sessions") }
 
 // loadSession decodes <id>.jsonl from the CHILD run's session store (under
@@ -302,11 +274,6 @@ func runCompactE2EPrint(t *testing.T, backendURL, workDir string, atTokens int, 
 	}, extra...))
 }
 
-// (a′): the HUMAN print lane (no --json) compacts too — the card made runPrint
-// in scope deliberately, because a piped `seek -p` run and a `seek -p --json`
-// run must not diverge in this behaviour. There is no JSONL to advertise it on,
-// so the evidence is the TUI's own `compacted:` wording on stderr plus the two
-// transcripts (snapshot full / child pair) on disk.
 func TestPrintCompactE2E_PlainPrintLaneCompactsToo(t *testing.T) {
 	workDir := t.TempDir()
 	b := newCompactE2EBackend(t, 1600)

@@ -24,9 +24,6 @@ func waitForObserveResult(ch <-chan memory.ObserveResult) tea.Cmd {
 	}
 }
 
-// handleObserveDone processes one async observe filter result.
-// On success (OK=true): commits a notification to history.
-// On failure (OK=false): commits an error notification.
 // Rejects and timeouts are silent (no message sent to channel).
 func (m *Model) handleObserveDone(msg observeDoneMsg) []tea.Cmd {
 	if msg.OK {

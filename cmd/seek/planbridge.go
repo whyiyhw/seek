@@ -12,66 +12,18 @@ import (
 	"github.com/whyiyhw/seek/pkg/agent"
 )
 
-// planBridge implements BOTH the propose tool's Sink and the plan
-// tool's Sink. Centralising the wiring here avoids the
-// chicken-and-egg of plan-and-propose sharing batch-mode state across
-// two structs: propose decides whether batch is on (via the user's
-// pick), plan acts on it (flipping the permission gate per step), and
-// the policy is the single source of truth that Check consults.
-//
-// Lifecycle.
-//
-//	user picks "approve" / "approve_batch" → Approved(steps, batch)
-//	    bridge.batch = batch
-//	    plan.Seed(steps)                 // emits PlanStepUpdated
-//	    policy.SetPreApproved(false)     // clean slate
-//	    agent.EmitEvent(PlanProposalApproved{Steps})
-//
-//	model calls plan(action="start",  index=N) → StepChanged(snap, N-1)
-//	    if bridge.batch && currentIdx >= 0 {
-//	        policy.SetPreApproved(true)
-//	    } else {
-//	        policy.SetPreApproved(false)
-//	    }
-//	    agent.EmitEvent(PlanStepUpdated{snap, currentIdx})
-//
-//	model calls plan(action="complete", index=N) → StepChanged(snap, -1)
-//	    policy.SetPreApproved(false)
-//	    agent.EmitEvent(PlanStepUpdated{snap, -1})
-//
-//	user picks "cancel"                      → Cancelled()
-//	    bridge.batch = false
-//	    plan.Clear()                      // emits PlanStepUpdated(nil, -1)
-//	    policy.SetPreApproved(false)
-//	    agent.EmitEvent(PlanProposalCancelled{})
-//
-//	user Esc on the stream / /plan-off       → policy.SetPreApproved(false)
-//	    (called from the TUI cancellation path, not via this bridge)
-//
-// The mutex on `batch` serialises the rare cross-goroutine update:
-// proposeAnswer (Ask goroutine) writes batch; StepChanged (tool
-// dispatch goroutine) reads it.
+// planBridge is the Sink of both the propose and plan tools. The mutex on
+// batch is needed because the Ask goroutine writes it and the tool dispatch
+// goroutine reads it.
 
 type planBridge struct {
-	mu    sync.Mutex
-	batch bool
-	// lastApproved is the step list the user most recently approved
-	// (any flavour). Used by IsDuplicateOfLastApproved to suppress
-	// byte-identical re-proposals — the model occasionally loops and
-	// asks the user the same picker question after an adjust round
-	// resolved nothing.
-	lastApproved []string
-	// lastArtifactPath / lastArtifactErr capture the outcome of the
-	// most recent WriteArtifact call. Read by LastArtifactStatus
-	// (propose.ArtifactReporter) so the tool result can surface the
-	// path on success or a "(note: …)" line on failure. PRD §8.7.
+	mu               sync.Mutex
+	batch            bool
+	lastApproved     []string
 	lastArtifactPath string
 	lastArtifactErr  error
-	// pendingProblem / pendingWhyNow / pendingDoneWhen /
-	// pendingReviewedBy carry the propose args from the in-flight
-	// Execute call into Approved, which only receives steps and
-	// batch. OnProposeStart + OnProposeCompletion fill them before
-	// sink.Approved fires; Approved clears them after consuming.
+	// The pending* fields carry propose args from the in-flight Execute call
+	// into Approved, which clears them after consuming.
 	pendingProblem    string
 	pendingWhyNow     string
 	pendingDoneWhen   []string
@@ -92,13 +44,9 @@ type planBridge struct {
 	artifactEnabled bool
 	// now is the clock injected for testability. nil → time.Now.
 	now func() time.Time
-	// onSubstate, when set, moves the workflow axis SYNCHRONOUSLY inside
-	// the propose call ("execute" | "analyze" | ""), before the event is
-	// emitted and before the tool result returns — so the model's next
-	// write is checked under the new workflow by construction. Set only
-	// by the ACP lane (acpBackend.applyPlanSubstate); the TUI keeps
-	// flipping on the emitted event (applyAgentEvent → SetPlanSubstate)
-	// and leaves this nil. Written once before Serve starts.
+	// onSubstate, when set (ACP only), moves the workflow synchronously inside
+	// the propose call, so the model's next write is checked under the new
+	// workflow. Written once before Serve.
 	onSubstate func(string)
 }
 
@@ -120,17 +68,9 @@ func (b *planBridge) substate(s string) {
 	}
 }
 
-// RestoreApprovalMode installs the approval mode recovered from the
-// transcript on resume (plan.ReconstructFromTranscript's batch return).
-// The mode is transcript-only state: planBridge.batch is a runtime
-// field with no persistence, so before this call a resumed session
-// always believed the user had picked the plain "ask per call"
-// approval and the plan(start) re-arm path silently disarmed instead
-// of arming the per-step gate (c_n2k6qi §6.2).
-//
-// Deliberately NOT a separate persistence field on Session: the batch
-// tag already rides the propose result in the transcript, and adding a
-// header bool would be a second source of truth for the same fact.
+// RestoreApprovalMode installs the approval mode recovered from the transcript
+// on resume; batch is not persisted, so without it the per-step gate is never
+// re-armed.
 func (b *planBridge) RestoreApprovalMode(batch bool) {
 	b.mu.Lock()
 	b.batch = batch
@@ -144,10 +84,6 @@ func (b *planBridge) Approved(steps []string, batch bool) {
 	// subsequent propose calls. We copy so a later mutation by
 	// callers can't shift our reference.
 	b.lastApproved = append(b.lastApproved[:0], steps...)
-	// Consume the in-flight propose context (set by OnProposeStart +
-	// OnProposeCompletion). We hold these only until the next propose,
-	// so consuming here avoids stale data leaking into the next adjust
-	// loop.
 	problem := b.pendingProblem
 	whyNow := b.pendingWhyNow
 	doneWhen := append([]string(nil), b.pendingDoneWhen...)
@@ -211,11 +147,6 @@ func (b *planBridge) Approved(steps []string, batch bool) {
 	b.getAgent().EmitEvent(agent.PlanProposalApproved{Steps: steps})
 }
 
-// OnProposeStart implements propose.ContextReceiver. Snapshots the
-// in-flight propose args so Approved can stuff them into the artifact
-// write. AdjustRequested / Cancelled / duplicate-short-circuit don't
-// consume them — they get overwritten by the next OnProposeStart or
-// cleared on Cancelled.
 func (b *planBridge) OnProposeStart(problem string, _ []string, whyNow string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -223,10 +154,6 @@ func (b *planBridge) OnProposeStart(problem string, _ []string, whyNow string) {
 	b.pendingWhyNow = whyNow
 }
 
-// OnProposeCompletion implements propose.CompletionReceiver — the
-// sibling of ContextReceiver added when done_when/reviewed_by landed.
-// Snapshotting here (rather than widening OnProposeStart) keeps every
-// existing ContextReceiver implementation compiling unchanged.
 func (b *planBridge) OnProposeCompletion(doneWhen []string, reviewedBy string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -272,11 +199,8 @@ func (b *planBridge) Cancelled() {
 	b.getAgent().EmitEvent(agent.PlanProposalCancelled{})
 }
 
-// IsDuplicateOfLastApproved implements propose.DuplicateChecker. The
-// comparison is order-sensitive (re-ordering steps IS a real change)
-// and whitespace-trimmed (extra trailing spaces are not). Returns
-// false when no plan has been approved yet — there's nothing to
-// dedupe against, so the first propose always shows the picker.
+// The comparison is order-sensitive (re-ordering steps IS a real change) and
+// whitespace-trimmed (extra trailing spaces are not).
 func (b *planBridge) IsDuplicateOfLastApproved(steps []string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -291,11 +215,6 @@ func (b *planBridge) IsDuplicateOfLastApproved(steps []string) bool {
 	return true
 }
 
-// ProgressSummary implements propose.ProgressReporter. Returns a
-// one-line summary of step statuses suitable for embedding in the
-// adjust-path tool result — the model carries this into the next
-// proposal so completed work isn't redone. Empty string when no
-// plan is loaded (nothing to summarise).
 func (b *planBridge) ProgressSummary() string {
 	if b.planTool == nil {
 		return ""

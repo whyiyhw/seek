@@ -13,34 +13,9 @@ import (
 	"github.com/whyiyhw/seek/internal/opencodeauth"
 )
 
-// runAuthCommand is `seek auth [<provider>]`, dispatched ahead of
-// flag.Parse like every other verb (no session, no project, no agent
-// runtime — and it must work precisely when the lane is unauthenticated,
-// which is the whole point).
-//
-// Targets:
-//
-//   - no argument        → a status table: which lane has a credential,
-//     and where it comes from (env vs config file)
-//   - opencode           → the browser device login (internal/opencodeauth);
-//     the lane's preferred route, unchanged
-//   - every key lane     → in-place key entry: paste a key for that
-//     provider, saved via config.SetKey + config.Save
-//
-// The key-lane form is the reentrant entry the first-run wizard cannot
-// provide: shouldTriggerWizard fires only when NO lane has a credential,
-// so an install that already holds a DeepSeek key could never be walked
-// through adding an OpenDesign one (c_rg4nl2). `seek --provider=<lane>`
-// with a missing key now points here, and TTY launches prompt in place.
-//
-// isTTY gates the paste prompt only: with a piped stdin the command
-// names the env var instead of reading a stream that may never speak —
-// the same "never hang an unattended run" rule the startup prompt obeys.
-// The status table and the opencode delegation need no terminal.
-//
-// Deliberately does NOT touch default_provider: adding or replacing a key
-// is not a statement about which lane this machine should bill by
-// default — that stays with the first-run wizard (see verifyAndSaveKey).
+// isTTY gates the paste prompt only: with a piped stdin the command names the
+// env var instead of reading a stream that may never speak — the same "never
+// hang an unattended run" rule the startup prompt obeys.
 func runAuthCommand(args []string, in io.Reader, isTTY bool, out, errW io.Writer) error {
 	if len(args) > 0 {
 		switch args[0] {
@@ -130,10 +105,9 @@ Notes:
 `)
 }
 
-// printAuthStatus renders one row per lane: env var, config file, or
-// nothing. The distinction matters — an env-var key outranks the config
-// file (config.KeyFor's documented precedence), so a user who "saved a
-// key" and still gets 401s is looking at the wrong source.
+// The distinction matters — an env-var key outranks the config file
+// (config.KeyFor's documented precedence), so a user who "saved a key" and
+// still gets 401s is looking at the wrong source.
 func printAuthStatus(cfg config.Config, out io.Writer) {
 	fmt.Fprintln(out, "  Authentication status (env var > ~/.seek/config.json):")
 	for _, p := range providerOptions {
@@ -175,40 +149,21 @@ func keyLaneIDs() []string {
 	return ids
 }
 
-// noKeyError is the missing-credential error buildProvider returns for a
-// key lane. Every lane shares ONE wording so the guidance can't drift
-// lane to lane, and so it is honest on every launch shape:
-//
-//   - `seek auth <id>` needs a terminal, but the user can run it once in
-//     one and every later script launch picks up the saved key — that is
-//     the durable fix, and it is what the old wording ("run seek once to
-//     use the setup wizard") was trying to say.
-//   - The first-run wizard only fires on a TUI launch with NO key for ANY
-//     lane (shouldTriggerWizard). A `-p` / `--json` / `acp` / `goal` /
-//     `autopilot` launch never does, so pointing a script at "the wizard"
-//     sent it to a prompt that will not appear (docs/pitfalls).
-//   - The env var stays first because it always wins over the config
-//     file (config.KeyFor's documented precedence) and needs no terminal.
-//
-// The leading "no <name> API key" phrase is wire format: tests and
-// users' own scripts substring-match it.
+// The leading "no <name> API key" phrase is wire format: tests and users' own
+// scripts substring-match it.
 func noKeyError(name, lane, envVar string) error {
 	return fmt.Errorf("no %s API key — set %s, or run `seek auth %s` once in a terminal to save one", name, envVar, lane)
 }
 
-// missingKeyProvider returns the lane whose key the startup should prompt
-// for, or "" when no in-place prompt applies.
+// missingKeyProvider returns the lane whose key the startup should prompt for,
+// or "" when no in-place prompt applies.
 //
-// It fires ONLY for an explicit --provider flag: the auto-detect path is
-// the first-run wizard's job (shouldTriggerWizard), and an implicit
-// selection must keep its historical behaviour byte-for-byte. A missing
-// key on an auto-detected lane is a config problem, not a prompt.
+// It fires ONLY for an explicit --provider flag: the auto-detect path is the
+// first-run wizard's job (shouldTriggerWizard), and an implicit selection must
+// keep its historical behaviour byte-for-byte.
 //
-// interactive is the caller's verdict (startupKeyPromptAllowed), not a
-// bare TTY check, so the non-interactive branch — "never hang a script or
-// an unattended spawn on a paste prompt" — is unit-testable. A config
-// file we cannot parse yields "" as well: prompting would promise to save
-// into a file we cannot read or preserve.
+// A config file we cannot parse yields "" as well: prompting would promise to
+// save into a file we cannot read or preserve.
 func missingKeyProvider(provFlag string, cfg config.Config, cfgErr error, interactive bool) string {
 	if provFlag == "" || !interactive || cfgErr != nil {
 		return ""
@@ -234,22 +189,9 @@ func missingKeyProvider(provFlag string, cfg config.Config, cfgErr error, intera
 	return provFlag
 }
 
-// startupKeyPromptAllowed decides whether a launch may stop and ask a human
-// for a key. A terminal alone is not enough: `seek acp` / `goal` /
-// `autopilot` run with a TTY attached when a human typed the command, but
-// they are unattended lanes — an embedding host or a cron child may still
-// hand them a terminal-shaped stdin, and blocking that spawn on a paste
-// prompt would look exactly like a hung process. Same posture as the
-// first-run wizard's stdinIsTTY guard, one lane-class wider.
-//
-// tuiLaunch is willUseTUI's verdict (print/json/rpc/benchmark/piped stdin
-// all false); autopilotLane is the flag-in-argv-safe detection from
-// autopilotInvocation, so `seek --yolo autopilot run "g"` is covered too.
-//
-// verb is the FIRST POSITIONAL flag.Parse left behind (flag.Args()[0]), not
-// argv[1]: `seek --provider=X goal run "c"` puts a flag ahead of the verb,
-// and an os.Args[1] check would read "--provider=X" and let the prompt
-// through on an unattended lane. Same reasoning as autopilotInvocation.
+// Whether a launch may stop and prompt for a key. A TTY is not enough: acp,
+// goal and autopilot are unattended. verb is flag.Args()[0], not argv[1],
+// since a flag may precede the verb.
 func startupKeyPromptAllowed(isTTY, tuiLaunch, autopilotLane bool, verb string) bool {
 	if !isTTY || !tuiLaunch || autopilotLane {
 		return false

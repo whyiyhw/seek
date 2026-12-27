@@ -15,12 +15,8 @@ import (
 	"github.com/whyiyhw/seek/pkg/retry"
 )
 
-// --- handshake budget + timeout-class backoff (card c_3j2ovf) ------------
-//
-// Mirror of pkg/llm/provider/openai's transport_test.go on the first-tier
-// lane: the retry shapes of the two packages must stay identical (AGENTS.md
-// layer rule — pkg/deepseek may not import pkg/llm, so the rule is one-by-
-// hand rather than shared).
+// Mirrors pkg/llm/provider/openai's transport_test.go: the two lanes' retry
+// shapes must stay identical.
 
 // TestNew_HandshakeBudget pins the transport New hands out: 20s handshake
 // budget with proxy-from-environment preserved.
@@ -52,12 +48,6 @@ func TestWithHTTPClient(t *testing.T) {
 	}
 }
 
-// TestRetryClass_ClassTable pins the first-tier lane's classification:
-// only a net.Error whose Timeout() is true (or a context deadline) collapses
-// the ladder to one retry; resets, EOFs and API status errors are Fast and
-// walk the full schedule. Same authority as every second-tier lane
-// (pkg/retry.ClassOf) — pinned here so a lane that stopped wiring it would
-// fail this test.
 func TestRetryClass_ClassTable(t *testing.T) {
 	timeoutErr := fmt.Errorf("deepseek: http: %w", &url.Error{
 		Op:  "Post",
@@ -125,10 +115,6 @@ func newStallTLSServer(t *testing.T) *stallTLSServer {
 
 func (s *stallTLSServer) URL() string { return "https://" + s.ln.Addr().String() }
 
-// TestChatStream_HandshakeTimeout_LongBackoff is the card's end-to-end proof
-// on the first-tier lane: the error really is the TLS handshake deadline,
-// the lane retries once, and the second attempt waits the timeout-class
-// backoff rather than 500ms.
 func TestChatStream_HandshakeTimeout_LongBackoff(t *testing.T) {
 	t.Parallel()
 	srv := newStallTLSServer(t)

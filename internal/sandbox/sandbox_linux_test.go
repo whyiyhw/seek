@@ -13,11 +13,8 @@ import (
 	"time"
 )
 
-// TestLandlock_ConfinesWrites verifies the kernel-level guarantee that
-// powers autopilot's "can't escape the worktree" promise on Linux: under
-// applyLandlock, a write inside the allowed dir succeeds and a write
-// outside is DENIED. landlock is irreversible per-process, so the actual
-// confinement runs in a re-exec'd child — the parent only asserts.
+// Landlock is irreversible per process, so confinement runs in a re-exec'd
+// child.
 func TestLandlock_ConfinesWrites(t *testing.T) {
 	if os.Getenv("SEEK_SB_CHILD") == "1" {
 		runSandboxChild()
@@ -107,11 +104,8 @@ func TestEncodeDecodeOptions(t *testing.T) {
 	}
 }
 
-// TestArgv_NonHostFailsClosedAndFast: this test binary never calls
-// RunTrampolineIfRequested, so it cannot serve as the re-exec target.
-// Argv must refuse at once (exit 127, "seek sandbox:" marker, wrapped
-// command never run) — re-exec'ing a `go test` binary instead re-runs
-// its suite recursively until the caller's timeout.
+// This test binary is not a trampoline host: re-exec'ing a `go test` binary
+// would re-run its suite recursively.
 func TestArgv_NonHostFailsClosedAndFast(t *testing.T) {
 	if trampolineHost.Load() {
 		t.Fatal("precondition: the sandbox test binary must not be a trampoline host")

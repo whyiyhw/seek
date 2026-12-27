@@ -1,58 +1,15 @@
 // Package guidance implements the deterministic turn-boundary hints that
 // pkg/agent's Guidance seam injects (pkg/agent/guidance.go).
 //
-// # Why deterministic, not a model
-//
-// Every rule here is a predicate over turn shapes — a counter, a streak,
-// an equality key. Nothing calls an LLM. Two reasons, both measured:
-//
-//   - Cost discipline: a per-turn judge call would double the request
-//     count of every session to buy advice that a counter already knows.
-//     internal/goal's judge is the precedent for WHEN a model call is
-//     worth it (a whole autonomous loop's control flow); a nudge is not.
-//   - Testability: "does this hint fire and does it stop firing" has to
-//     be a Go assertion, not a sampling study (eval/README.md's rule: if
-//     a check can be asserted without the model, it does not belong in
-//     eval).
-//
-// # Why these rules and not more
-//
-// The bash success-path advisory fired 3,871 times across 40 sessions
-// and changed behaviour approximately never (docs/pitfalls/eval/
-// success-path-hints-do-not-teach-measured-3871-firings-zero-effect).
-// The lesson was not "hints don't work" but "a hint needs an audience":
-// a nudge after a SUCCESSFUL action reviews something already done. So
-// every rule below fires only on a FAILURE shape — the model is stuck,
-// visibly, and the transcript alone cannot tell it so:
-//
 //	retry-loop    the same call (name + canonical args) failed and was
 //	              re-issued — the model has no memory of "I tried this"
 //	              because the previous failure is thousands of tokens back
 //	failure-run   several consecutive tool calls failed, possibly
 //	              different ones — no single result shows the pattern
 //
-// Two rules, not three. A silence-run rule ("N turns of tools with no
-// prose") was written, shipped, and DELETED after backtesting against
-// 390 real session transcripts (35,644 tool calls): it fired in 272 of
-// them — 70% — and the sample firings were healthy exploration (read
-// eight different files, list eight directories, grep-then-read). Worse,
-// its premise was simply false: the TUI renders every tool call live
-// (`↳ read(…) → N bytes` in internal/tui), so the operator already sees
-// progress and the rule had no audience. That is the bash-advisory
-// lesson reproducing itself: a nudge needs someone who is actually in
-// the dark. Both surviving rules pass the stricter test — they fire
-// only on shapes that are invisible BOTH to the model (the failure is
-// thousands of tokens back) and to the user (the model did see the
-// error, it just has no memory of it).
-//
-// # Rate limiting is part of the contract, not a refinement
-//
-// Each rule fires at most maxFiringsPerRule per session and has a
-// cooldown in turns. The advisory's own fix (internal/tools/bash/
-// advisory.go) is the precedent: a nudge nobody acts on, repeated, is the
-// most expensive text in the transcript — it lands in history and is
-// re-sent on every later request. A rule that cannot point at a
-// behavioural change stays quiet after its budget.
+// Each rule fires at most maxFiringsPerRule per session and has a cooldown in
+// turns. There is deliberately no rule for a silent model: replayed over real
+// sessions it fired in 70% of them, on healthy work.
 package guidance
 
 import (
@@ -77,8 +34,7 @@ const (
 	// retryLoopAt: the same call has now failed this many times.
 	retryLoopAt = 3
 	// failureRunAt: this many consecutive failed calls (any tool).
-	failureRunAt = 3
-	// cooldownTurns between firings of the SAME rule.
+	failureRunAt  = 3
 	cooldownTurns = 4
 	// maxFiringsPerRule caps each rule's lifetime output. Two is enough
 	// to say it once and once more after the model had a chance to act;
@@ -86,11 +42,10 @@ const (
 	maxFiringsPerRule = 2
 )
 
-// Guide is the session-scoped implementation of agent.Guidance. Create
-// one per session (its counters are per-conversation).
+// Guide is the session-scoped implementation of agent.Guidance.
 //
-// Not safe for concurrent use — the agent consults it on its own
-// goroutine (see the Guidance interface doc).
+// Not safe for concurrent use — the agent consults it on its own goroutine
+// (see the Guidance interface doc).
 type Guide struct {
 	// callFails counts failures per (name, canonical args) equality key
 	// — the same key RepeatGuard and internal/friction use, so "the same
@@ -105,12 +60,8 @@ type Guide struct {
 	seenTurn bool
 	// fired[rule] = turns on which it fired, for the cooldown and cap.
 	fired map[string][]int
-	// askTools says whether the session's registry carries the picker
-	// tools (ask_user / propose). The failure-run advice names ask_user
-	// only when they exist — on a lane without them the same sentence
-	// would send the model at an "unknown tool" wall (card c_agq2v4).
-	// Defaults true (New) so every fixture and the TUI keep the historical
-	// wording; cmd/seek narrows it from the lane decision.
+	// askTools reports whether the registry carries ask_user / propose;
+	// without them the failure-run advice must not name ask_user.
 	askTools bool
 	// LastRule/LastText describe the most recent advice, for the trace
 	// row and for tests that want to know what fired without parsing.
@@ -127,11 +78,8 @@ func New() *Guide {
 	}
 }
 
-// WithAskTools records whether this session's registry carries
-// ask_user / propose (cmd/seek's mountsAskTools). Only the failure-run
-// advice reads it. Pointer receiver + return so it can be chained at
-// construction; never flipped mid-session (the wording is part of the
-// per-turn reminder bytes).
+// WithAskTools records whether the registry carries ask_user / propose. Never
+// flip it mid-session: the wording is part of the per-turn reminder bytes.
 func (g *Guide) WithAskTools(v bool) *Guide {
 	g.askTools = v
 	return g
@@ -142,7 +90,6 @@ func (g *Guide) WithAskTools(v bool) *Guide {
 // after Advise and carried on the event for per-rule counting.
 func (g *Guide) LastAdviceRule() string { return g.LastRule }
 
-// Advise implements agent.Guidance.
 func (g *Guide) Advise(b agent.TurnBrief) string {
 	// One consultation per turn: the loop can hit a boundary twice in
 	// one iteration (settle-point drain → next TurnStart), and counting
@@ -220,9 +167,7 @@ func (g *Guide) pick(b agent.TurnBrief) (string, string) {
 		// re-qualify at every subsequent boundary until a success.
 		g.failRun = 0
 		if !g.askTools {
-			// Same semantics (the approach is wrong), but the escape
-			// hatch is prose: this lane's registry has neither ask_user
-			// nor propose (card c_agq2v4), so naming either would send
+			// No ask_user or propose on this lane, so naming either would send
 			// the model at an "unknown tool" wall.
 			return fmt.Sprintf(
 				"The last %d tool calls all failed. That is usually a sign the current approach is wrong, "+
@@ -250,10 +195,9 @@ func (g *Guide) allow(rule string, turn int) bool {
 	return true
 }
 
-// isFailure mirrors the two ways a failed call can reach here: a non-nil
-// execution error, or a result the tool itself marked as an error (the
-// agent's tool-result builder prefixes those with agent.ToolErrorPrefix —
-// permission denials included).
+// isFailure covers both ways a failed call arrives: a non-nil execution error,
+// or a result prefixed with agent.ToolErrorPrefix (permission denials
+// included).
 func isFailure(t agent.ToolBrief) bool {
 	if t.Err != nil {
 		return true

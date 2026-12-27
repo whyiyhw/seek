@@ -1,35 +1,8 @@
 package main
 
-// print-lane auto-compact (card c_to53xf).
-//
-// WHY THIS EXISTS AT ALL — the root cause, so nobody reads this as a drive-by
-// generalisation: before this file, auto_compact fired only in the interactive
-// TUI. docs/guide-budget.md §2.5 said so: the `-p` / `-json` / ACP lanes have
-// no turn-end idle point to judge. `seek serve` runs every message as
-// `seek -p <msg> --json --no-cron-tick`, so with the web settings panel's
-// auto_compact ON, a web conversation never compacted — the setting looked
-// live and wasn't.
-//
-// The print lane does have an equivalent judgement point: PROCESS END. The
-// answer has already been printed; the run's last turn is final; there is no
-// queued message, no steer, no /goal loop, nothing that could be swapped out
-// from under an in-flight turn. That is exactly the TUI's "true rest", one
-// shape over.
-//
-// What deliberately does NOT change: internal/controlplane/executor.go. Its
-// agent_end.session_id is sourced from the child's own agent_end line, and the
-// router's binding write-back follows it (router.go "res.SessionID !=
-// b.SessionID → b.SessionID = res.SessionID"). So a compaction that re-points
-// the run to a forked child needs only for the end line to carry the NEW id —
-// the plane follows by construction. Do not "help" it from the executor.
-//
-// Unlike the TUI there is no compactedMsgs re-entry latch here, and none is
-// needed: that latch guards a single long-lived process whose tracker has
-// already measured the big history. Each print-lane process judges only ITS
-// OWN last turn, and the run that follows a compaction is `-resume <child>`,
-// whose context is the 2-message bootstrap pair — its prompt is far below a
-// trigger that was sized for the history the pair replaced. The len > 2 gate
-// is what catches the degenerate "child resumed and nothing added yet" case.
+// Print-lane auto-compact, judged once at process end. The control plane
+// follows the forked session through agent_end.session_id, so the executor
+// must not be changed to help it.
 
 import (
 	"context"
@@ -46,10 +19,8 @@ import (
 	"github.com/whyiyhw/seek/pkg/agent"
 )
 
-// summariseCeiling bounds the summariser call — the same 60s ceiling the
-// TUI's startCompactCmd uses. Process exit waits on it, so it is a hard bound,
-// not a hope: a stuck upstream turns the run into "answer delivered, plus one
-// line of warning".
+// Process exit waits on it, so it is a hard bound, not a hope: a stuck
+// upstream turns the run into "answer delivered, plus one line of warning".
 const summariseCeiling = 60 * time.Second
 
 // endCompact is the once-per-run wiring of the process-end judgement. The
@@ -76,23 +47,9 @@ type compactReport struct {
 	CompletionTokens int
 }
 
-// maybeCompactAtProcessEnd runs the judgement and, when it fires, the whole
-// compaction. It returns (nil, zero) when nothing fired — including every
-// "must not" case below — and (nil, zero, err) when the attempt failed, with
-// the caller's session untouched.
-//
-// Gates, each of which has a real failure behind it:
-//
-//   - threshold > 0                         — feature off unless configured;
-//   - !noSave                              — no snapshot = no way back;
-//   - sess != nil && store != nil          — the same pair the TUI requires;
-//   - len(ag.Messages()) > 2               — [system, one user msg] has
-//     nothing to summarise (the TUI's gate, same number);
-//   - last turn's prompt+completion ≥ at   — the TUI's contextUsed reading
-//     (tracker.Last()); a resumed session starts at 0 and needs one real
-//     measurement, which is the honest reading there too;
-//   - ctx.Err() == nil                     — a cancelled/timed-out run must
-//     not rewrite history.
+// maybeCompactAtProcessEnd returns (nil, zero) when nothing fired — including every "must not" case
+// below — and (nil, zero, err) when the attempt failed, with the caller's
+// session untouched.
 func (e endCompact) maybeCompactAtProcessEnd(
 	ctx context.Context,
 	ag *agent.Agent,
@@ -130,14 +87,12 @@ func (e endCompact) maybeCompactAtProcessEnd(
 
 	// The summariser call is a real billed request; fold it into the tracker
 	// so the stats footer (and any consumer reading the session's header
-	// usage) stays honest. No Seal: nothing follows this run in-process, and
-	// the child session's own tracker re-bases on resume from the header.
+	// usage) stays honest.
 	tracker.Record(usage, model, pricing.CurrentTier(time.Now()))
 
-	// fill stamps what the header owns per lane; Messages is compact's. Turns
-	// /ToolCalls are deliberately left alone: the snapshot keeps the values
-	// the last saveTurn wrote, and Session.Fork has already zeroed them on the
-	// child — pre-compact work is history, not credit.
+	// Turns /ToolCalls are deliberately left alone: the snapshot keeps the
+	// values the last saveTurn wrote, and Session.Fork has already zeroed them
+	// on the child — pre-compact work is history, not credit.
 	fill := func(s *session.Session) {
 		s.Usage = tracker.Cumulative()
 		s.Model = model

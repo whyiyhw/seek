@@ -54,11 +54,8 @@ func newNotifyRegistry(rec *notifyRecorder) *hooks.Registry {
 	return reg
 }
 
-// TestCmdCompact_FiresPreCompactBeforeSummarise: /compact must report
-// the PreCompact observer with trigger=manual, and it must fire BEFORE
-// the summariser request goes out (the point of a "pre" event). The
-// server records whether the hook had already fired when the request
-// arrived — that ordering is the assertion.
+// The ordering is the assertion: PreCompact must fire before the summariser
+// request goes out.
 func TestCmdCompact_FiresPreCompactBeforeSummarise(t *testing.T) {
 	rec := &notifyRecorder{}
 	hreg := newNotifyRegistry(rec)
@@ -215,10 +212,6 @@ func TestAskUserBatchRequest_FiresNotification(t *testing.T) {
 	}
 }
 
-// TestBatchNotificationTitle_CountSuffix: the count suffix is the
-// contract the update.go wiring comment promises — a hook reading
-// SEEK_NOTIFY_TITLE can tell a 1-of-1 ask from a batch with more
-// questions queued. 1-of-1 stays bare (a suffix there is noise).
 func TestBatchNotificationTitle_CountSuffix(t *testing.T) {
 	if got := batchNotificationTitle(askuser.Batch{Questions: []askuser.Question{{Question: "only?"}}}); got != "only?" {
 		t.Errorf("1-of-1 title = %q, want no suffix", got)
@@ -235,10 +228,6 @@ func TestBatchNotificationTitle_CountSuffix(t *testing.T) {
 	}
 }
 
-// TestAskUserNotification_TitleIsBounded: the title feeds a shell env
-// var, so a huge question must be truncated rather than pasted
-// wholesale (1000-char prompt → capped at notifyTitleMax runes + the
-// ellipsis).
 func TestAskUserNotification_TitleIsBounded(t *testing.T) {
 	rec := &notifyRecorder{}
 	hreg := newNotifyRegistry(rec)
@@ -302,10 +291,6 @@ func TestNotificationObserver_NilSenderReturnsNil(t *testing.T) {
 	}
 }
 
-// TestAutoCompact_FiresPreCompactTriggerAuto: the automatic path rides
-// the same startCompactCmd as /compact, so the PreCompact payload must
-// say trigger=auto — a hook keyed on "manual" would otherwise log every
-// unattended compaction as user-initiated.
 func TestAutoCompact_FiresPreCompactTriggerAuto(t *testing.T) {
 	rec := &notifyRecorder{}
 	m, _ := autoCompactModel(t, 350_000, 400_000)

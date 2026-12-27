@@ -10,10 +10,8 @@ import (
 	"time"
 )
 
-// TestJob_RoundTripJSON pins the wire-format round-trip.
-// Schedule serialises as its raw string; loading re-parses and
-// validates. A jobs.jsonl entry written today must remain
-// readable after any future refactor that touches MarshalJSON.
+// A jobs.jsonl entry written today must remain readable after any change to
+// MarshalJSON.
 func TestJob_RoundTripJSON(t *testing.T) {
 	s, err := ParseSchedule("@every 5m")
 	if err != nil {
@@ -49,10 +47,6 @@ func TestJob_RoundTripJSON(t *testing.T) {
 	}
 }
 
-// TestJob_UnmarshalBadScheduleSurfacesError: corrupt jobs.jsonl
-// entry (e.g. user hand-edited and broke the schedule) must
-// surface a clear error naming the job + the bad value rather
-// than panicking the loader.
 func TestJob_UnmarshalBadScheduleSurfacesError(t *testing.T) {
 	bad := `{"name":"x","schedule":"every 5m","prompt":"y"}` // missing @ on every
 	var j Job
@@ -102,8 +96,6 @@ func TestValidateNotify(t *testing.T) {
 		}
 	}
 }
-
-// ----- Store -----
 
 // newTestStore returns a Store whose jobs.jsonl lives in a
 // tempdir. SEEK_HOME redirect is irrelevant since we use
@@ -176,10 +168,6 @@ func TestStore_CreateDuplicateRequiresForce(t *testing.T) {
 	}
 }
 
-// TestStore_CreateForceOverwritesPreservingHistory: --force
-// path REPLACES Prompt + Schedule but PRESERVES Created /
-// RunCount / LastRun. "Edit by recreate" must not reset
-// run accounting.
 func TestStore_CreateForceOverwritesPreservingHistory(t *testing.T) {
 	s := newTestStore(t)
 	sched, _ := ParseSchedule("@every 5m")
@@ -283,10 +271,6 @@ func TestStore_MarkRunAdvancesNextRun(t *testing.T) {
 	}
 }
 
-// TestStore_MarkRunAutoDeletesAtMaxRuns: load-bearing for
-// schedule_wakeup (max_runs=1). Without this, `seek cron
-// list` fills up with completed one-shot wakeups
-// (feature-routines.md §8 risk row).
 func TestStore_MarkRunAutoDeletesAtMaxRuns(t *testing.T) {
 	s := newTestStore(t)
 	sched, _ := ParseSchedule("@every 5m")
@@ -335,11 +319,6 @@ func TestStore_MarkRunMissingJob(t *testing.T) {
 	}
 }
 
-// TestStore_AtomicRewriteSurvivesPartial: the write-tmp-rename
-// dance leaves jobs.jsonl in the prior committed state if the
-// rewrite is interrupted. We can't easily simulate power loss
-// in a Go test, but we CAN verify that a successful Create
-// produces a clean .jsonl + no orphan .tmp on disk.
 func TestStore_AtomicRewriteSurvivesPartial(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "jobs.jsonl")
@@ -348,7 +327,6 @@ func TestStore_AtomicRewriteSurvivesPartial(t *testing.T) {
 	if err := s.Create(Job{Name: "x", Schedule: sched, Prompt: "y"}, CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	// After Create returns, no .tmp file should linger.
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		if strings.HasSuffix(e.Name(), ".tmp") || strings.Contains(e.Name(), ".tmp.") {

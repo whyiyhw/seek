@@ -11,11 +11,6 @@ import (
 	"github.com/whyiyhw/seek/internal/tools/bash"
 )
 
-// The lane composition cmd/seek mounts on every unattended lane (goal /
-// autopilot / SEEK_ACP_YOLO ACP, docs/prd/archive/feature-paseo-provider.md
-// §3.3): a YOLO policy (no human to ask) + the no-remote guard. Yolo
-// opens LOCAL edit/shell only — push/PR-class remote mutations stay
-// blocked, double-insuring the drive cards' own "never push" rule.
 func TestGuardedYoloBash_BlocksRemoteMutating(t *testing.T) {
 	p, err := permission.New(t.TempDir(), permission.PrefYolo)
 	if err != nil {
@@ -42,15 +37,6 @@ func TestGuardedYoloBash_BlocksRemoteMutating(t *testing.T) {
 	}
 }
 
-// The incident's regression guard (2026-11-19 v0.12.1): an ACP session
-// with a human present was told it was unattended. The lane-bound guard
-// must name the real lane and reach the model with the same Hint: shape
-// the permission deny path uses (c_ajza7r).
-//
-// c_wi7hzl moved acp's COMPILED posture to OFF, so this test now configures
-// the lane back on (the user-facing "keep the old strict behaviour"
-// switch) — the wording contract is what it pins, and the wording only
-// exists while the guard is mounted.
 func TestGuardedYoloBash_ACPRefusalNamesLane(t *testing.T) {
 	p, err := permission.New(t.TempDir(), permission.PrefYolo)
 	if err != nil {
@@ -84,11 +70,6 @@ func TestGuardedYoloBash_ACPRefusalNamesLane(t *testing.T) {
 	}
 }
 
-// c_wi7hzl's other half, at the tool level: with the shipped posture (no
-// config at all) the acp lane is NOT guarded, so a push reaches the
-// shell instead of the refusal. prove the mount point honours the
-// policy rather than the lane label alone — a `git push` in a non-repo
-// dir fails with git's own error, which is the proof the command RAN.
 func TestGuardedYoloBash_ACPUnguardedByDefault(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX exec smoke (the marker is git's own 'not a git repository')")
@@ -132,11 +113,8 @@ func TestGuardedYoloBash_AllowsLocal(t *testing.T) {
 	}
 	tool := bash.New(p).WithDeny(IsRemoteMutating)
 
-	// One representative local command executes end-to-end (proves
-	// non-matching commands pass through the guard to exec). The full
-	// allow list is asserted at pattern level in guard_test.go —
-	// actually running `go test` here would recurse, `git commit`
-	// would need repo scaffolding for no extra signal.
+	// Only pattern-level tests cover the rest of the allow list: actually
+	// running `go test` here would recurse.
 	raw, _ := json.Marshal(bash.Args{Command: "ls"})
 	out, err := tool.Execute(context.Background(), raw)
 	if err != nil {

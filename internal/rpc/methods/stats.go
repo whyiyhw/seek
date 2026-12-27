@@ -1,15 +1,7 @@
 package methods
 
-// The stats method set (W4.3 + v8 §4 pillar S): stats/cache and
-// stats/friction. The sketch's in-process source (cache.Tracker.
-// Cumulative()) doesn't exist in the serve process — §3.3's caveat: the
-// asset plane reads from disk. The persisted counterpart is the session
-// header's cumulative Usage (the same deepseek.Usage the tracker would
-// sum in-process, saved per turn by the writing seek subprocess), so
-// this family is a header-only read away the session store — cheap on
-// any transcript length. stats/friction (c_2i6sm6) instead folds the
-// message lines through internal/friction — a whole-file read, still
-// strictly read-only.
+// The serve process has no in-process cache tracker, so these stats are read
+// from the session store on disk, strictly read-only.
 
 import (
 	"context"
@@ -24,10 +16,8 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// Stats is the stats/* family over one sessions store, with the same
-// lazy-resolution pattern as Sessions (session.NewStore creates its
-// directory; wiring must stay side-effect-free, failures sticky
-// as -32603).
+// session.NewStore creates its directory, so the store resolves lazily to keep
+// wiring side-effect-free; failures are sticky as -32603.
 type Stats struct {
 	resolve func() (*session.Store, error)
 
@@ -98,26 +88,17 @@ func (s *Stats) resolveSID(sid string) (string, error) {
 	return infos[0].ID, nil
 }
 
-// stats/cache — the cumulative prefix-cache picture for one session:
-// every Usage field (what cache.Tracker.Cumulative() would have
-// returned in-process) plus the derived hit_ratio. sid 缺省 = the
-// sketch's "当前 session" mapped to its disk-side proxy: the most
-// recently updated session in the store. An empty store has no
-// current session and answers -32001 with the sid slot empty — the
-// structured data distinguishes it from an unknown-but-well-formed id.
+// An empty store has no current session and answers -32001 with the sid slot
+// empty — the structured data distinguishes it from an unknown-but-well-formed
+// id.
 
 type statsCacheResult struct {
 	SID      string         `json:"sid"`
 	Model    string         `json:"model"`
 	Usage    deepseek.Usage `json:"usage"`
 	HitRatio float64        `json:"hit_ratio"`
-	// CostUSD prices the cumulative Usage at the tier in effect at
-	// query time — an estimate, since the turns accrued across mixed
-	// tiers that the header doesn't record. Server-side by the web's
-	// "client never prices" rule (webfrontend_stream.go §2.5): rate
-	// cards live only in internal/pricing, the same cards as the CLI
-	// footer. Additive W4.5 field; result-field additions are
-	// contract-OK (the W4.3 memory.go precedent).
+	// CostUSD is an estimate: cumulative Usage priced at the query-time tier,
+	// since the header doesn't record the tiers of past turns.
 	CostUSD float64 `json:"cost_usd"`
 }
 
@@ -147,14 +128,9 @@ func (s *Stats) cache(ctx context.Context, params json.RawMessage) (any, error) 
 	}, nil
 }
 
-// stats/friction — the v8 §4 pillar-S fold: per-tool Calls / Errors /
-// Denied / Repeats plus session-level Turns / ToolCalls, derived purely
-// from the session's message lines (no state beyond the transcript; the
-// judgment criteria are owned by internal/friction). Same sid contract
-// as stats/cache, incl. the empty-default → newest proxy. Reads via
-// Load — the raw message lines, not a repaired view: Store.Repair is a
-// separate resume-time action, so orphan tool_calls tails are folded
-// exactly as they sit on disk.
+// Reads via Load — the raw message lines, not a repaired view: Store.Repair is
+// a separate resume-time action, so orphan tool_calls tails are folded exactly
+// as they sit on disk.
 
 type statsFrictionResult struct {
 	SID     string           `json:"sid"`
@@ -184,19 +160,8 @@ func (s *Stats) friction(ctx context.Context, params json.RawMessage) (any, erro
 	}, nil
 }
 
-// stats/trend — c_6xktw4: the cross-session trend the stats pane plots.
-// One point per recent session, OLDEST first so a line drawn left→right
-// reads as time. Folded from the same header read stats/cache uses
-// (Store.List decodes line 1 only), so the cost is O(N) header decodes
-// and never touches the message bodies.
-//
-// Boundaries the UI must survive:
-//   - empty store → {"points":[]} — an EMPTY SUCCESS, not -32001: "no
-//     history yet" is a normal state for a trend line, unlike a
-//     per-session read where there is no session to answer for.
-//   - one point  → a single point; a polyline needs two.
-// Per-file load errors are dropped silently, the session/list rule: one
-// corrupt header must not hide the whole trend.
+// Oldest first, header-only reads. An empty store is an empty success, not
+// -32001; corrupt files are dropped silently.
 
 const (
 	trendDefaultLimit = 20

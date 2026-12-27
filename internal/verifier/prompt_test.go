@@ -14,14 +14,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// This file pins the v8.md §8 ❌ clause for R2: the verifier's own
-// configuration (the judge system prompt) must NOT live anywhere the
-// core session can write. "Core 写得到的地方" = the repo working tree
-// (the write/edit tools' reach) and the SEEK_HOME state tree
-// (~/.seek/...). The prompt is a compile-time constant; this test
-// proves behaviourally that planting decoy prompt files in every
-// plausible core-writable location changes nothing on the wire.
-
 // judgeWire records what the (httptest) judge backend received.
 type judgeWire struct {
 	system string
@@ -63,11 +55,6 @@ func recordingJudgeServer(t *testing.T, wire *judgeWire) *httptest.Server {
 	return srv
 }
 
-// TestPrompt_NotOverridableByCoreWritablePaths: decoy prompt files
-// under SEEK_HOME and the working tree (every spot a core session
-// could plausibly plant an override) must not alter the system prompt
-// the judge session sends — the wire bytes must equal the compile-time
-// constant, byte for byte.
 func TestPrompt_NotOverridableByCoreWritablePaths(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("SEEK_HOME", home)
@@ -137,11 +124,6 @@ func TestPrompt_NotOverridableByCoreWritablePaths(t *testing.T) {
 	}
 }
 
-// TestPrompt_NoRuntimeOverrideSurface: the constructors expose no
-// prompt parameter at all — there is no argument through which a
-// caller (or a core session driving one) could inject a prompt. This
-// is a compile-time property; the test documents it by asserting the
-// only prompt in play is the exported constant.
 func TestPrompt_NoRuntimeOverrideSurface(t *testing.T) {
 	if strings.TrimSpace(SystemPrompt) == "" {
 		t.Fatal("SystemPrompt must be a non-empty compile-time constant")

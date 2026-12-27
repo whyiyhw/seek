@@ -9,11 +9,9 @@ import (
 	"strings"
 )
 
-// PATH can name a folder of the project: direnv, node_modules/.bin, a bin
-// folder. A program there is a project file, which the model can edit and a
-// cloned repository can bring along. What the model can start without a question
-// must neither be such a program nor find one: go looks up toolchains, compilers
-// and git by name, git looks up its filters.
+// PATH can name a project folder whose programs the model or a cloned repo
+// controls; anything run unasked must neither be such a program nor find one
+// (go and git look up helpers by name).
 
 // InProject reports whether PATH leads to a program that lies in the project
 // around dir, itself or through a link.
@@ -26,8 +24,6 @@ func InProject(program, dir string) bool {
 	return p.holds(filepath.Dir(path)) || p.holds(filepath.Dir(resolve(path)))
 }
 
-// OutsidePath returns env with a PATH that leaves out the folders in the
-// project around dir, and relative ones.
 func OutsidePath(env []string, dir string) []string {
 	p, sep := projectAround(dir), string(os.PathListSeparator)
 	var keep []string
@@ -44,10 +40,9 @@ func OutsidePath(env []string, dir string) []string {
 	return append(env, "PATH="+strings.Join(keep, sep)) // the last entry wins
 }
 
-// Git is exec.CommandContext for the git calls that nobody is asked about. It
-// runs in dir, or in the current folder when dir is empty. The home folder and
-// the top of a disk are no projects: Scoop and per-user installs keep git there,
-// and a model working there can edit ~/.gitconfig, so refusing would not help.
+// Git is exec.CommandContext for git calls nobody is asked about, run in dir
+// or the current folder. Home and disk roots are not treated as projects,
+// since per-user installs keep git there.
 func Git(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir

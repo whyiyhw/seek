@@ -18,14 +18,9 @@ import (
 const maxBinarySize = 128 << 20
 
 // extractBinary reads an archive (tar.gz, tgz, or zip — chosen from
-// archiveName's extension) and writes the first entry whose basename
-// matches wantName (case-insensitive) to dstPath. dstPath is created
-// with mode 0o755 on Unix; on Windows the mode is ignored.
-//
-// Why basename matching: GoReleaser archives flatten to a single
-// "seek" / "seek.exe" file at archive root, sometimes alongside
-// README.md and LICENSE. We never want README.md as the target, so
-// we filter on basename — directory traversal is irrelevant.
+// archiveName's extension) and writes the first entry whose basename matches
+// wantName (case-insensitive) to dstPath. dstPath is created with mode 0o755
+// on Unix; on Windows the mode is ignored.
 func extractBinary(archive io.Reader, archiveName, wantName, dstPath string) error {
 	lower := strings.ToLower(archiveName)
 	switch {
@@ -103,10 +98,9 @@ func extractZip(r io.Reader, wantName, dstPath string) error {
 	return fmt.Errorf("upgrade: %q not found in zip", wantName)
 }
 
-// writeBinary copies r to dstPath as a fresh file with executable
-// permissions. Refuses if r exceeds maxBinarySize (signaled by the
-// LimitReader returning maxBinarySize+1 bytes). dstPath must NOT
-// already exist — caller picks a fresh temp name.
+// Refuses if r exceeds maxBinarySize (signaled by the LimitReader returning
+// maxBinarySize+1 bytes). dstPath must NOT already exist — caller picks a
+// fresh temp name.
 func writeBinary(r io.Reader, dstPath string) error {
 	f, err := os.OpenFile(dstPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o755)
 	if err != nil {

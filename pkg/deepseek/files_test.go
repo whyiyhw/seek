@@ -13,10 +13,6 @@ import (
 	"time"
 )
 
-// filesServer mimics the Files API at /files and counts requests so
-// retry-once behaviour is observable. Script semantics match
-// asrServer / searchServer: each handler runs once in order, the last
-// repeats.
 func filesServer(t *testing.T, script ...http.HandlerFunc) (*httptest.Server, *int32) {
 	t.Helper()
 	var n int32
@@ -45,10 +41,8 @@ type uploadPart struct {
 	data     []byte
 }
 
-// readUploadParts walks the RAW part stream in wire order. This — not
-// r.FormFile, which loses ordering — is the authority for F1's
-// load-bearing constraint: the `purpose` field part must precede the
-// `file` part or the API 400s (PRD §1.2).
+// Reads the raw parts because r.FormFile loses order, and the API 400s unless
+// `purpose` precedes `file`.
 func readUploadParts(t *testing.T, r *http.Request) []uploadPart {
 	t.Helper()
 	mr, err := r.MultipartReader()
@@ -89,11 +83,6 @@ func writeFileObjectJSON(w http.ResponseWriter) {
 	}`))
 }
 
-// TestUploadFile_MultipartFieldOrder is F1's transport acceptance: the
-// multipart body has exactly two parts, `purpose` first (a plain field,
-// no filename) then `file` (carrying filename + bytes), and the 200
-// body decodes into FileObject with the parse output (page_count) that
-// F3's per-page billing keys off.
 func TestUploadFile_MultipartFieldOrder(t *testing.T) {
 	doc := []byte("%PDF-1.7 fake report body")
 	srv, n := filesServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -211,10 +200,6 @@ func TestUploadFile_RetriesOnceThenGivesUp(t *testing.T) {
 	}
 }
 
-// TestUploadFile_ContextCanceled is the ctx.Done path (AGENTS.md
-// "Testing": any ctx-aware function gets one). Same drain-then-park
-// dance as TestASR_ContextCanceled — see that test's comment for why
-// the body MUST be drained before parking on srv.Close().
 func TestUploadFile_ContextCanceled(t *testing.T) {
 	srv, n := filesServer(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -261,10 +246,8 @@ func TestUploadFile_BadJSONResponse(t *testing.T) {
 
 func TestUploadFile_RequestValidation(t *testing.T) {
 	t.Parallel()
-	// The boundary sub-test pushes a real 100 MiB body through, so the
-	// handler drains before responding — an unread body makes the
-	// server's post-handler close race the client's write (same
-	// discipline as TestASR_ContextCanceled's comment).
+	// The handler drains the 100 MiB body before responding, or the server's
+	// close races the client's write.
 	srv, _ := filesServer(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		writeFileObjectJSON(w)
@@ -310,13 +293,7 @@ func TestUploadFile_MissingAPIKey(t *testing.T) {
 	}
 }
 
-// TestChatRequest_TextOnly_Bytes is F1's byte-equivalence guard at
-// REQUEST level: a text-only request must serialise to exactly the
-// pre-files bytes — this is what becomes prompt tokens and what
-// DeepSeek's prefix cache keys on (PRD D-F6; message-level half of the
-// guard lives in TestMessageWire_TextOnly_Bytes, which predates F1 and
-// must stay green untouched). Any drift here needs a deliberate
-// migration story.
+// Text-only requests must keep their exact bytes (DeepSeek prefix cache).
 func TestChatRequest_TextOnly_Bytes(t *testing.T) {
 	req := &ChatRequest{
 		Model: ModelV41Flash,
@@ -342,10 +319,6 @@ func TestChatRequest_TextOnly_Bytes(t *testing.T) {
 	}
 }
 
-// TestMessage_SessionForm_Bytes_Files pins the session/transcript
-// form: text-only messages omit `files` entirely (old JSONL lines stay
-// byte-identical), and file parts ride the sibling field with the
-// string content untouched.
 func TestMessage_SessionForm_Bytes_Files(t *testing.T) {
 	got, err := json.Marshal(Message{Role: RoleUser, Content: "hi"})
 	if err != nil {
@@ -369,10 +342,6 @@ func TestMessage_SessionForm_Bytes_Files(t *testing.T) {
 	}
 }
 
-// TestChatRequest_WireForm_Files is F1's wire acceptance: file-bearing
-// user messages render array-form content whose file parts are
-// {"type":"file","file_id":…} blocks standing alongside text and
-// image_url parts, and nothing session-shaped leaks.
 func TestChatRequest_WireForm_Files(t *testing.T) {
 	req := &ChatRequest{
 		Model: ModelV41Flash,
@@ -429,10 +398,6 @@ func TestChatRequest_WireForm_Files(t *testing.T) {
 	if _, leak := parts[2]["asset"]; leak {
 		t.Errorf("file part leaked asset ref: %v", parts[2])
 	}
-	// Persistence-only fields must never cross the API boundary — that
-	// now includes the parse-observation pair (pages / pages_est, card
-	// c_y2akdi): the wire form is {"type":"file","file_id":…} and the
-	// claimed page count stays a transcript-side record.
 	for _, banned := range []string{`"files"`, `"asset"`, `"predicted_next"`, `"pages"`, `"pages_est"`} {
 		if strings.Contains(string(buf), banned) {
 			t.Errorf("wire form leaked %s: %s", banned, buf)
@@ -440,11 +405,6 @@ func TestChatRequest_WireForm_Files(t *testing.T) {
 	}
 }
 
-// TestChatRequest_UnresolvedFileErrors: an Asset-only part at wire
-// time means the caller skipped ResolveFiles — the request must fail
-// loudly instead of silently dropping a document the user attached.
-// (ResolveFiles itself lands with F4; the guard rides along from day
-// one so F4 can't ship without it.)
 func TestChatRequest_UnresolvedFileErrors(t *testing.T) {
 	req := &ChatRequest{
 		Model:    ModelV41Flash,

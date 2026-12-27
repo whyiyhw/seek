@@ -120,10 +120,6 @@ func TestExecute_RunInBackground_WorktreeRefused(t *testing.T) {
 	}
 }
 
-// TestExecute_Background_CompletionNoticeFlowsToManagerInbox: after
-// the runner finishes, the Manager's notice inbox holds the
-// background-done wire format the Notifier will deliver — the tool
-// layer hands lifecycle ownership to the Manager correctly.
 func TestExecute_Background_CompletionNoticeFlowsToManagerInbox(t *testing.T) {
 	release := make(chan struct{})
 	tl, mgr := newBgTool(t, release)
@@ -157,11 +153,6 @@ func TestExecute_Background_CompletionNoticeFlowsToManagerInbox(t *testing.T) {
 	}
 }
 
-// TestSchema_RunInBackgroundFieldPresent: the schema exposes the
-// field (appended at the END of properties — one-time prefix-cache
-// invalidation, 柱 K D9 precedent) and it decodes through the strict
-// path. Default absence = false = sync path (pinned by the untouched
-// sync tests in agent_test.go).
 func TestSchema_RunInBackgroundFieldPresent(t *testing.T) {
 	var sch struct {
 		Properties map[string]json.RawMessage `json:"properties"`

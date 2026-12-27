@@ -6,14 +6,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/agent"
 )
 
-// Tests in this file pin the Plan/Yolo/Ask mode-machine contracts that
-// the v0.3.x review flagged (E1, E6) — none of these are tested
-// elsewhere, and a regression in any one of them silently corrupts
-// the status bar ("PLAN" without ":ANALYZE", or "PLAN:EXEC" on a
-// brand-new conversation) without breaking compile or any existing
-// assertion. The review found this by reading; these tests make sure
-// the next regression breaks `go test` instead.
-
 // substateHostRecorder captures SetPlanSubstate callback firings so
 // tests can assert host notifications, not just in-model state.
 type substateHostRecorder struct {
@@ -24,14 +16,6 @@ func (r *substateHostRecorder) capture() func(string) {
 	return func(s string) { r.calls = append(r.calls, s) }
 }
 
-// --- cycleMode (Shift+Tab) ----------------------------------------------
-
-// TestCycleMode_AskToPlanSetsAnalyzeSubstate pins the entry contract:
-// Shift+Tab from Ask into Plan must set PlanSubstate="analyze" AND
-// fire the SetPlanSubstate host callback. The review found cycleMode
-// previously updated Plan=true but left PlanSubstate empty — the
-// status bar rendered bare "PLAN" instead of "PLAN:ANALYZE" and any
-// host-side reminder logic gated on substate wouldn't fire.
 func TestCycleMode_AskToPlanSetsAnalyzeSubstate(t *testing.T) {
 	t.Parallel()
 
@@ -55,10 +39,6 @@ func TestCycleMode_AskToPlanSetsAnalyzeSubstate(t *testing.T) {
 	}
 }
 
-// TestCycleMode_PlanToYoloClearsSubstate pins the exit-via-Yolo
-// contract: cycling Plan → Yolo must clear PlanSubstate so a stale
-// "analyze"/"execute" value doesn't leak into Yolo mode (where the
-// substate is meaningless) or into the next Ask → Plan transition.
 func TestCycleMode_PlanToYoloClearsSubstate(t *testing.T) {
 	t.Parallel()
 
@@ -86,10 +66,6 @@ func TestCycleMode_PlanToYoloClearsSubstate(t *testing.T) {
 	}
 }
 
-// TestCycleMode_YoloToAskClearsSubstate covers the wrap-around case:
-// Yolo → Ask transitions through code that previously may have left
-// a stale PlanSubstate behind. The substate has no meaning outside
-// Plan; any non-empty value here is a leak.
 func TestCycleMode_YoloToAskClearsSubstate(t *testing.T) {
 	t.Parallel()
 
@@ -116,10 +92,6 @@ func TestCycleMode_YoloToAskClearsSubstate(t *testing.T) {
 	}
 }
 
-// TestCycleMode_NilHostCallbackTolerated checks the cycle still
-// completes (in-model state still flips) when the host hasn't wired
-// SetPlanSubstate — e.g. tests, ephemeral runs, third-party hosts.
-// A nil-callback NPE here would be a regression.
 func TestCycleMode_NilHostCallbackTolerated(t *testing.T) {
 	t.Parallel()
 
@@ -138,12 +110,6 @@ func TestCycleMode_NilHostCallbackTolerated(t *testing.T) {
 	}
 }
 
-// --- cmdPlan (/plan toggle) ---------------------------------------------
-
-// TestCmdPlan_EntryStartsInAnalyze pins the /plan toggle contract:
-// entering plan mode via /plan starts in the "analyze" substate
-// (PRD §2.1). The propose tool's PlanProposalApproved flips it to
-// "execute"; user-toggling /plan again exits cleanly.
 func TestCmdPlan_EntryStartsInAnalyze(t *testing.T) {
 	t.Parallel()
 
@@ -160,10 +126,6 @@ func TestCmdPlan_EntryStartsInAnalyze(t *testing.T) {
 	}
 }
 
-// TestCmdPlan_ExitClearsSubstate is the symmetry test: toggling /plan
-// OFF while in analyze/execute must clear the substate. A leftover
-// substate after exit would re-enter Plan with a stale value the
-// next time the user toggled /plan back on.
 func TestCmdPlan_ExitClearsSubstate(t *testing.T) {
 	t.Parallel()
 
@@ -181,12 +143,6 @@ func TestCmdPlan_ExitClearsSubstate(t *testing.T) {
 	}
 }
 
-// --- cmdNew (/clear) resets PlanSubstate --------------------------------
-
-// TestCmdNew_ResetsPlanSubstate pins review finding E6: /clear must
-// scrub PlanSubstate. Before the fix, /clear in PLAN:EXECUTE left the
-// new (empty) session reading PLAN:EXEC in the status bar even though
-// no plan had been proposed.
 func TestCmdNew_ResetsPlanSubstate(t *testing.T) {
 	t.Parallel()
 

@@ -74,13 +74,6 @@ func TestUnknownKind(t *testing.T) {
 	}
 }
 
-// --- ModeAsk + askFn paths ------------------------------------------
-//
-// The interactive approval flow is the production path used by every
-// TUI session that isn't --yolo. Pre-this-commit it was 0% covered:
-// SetAskFn never called by any test, so denial attribution / fallback
-// behaviour / safe-action skipping were all untested guesses.
-
 func TestModeAsk_AllowsWhenAskFnReturnsTrue(t *testing.T) {
 	p, _ := New(t.TempDir(), PrefAsk)
 	var (
@@ -148,8 +141,6 @@ func TestModeAsk_SafeActionsBypassAskFn(t *testing.T) {
 	}
 }
 
-// --- SetMode runtime transitions ------------------------------------
-
 func TestSetMode_TransitionFromAskToYoloTakesEffectImmediately(t *testing.T) {
 	// /yolo in the TUI uses SetMode for live policy updates. The
 	// next Check after the flip must see the new mode without any
@@ -180,10 +171,7 @@ func TestSetMode_TransitionFromAskToYoloTakesEffectImmediately(t *testing.T) {
 }
 
 func TestSetMode_NilPolicySafe(t *testing.T) {
-	// Defensive: every public method on *Policy guards against nil
-	// receivers. A test that exercises this catches future refactors
-	// that accidentally remove the guard (or worse, introduce a
-	// dependency on Policy being non-nil).
+	// Every *Policy method must tolerate a nil receiver.
 	var p *Policy
 	p.SetPref(PrefYolo)
 	p.SetAskFn(func(_ Action) bool { return true })
@@ -199,19 +187,9 @@ func TestSetMode_NilPolicySafe(t *testing.T) {
 	}
 }
 
-// --- Concurrent Check -----------------------------------------------
-
 func TestCheck_ConcurrentCallsRaceFree(t *testing.T) {
-	// Dispatch runs tool goroutines concurrently (partitioned batches),
-	// so N tools in flight means N concurrent Check calls — each
-	// possibly blocking in askFn, which the TUI serialises through its
-	// single armed listener. This contract was pinned back when
-	// dispatch was still sequential, which is exactly why landing
-	// parallelism found "policy is already safe" instead of a mutex
-	// retrofit.
-	//
-	// Mixes reads (Check/Mode/Yolo) and writes (SetMode) to stress
-	// the mode field specifically.
+	// Dispatch runs tools concurrently, so N calls may be in Check, each
+	// possibly blocked in askFn.
 	p, _ := New(t.TempDir(), PrefYolo)
 	p.SetAskFn(func(_ Action) bool { return true })
 
@@ -237,10 +215,6 @@ func TestCheck_ConcurrentCallsRaceFree(t *testing.T) {
 	wg.Wait()
 }
 
-// --- Symlink resolution (security) ------------------------------------
-//
-// permission.isWithin now resolves symlinks (filepath.EvalSymlinks) so a
-// symlink INSIDE cwd that points OUTSIDE cwd is correctly caught.
 func TestIsWithin_SymlinkInsideCWDPointingOutsideIsDenied(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
@@ -256,15 +230,8 @@ func TestIsWithin_SymlinkInsideCWDPointingOutsideIsDenied(t *testing.T) {
 	}
 }
 
-// Relative paths under a symlinked CWD must not be denied as "outside".
-//
-// macOS /tmp → /private/tmp: a shell launched inside a symlinked dir
-// exports PWD in logical (symlinked) form, and os.Getwd prefers PWD —
-// so filepath.Abs lands relative targets on the logical prefix while
-// the root side resolves to the physical form. Rel() across the two
-// bases says "outside" and every in-CWD relative write/read is denied
-// (hit in the wild under /tmp; the model self-healed by switching to
-// an absolute path, costing one wasted round-trip).
+// macOS /tmp → /private/tmp: os.Getwd prefers the logical $PWD, so abs and
+// resolved paths can diverge.
 func TestIsWithin_RelativePathUnderSymlinkedCWD(t *testing.T) {
 	phys := t.TempDir()
 	linkParent := t.TempDir()
@@ -276,10 +243,7 @@ func TestIsWithin_RelativePathUnderSymlinkedCWD(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Emulate the launch environment: process CWD inside the symlinked
-	// path, PWD exported in logical form (what os.Getwd prefers over
-	// the syscall result). The policy sees the same logical path a real
-	// seek startup would capture via os.Getwd.
+	// os.Getwd prefers $PWD, which is logical (symlinked) at a real launch.
 	t.Setenv("PWD", link)
 	t.Chdir(link)
 
@@ -309,11 +273,6 @@ func TestIsWithin_RelativePathUnderSymlinkedCWD(t *testing.T) {
 		}
 	})
 }
-
-// --- WorkflowPlanAnalyze tests --------------------------------------
-// These exercise the workflow gate's read-only constraints. The pref
-// axis is held at PrefAsk to isolate workflow behaviour from pref
-// (see TestWorkflowAnalyze_TrumpsYoloPref for the cross-axis case).
 
 func newPlanAnalyze(t *testing.T, root string) *Policy {
 	t.Helper()
@@ -407,11 +366,6 @@ func TestPlan_Method(t *testing.T) {
 		t.Errorf("Workflow() = %v, want WorkflowPlanAnalyze", p.Workflow())
 	}
 }
-
-// --- Cross-axis matrix (PRD §6.1) -----------------------------------
-// Workflow trumps pref where workflow imposes a hard constraint.
-// PrefYolo + WorkflowPlanAnalyze MUST still be read-only — that's the
-// load-bearing invariant of plan mode existing at all.
 
 func TestWorkflowAnalyze_TrumpsYoloPref(t *testing.T) {
 	root := t.TempDir()

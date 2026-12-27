@@ -47,10 +47,6 @@ func twoQuestionBatch() []askuser.Question {
 	}
 }
 
-// TestHandleBatchKey_AdvancesThroughQuestions is the happy-path
-// pin: pick Q1 → state advances to Q2 → pick Q2 → reply fires
-// with both answers in order. The shared per-question state
-// (cursor/selected) is reset between questions.
 func TestHandleBatchKey_AdvancesThroughQuestions(t *testing.T) {
 	m, reply := armBatch(t, twoQuestionBatch())
 
@@ -99,18 +95,8 @@ func TestHandleBatchKey_AdvancesThroughQuestions(t *testing.T) {
 	}
 }
 
-// TestHandleKey_BatchSingleSelect_NonFirstOption is the regression pin
-// for the "only the first option works" bug. In a batch picker,
-// choosing any option that requires navigating off row 0 must register.
-//
-// Crucially it drives keys through the REAL router (handleKey), NOT
-// handleBatchKey directly — the bug lived in the router's
-// pendingBatch-vs-pendingQuestion precedence plus a transient
-// pendingQuestion that leaked between keys. The older tests call
-// handleBatchKey directly, which rebuilds the faux request every call
-// and never exercises the route, so they stayed green while the real
-// app dropped the answer. Pressing ↓ then Enter must land on 'vue', not
-// vanish into an orphaned channel.
+// Keys must go through the real router (handleKey): calling handleBatchKey
+// directly skips the pendingBatch-vs-pendingQuestion precedence.
 func TestHandleKey_BatchSingleSelect_NonFirstOption(t *testing.T) {
 	m, reply := armBatch(t, twoQuestionBatch())
 
@@ -146,11 +132,6 @@ func TestHandleKey_BatchSingleSelect_NonFirstOption(t *testing.T) {
 	}
 }
 
-// TestHandleBatchKey_EscMidBatch_PreservesPriorAnswers covers the
-// load-bearing PRD §3.3 cancel contract: Esc on Q2 keeps Q1's
-// real answer and pads Q2..N as Cancelled, then fires the
-// reply (doesn't keep prompting for already-given-up
-// questions).
 func TestHandleBatchKey_EscMidBatch_PreservesPriorAnswers(t *testing.T) {
 	qs := []askuser.Question{
 		twoQuestionBatch()[0],
@@ -199,10 +180,6 @@ func TestHandleBatchKey_EscMidBatch_PreservesPriorAnswers(t *testing.T) {
 	}
 }
 
-// TestHandleBatchKey_SingleQuestionBatchDegrades verifies that a
-// 1-element batch behaves identically to a v1 single picker —
-// Enter on the cursor accepts and the reply fires with one
-// answer.
 func TestHandleBatchKey_SingleQuestionBatchDegrades(t *testing.T) {
 	qs := []askuser.Question{twoQuestionBatch()[0]}
 	m, reply := armBatch(t, qs)
@@ -226,18 +203,12 @@ func TestHandleBatchKey_SingleQuestionBatchDegrades(t *testing.T) {
 	}
 }
 
-// TestRenderBatchStack_ProgressHeader pins the "N of M" progress
-// header that distinguishes multi-question batches from a single
-// picker. Single-question batches must NOT show the header
-// (UX-degrades to v1 look exactly).
 func TestRenderBatchStack_ProgressHeader(t *testing.T) {
-	// Single question — no header.
 	m, _ := armBatch(t, []askuser.Question{twoQuestionBatch()[0]})
 	if strings.Contains(m.renderBatchStack(), "of 1") || strings.Contains(m.renderBatchStack(), "questions") {
 		t.Errorf("single-question batch should NOT show 'N of M' header; got:\n%s", m.renderBatchStack())
 	}
 
-	// Two questions — header present.
 	m2, _ := armBatch(t, twoQuestionBatch())
 	out := m2.renderBatchStack()
 	if !strings.Contains(out, "2 question") {
@@ -248,11 +219,6 @@ func TestRenderBatchStack_ProgressHeader(t *testing.T) {
 	}
 }
 
-// TestRenderBatchStack_HeaderFieldUsedForTopic verifies the v2
-// `header` field flows into the per-question chip label. Without
-// it, the renderer falls back to "Question N" which is the right
-// behavior for questions without headers but should be overridden
-// when one is provided.
 func TestRenderBatchStack_HeaderFieldUsedForTopic(t *testing.T) {
 	m, _ := armBatch(t, twoQuestionBatch())
 	out := m.renderBatchStack()
@@ -265,13 +231,8 @@ func TestRenderBatchStack_HeaderFieldUsedForTopic(t *testing.T) {
 	}
 }
 
-// TestRenderBatchStack_AnsweredSummary verifies the dim summary
-// line for already-answered questions shows the chosen option
-// label (not raw ID), which is what users read to remember
-// what they picked.
 func TestRenderBatchStack_AnsweredSummary(t *testing.T) {
 	m, _ := armBatch(t, twoQuestionBatch())
-	// Simulate Q1 answered with "react".
 	m.pendingBatchAnswers = []askuser.Answer{{ChosenIDs: []string{"react"}}}
 	m.pendingBatchIdx = 1
 	out := m.renderBatchStack()
@@ -316,8 +277,6 @@ func ptrModel(updated tea.Model) *Model {
 	return &m
 }
 
-// --- preview rendering tests --------------------------------------
-
 // TestTruncatePreview_LineLimit pins the vertical bound — at most
 // previewMaxLines (12) lines rendered, with "[truncated]" appended.
 func TestTruncatePreview_LineLimit(t *testing.T) {
@@ -342,7 +301,6 @@ func TestTruncatePreview_ColumnLimit(t *testing.T) {
 	got := truncatePreview(long, previewMaxLines, previewMaxCols)
 	got = stripAnsi(got)
 	lines := strings.Split(got, "\n")
-	// First line should be exactly previewMaxCols chars.
 	if firstLine := lines[0]; len([]rune(firstLine)) != previewMaxCols {
 		t.Errorf("first line rune-length = %d, want %d", len([]rune(firstLine)), previewMaxCols)
 	}
@@ -369,10 +327,6 @@ func TestTruncatePreview_Empty(t *testing.T) {
 	}
 }
 
-// TestTruncatePreview_PreservesMultibyteRunes verifies CJK / box-
-// drawing characters get treated as 1 rune each (not 3 bytes).
-// Without rune-aware slicing, "中" would consume 3 of the 80-col
-// budget and could get sliced mid-byte producing invalid UTF-8.
 func TestTruncatePreview_PreservesMultibyteRunes(t *testing.T) {
 	// 100 CJK chars — 100 runes, 300 bytes.
 	preview := strings.Repeat("中", 100)
@@ -450,10 +404,6 @@ func TestRenderUserQuestion_NoPreviewBlockWhenOptionHasNone(t *testing.T) {
 	m.width = 200
 
 	out := stripAnsi(m.renderUserQuestion())
-	// Picker should render; no "border line" artifacts from an
-	// empty preview box would've showed up via ─ chars in the
-	// border (NormalBorder has ─ and │). Confirm picker text is
-	// present and nothing else unexpected.
 	if !strings.Contains(out, "Pick") {
 		t.Errorf("picker header missing: %s", out)
 	}

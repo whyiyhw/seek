@@ -1,12 +1,7 @@
 package servecli
 
-// settings/models — the settings panel's dropdown menu, and the ONLY
-// place the page learns which model ids exist (c_o4v4h7). The table is
-// modelcap's curated lane menu (itself built from pricing's one
-// catalogue slice), filtered to lanes with a credential present. No
-// second model table anywhere: the page renders what this returns, the
-// ACP dropdown renders the same modelcap rows, and a lane that gains a
-// model gains it on both surfaces at once.
+// The page's only source of model ids is modelcap's lane menu; keep no second
+// model table.
 
 import (
 	"github.com/whyiyhw/seek/internal/config"

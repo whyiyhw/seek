@@ -108,10 +108,6 @@ func TestDedup_DifferentStepsStillShowsPicker(t *testing.T) {
 }
 
 func TestDedup_NoCheckerSinkAlwaysShowsPicker(t *testing.T) {
-	// A Sink that does NOT implement DuplicateChecker should never
-	// trigger the short-circuit even if the model re-proposes
-	// verbatim — the propose tool can't know there's a duplicate
-	// without help from the host.
 	askCount := 0
 	p := auser.New(auser.ModeAsk)
 	p.SetAskFn(func(auser.Question) auser.Answer {

@@ -105,11 +105,10 @@ func TestBash_Background_IgnoresTurnCtx(t *testing.T) {
 	}
 }
 
-// Killing a background job terminates the process group. Process-kill
-// correctness (group + escaped grandchildren) is covered by the
+// Process-kill correctness (group + escaped grandchildren) is covered by the
 // foreground TestBash_Timeout_* tests, which exercise the same
-// killProcessGroup; here we assert the bash↔manager wiring marks it
-// killed and the wait goroutine winds down without leaking.
+// killProcessGroup; here we assert the bash↔manager wiring marks it killed and
+// the wait goroutine winds down without leaking.
 func TestBash_Background_Kill(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX-only smoke")

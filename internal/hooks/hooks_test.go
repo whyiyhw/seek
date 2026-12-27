@@ -10,8 +10,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// ----- Fakes (one per interface; compose by embedding for multi-slot) -----
-
 type prePromptFake struct {
 	out    PrePromptOut
 	err    error
@@ -69,8 +67,6 @@ func (f *sessionStartFake) OnSessionStart(_ context.Context, _ SessionStartEvent
 type sessionEndFake struct{ calls int }
 
 func (f *sessionEndFake) OnSessionEnd(_ context.Context, _ SessionEndEvent) { f.calls++ }
-
-// ----- P3 observer fakes (orchestration §6 D15) -----
 
 type subagentStartFake struct {
 	calls  int
@@ -153,8 +149,6 @@ type panickingStopObserver struct{}
 func (panickingStopObserver) OnStop(_ context.Context, _ StopEvent) {
 	panic("boom-stop")
 }
-
-// ----- Tests -----
 
 func TestRegistry_NilReceiverIsSafe(t *testing.T) {
 	var r *Registry
@@ -387,12 +381,6 @@ func TestStack_OrderMatchesRegistration(t *testing.T) {
 	}
 }
 
-// ----- P3 observer dispatch (orchestration §6 D15) -----
-
-// TestP3Observers_TriggeredAndNot: every new point fires its own slot
-// exactly once with the event verbatim, and does NOT fire any other
-// slot's observers (an allInOneFake registered alongside would catch
-// cross-slot leakage).
 func TestP3Observers_TriggeredAndNot(t *testing.T) {
 	cases := []struct {
 		name   string

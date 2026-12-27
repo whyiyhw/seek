@@ -14,12 +14,6 @@ import (
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
-// fakeGit is a recording stub that lets tests script git command
-// responses by invocation order. Each call pops the next response
-// off the queue; running off the end fails the test with the args
-// that surprised it. Args of each call are kept in `calls` so
-// assertions can verify the exact sequence + flags the manager
-// emitted.
 type fakeGit struct {
 	mu    sync.Mutex
 	queue []fakeGitResp
@@ -228,7 +222,6 @@ func TestCleanup_CleanPath(t *testing.T) {
 	if res.Changes != 0 {
 		t.Errorf("Changes = %d, want 0 on clean path", res.Changes)
 	}
-	// active map drained.
 	if got := len(mgr.List()); got != 0 {
 		t.Errorf("active not drained after clean Cleanup: %d", got)
 	}
@@ -305,10 +298,6 @@ func TestCleanup_DirtyDiscard(t *testing.T) {
 	}
 }
 
-// TestCleanup_DiscardStashFailureAborts: if the rescue stash
-// fails, Cleanup MUST abort BEFORE the reset/remove so the dirty
-// content is preserved on disk. The user can recover by inspecting
-// the worktree directory.
 func TestCleanup_DiscardStashFailureAborts(t *testing.T) {
 	fg := (&fakeGit{}).
 		push("abc\n", "", nil).
@@ -388,7 +377,6 @@ func TestPruneDiscarded_OnlyRemovesOld(t *testing.T) {
 	if n != 1 {
 		t.Errorf("PruneDiscarded count = %d, want 1", n)
 	}
-	// Verify the update-ref call targeted the OLD ref name.
 	deleteCall := fg.argsAt(t, 1)
 	if deleteCall[0] != "update-ref" || deleteCall[1] != "-d" {
 		t.Errorf("expected `update-ref -d`, got %v", deleteCall)
@@ -398,10 +386,6 @@ func TestPruneDiscarded_OnlyRemovesOld(t *testing.T) {
 	}
 }
 
-// TestPruneDiscarded_SkipsMalformedRefName: a ref name that
-// doesn't match the YYYYMMDD-HHMMSS shape is left alone. This
-// matters because a future schema bump or manual ref pollution
-// shouldn't crash GC.
 func TestPruneDiscarded_SkipsMalformedRefName(t *testing.T) {
 	refsOut := "refs/seek/discarded/not-a-timestamp\nrefs/seek/discarded/20200101-000000\n"
 	fg := (&fakeGit{}).
@@ -441,12 +425,6 @@ func TestPruneDiscarded_ZeroDurationPrunesEverything(t *testing.T) {
 	}
 }
 
-// TestListFromDisk_FiltersSeekManaged: `git worktree list
-// --porcelain` returns the main repo + every worktree git knows
-// about. ListFromDisk must filter to only those rooted under
-// ~/.seek/projects/<pid>/worktrees/ — leaving the user's main
-// repo + their own manually-created worktrees out of the
-// /worktrees panel.
 func TestListFromDisk_FiltersSeekManaged(t *testing.T) {
 	_ = withTestHome(t)
 	root := t.TempDir()
@@ -526,10 +504,8 @@ func TestListFromDisk_ParsesBranchAndBase(t *testing.T) {
 	}
 }
 
-// TestListFromDisk_NormalizesForwardSlashes: Git for Windows often
-// emits forward slashes in `git worktree list --porcelain` while
-// seekRoot uses filepath.Separator. Without normalization the
-// prefix filter misses every seek-managed worktree on Windows.
+// Git for Windows often emits forward slashes in `git worktree list
+// --porcelain`.
 func TestListFromDisk_NormalizesForwardSlashes(t *testing.T) {
 	_ = withTestHome(t)
 	root := t.TempDir()
@@ -570,13 +546,6 @@ func TestListFromDisk_GitFailureSurfaced(t *testing.T) {
 	}
 }
 
-// buildPorcelainOutput constructs git worktree list --porcelain
-// output for the given paths. Each entry gets a stable
-// HEAD sha + a synthetic branch name; the exact values don't
-// matter for filter testing. `mainPath` (when matching a path
-// in the list) gets the "refs/heads/main" branch so test
-// readers can immediately spot which entry is the project root
-// versus a worktree.
 func buildPorcelainOutput(t *testing.T, mainPath string, wtPaths []string) string {
 	t.Helper()
 	var sb strings.Builder
@@ -593,10 +562,6 @@ func buildPorcelainOutput(t *testing.T, mainPath string, wtPaths []string) strin
 	return sb.String()
 }
 
-// newTestManagerWithRoot is like newTestManager but pins the
-// project root to a caller-supplied path. Used by ListFromDisk
-// tests so the porcelain `worktree <root>` filter line matches
-// the same root the Manager filters against.
 func newTestManagerWithRoot(t *testing.T, fg *fakeGit, root string) *Manager {
 	t.Helper()
 	mgr, err := NewManager(root)
@@ -624,8 +589,6 @@ func slicesEqualAnyOrder(a, b []string) bool {
 	return true
 }
 
-// --- PruneOrphans (age-based orphan fallback, 2026-11-14 incident) ---
-
 // orphanRef builds a refs/seek/worktrees/<id> name whose ID embeds
 // a creation timestamp `age` in the past (same shape newID emits).
 func orphanRef(age time.Duration) (ref, id string) {
@@ -643,10 +606,6 @@ func logCapture(t *testing.T) (func(string, ...any), *strings.Builder) {
 	}, &buf
 }
 
-// TestPruneOrphans_CollectsOverAgeUnmarked: THE incident shape —
-// an unmarked ref from a dead session, past the age threshold,
-// branch fully merged. The full sequence runs: merge-base guard →
-// worktree remove → (no branch on disk) → update-ref -d. Count=1.
 func TestPruneOrphans_CollectsOverAgeUnmarked(t *testing.T) {
 	ref, _ := orphanRef(30 * 24 * time.Hour) // 30 days old, no marker
 	fg := (&fakeGit{}).
@@ -776,10 +735,6 @@ func TestPruneOrphans_MalformedRefSkipped(t *testing.T) {
 	}
 }
 
-// TestPruneOrphans_RemoveRefusedWithDirSkips: `git worktree
-// remove` (no --force) refuses a dirty/locked tree. With the
-// directory still on disk the whole entry is skipped — no branch
-// deletion, no ref deletion, reason logged.
 func TestPruneOrphans_RemoveRefusedWithDirSkips(t *testing.T) {
 	ref, id := orphanRef(30 * 24 * time.Hour)
 	fg := (&fakeGit{}).
@@ -835,10 +790,8 @@ func TestPruneOrphans_DirGoneStillCollects(t *testing.T) {
 	}
 }
 
-// TestPruneOrphans_DeletesBranchWhenPresent: the auto-generated
-// seek/wt/<id> branch is verified then deleted (best-effort,
-// after the worktree remove so git doesn't refuse a checked-out
-// branch).
+// The branch must be deleted after the worktree remove, or git refuses a
+// checked-out branch.
 func TestPruneOrphans_DeletesBranchWhenPresent(t *testing.T) {
 	ref, id := orphanRef(30 * 24 * time.Hour)
 	fg := (&fakeGit{}).
@@ -877,10 +830,6 @@ func TestPruneOrphans_DeletesBranchWhenPresent(t *testing.T) {
 	}
 }
 
-// TestNewManager_NilSafe: methods on nil Manager return clear
-// errors rather than panic. Important because cmd/seek constructs
-// the Manager conditionally (only in git repos) and downstream
-// tools can encounter a nil reference.
 func TestNewManager_NilSafe(t *testing.T) {
 	var m *Manager
 	if _, err := m.Create(context.Background(), "", ""); err == nil {

@@ -1,12 +1,7 @@
 package acp
 
-// Wire-only session/update variants seek emits beyond the streamed turn:
-// the agent plan, the slash-command inventory and session metadata.
-// Shapes are the @agentclientprotocol/sdk schema's own (Plan / PlanEntry,
-// AvailableCommandsUpdate / AvailableCommand / UnstructuredCommandInput,
-// SessionInfoUpdate) — nothing here is a seek extension. None of them
-// touches an LLM request: they describe state to the client, they never
-// feed the model.
+// Wire-only session/update variants (plan, commands, session info), shaped by
+// the ACP schema; none of them feeds the model.
 
 // Plan entry statuses (schema PlanEntryStatus). seek's plan tool has a
 // fourth state, "skipped", which the protocol lacks; the cmd/seek mapper
@@ -57,10 +52,8 @@ type AvailableCommandInput struct {
 	Hint string `json:"hint"`
 }
 
-// AvailableCommandsUpdate is the `available_commands_update` variant.
-// AvailableCommands is required and never null — an EMPTY list is a
-// meaningful answer ("this agent has no commands"; Paseo settles its
-// command picker on it instead of waiting out a quiet window).
+// AvailableCommandsUpdate is the `available_commands_update` variant; the list
+// is never null, and empty is a meaningful answer.
 type AvailableCommandsUpdate struct {
 	SessionUpdate     string             `json:"sessionUpdate"` // always "available_commands_update"
 	AvailableCommands []AvailableCommand `json:"availableCommands"`
@@ -74,10 +67,8 @@ func NewAvailableCommandsUpdate(cmds []AvailableCommand) AvailableCommandsUpdate
 	return AvailableCommandsUpdate{SessionUpdate: "available_commands_update", AvailableCommands: cmds}
 }
 
-// SessionInfoUpdate is the `session_info_update` variant carrying the
-// session title. Every schema field is optional (partial update); seek
-// only ever sends title, and only a non-empty one (a null title would
-// CLEAR the client's label, which seek never means to do).
+// SessionInfoUpdate carries the session title. Send only a non-empty one: a
+// null title would clear the client's label.
 type SessionInfoUpdate struct {
 	SessionUpdate string `json:"sessionUpdate"` // always "session_info_update"
 	Title         string `json:"title"`
@@ -88,14 +79,9 @@ func NewSessionInfoUpdate(title string) SessionInfoUpdate {
 	return SessionInfoUpdate{SessionUpdate: "session_info_update", Title: title}
 }
 
-// SessionStarter is the OPTIONAL backend hook the transport calls right
-// AFTER a successful session/new or session/load response is written.
-// It exists for notifications that describe a session the client must
-// already know — available_commands_update chiefly: the schema has the
-// agent advertise commands once the session exists, and clients that
-// drop updates for unknown session ids would lose a pre-response send.
-// Optional sibling (AGENTS.md): fakes without it keep compiling and
-// their wire stays byte-identical.
+// SessionStarter is an optional hook called after a session/new or
+// session/load response is written, since clients drop updates for unknown
+// session ids.
 type SessionStarter interface {
 	SessionStarted(sessionID string, send func(SessionUpdate))
 }

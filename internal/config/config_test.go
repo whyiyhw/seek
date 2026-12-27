@@ -64,10 +64,10 @@ func TestSave_LoadRoundTrip(t *testing.T) {
 }
 
 func TestSave_File0600(t *testing.T) {
-	// API keys must not be world-readable. POSIX-only test (Windows
-	// doesn't have the same mode semantics; on Windows os.WriteFile
-	// returns 0o666 & ~umask regardless of the mode argument, so the
-	// guarantee there is "ACL-default", which is also user-only).
+	// POSIX-only test (Windows doesn't have the same mode semantics; on
+	// Windows os.WriteFile returns 0o666 & ~umask regardless of the mode
+	// argument, so the guarantee there is "ACL-default", which is also
+	// user-only).
 	if isWindows() {
 		t.Skip("0600 semantics don't apply on Windows")
 	}
@@ -149,10 +149,8 @@ func TestKeyFor_GLMEnvVar(t *testing.T) {
 	}
 }
 
-// TestBaseURLFor_GLMPrecedence: endpoint overrides follow the same
-// env > config precedence as keys. This is the Coding Plan escape hatch:
-// a coding-plan key must be pointed at /api/coding/paas/v4 or it bills
-// the recharge balance / fails with 1113.
+// This is the Coding Plan escape hatch: a coding-plan key must be pointed at
+// /api/coding/paas/v4 or it bills the recharge balance / fails with 1113.
 func TestBaseURLFor_GLMPrecedence(t *testing.T) {
 	withSeekHome(t)
 	_ = os.Unsetenv("GLM_BASE_URL")
@@ -188,10 +186,8 @@ func TestBaseURLFor_DeepSeekPrecedence(t *testing.T) {
 	}
 }
 
-// TestKeyFor_OpenDesignEnvVar mirrors the GLM case for the OpenDesign
-// Cloud lane: OPENDESIGN_API_KEY beats providers.opendesign.api_key. The
-// env var name is a wire contract (docs/guide-config.md + the setup
-// wizard's mirror table), so it gets pinned like every other lane's.
+// The env var name is a wire contract (docs/guide-config.md and the setup
+// wizard's mirror table).
 func TestKeyFor_OpenDesignEnvVar(t *testing.T) {
 	withSeekHome(t)
 	t.Setenv("OPENDESIGN_API_KEY", "")
@@ -207,11 +203,6 @@ func TestKeyFor_OpenDesignEnvVar(t *testing.T) {
 	}
 }
 
-// TestBaseURLFor_OpenDesignPrecedence: the lane ships a pinned default
-// endpoint, so it needs the same env > config escape hatch as glm and
-// opencode (a proxy/mirror front is the stated reason). Pinned here so
-// the lane can't silently lose the override the way opencode's children
-// once did.
 func TestBaseURLFor_OpenDesignPrecedence(t *testing.T) {
 	withSeekHome(t)
 	t.Setenv("OPENDESIGN_BASE_URL", "")
@@ -331,10 +322,6 @@ func isWindows() bool {
 	return os.PathSeparator == '\\'
 }
 
-// TestLoad_LegacyOCRSectionIgnored: the ocr section was removed with
-// pillar Q's decommission (feature-vision M-V.0). Configs written by
-// older builds still carry it; the plain json.Unmarshal loader must
-// ignore it silently rather than erroring the startup path.
 func TestLoad_LegacyOCRSectionIgnored(t *testing.T) {
 	dir := withSeekHome(t)
 	legacy := `{"providers": {"deepseek": {"api_key": "sk-x"}}, "ocr": {"enabled": true, "command": "/usr/bin/tesseract", "timeout_seconds": 15}}`
@@ -350,10 +337,6 @@ func TestLoad_LegacyOCRSectionIgnored(t *testing.T) {
 	}
 }
 
-// TestLoad_NoServeSection_Compat: every config written before the
-// remote control plane exists has no `serve` key. Loading one must not
-// error and must read as "all defaults" (nil section, yolo off) —
-// top-level backward compat is the M1b acceptance bar.
 func TestLoad_NoServeSection_Compat(t *testing.T) {
 	dir := withSeekHome(t)
 	old := `{"default_provider": "deepseek", "providers": {"deepseek": {"api_key": "sk-x"}}, "language": "zh"}`
@@ -451,11 +434,6 @@ func TestAgentsConfig_RoundTrip(t *testing.T) {
 	}
 }
 
-// TestSafetyCheckLevel_OnlyHighOptsIn pins the SC1 mapping
-// (feature-deepseek-app-api.md §5): the config key is a string so future
-// tiers can join, but today exactly one token — "high" — enables the
-// model safety check. Anything else reads as off; a typo must never
-// forward a half-supported value to the API.
 func TestSafetyCheckLevel_OnlyHighOptsIn(t *testing.T) {
 	t.Parallel()
 	for _, s := range []string{"high", "HIGH", " High ", "\thigh\n"} {
@@ -518,8 +496,6 @@ func TestAgentsConfig_AbsentSectionCompat(t *testing.T) {
 	}
 }
 
-// ---- auto_title ----
-
 // TestAutoTitleEnabled_DefaultOn pins the default-on pointer policy: a
 // config written before auto_title existed (field absent) keeps the
 // generator enabled; an explicit false turns it off.
@@ -570,12 +546,6 @@ func TestAutoTitle_RoundTrip(t *testing.T) {
 	}
 }
 
-// ---- auto_compact ----
-
-// TestAutoCompact_AbsentSectionIsOff: a config without the section
-// (every config written before the feature) must resolve to 0 — off —
-// for any model. Auto-compaction rewrites the conversation, so the
-// default has to be "no".
 func TestAutoCompact_AbsentSectionIsOff(t *testing.T) {
 	withSeekHome(t)
 	got, err := Load()
@@ -614,10 +584,6 @@ func TestAutoCompact_ThresholdResolution(t *testing.T) {
 	}
 }
 
-// TestAutoCompact_EnvOverride: $SEEK_AUTO_COMPACT beats the file for one
-// launch — a dot is a fraction, a plain integer is an absolute count, and
-// "off" / "0" disables. An unparsable value leaves the file's setting
-// standing rather than guessing.
 func TestAutoCompact_EnvOverride(t *testing.T) {
 	cfg := Config{AutoCompact: &AutoCompactConfig{AtTokens: 200_000}}
 
@@ -660,8 +626,6 @@ func TestAutoCompact_RoundTrip(t *testing.T) {
 		t.Errorf("auto_compact = %+v, want {350000 0.35}", *got.AutoCompact)
 	}
 }
-
-// ---- model / temperature (card c_c2hckz) ----
 
 // TestModelOr_AbsentMeansLaneDefault: the `model` key is a fallback,
 // never a force — absent (or blank) returns the caller's default, so a
@@ -753,8 +717,6 @@ func TestModelTemperature_RoundTrip(t *testing.T) {
 	}
 }
 
-// ---- remote_guard (c_wi7hzl) ----
-
 // TestRemoteGuard_AbsentSectionLoadsAsNil: every config written before
 // this section existed must keep loading — nil means "compiled
 // per-lane defaults", which is the shipped behaviour.
@@ -843,10 +805,6 @@ func TestReadViewImages_DefaultOnExplicitOff(t *testing.T) {
 	}
 }
 
-// TestSandbox_DefaultOffAndRoundTrip pins the c_5hdekz contract: the
-// `sandbox` section is opt-in (absent = off, so every config written before
-// it existed keeps its behaviour), and an explicit enable survives Save/Load
-// — the file is what the startup gate reads.
 func TestSandbox_DefaultOffAndRoundTrip(t *testing.T) {
 	var zero Config
 	if zero.SandboxEnabled() {

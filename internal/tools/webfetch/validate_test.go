@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// --- ValidateRequestURL: scheme / host / port ------------------------
-
 func TestValidateRequestURL_AllowsHTTPSWithStandardPorts(t *testing.T) {
 	t.Parallel()
 	cases := []string{
@@ -158,8 +156,6 @@ func TestValidateRequestURL_PortAllowlistOverride(t *testing.T) {
 	}
 }
 
-// --- ValidateIP: SSRF classification ---------------------------------
-
 func TestValidateIP_AllowsPublicAddresses(t *testing.T) {
 	t.Parallel()
 	for _, raw := range []string{
@@ -300,12 +296,6 @@ func TestValidateIP_RejectsNil(t *testing.T) {
 		t.Errorf("nil IP should be ErrBlockedTarget, got %v", err)
 	}
 }
-
-// --- Defense-in-depth: DNS-rebinding pattern --------------------------
-// A hostname that PASSES ValidateRequestURL (no obvious junk in the
-// name) but RESOLVES to a private IP — must be caught at ValidateIP
-// time. ValidateRequestURL doesn't do DNS; the Tool's DialContext
-// must call ValidateIP after the lookup.
 
 func TestSSRF_AttackerControlledNameResolvingPrivate(t *testing.T) {
 	t.Parallel()

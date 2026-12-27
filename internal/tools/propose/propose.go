@@ -1,16 +1,7 @@
 // Package propose implements the `propose` tool: the model presents a
-// structured plan (problem statement + ordered steps) to the user and
-// asks for explicit approval before transitioning from plan-analyze to
-// plan-execute substate.
-//
-// Wire model: same as ask_user — holds an *auser.Policy (in
-// internal/askuser) injected from cmd/seek. Optional Sink interface
-// lets future code (agent event wiring in P2) observe the user's
-// choice for permission/mode-reminder side effects; nil sink is fine
-// and produces a no-op. P1 builds and tests the tool in isolation;
-// the Sink stays nil until P2 wires it.
-//
-// See docs/prd/archive/feature-plan-mode.md for the broader workflow.
+// structured plan (problem statement + ordered steps) to the user and asks for
+// explicit approval before transitioning from plan-analyze to plan-execute
+// substate.
 package propose
 
 import (
@@ -28,23 +19,12 @@ import (
 const toolName = "propose"
 
 const (
-	// Steps cap. The intent is "a focused, executable plan", not
-	// "every TODO in the project". 20 is loose enough to fit a real
-	// migration (e.g. an auth refactor with 12-15 verifiable steps)
-	// while still tight enough that the user can scan the whole plan
-	// in the picker. Tighter than the JSON schema's maxItems so the
-	// tool can produce a guiding error message.
 	maxSteps = 20
 	// Per-step character cap. Steps are verifiable actions, not
 	// paragraphs — the cap prevents "rephrase the entire design
 	// doc into a single step" patterns.
 	maxStepLength = 200
 
-	// done_when caps. A plan's completion conditions are numbered
-	// assertions, each independently checkable — 3–5 is the typical
-	// shape, 12 the ceiling before the plan is really three plans.
-	// The per-assertion cap matches maxStepLength: an assertion that
-	// needs 240 chars is usually two assertions, or prose.
 	maxDoneWhen       = 12
 	maxDoneWhenLength = 240
 	// reviewed_by is one sentence: who checks the result, from where,
@@ -89,20 +69,14 @@ var schemaBytes = []byte(`{
 
 const description = "Propose a concrete plan to the user and wait for explicit approval. Use only in plan mode after gathering enough context to define what you'll do and how. `done_when` is required: numbered completion conditions, each checkable against something concrete (a test, a command + expected output, a grep target, an invariant, a page). If you cannot write them, the task isn't plannable yet — keep analyzing or say so; do not propose prose. `reviewed_by` names who checks the RESULT from a source that did not produce it. Returns the user's choice (approve / adjust with feedback / cancel) as a structured string. Approval unlocks writes (plan-analyze → plan-execute substate). Do NOT use for: clarifying questions before you understand the problem (use ask_user); reporting status mid-execution (narrate in chat); asking which of N alternatives to pick (use ask_user)."
 
-// Sink is the optional observer that's notified about the user's
-// choice. The P2 wiring (pkg/agent event types + cmd/seek injection)
-// will pass a non-nil sink that emits agent.Event values for the TUI
-// to react to (permission switch, mode reminder change, status bar
-// substate). P1 callers and unit tests pass nil; the tool degrades
-// to "return result string, no side effects".
+// Sink is the optional observer that's notified about the user's choice.
 type Sink interface {
-	// Approved is called when the user picked an approve option.
-	// Steps is the plan verbatim (same slice the model proposed).
-	// batch is true when the user picked "auto-approve writes per
-	// step" — the host should arm the plan tool's pre-approval gate
-	// so that write/edit/bash inside a plan(start)…plan(complete)
-	// window bypass the per-call y/N prompt. false = legacy
-	// per-call gating (Phase C of plan-mode optimisation).
+	// Steps is the plan verbatim (same slice the model proposed). batch is
+	// true when the user picked "auto-approve writes per step" — the host
+	// should arm the plan tool's pre-approval gate so that write/edit/bash
+	// inside a plan(start)…plan(complete) window bypass the per-call y/N
+	// prompt. false = legacy per-call gating (Phase C of plan-mode
+	// optimisation).
 	Approved(steps []string, batch bool)
 	// AdjustRequested is called when the user picked "adjust" OR
 	// typed free-text feedback via the auto-appended Other row.
@@ -114,72 +88,50 @@ type Sink interface {
 	Cancelled()
 }
 
-// DuplicateChecker is an OPTIONAL interface a Sink may implement.
-// When present, propose calls IsDuplicateOfLastApproved with the
-// incoming steps before showing the picker. A true return short-
-// circuits the call: no picker, no user interruption, result text
+// DuplicateChecker is an OPTIONAL interface a Sink may implement. A true
+// return short-circuits the call: no picker, no user interruption, result text
 // asks the model to re-think instead of re-proposing the same plan.
 //
-// Implementations should compare order-sensitively against the most
-// recently approved step list (whitespace-trimmed). Returning false
-// when no plan has been approved yet is correct — there's nothing
-// to dedupe against.
+// Implementations should compare order-sensitively against the most recently
+// approved step list (whitespace-trimmed).
 type DuplicateChecker interface {
 	IsDuplicateOfLastApproved(steps []string) bool
 }
 
-// ProgressReporter is an OPTIONAL interface a Sink may implement.
-// When present, propose calls ProgressSummary on adjust paths and
-// folds the returned summary into the result text, so the model's
-// next proposal preserves work already completed. Empty string =
-// no progress to report (return as such; propose elides the section
-// entirely).
-//
-// The summary should be terse and self-contained — propose drops it
-// verbatim into the result without further formatting. Recommended
-// shape: "Completed: 1, 2. In progress: 3. Pending: 4, 5."
+// ProgressReporter is an OPTIONAL interface a Sink may implement. When
+// present, propose calls ProgressSummary on adjust paths and folds the
+// returned summary into the result text, so the model's next proposal
+// preserves work already completed. Empty string = no progress to report
+// (return as such; propose elides the section entirely).
 type ProgressReporter interface {
 	ProgressSummary() string
 }
 
-// ContextReceiver is an OPTIONAL interface a Sink may implement.
-// When present, propose calls OnProposeStart with the full propose
-// args (problem + steps + why_now) BEFORE the picker pops. The host
-// uses this to capture context that Approved alone doesn't carry —
-// e.g. the plan artifact writer needs the problem statement, but
-// Approved's signature is (steps, batch). The call fires for every
-// Execute invocation regardless of the user's eventual choice; the
-// host should hold the data only as long as it might be needed
-// (typically: until the next OnProposeStart or until the workflow
-// resets).
+// ContextReceiver is an OPTIONAL interface a Sink may implement. When present,
+// propose calls OnProposeStart with the full propose args (problem + steps +
+// why_now) BEFORE the picker pops. The call fires for every Execute invocation
+// regardless of the user's eventual choice; the host should hold the data only
+// as long as it might be needed (typically: until the next OnProposeStart or
+// until the workflow resets).
 type ContextReceiver interface {
 	OnProposeStart(problem string, steps []string, whyNow string)
 }
 
-// CompletionReceiver is an OPTIONAL sibling of ContextReceiver
-// (added with done_when/reviewed_by rather than by widening
-// OnProposeStart — widening the signature would break every existing
-// implementation and fake, and the AGENTS.md convention is to add a
-// sibling interface and upcast at the call site).
+// CompletionReceiver is an OPTIONAL sibling of ContextReceiver (added with
+// done_when/reviewed_by rather than by widening OnProposeStart — widening the
+// signature would break every existing implementation and fake, and the
+// AGENTS.md convention is to add a sibling interface and upcast at the call
+// site).
 //
 // When present, propose calls OnProposeCompletion immediately AFTER
-// OnProposeStart, with the completion conditions and the reviewer
-// routing. Hosts that write plan artifacts use it to render the
-// `## Done when` / `## Reviewed by` sections; hosts that don't can
-// ignore it. Both slices/strings are the args verbatim.
+// OnProposeStart, with the completion conditions and the reviewer routing.
 type CompletionReceiver interface {
 	OnProposeCompletion(doneWhen []string, reviewedBy string)
 }
 
-// ArtifactReporter is an OPTIONAL interface a Sink may implement.
-// After Approved returns, propose calls LastArtifactStatus and folds
-// the result into the approve-path tool text:
-//
-//   - path != "" && err == nil → success: "Plan artifact: <path>"
-//   - err != nil               → failure: "(note: plan artifact …)"
-//   - path == "" && err == nil → host doesn't write artifacts; quiet
-//
-// See PRD §八 (plan-mode-v2.x artifact).
+// ArtifactReporter is an OPTIONAL interface a Sink may implement. After
+// Approved returns, propose calls LastArtifactStatus and folds the result into
+// the approve-path tool text.
 type ArtifactReporter interface {
 	LastArtifactStatus() (path string, err error)
 }
@@ -253,12 +205,6 @@ func (t Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 		}
 	}
 
-	// done_when is the gate. Before it existed, a "plan" could be a
-	// paragraph plus a to-do list — approvable, but not closable:
-	// nothing in it said when to stop, and nobody could check the
-	// answer without re-reading the chat. The error below is written
-	// to steer the model back to analysis rather than to fill the
-	// array with "it works" lines.
 	if len(a.DoneWhen) == 0 {
 		return "", fmt.Errorf("%s: done_when is required — a plan without completion conditions is a description, not a plan. "+
 			"Write 3-5 assertions, each naming what it is checked against (a test, a command + expected output, a file + the line to grep, an invariant that must still hold, a page to open). "+
@@ -283,30 +229,19 @@ func (t Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 			toolName, len(a.ReviewedBy), maxReviewedByLength)
 	}
 
-	// Duplicate-of-last-approved short-circuit. The model sometimes
-	// re-proposes verbatim after an adjust loop went in circles, or
-	// after a tangent interrupted the flow. Without this guard, the
-	// user gets the same picker again and learns to ignore it. The
-	// short-circuit returns a result that steers the model to either
-	// (a) re-think with the user's pending feedback, or (b) execute
-	// the existing plan rather than re-propose. No sink callback —
-	// nothing happened from the user's perspective.
+	// Duplicate-of-last-approved short-circuit. No sink callback — nothing
+	// happened from the user's perspective.
 	if dc, ok := t.sink.(DuplicateChecker); ok && dc.IsDuplicateOfLastApproved(a.Steps) {
 		return duplicateResult(a.Steps), nil
 	}
 
 	// Hand the full propose args to the host BEFORE the picker pops.
 	// Approved's signature only carries steps + batch, but downstream
-	// consumers (e.g. the plan artifact writer) need the problem
-	// statement and why_now. The host stores these and consumes them
-	// later if/when the user approves.
+	// consumers (e.g. the plan artifact writer) need the problem statement and
+	// why_now.
 	if cr, ok := t.sink.(ContextReceiver); ok {
 		cr.OnProposeStart(a.Problem, a.Steps, a.WhyNow)
 	}
-	// Completion conditions travel through a sibling interface
-	// (AGENTS.md: extend by sibling, not by widening the existing
-	// Sink method) so recording sinks and third-party implementations
-	// of ContextReceiver keep compiling unchanged.
 	if cr, ok := t.sink.(CompletionReceiver); ok {
 		cr.OnProposeCompletion(a.DoneWhen, a.ReviewedBy)
 	}
@@ -325,9 +260,6 @@ func (t Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 }
 
 // buildQuestion translates the propose args into an askuser.Question.
-// The full proposal (problem + steps + why_now) goes into the picker
-// header so the user can read the whole plan inline; v2 will move
-// this rendering into a dedicated panel and shorten the header.
 func buildQuestion(a args) auser.Question {
 	var sb strings.Builder
 	sb.WriteString(a.Problem)
@@ -401,10 +333,6 @@ func (t Tool) handleAnswer(a args, ans auser.Answer) string {
 		return approveResult(a, true, path, werr)
 	}
 
-	// Defensive: shouldn't be reachable given single-select picker
-	// over 4 deterministic option IDs. If askuser ever evolves and
-	// returns something unexpected, treat as cancellation rather
-	// than silently proceeding.
 	return "[plan: cancelled]\nUnexpected answer shape from picker — treating as cancellation. Please re-issue your last request."
 }
 
@@ -412,11 +340,8 @@ func pickedID(ans auser.Answer, id string) bool {
 	return slices.Contains(ans.ChosenIDs, id)
 }
 
-// progressSummary returns the host's progress summary if the sink
-// implements ProgressReporter; otherwise the empty string. Captured
-// at the moment the adjust path fires so the snapshot reflects
-// "what was done by the time the user pressed Adjust", not "what's
-// done now".
+// Captured at the moment the adjust path fires so the snapshot reflects "what
+// was done by the time the user pressed Adjust", not "what's done now".
 func (t Tool) progressSummary() string {
 	if r, ok := t.sink.(ProgressReporter); ok {
 		return r.ProgressSummary()
@@ -424,10 +349,7 @@ func (t Tool) progressSummary() string {
 	return ""
 }
 
-// artifactStatus returns the host's most recent artifact write
-// outcome (path, err) if the sink implements ArtifactReporter;
-// otherwise (zero, nil). Called AFTER sink.Approved so the host has
-// had a chance to do the write.
+// Called AFTER sink.Approved so the host has had a chance to do the write.
 func (t Tool) artifactStatus() (string, error) {
 	if r, ok := t.sink.(ArtifactReporter); ok {
 		return r.LastArtifactStatus()
@@ -449,11 +371,10 @@ func approveResult(a args, batch bool, artifactPath string, artifactErr error) s
 	for i, s := range a.Steps {
 		fmt.Fprintf(&sb, "\n  %d. %s", i+1, s)
 	}
-	// Echo the completion conditions back. The args are already in the
-	// transcript, but the model reads the tool result on the very next
-	// turn — repeating them here is what keeps "what counts as done"
-	// in working attention for the whole execution, instead of being
-	// one more thing it has to scroll back for.
+	// The args are already in the transcript, but the model reads the tool
+	// result on the very next turn — repeating them here is what keeps "what
+	// counts as done" in working attention for the whole execution, instead of
+	// being one more thing it has to scroll back for.
 	if len(a.DoneWhen) > 0 {
 		sb.WriteString("\n\nDone when (check these before reporting completion — they are the plan's acceptance criteria, not a summary of the steps):")
 		for i, d := range a.DoneWhen {
@@ -486,26 +407,15 @@ func adjustResult(feedback, progress string) string {
 		sb.WriteString("\nNo specific feedback provided — the user clicked Adjust without typing. Ask them what to change before re-proposing.")
 	}
 	if progress != "" {
-		// Inject the structured progress summary so the next
-		// propose() can build ON the work the user already
-		// approved. Without this, the model has to re-derive
-		// "what's done" from chat narrative — which routinely
-		// causes the new plan to redo steps 1-2 that already
-		// landed. The summary lives in the tool result, NOT
-		// in the system prompt, so each adjust loop's snapshot
-		// is captured at that loop's actual progress state.
+		// The summary lives in the tool result, NOT in the system prompt, so
+		// each adjust loop's snapshot is captured at that loop's actual
+		// progress state.
 		sb.WriteString("\n\nProgress on the previous (now-superseded) plan — preserve this when proposing the next one:\n  ")
 		sb.WriteString(progress)
 	}
 	return sb.String()
 }
 
-// duplicateResult is the canned response when the model re-proposes
-// the exact same step list. We don't fire the Sink (no Approved /
-// AdjustRequested / Cancelled — nothing happened from the user's
-// view) and we don't pop the picker. The text steers the model:
-// either execute the already-approved plan, or call ask_user to
-// resolve whatever ambiguity tripped the duplicate.
 func duplicateResult(steps []string) string {
 	var sb strings.Builder
 	sb.WriteString("[plan: duplicate]\nThis proposal is byte-identical to the last plan the user already approved. Do not show the user the same picker again. Either: (a) execute the existing plan step by step (use plan(action=\"start\", index=N) to track progress); or (b) if you're unsure what to do next, call ask_user with a specific question — duplicating propose is not a question.\n\nApproved (and active) plan:")

@@ -1,16 +1,5 @@
 package controlplane
 
-// W2.2 command-UI tests (card c_evbzyh acceptance; feature-web-frontend
-// §3.1 item 2 / §9 W2.2): the five quick-button commands driven through
-// the exact wire a button rides — POST /msg plain text → REAL Router →
-// binding store → SSE reply → GET /state — with the re-exec stub seek
-// (happy mode) supplying one real run so the session writeback (D-C3)
-// lands in /state. The browser-side half is pinned the W4.4 way (page
-// strings against the embedded page): buttons exist, every send rides
-// the ONE shared passthrough, arg commands prefill instead of sending
-// half a command, a successful command POST triggers the immediate
-// /state refresh, and SSE (re)connect restores the binding display.
-
 import (
 	"context"
 	"encoding/json"
@@ -21,10 +10,6 @@ import (
 	"time"
 )
 
-// newCmdE2E mirrors newStreamE2E (webfrontend_stream_test.go) but seeds
-// RouterConfig.Projects so /projects has candidates to render — the
-// router, pump shape, stub executor and frontend wiring are otherwise
-// identical to the W1.4 harness.
 func newCmdE2E(t *testing.T, projects []string) (*WebFrontend, *httptest.Server, string) {
 	t.Helper()
 	fe, in, tok := newTestWeb(t)
@@ -63,13 +48,6 @@ func getState(t *testing.T, srv *httptest.Server, tok string) map[string]any {
 	return m
 }
 
-// wantDefaultFrame waits for the next default-event frame (name == "",
-// the MVP reply shape command acks and run close-outs ride) while the
-// W1.4 named family — delta/tool/usage of the interleaved prompt run —
-// passes by unasserted. Substrings are checked on the ONE frame that
-// matched the default shape, mirroring wantFrame's strictness — via
-// containsFrameText, which also matches the needle's JSON-escaped
-// spelling (see there).
 func wantDefaultFrame(t *testing.T, tap <-chan wireFrame, substrs ...string) wireFrame {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
@@ -94,15 +72,11 @@ func wantDefaultFrame(t *testing.T, tap <-chan wireFrame, substrs ...string) wir
 	}
 }
 
-// containsFrameText matches s inside a RAW SSE data line (Go-marshalled
-// JSON, never decoded). A needle rides that wire in two spellings:
-// verbatim (CJK, plain ASCII — json.Marshal leaves them untouched) or
-// JSON-escaped (backslashes doubled, < > & as \u003c-class escapes).
-// Windows temp paths (`C:\Users\…`, doubled on the wire) and
-// angle-bracket text can ONLY match the escaped spelling, so both are
-// tried. Without this the /projects assertions pass on `/`-paths and
-// fail on Windows nightly (2026-11-18), and the < case has to be
-// dodged by hand (the old "/bind usage" comment's workaround).
+// A needle rides that wire in two spellings: verbatim (CJK, plain ASCII —
+// json.Marshal leaves them untouched) or JSON-escaped (backslashes doubled, <
+// > & as \u003c-class escapes). Windows temp paths (`C:\Users\…`, doubled on
+// the wire) and angle-bracket text can ONLY match the escaped spelling, so
+// both are tried.
 func containsFrameText(data, s string) bool {
 	if strings.Contains(data, s) {
 		return true
@@ -114,11 +88,6 @@ func containsFrameText(data, s string) bool {
 	return strings.Contains(data, string(b[1:len(b)-1])) // strip outer quotes
 }
 
-// TestContainsFrameText pins the helper against a Windows-shaped frame:
-// built by the SAME json.Marshal the production pump uses, so the wire
-// carries doubled backslashes and \u003c escapes — exactly what a
-// `/`-path CI lane never exercises. All three needle classes must
-// match, and absent needles must not.
 func TestContainsFrameText(t *testing.T) {
 	payload := map[string]string{"text": "bound to " + `C:\Users\runner\proj` + " <here>, 已绑定"}
 	b, err := json.Marshal(payload)
@@ -141,12 +110,11 @@ func TestContainsFrameText(t *testing.T) {
 	}
 }
 
-// TestWeb_CommandE2E is the W2.2 acceptance: every quick-button command
-// through the real wire. Each step waits for the command's SSE reply
-// BEFORE asserting /state — the router Puts the binding before it
-// replies, so the observed reply is the happens-before edge (this is
-// also what the page's post-command refreshState relies on: whichever
-// of the two refreshes lands last sees the settled state).
+// Each step waits for the command's SSE reply BEFORE asserting /state — the
+// router Puts the binding before it replies, so the observed reply is the
+// happens-before edge (this is also what the page's post-command refreshState
+// relies on: whichever of the two refreshes lands last sees the settled
+// state).
 func TestWeb_CommandE2E(t *testing.T) {
 	projA, projB := t.TempDir(), t.TempDir()
 	fe, srv, tok := newCmdE2E(t, []string{projA, projB})
@@ -162,18 +130,12 @@ func TestWeb_CommandE2E(t *testing.T) {
 	postMsg(t, srv, tok, "/new")
 	wantDefaultFrame(t, tap, "该会话还没绑定项目")
 
-	// /bind without its path argument (the prefilled input sent
-	// incomplete): usage text, binding untouched. (Needles containing
-	// angle brackets are fine now — containsFrameText also matches the
-	// JSON-escaped spelling, where < rides as \u003c.)
 	postMsg(t, srv, tok, "/bind")
 	wantDefaultFrame(t, tap, "用法：/bind", "目录必须存在")
 	if m := getState(t, srv, tok); m["bound"] != false {
 		t.Fatalf("state after bare /bind = %v, want still unbound", m)
 	}
 
-	// /bind projA: ack, then /state flips to bound with a fresh
-	// (empty) session.
 	postMsg(t, srv, tok, "/bind "+projA)
 	wantDefaultFrame(t, tap, "已绑定项目")
 	if m := getState(t, srv, tok); m["bound"] != true || m["project"] != projA || m["session"] != "" {
@@ -220,19 +182,6 @@ func TestWeb_CommandE2E(t *testing.T) {
 	}
 }
 
-// TestWeb_PageCommandSurface pins the W2.2 page contract as REWRITTEN by
-// the workspace-tree card: the top bar's five slash buttons (/bind
-// /projects /switch /new /cancel) are GONE, and the navigation they
-// carried now lives in the two-level left rail. A behavior change is
-// rewritten in the test, never just deleted: the pins below assert the
-// NEW wiring, and the banned list asserts the retired shapes stay
-// retired (a resurrected button would be a silent second entry point
-// into the binding store).
-//
-// What MUST survive verbatim: the shared sendText passthrough, the
-// post-command /state refresh, the SSE-reconnect binding restore, and
-// the two read-only candidate sources — they now feed the tree's
-// workspace headers instead of a modal.
 func TestWeb_PageCommandSurface(t *testing.T) {
 	page := string(webPage)
 	for _, need := range []string{
@@ -271,17 +220,8 @@ func TestWeb_PageCommandSurface(t *testing.T) {
 	}
 }
 
-// TestWeb_PageDirPicker: the directory browser's browser-side pieces,
-// pinned the W4.4 way (page strings against the embedded page). The
-// ENTRY moved with the workspace-tree card — it used to hang off the
-// '/bind ' args context (a modal row), and now it is the sidebar
-// header's 「工作区」 button: the tree only lists workspaces that already
-// left a trace, and a first workspace has none, so the picker is the
-// tree's complement rather than a duplicate of it. What did NOT move:
-// the fs/list call, the layer header, the pick riding the ONE sendText
-// passthrough, and the in-layer error branch. Also pins the
-// no-new-global-keydown discipline: the picker's nav keys live on the
-// filter input, never on document/window.
+// Also pins the no-new-global-keydown discipline: the picker's nav keys live
+// on the filter input, never on document/window.
 func TestWeb_PageDirPicker(t *testing.T) {
 	page := string(webPage)
 	for _, need := range []string{

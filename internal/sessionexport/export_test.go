@@ -9,11 +9,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// fixedSession builds a fake multi-turn transcript driving every
-// render path: header metadata, system prompt, user turns (one
-// with images), assistant turns (reasoning + tool calls), tool
-// results (multi-line / oversized / empty-content), and a
-// non-JSON-arguments call.
 func fixedSession() *session.Session {
 	created := time.Date(2026, 1, 21, 10, 30, 45, 0, time.UTC)
 	return &session.Session{

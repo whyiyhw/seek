@@ -82,7 +82,6 @@ func TestPlaceholder_LowCacheOnlyForBigPrompts(t *testing.T) {
 		t.Errorf("small prompts shouldn't trigger low-cache hint: %s", got)
 	}
 
-	// Big prompt, low ratio → the complaint surfaces.
 	big := modelAt(noon(t), 4, false, deepseek.Usage{
 		PromptCacheHitTokens:  100,
 		PromptCacheMissTokens: 4000,

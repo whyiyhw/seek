@@ -1,13 +1,5 @@
 package judge
 
-// astscan_test.go — the AST half of the zero-state acceptance check.
-//
-// It deliberately lives in a _test.go file: the SCANNER itself needs
-// os/parser access (reading and parsing the package's own sources),
-// while the PRODUCTION files must not. That asymmetry is the point —
-// TestNoStateImports asserts production files never import a write
-// surface, and nothing here weakens it.
-
 import (
 	"go/parser"
 	"go/token"

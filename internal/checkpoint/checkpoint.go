@@ -1,47 +1,6 @@
-// Package checkpoint implements seek's two-layer "safety net" for
-// model-driven changes (PRD v3 柱 A · docs/prd/archive/feature-checkpoint.md).
-//
-// Two layers, intentionally complementary:
-//
-//   - Git checkpoint (this package's git.go) — once per turn, before
-//     the first destructive action (write / edit / mutating bash),
-//     we snapshot the working tree with `git stash create` and pin
-//     the resulting commit object under refs/seek/checkpoints/<sid>/<turn>.
-//     Coarse-grained, cross-tool (catches bash-driven changes too),
-//     restorable via `/restore` → `git read-tree --reset -u <ref>`.
-//
-//   - File checkpoint (this package's file.go) — every write/edit
-//     snapshots the prior file body to a content-addressed blob in
-//     <session-dir>/checkpoints/blobs/sha256/<aa>/<bb>/<rest>, with
-//     an append-only event log at <session-dir>/checkpoints/index.jsonl.
-//     Fine-grained, fast, works without git. `/undo` and `/redo`
-//     walk the event log in reverse / forward direction.
-//
-// Both layers are best-effort: failures are logged via Sink.Warn and
-// never block the caller. The whole point is to be a safety net the
-// user forgets exists until they need it; bubbling errors up would
-// surface a feature that should be invisible.
-//
-// Design constraints (load-bearing — see PRD v3 §2):
-//
-//   - Zero impact on the prompt byte stream. Writing refs / blobs /
-//     index lines is filesystem-only; nothing in this package gets
-//     stitched into the LLM history.
-//
-//   - No permission picker. Checkpoint writes are "trust already
-//     established" actions: a user who turned the agent loose with
-//     write/edit has already opted into the work; asking permission
-//     for the safety net would be theatre. Cleanup on SessionEnd is
-//     similarly automatic.
-//
-//   - Graceful degradation. Non-git working tree, missing `git`
-//     binary, malformed prior index — all log + continue. The only
-//     hard error states are user-facing CLI / TUI commands ("you
-//     asked to restore turn 5 but turn 5 doesn't exist").
-//
-// The two halves share Sink (one warn channel) and the session-id /
-// project-abs configuration but otherwise live in parallel files
-// so a reader chasing one layer is not forced to skim the other.
+// Package checkpoint is the safety net for model-driven changes: a git
+// stash-commit per turn and per-file blobs for /undo and /redo. Best-effort,
+// never blocks the caller, and never touches the prompt bytes.
 package checkpoint
 
 import (
@@ -54,14 +13,8 @@ import (
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
-// Sink is the optional callback target for non-fatal warnings from
-// checkpoint writes. Callers that care about visibility (TUI) plug
-// in something that surfaces to the status bar; callers that don't
-// (tests, batch CLI) leave it nil.
-//
-// Warn is called from arbitrary goroutines and must be cheap +
-// non-blocking. The recommended implementation is a buffered chan
-// send with default-drop on overflow.
+// Sink receives non-fatal checkpoint warnings; nil is allowed. Warn is called
+// from arbitrary goroutines and must not block.
 type Sink interface {
 	Warn(msg string)
 }
@@ -73,13 +26,8 @@ type nopSink struct{}
 
 func (nopSink) Warn(string) {}
 
-// CheckpointEvent is exported for the TUI status-bar notifier. A
-// Manager fires one after every successful checkpoint write so a
-// listener can flash "✓ checkpoint #N" without polling the index.
-//
-// Kind is "git" or "file"; Turn is the git turn index (only
-// meaningful when Kind=="git"); Path is the file path (only
-// meaningful when Kind=="file"); Seq is the file index seq.
+// CheckpointEvent is fired after every successful checkpoint write; Kind is
+// "git" (Turn set) or "file" (Path set).
 type CheckpointEvent struct {
 	Kind  string
 	Turn  int
@@ -88,25 +36,13 @@ type CheckpointEvent struct {
 	Label string
 }
 
-// EventSink is an optional sibling-interface — if the Sink also
-// implements OnCheckpoint, the manager fires events into it. Per
-// CLAUDE.md "Sink interfaces: don't break the main contract — add
-// OPTIONAL sibling interfaces" we keep the core Sink signature
-// minimal and upcast at call sites.
+// EventSink is an optional sibling of Sink that receives checkpoint events.
 type EventSink interface {
 	OnCheckpoint(ev CheckpointEvent)
 }
 
-// Manager is the per-session façade over both checkpoint layers.
-// One Manager per active session; constructed in cmd/seek/main.go
-// after the session is loaded / created.
-//
-// Concurrency: write/edit tool calls can fire SnapshotFile from the
-// tool goroutine; MaybeCreateGit fires from the permission Check
-// path (same goroutine in practice but defensively serialised).
-// SessionEnd observer cleanup runs from the agent-shutdown goroutine.
-// The mutex serialises turn-index bookkeeping and the per-path file
-// checkpoint state.
+// Manager is the per-session façade over both checkpoint layers; the mutex
+// serialises turn-index and file-checkpoint state.
 type Manager struct {
 	mu sync.Mutex
 
@@ -114,20 +50,14 @@ type Manager struct {
 	projectAbs string
 	cwd        string
 
-	// gitAvailable / gitChecked memoises the "is this a git working
-	// tree and is the git binary on PATH?" check. Decided lazily on
-	// first MaybeCreateGit so a non-interactive `seek -p` against
-	// a non-git scratch directory pays zero startup cost.
 	gitChecked   bool
 	gitAvailable bool
 	// gitHintLogged ensures the "git checkpoint disabled" hint goes
 	// to Sink.Warn exactly once per session (PRD §3.1).
 	gitHintLogged bool
 
-	// turnIdx is the monotonically-increasing turn counter exposed
-	// in the git ref name. Bumped only when a git checkpoint is
-	// actually written; an empty turn (no destructive actions) does
-	// NOT consume a turn index.
+	// turnIdx is used in the git ref name; bumped only when a checkpoint is
+	// actually written.
 	turnIdx int
 	// turnArmed flips false after the first MaybeCreateGit in a turn
 	// succeeds; reset to true on every PreTurn observation. Encodes
@@ -170,14 +100,8 @@ type Config struct {
 	KeepOnExit bool
 }
 
-// New constructs a Manager. Never returns an error — every config
-// problem (empty session id, missing cwd) is downgraded to a
-// disabled manager so the rest of seek keeps working. The
-// disabled-manager state is identical to "non-git directory":
-// every method is a no-op that logs once.
-//
-// A nil *Manager is also valid: every method handles nil receivers
-// for the "checkpoint disabled" case (--no-save sessions).
+// New constructs a Manager and never fails: bad config yields a disabled one.
+// A nil *Manager is valid and does nothing.
 func New(cfg Config) *Manager {
 	m := &Manager{
 		sessionID:  cfg.SessionID,
@@ -264,10 +188,7 @@ func (m *Manager) blobsDir() (string, error) {
 	return filepath.Join(sub, "blobs", "sha256"), nil
 }
 
-// OnPreTurn re-arms the per-turn git checkpoint flag. Wire this to
-// hooks.PreTurnObserver so a new turn re-enables "snapshot before
-// the first destructive op". A manager that has never seen a
-// PreTurn still works (turnArmed defaults true).
+// OnPreTurn re-arms the per-turn git checkpoint.
 func (m *Manager) OnPreTurn(_ context.Context, _ any) {
 	if m == nil {
 		return
@@ -277,11 +198,8 @@ func (m *Manager) OnPreTurn(_ context.Context, _ any) {
 	m.mu.Unlock()
 }
 
-// OnSessionEnd cleans up the file checkpoint blob directory unless
-// the user passed --keep-checkpoints. Errors are logged to Sink.Warn
-// (never returned). The git checkpoint refs are NOT touched — they
-// live in git's gc cycle (90-day reflogExpire by default). See PRD
-// §3.1 for the rationale.
+// OnSessionEnd removes the file checkpoint blobs unless --keep-checkpoints;
+// git checkpoint refs are left alone.
 func (m *Manager) OnSessionEnd(_ context.Context, _ any) {
 	if m == nil || m.keepOnExit {
 		return

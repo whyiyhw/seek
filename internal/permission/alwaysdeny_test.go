@@ -8,12 +8,6 @@ import (
 	"testing"
 )
 
-// The per-Kind session denylist (ACP "reject_always") is a cached "no"
-// to the approval prompt — alwaysAllow's mirror. These tests pin where it
-// bites (exactly where askFn would have been consulted) and where it
-// does not (workflow gates, preApproved steps, yolo, never-gated
-// actions), plus its lifetime (dies on every posture change).
-
 func TestAlwaysDeny_WinsOverAsk(t *testing.T) {
 	p, _ := New(t.TempDir(), PrefAsk)
 	askCalls := 0
@@ -32,7 +26,7 @@ func TestAlwaysDeny_WinsOverAsk(t *testing.T) {
 		t.Errorf("denial text = %q, want the session/user-request reason", msg)
 	}
 	// ...and how it lifts, so the model doesn't send the user off to
-	// restart seek (c_f5pcen).
+	// restart seek.
 	if msg := err.Error(); !strings.Contains(msg, "by switching the permission mode; no restart is needed") {
 		t.Errorf("denial text = %q, want how the user lifts it", msg)
 	}

@@ -90,10 +90,8 @@ func TestPlanAnalyzeBashHint_FallbackForUnknownCommand(t *testing.T) {
 	if !strings.Contains(got, "whitelisted inspector") {
 		t.Errorf("expected fallback to mention inspector option, got: %s", got)
 	}
-	// Should NOT include the specific-hint phrases (the fallback's
-	// "go vet, go list, go doc" mention is the allowlist enumeration,
-	// not the go-test-specific hint, so we check for distinctive
-	// phrases rather than just keywords).
+	// The fallback text itself names "go vet", so check distinctive phrases,
+	// not keywords.
 	for _, banned := range []string{
 		"drop the `cd` prefix",
 		"use the `git` tool",
@@ -106,12 +104,6 @@ func TestPlanAnalyzeBashHint_FallbackForUnknownCommand(t *testing.T) {
 	}
 }
 
-// TestPlanAnalyzeBashHint_FallbackOffersEscapePaths is the regression
-// test for the smoke-test issue where the model, faced with
-// bash("curl ...") being denied, suggested `--yolo` restart instead
-// of in-session options. The fallback hint must steer the model
-// toward propose(), Shift+Tab, or /yolo — and explicitly NOT toward
-// restarting.
 func TestPlanAnalyzeBashHint_FallbackOffersEscapePaths(t *testing.T) {
 	t.Parallel()
 	got := planAnalyzeBashHint("curl https://example.com", true)
@@ -128,11 +120,6 @@ func TestPlanAnalyzeBashHint_FallbackOffersEscapePaths(t *testing.T) {
 	}
 }
 
-// TestPlanAnalyzeBashHint_HeadlessFallbackSkipsPropose pins the c_agq2v4
-// half of the fallback: on a lane whose registry has neither propose nor
-// ask_user, the escape-path list must not start with "call propose()".
-// The other two escapes (in-session mode switch, read-the-source) and the
-// --yolo anti-pattern still apply, and the prose escape is named.
 func TestPlanAnalyzeBashHint_HeadlessFallbackSkipsPropose(t *testing.T) {
 	t.Parallel()
 	got := planAnalyzeBashHint("curl https://example.com", false)
@@ -149,7 +136,6 @@ func TestPlanAnalyzeBashHint_HeadlessFallbackSkipsPropose(t *testing.T) {
 			t.Errorf("headless fallback should mention %q, got: %s", want, got)
 		}
 	}
-	// The picker lane keeps the propose() path (control).
 	if picker := planAnalyzeBashHint("curl https://example.com", true); !strings.Contains(picker, "propose") {
 		t.Errorf("picker-lane fallback lost the propose() path: %s", picker)
 	}
@@ -193,13 +179,6 @@ func TestHintGitViaBash_StandaloneVsSubword(t *testing.T) {
 	}
 }
 
-// --- bashAdvisory (success-path nudge) --------------------------------
-//
-// The comment block in hint.go carries the measurement that deleted four
-// of the six classes. These tests pin the SHIPPED set, so re-adding a
-// deleted class (grep / git / list_dir / find) is a visible decision that
-// has to update a test with a name saying it is gone.
-
 // unlimited is the nil limiter: every class is allowed, no per-session
 // state. Class-shape tests use it; the cap has its own tests below.
 func unlimited() *advisoryLimiter { return nil }
@@ -229,11 +208,6 @@ func TestBashAdvisory_CDPrefixFlagged(t *testing.T) {
 	}
 }
 
-// TestBashAdvisory_DeletedClassesStayDeleted pins the measurement's
-// outcome. Each of these classes fired thousands of times across the
-// 40-session baseline and moved the hinted behaviour by ~0pp; the
-// advisory for them is gone. If one comes back, this test fails and the
-// re-adder has to bring a new measurement with it.
 func TestBashAdvisory_DeletedClassesStayDeleted(t *testing.T) {
 	t.Parallel()
 	for _, cmd := range []string{

@@ -36,19 +36,13 @@ func IsInUserPATH(dir string) (bool, error) {
 	return userPathContains(currentPath, dir), nil
 }
 
-// EnsureInPATH adds dir to the user's permanent PATH via
-// HKCU\Environment\Path and updates the current process environment
-// immediately. No broadcast — caller should inform the user to
-// restart their terminal. Prefer this for startup nudges.
-// Returns true when a new registry entry was appended.
+// No WM_SETTINGCHANGE broadcast: the user must restart the terminal.
 func EnsureInPATH(dir string) (bool, error) {
 	return ensureInPATH(dir, false)
 }
 
-// EnsureInPATHWithBroadcast does the same as EnsureInPATH but also
-// broadcasts WM_SETTINGCHANGE so Explorer and new terminal windows
-// immediately pick up the change. Use this for explicit install
-// commands (seek -install), not for startup nudges.
+// Also broadcasts WM_SETTINGCHANGE; for explicit install commands, not startup
+// nudges.
 func EnsureInPATHWithBroadcast(dir string) (bool, error) {
 	return ensureInPATH(dir, true)
 }

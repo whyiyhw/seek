@@ -1,30 +1,11 @@
-// Package sessmeta persists serve-side session presentation overrides
-// (title renames + archive flags) for the web session sidebar (W5 card
-// c_rqcuaa, feature-web-frontend §13.1 row: "存储决策留实现卡" — this
-// package IS that decision).
+// Package sessmeta persists serve-side session presentation overrides (title
+// renames + archive flags) for the web session sidebar (W5 card c_rqcuaa,
+// feature-web-frontend §13.1 row: "存储决策留实现卡" — this package IS that
+// decision).
 //
 // The two constraints the PRD pins:
 //
-//   - The serve process never writes the session JSONL the child seek
-//     process owns (transcript ownership). Overrides live beside it,
-//     keyed by sid: serve-owned state, exactly the BindingStore family
-//     posture (plane-owned runtime state, not agent state — the
-//     "reconstruct from transcript" discipline scopes agent/plan state,
-//     and a rename is not derivable from any transcript).
 //   - Archive is a list-filter bit, never file deletion.
-//
-// On-disk shape (BindingStore discipline throughout):
-//
-//	~/.seek/serve/sessions-meta.json          state, map[sid]Entry,
-//	                                          rewritten atomically per
-//	                                          mutation (tmp+rename)
-//	~/.seek/serve/sessions-meta-audit.jsonl   append-only audit, one
-//	                                          line per APPLIED mutation
-//
-// Corruption posture mirrors BindingStore: ENOENT/empty/garbage state
-// file → empty store (renames/archives are re-creatable UI facts, same
-// reasoning as bindings); the next write rewrites a valid file. The
-// audit log is never read back by serve — it exists for `tail -f`.
 package sessmeta
 
 import (
@@ -58,11 +39,10 @@ type auditEvent struct {
 	Prev  string `json:"prev,omitempty"`  // rename: the override it replaced ("" = was derived)
 }
 
-// Store is the meta state + audit pair. One per serve process; an
-// in-process mutex serialises mutations so concurrent RPC dispatches
-// read-modify-write one file without losing each other's entries. The
-// serve process is the only writer (same single-writer claim as
-// BindingStore), so no cross-process locking.
+// One per serve process; an in-process mutex serialises mutations so
+// concurrent RPC dispatches read-modify-write one file without losing each
+// other's entries. The serve process is the only writer (same single-writer
+// claim as BindingStore), so no cross-process locking.
 type Store struct {
 	statePath string
 	auditPath string
@@ -83,10 +63,8 @@ func Open() (*Store, error) {
 	}, nil
 }
 
-// OpenAt opens a store at explicit paths — the test/injection seam
-// that avoids the host-global paths.ServeDir. Production code calls
-// Open. An empty auditPath disables audit logging (wire-layer off
-// switch, mirroring hooksconfig.NewAuditLog).
+// An empty auditPath disables audit logging (wire-layer off switch, mirroring
+// hooksconfig.NewAuditLog).
 func OpenAt(statePath, auditPath string) *Store {
 	return &Store{statePath: statePath, auditPath: auditPath}
 }
@@ -122,10 +100,6 @@ func (s *Store) load() (map[string]Entry, error) {
 	return out, nil
 }
 
-// save writes the state atomically (tmp+rename, BindingStore's dance
-// verbatim: Encoder without HTML escaping, indented — small file,
-// human-debuggable wins over bytes; map keys marshal sorted, so the
-// file is byte-stable for identical logical state).
 func (s *Store) save(entries map[string]Entry) error {
 	if err := os.MkdirAll(filepath.Dir(s.statePath), 0o700); err != nil {
 		return fmt.Errorf("sessmeta: mkdir: %w", err)
@@ -159,12 +133,11 @@ func (s *Store) save(entries map[string]Entry) error {
 	return nil
 }
 
-// appendAudit writes one event line. O_APPEND + one Write per line is
-// atomic to PIPE_BUF (the hooksconfig.AuditLog argument, entries well
-// under 4 KiB). Called with s.mu held so audit order matches state
-// order. Failure is returned but the state change has already landed —
-// callers surface it rather than rolling back (a lost audit line is
-// survivable, a half-rolled-back rename is not).
+// O_APPEND + one Write per line is atomic to PIPE_BUF (the
+// hooksconfig.AuditLog argument, entries well under 4 KiB). Called with s.mu
+// held so audit order matches state order. Failure is returned but the state
+// change has already landed — callers surface it rather than rolling back (a
+// lost audit line is survivable, a half-rolled-back rename is not).
 func (s *Store) appendAudit(e auditEvent) error {
 	if s.auditPath == "" {
 		return nil
@@ -217,10 +190,10 @@ func (s *Store) SetTitle(sid, title string) (Entry, error) {
 	return e, err
 }
 
-// SetArchived flips the archive bit. Idempotent: setting the bit to
-// its current value writes nothing, logs nothing, and reports
-// changed=false. An entry whose overrides are all withdrawn (unarchive
-// with no title) is deleted — the map only carries live overrides.
+// Idempotent: setting the bit to its current value writes nothing, logs
+// nothing, and reports changed=false. An entry whose overrides are all
+// withdrawn (unarchive with no title) is deleted — the map only carries live
+// overrides.
 func (s *Store) SetArchived(sid string, archived bool) (e Entry, changed bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

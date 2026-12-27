@@ -5,10 +5,6 @@ import (
 	"testing"
 )
 
-// TestRenderUserBlock_DimsImageMarkers: every "[image: " marker line —
-// native-attach and OCR-era alike — renders muted; plain text is
-// untouched. One rule for live submit, scrollback and replay (they all
-// go through renderUserBlock).
 func TestRenderUserBlock_DimsImageMarkers(t *testing.T) {
 	in := "what is this\n\n[image: shot.png — attached natively · 3x2 · 1.2 KiB]\n[image: old.png — OCR]"
 	out := renderUserBlock(in, 0)

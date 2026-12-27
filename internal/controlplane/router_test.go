@@ -1,13 +1,5 @@
 package controlplane
 
-// M2 router tests: the full chain — fake Frontend injects Inbound /
-// records Send, the real Router routes, the real BindingStore persists
-// to a temp file, the real Executor drives this test binary as the
-// fake seek (reusing the executor_test.go stub harness). No SDK
-// anywhere: frontend-agnosticism made executable (PRD §6). The §6
-// routing-segment assertions run here; the executor's own self-heal /
-// concurrency bars stay in executor_test.go.
-
 import (
 	"context"
 	"errors"
@@ -277,7 +269,6 @@ func TestRouter_SwitchChangesProjectAndClearsSession(t *testing.T) {
 	}
 }
 
-// /new: keeps the project, drops the session; unbound → hint.
 func TestRouter_NewKeepsProjectClearsSession(t *testing.T) {
 	r, fe, store, stubDir := newTestRouter(t, nil, RouterConfig{})
 	project := t.TempDir()
@@ -346,13 +337,6 @@ func TestRouter_ProjectsRendering(t *testing.T) {
 	}
 }
 
-// ---- /resume (c_7lsngm: the web page's @ session reference rides this) ----
-
-// /resume <sid> points the binding at an existing session, adopts that
-// session's own project when the lookup seam knows it, and the next
-// message carries -resume <sid> on the child argv. An unknown id is
-// refused by the seam (not silently written), and without the seam the
-// id is taken on trust with the current project kept.
 func TestRouter_ResumeExistingSession(t *testing.T) {
 	projA, projB := t.TempDir(), t.TempDir()
 	r, fe, store, stubDir := newTestRouter(t, nil, RouterConfig{
@@ -440,12 +424,10 @@ func TestRouter_ResumeUnboundHintsBind(t *testing.T) {
 	}
 }
 
-// Unbound conversation WITH a known cwd: /resume creates the binding from
-// the session's own directory instead of demanding a throwaway /bind first.
-// That is what makes the workspace tree's "go to that workspace" gesture a
+// Adopting the session's cwd is what makes the workspace tree's "go to that workspace" gesture a
 // single click on a fresh page — and why it must NOT go through /bind, whose
-// D-C2 semantics ("start over here") would drop the context that resume
-// exists to keep.
+// D-C2 semantics ("start over here") would drop the context that resume exists
+// to keep.
 func TestRouter_ResumeUnboundAdoptsSessionCWD(t *testing.T) {
 	proj := t.TempDir()
 	r, fe, store, _ := newTestRouter(t, nil, RouterConfig{
@@ -478,8 +460,6 @@ func TestRouter_ResumeUnboundAdoptsSessionCWD(t *testing.T) {
 		t.Fatalf("a failed /resume must not have touched the binding: %v", err)
 	}
 }
-
-// ---- /cancel ----
 
 // /cancel mid-run: the ack fires, the run dies with the terminal
 // "已中断" reply, no session id is written back. The kill-tree itself
@@ -546,8 +526,6 @@ func TestRouter_CancelNothingActive(t *testing.T) {
 		t.Fatalf("idle /cancel reply = %+v", s)
 	}
 }
-
-// ---- dedup + DirectAt + malformed (§6) ----
 
 // Same EventID redelivered → one exec, one reply.
 func TestRouter_EventIDDedup(t *testing.T) {
@@ -641,8 +619,6 @@ func TestRouter_UnknownCommand(t *testing.T) {
 	}
 }
 
-// ---- reply plumbing ----
-
 // The reply leaves through the frontend the conversation came from —
 // Send-by-prefix (D-C1): no crosstalk onto a sibling frontend.
 func TestRouter_ReplyGoesToOwningFrontend(t *testing.T) {
@@ -714,14 +690,6 @@ func TestRouter_GlobalYoloPassedThrough(t *testing.T) {
 	}
 }
 
-// ---- W0.2 streaming seam: StreamSender upcast ----
-
-// streamFake is fakeFrontend plus the OPTIONAL StreamSender extension
-// (frontend.go): it records every SendStream payload plus one combined
-// Send/SendStream arrival log, so tests can pin the seam — events
-// forward in emit order, the final Reply still goes out via Send,
-// commands never stream. streamErr makes every SendStream call fail
-// (the best-effort probe; failed calls still log into order).
 type streamFake struct {
 	fakeFrontend
 	streamErr bool
@@ -759,12 +727,6 @@ func (f *streamFake) recorded() ([]RunEvent, []string) {
 	return append([]RunEvent(nil), f.stream...), append([]string(nil), f.order...)
 }
 
-// The full seam through the real Router: /bind on a StreamSender
-// frontend streams nothing (commands never exec), then a prompt
-// forwards the FULL jsonLine contract in emit order and the final
-// Reply still goes out via Send AFTER the last event — the reply
-// closes the bubble, no stream event may follow it. Session writeback
-// is the executor's own, untouched by the seam.
 func TestRouter_PromptStreamsToStreamSender(t *testing.T) {
 	ex, _ := newStubExecutor(t, nil)
 	t.Setenv("CP_STUB_MODE", "stream_batches")
@@ -821,10 +783,6 @@ func TestRouter_PromptStreamsToStreamSender(t *testing.T) {
 	}
 }
 
-// Best-effort posture: SendStream failing on EVERY event must not
-// fail the run — the executor's aggregation is emit-independent, the
-// failure is logged and dropped, and the final Reply still arrives
-// via Send. (Happy stub: 6 lines.)
 func TestRouter_StreamSendErrorBestEffort(t *testing.T) {
 	ex, _ := newStubExecutor(t, nil)
 	store := OpenBindingStoreAt(filepath.Join(t.TempDir(), "bindings.json"))
@@ -846,8 +804,6 @@ func TestRouter_StreamSendErrorBestEffort(t *testing.T) {
 		t.Errorf("SendStream calls = %d, want 6 (every event still forwarded)", fe.calls)
 	}
 }
-
-// ---- the Serve composition ----
 
 // Router.Handle as the Serve handler: inbounds dispatched by the real
 // lifecycle loop come back as Sends through the frontend. The unbound
@@ -883,11 +839,8 @@ func TestRouter_ServeIntegration(t *testing.T) {
 	}
 }
 
-// Failure plumbing: a reply with no owning frontend is logged and
-// dropped, never a panic; unreadable/unwritable binding stores surface
-// as chat replies. The store path points INTO a plain file, so both
-// Get (readfile) and Put (mkdirall) fail deterministically on every
-// platform.
+// The store path points INTO a plain file, so both Get (readfile) and Put
+// (mkdirall) fail deterministically on every platform.
 func TestRouter_StoreFailuresSurfaceAsReplies(t *testing.T) {
 	ex, _ := newStubExecutor(t, nil)
 	// bindings.json as a DIRECTORY: ReadFile on a dir errors → the
@@ -933,8 +886,6 @@ func TestRouter_NoFrontendForConvDropsReply(t *testing.T) {
 		t.Errorf("mis-routed reply leaked to the wrong frontend: %+v", s)
 	}
 }
-
-// ---- eventDedup unit ----
 
 // True LRU semantics: a repeat sighting refreshes recency, eviction
 // removes the least-recent id, and an evicted id is novel again.

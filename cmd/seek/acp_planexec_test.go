@@ -1,10 +1,5 @@
 package main
 
-// acp_planexec_test.go — the in-process half of the ACP plan-execute
-// wiring (docs/design/acp-plan-execute.md): the bridge hook, the wire
-// mode mapping, per-session isolation of the substate, and the
-// session/cancel revoke. The real-binary half is acp_planexec_e2e_test.go.
-
 import (
 	"context"
 	"net/http"
@@ -53,7 +48,6 @@ func TestACPWireModeAndLabel(t *testing.T) {
 	}{
 		{permission.WorkflowNone, acp.ModeDefault, "", acp.ModeDefault},
 		{permission.WorkflowPlanAnalyze, acp.ModePlan, "plan-analyze", acp.ModePlan},
-		// D1=A: plan-execute reads as default on the wire.
 		{permission.WorkflowPlanExecute, acp.ModeDefault, "plan-execute", acp.ModeDefault},
 	}
 	for _, c := range cases {

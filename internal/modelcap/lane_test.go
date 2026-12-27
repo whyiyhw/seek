@@ -1,12 +1,5 @@
 package modelcap
 
-// Lane determination tests (W5 card c_oyp2qf): the acceptance sample is
-// the model FAMILY that straddles two lanes — DeepSeek V4.1 Flash is
-// "deepseek-flash" on the direct API lane and "deepseek-v4.1-flash" on
-// the OpenCode Go gateway, two wire ids for one model family. The web
-// ContextMeter displays exactly these labels, so the mapping here IS the
-// backend determination the display must agree with.
-
 import (
 	"testing"
 
@@ -48,10 +41,6 @@ func TestLaneOf(t *testing.T) {
 	}
 }
 
-// TestLaneOf_PoolCoversMenu pins the "no second table" rule from the other
-// direction: every id in the Go lane's menu resolves to the opencode lane
-// except the shared first-tier ids — if a future pool row stops resolving,
-// the table here (or pricing's) has drifted.
 func TestLaneOf_PoolCoversMenu(t *testing.T) {
 	for _, row := range pricing.OpenCodeGoModels {
 		lane, label := LaneOf(row.ID)
@@ -64,10 +53,6 @@ func TestLaneOf_PoolCoversMenu(t *testing.T) {
 	}
 }
 
-// TestLaneOf_OpenDesignCoversMenu is the OpenDesign half: an id offered
-// ONLY on that lane must resolve to it, and an id the Go lane also
-// carries must keep resolving to opencode — the documented tie-break
-// that keeps this function's older answers byte-identical.
 func TestLaneOf_OpenDesignCoversMenu(t *testing.T) {
 	goRows := make(map[string]bool, len(pricing.OpenCodeGoModels))
 	for _, row := range pricing.OpenCodeGoModels {
@@ -95,11 +80,6 @@ func TestLaneOf_OpenDesignCoversMenu(t *testing.T) {
 	}
 }
 
-// TestServes pins the routing companion's contract (c_dxrjjl): the lane
-// MENU, not LaneOf's ownership answer. Shared ids are the crux — LaneOf
-// resolves them to the older Go claim while BOTH gateways carry them, and
-// a startup gate that reasoned from LaneOf alone would refuse the
-// OpenDesign lane's own default model.
 func TestServes(t *testing.T) {
 	cases := []struct {
 		lane, model string

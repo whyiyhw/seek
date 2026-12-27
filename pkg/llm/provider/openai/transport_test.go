@@ -16,17 +16,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/retry"
 )
 
-// --- handshake budget (card c_3j2ovf) ------------------------------------
-//
-// The bug: a stalled TLS handshake surfaced as
-//
-//	openai: http: Post "…": net/http: TLS handshake timeout (after 2 attempts)
-//
-// and killed the whole round. Two halves of the fix are pinned here:
-// the transport's handshake budget (20s, not the stdlib's 10s) and the
-// timeout-class long backoff (a 500ms retry walks back into the same
-// stall).
-
 // TestNewClient_HandshakeBudget pins the transport every constructor hands
 // out: 20s handshake budget, proxy-from-environment preserved.
 func TestNewClient_HandshakeBudget(t *testing.T) {
@@ -55,11 +44,6 @@ func TestNewClient_HandshakeBudget(t *testing.T) {
 	}
 }
 
-// TestLadder_ClassTable pins the lane's wire behaviour for each failure
-// class: only a net.Error whose Timeout() is true collapses the ladder to
-// ONE retry; a Fast failure (EOF, reset, 5xx) walks the full five-attempt
-// schedule. This is the policy the lane actually runs — pinned here rather
-// than in pkg/retry so a lane that stopped wiring it would fail this test.
 func TestLadder_ClassTable(t *testing.T) {
 	timeoutErr := fmt.Errorf("openai: http: %w", &url.Error{
 		Op:  "Post",
@@ -153,11 +137,6 @@ func (s *stallTLSServer) URL() string {
 	return "https://" + s.ln.Addr().String() + "/v1/chat/completions"
 }
 
-// TestChatStream_HandshakeTimeout_LongBackoff is the card's end-to-end proof:
-// the error really is the TLS handshake deadline (not a test-only fake), the
-// lane still retries once, and the second attempt happens after the timeout
-// backoff rather than 500ms — which is what makes the observability
-// classification meaningful on the wire.
 func TestChatStream_HandshakeTimeout_LongBackoff(t *testing.T) {
 	srv := newStallTLSServer(t)
 

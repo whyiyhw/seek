@@ -1,26 +1,5 @@
-// resolve.go — the send-time half of document input (card F4): the
-// file sibling of ResolveImages / WithoutImages in vision.go.
-//
-// ResolveFiles owns the one thing submit-time routing cannot: a
-// file_id's lifetime. F3 uploads eagerly, so a part normally arrives
-// with a live id; but the API documents a 1 h – 30 day (or permanent)
-// lifecycle, a resumed session can be older than its ids, and a submit
-// whose upload failed already left the asset stored. Every such part
-// is healed here by re-uploading the LOCAL asset — the server cannot
-// re-download originals, so the asset library is the only source
-// (feature-deepseek-app-api §3.1 持久层).
-//
-// Cost posture (why the cache below exists): an upload IS a parse, and
-// parses bill ¥1.5/千页 — unlike re-referencing a live id, which is
-// just input tokens. Since ResolveFiles returns a request copy and
-// leaves the transcript untouched (the vision precedent: history keeps
-// the durable form), history would otherwise re-upload an expired
-// document on EVERY turn. The in-memory cache bounds that to one
-// re-upload per asset per process. It is a transport cache, not state:
-// dropping it costs at most one extra parse, which is why it needs no
-// disk file and no reconstruct discipline (contrast AGENTS.md's
-// parallel-state warning — nothing here can drift, because nothing
-// reads it back).
+// File ids expire (1 h to 30 days), so parts are re-uploaded from the local
+// asset at send time. An upload is a billed parse, hence the in-memory cache.
 package deepseek
 
 import (
@@ -47,10 +26,8 @@ type FileUploader interface {
 	UploadFile(ctx context.Context, req *FileUploadRequest) (*FileObject, error)
 }
 
-// FileResolver materialises Asset references into live file ids at send
-// time. One instance per session: the cache map is the process-scoped
-// transport cache described in the file header. Its fields are exported
-// so cmd/seek can build it without a constructor maze.
+// FileResolver materialises Asset references into live file ids at send time;
+// use one per session, as its cache is per process.
 type FileResolver struct {
 	Load   FileLoader   // nil → assets unavailable: expired/unuploaded parts degrade to notes
 	Upload FileUploader // nil → no Files API on this lane: same degradation
@@ -78,18 +55,9 @@ func NewFileResolver(load FileLoader, up FileUploader) *FileResolver {
 	return &FileResolver{Load: load, Upload: up}
 }
 
-// ResolveFiles returns a request-ready copy of msgs in which every file
-// part carries a live Files API id. Parts whose id is missing or past
-// its recorded expiry are re-uploaded from the local asset; upload
-// failures NEVER abort the send (never-error philosophy, inherited from
-// ResolveImages): the part is dropped and an in-band note is appended
-// to that message's Content so the model — and the transcript — see
-// what the turn is missing. Messages without files pass through
-// untouched; the input slice and its messages are never mutated.
-//
-// Call it on the send-time copy only. History keeps the durable form;
-// the live id returned here is for this request (and the resolver's
-// cache covers the next one).
+// ResolveFiles returns a request copy with a live file id in every part.
+// Upload failures never abort: the part is dropped with an in-band note.
+// History keeps the durable form.
 func ResolveFiles(ctx context.Context, msgs []Message, r *FileResolver) []Message {
 	has := false
 	for _, m := range msgs {
@@ -205,10 +173,8 @@ func (r *FileResolver) upload(ctx context.Context, p FilePart) (fileRef, error) 
 	return ref, nil
 }
 
-// fileCacheKey scopes the transport cache by parse purpose: the same
-// asset parsed once as text and once as rich yields DIFFERENT documents,
-// so one id must not stand in for the other. Empty purpose normalises
-// to the legacy default, the same rule upload applies on the wire.
+// Keyed by purpose too: parsing one asset with another purpose yields a
+// different document.
 func fileCacheKey(asset, purpose string) string {
 	if purpose == "" {
 		purpose = PurposeTextRecognition
@@ -222,10 +188,6 @@ func expiredUnix(expiresAt int64, now time.Time) bool {
 	return expiresAt > 0 && now.Unix() >= expiresAt
 }
 
-// fileResolveNote is the document sibling of assetMissingNote: the same
-// "[file: " family as the submit-time router's markers, so one replay
-// styling rule covers every generation. Never fatal — the turn goes out
-// without the document, with the reason in-band.
 func fileResolveNote(asset, why string) string {
 	name := asset
 	if name == "" {
@@ -234,11 +196,8 @@ func fileResolveNote(asset, why string) string {
 	return fmt.Sprintf("\n\n[file: %s — 附件不可用: %s]", name, why)
 }
 
-// WithoutFiles returns a copy of msgs with every Files field cleared.
-// The in-band marker text inside Content is untouched, so the
-// conversation stays self-describing. Used by side-channel one-shot
-// calls (Summarise / compact) that shouldn't pay for — or depend on
-// resolving — document ids; same rationale as WithoutImages.
+// WithoutFiles returns a copy of msgs with Files cleared, for side-channel
+// calls (Summarise / compact); markers in Content remain.
 func WithoutFiles(msgs []Message) []Message {
 	has := false
 	for _, m := range msgs {
@@ -258,11 +217,8 @@ func WithoutFiles(msgs []Message) []Message {
 	return out
 }
 
-// fileMediaByExt maps the document extensions the submit-time router
-// detects (internal/filerefs' PDF/Word/PPT set) to their MIME types.
-// Local map, not mime.TypeByExtension: the stdlib consults the OS
-// mime database, which is empty on clean Windows installs — the type
-// must not drift with the host.
+// A local map, not mime.TypeByExtension: the OS mime database is empty on
+// clean Windows installs.
 var fileMediaByExt = map[string]string{
 	".pdf":  "application/pdf",
 	".doc":  "application/msword",
@@ -271,10 +227,8 @@ var fileMediaByExt = map[string]string{
 	".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 }
 
-// FileMediaType maps a document filename (or bare extension) to its
-// MIME type; unknown extensions get application/octet-stream. Shared by
-// ResolveFileData (data-URL construction) and the submit-time router's
-// second-tier format gate (internal/fileroute).
+// FileMediaType maps a document filename (or bare extension) to its MIME type;
+// unknown extensions get application/octet-stream.
 func FileMediaType(name string) string {
 	if mt, ok := fileMediaByExt[strings.ToLower(filepath.Ext(name))]; ok {
 		return mt
@@ -282,13 +236,8 @@ func FileMediaType(name string) string {
 	return "application/octet-stream"
 }
 
-// ResolveFileData materialises every file part's Asset into a data:
-// URL on a request copy — the second-tier transport's sendable form
-// (ResolveFiles produces FileIDs for the DeepSeek wire; this produces
-// bytes for llm.Message.Files). Load failures NEVER abort the send:
-// the part is dropped and the same in-band note family records why.
-// Call it on the send-time copy only; the transcript keeps the durable
-// Asset form. Parts already carrying Data pass through untouched.
+// ResolveFileData materialises each file Asset into a data: URL on a request
+// copy (second-tier form); load failures drop the part with an in-band note.
 func ResolveFileData(msgs []Message, load FileLoader) []Message {
 	has := false
 	for _, m := range msgs {

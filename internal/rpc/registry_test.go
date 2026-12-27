@@ -1,11 +1,5 @@
 package rpc
 
-// Registry tests (W4.1, inspect-rpc §3.2/§3.5): dispatch roundtrip,
-// the -32601 contract for unknown methods, error mapping, envelope
-// marshaling edge cases (null result must keep its member), and
-// concurrent dispatch after the Register phase — the phase split the
-// no-lock contract guarantees.
-
 import (
 	"context"
 	"encoding/json"

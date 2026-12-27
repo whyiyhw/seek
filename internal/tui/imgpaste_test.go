@@ -49,24 +49,16 @@ func TestTryClipboardPaste_NoImageFallsThrough(t *testing.T) {
 	m.opts.Ctx = context.Background()
 	m.opts.GrabImage = func(context.Context) (string, error) { return "", clipimage.ErrNoImage }
 
-	// No image → the image branch must NOT fire. The text fallback hits
-	// the REAL OS clipboard, so assert only what the image branch owns
-	// (the pending path); asserting on the input VALUE would couple the
-	// test to whatever the developer last copied — including, at least
-	// once, the marker text itself.
+	// The text fallback hits the real OS clipboard, so assert only what the
+	// image branch owns, never the input value.
 	nm, _ := m.tryClipboardPaste()
 	if nm.pastedImagePath != "" {
 		t.Fatal("no image → pastedImagePath must stay empty")
 	}
 }
 
-// TestUpdate_EmptyPasteGrabsImage pins the interception-proof image path:
-// a terminal-level paste on an image-only clipboard arrives as an EMPTY
-// PasteMsg (the terminal eats the chord, finds no text format, emits just
-// the bracketed-paste wrappers) — verified against a real Windows
-// Terminal, where BOTH ctrl+v and ctrl+shift+v produce exactly this and
-// never a keypress. That empty paste is the user's image intent reaching
-// seek by its only channel, so it must trigger the grab.
+// A terminal-level paste of an image-only clipboard arrives as an empty
+// PasteMsg, never a keypress (verified on Windows Terminal).
 func TestUpdate_EmptyPasteGrabsImage(t *testing.T) {
 	m := testModel().BuildPtr()
 	m.opts.Ctx = context.Background()
@@ -85,12 +77,6 @@ func TestUpdate_EmptyPasteGrabsImage(t *testing.T) {
 	}
 }
 
-// TestBackspace_DeletesImageMarkerAtomically pins the token-style delete:
-// one Backspace with the caret at the end of the input removes the ENTIRE
-// image marker and cancels the pending attachment — the marker behaves
-// like a chip, not 30+ runes to grind through (whose partial remains
-// resolvePasteInInput would silently drop while leaking fragments into
-// the sent message).
 func TestBackspace_DeletesImageMarkerAtomically(t *testing.T) {
 	m := testModel().BuildPtr()
 	m.pastedImagePath = "/tmp/clip-xyz.png"
@@ -109,10 +95,8 @@ func TestBackspace_DeletesImageMarkerAtomically(t *testing.T) {
 	}
 }
 
-// TestBackspace_MidEditLeavesMarkerAtomicityOff: with the caret NOT at the
-// end (user moved back to edit earlier text), Backspace must stay a
-// normal rune delete — silently cancelling the pending image because the
-// marker sits at the end of the value would be data loss.
+// With the caret not at the end, cancelling the pending image because its
+// marker ends the value would be data loss.
 func TestBackspace_MidEditLeavesMarkerAtomicityOff(t *testing.T) {
 	m := testModel().BuildPtr()
 	m.pastedImagePath = "/tmp/clip-xyz.png"
@@ -144,15 +128,8 @@ func TestResolvePasteInInput_NoPendingNoop(t *testing.T) {
 	}
 }
 
-// TestHandleKey_PasteKeys_ReachImageGrab pins the DUAL binding: both
-// ctrl+v and ctrl+shift+v must route into the image grab. Windows
-// terminals eat one of the two by default and pass the other (Windows
-// Terminal: plain ctrl+v is its own text paste; conhost with the
-// Ctrl+Shift+C/V option checked: ctrl+shift+v), so either key alone
-// leaves the grab unreachable on a stock terminal — the exact "Ctrl+V
-// does nothing" report that shipped the Windows grabber in the first
-// place. And the terminal's paste event can never substitute: paste
-// carries UTF-8 text, the bitmap only lives in the OS clipboard.
+// Windows terminals eat either ctrl+v or ctrl+shift+v by default, and paste
+// events carry only text, so both keys must reach the image grab.
 func TestHandleKey_PasteKeys_ReachImageGrab(t *testing.T) {
 	for _, key := range []tea.KeyPressMsg{
 		{Code: 'v', Mod: tea.ModCtrl},

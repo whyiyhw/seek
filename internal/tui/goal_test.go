@@ -68,17 +68,14 @@ func TestCmdGoal_RejectedMidStream(t *testing.T) {
 
 func TestCmdGoal_StatusAndClear(t *testing.T) {
 	m, _ := goalModel(t, tuiFakeJudge{})
-	// no active goal
 	if res := runHandler(t, m, "/goal"); !strings.Contains(res.text, "no active goal") {
 		t.Fatalf("status with no goal = %q", res.text)
 	}
-	// armed → status shows the condition
 	m.goalActive = true
 	m.goalCond = "ship it"
 	if res := runHandler(t, m, "/goal"); !strings.Contains(res.text, "ship it") {
 		t.Fatalf("status should show condition: %q", res.text)
 	}
-	// clear
 	if res := runHandler(t, m, "/goal clear"); !strings.Contains(res.text, "cleared") || m.goalActive {
 		t.Fatalf("clear failed: text=%q active=%v", res.text, m.goalActive)
 	}

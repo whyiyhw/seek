@@ -1,11 +1,5 @@
 package config
 
-// The raw write face (card c_rek5gq): UpdateRaw is what keeps
-// `settings/set` from eating config.json keys this version has no
-// struct field for. These tests pin the file-level half of that
-// invariant — the RPC half (whitelist + validation) lives in
-// internal/servecli/settings_write_test.go.
-
 import (
 	"encoding/json"
 	"os"

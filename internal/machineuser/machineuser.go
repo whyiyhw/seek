@@ -1,28 +1,17 @@
-// Package machineuser recognizes machine-written user messages (card
-// c_eegyfs). Several seams append a
-// USER-role message the human never typed — the wire has no other legal
-// slot for "keep going", a guidance hint or injected context. Session
-// readers (memory distill/dream, skill distill, titles, the suggester,
-// export, TUI and ACP replay) must not take those for the human's words:
-// the worst case is distill recording a guidance hint as a lasting user
-// preference.
+// Package machineuser recognizes machine-written user messages. Several seams
+// append a USER-role message the human never typed — the wire has no other
+// legal slot for "keep going", a guidance hint or injected context. Session
+// readers (memory distill/dream, skill distill, titles, the suggester, export,
+// TUI and ACP replay) must not take those for the human's words: the worst
+// case is distill recording a guidance hint as a lasting user preference.
 //
-// No new state: the kind is folded from Content alone (AGENTS.md
-// "reconstruct state from the transcript"), so schema_version stays 3 and
-// old sessions are classified with no migration. Every recognizer keys on
-// the message's OPENING bytes, so the mode-reminder / workflow suffixes
-// (and any future suffix) never matter. The openings are wire format:
-// change a writer's wording only by keeping the old opening recognized.
+// The openings are wire format: change a writer's wording only by keeping the
+// old opening recognized.
 //
-// Known limitation: before this card the auto-continue and placeholder
-// self-heal wrote a bare "continue", byte-identical to a human typing it.
-// Those old messages stay counted as human; only messages written since
-// carry AutoContinueText.
-//
-// It is a leaf (stdlib + pkg/deepseek only) so storage-side readers such
-// as internal/session can use it: pkg/agent re-exports everything here,
-// but importing pkg/agent from internal/session would close a test-time
-// cycle (pkg/agent tests → internal/subagent → internal/session).
+// It is a leaf (stdlib + pkg/deepseek only) so storage-side readers such as
+// internal/session can use it: pkg/agent re-exports everything here, but
+// importing pkg/agent from internal/session would close a test-time cycle
+// (pkg/agent tests → internal/subagent → internal/session).
 package machineuser
 
 import (
@@ -56,11 +45,7 @@ const (
 	Goal Kind = "goal"
 )
 
-// AutoContinueText is what the agent appends to keep a round going
-// without the human (AutoContinue, placeholder self-heal). The bracketed
-// lead is the same family as the other in-band markers ("[plan: …]",
-// "[image: …]") and what tells it from a human "continue"; the rest
-// still reads to the model as plain "keep going".
+// The bracketed lead is what tells this apart from a human "continue".
 const AutoContinueText = "[auto-continue] Continue from where you left off."
 
 // autoContinueMarker is the recognized opening of AutoContinueText.
@@ -70,29 +55,22 @@ const autoContinueMarker = "[auto-continue]"
 // Unchanged wording since c_7kco3z, so old sessions are recognized too.
 const TruncationNoticePrefix = "上回合 tool_calls 被输出上限截断"
 
-// Openings owned by other packages. this package cannot import them (they
-// import pkg/agent), so each owner pins its writer against
-// KindOf in its own tests — a reworded writer fails there
-// instead of silently turning into "the human".
+// The packages that write these texts import pkg/agent, so they cannot be imported here; each pins
+// its writer against KindOf in its own tests.
 const (
 	// internal/guidance: the retry-loop rule. The failure-run rule is
 	// "The last <N> tool calls all failed." (isFailureRunOpening).
-	guidanceRetryOpening = "You have issued this exact call "
-	guidanceFailureLead  = "The last "
-	guidanceFailureTail  = " tool calls all failed."
-	// internal/compact.BootstrapUserPrefix.
-	compactOpening = "Here is a summary of our earlier conversation. Continue from this context:\n\n"
-	// internal/compact.MidTurnContinuePrefix.
+	guidanceRetryOpening  = "You have issued this exact call "
+	guidanceFailureLead   = "The last "
+	guidanceFailureTail   = " tool calls all failed."
+	compactOpening        = "Here is a summary of our earlier conversation. Continue from this context:\n\n"
 	compactMidTurnOpening = "[compact: mid-turn] "
 	// internal/goal.Continuation.
 	goalOpening = "The goal is NOT yet met: "
 )
 
-// contextOpenings are the Prepend envelopes seek's own hooks write:
-// subagent notices ("<context>\n"), memory (`<context source="…">`) and
-// shell hooks (`<context type="hook" …>`). ACP's embedded resources
-// (`<context type="file"` / `type="resource"`) are deliberately absent:
-// they ride INSIDE the human's own prompt — a file the human attached.
+// ACP's embedded resources (`<context type="file"` / `type="resource"`) are
+// deliberately absent: they are part of the human's own prompt.
 var contextOpenings = []string{"<context>\n", `<context source="`, `<context type="hook" `}
 
 // KindOf reports which seam wrote m, or "" when m is not a
@@ -144,10 +122,8 @@ func isFailureRunOpening(c string) bool {
 	return n > 0 && strings.HasPrefix(rest[n:], guidanceFailureTail)
 }
 
-// ToolImageMarkerInfix is what tells read-vision's machine-appended image
-// message from a human attachment ("[image: name — attached natively …]",
-// the same family prefix). Wire format: replay, export and the transcript
-// consumers fold "not the human's words" from it.
+// Wire format: ToolImageMarkerInfix tells a read-vision image message from a
+// human attachment.
 const ToolImageMarkerInfix = " — from "
 
 // IsToolImage reports whether m is the user message read-vision appended
@@ -161,15 +137,8 @@ func IsToolImage(m deepseek.Message) bool {
 	return strings.Contains(first, ToolImageMarkerInfix) && strings.Contains(first, ", attached natively")
 }
 
-// ToolImageCallIDs reads the tool call id off each marker line of a
-// read-vision image message, in order — one per entry of m.Images as
-// written ("[image: <path> — from <tool> <callID>, attached natively …]").
-// An unreadable marker yields "" in its slot, so the positions still line
-// up with m.Images.
-// The transcript is the record (no side table): ACP session/load pairs
-// each stored image back to its tool card from this. nil when m is not
-// a tool image message. The infix is searched from the RIGHT so a path
-// that happens to contain it cannot shift the id.
+// An unreadable marker yields "" so positions still match m.Images; the infix
+// is searched from the right because a path may contain it.
 func ToolImageCallIDs(m deepseek.Message) []string {
 	if !IsToolImage(m) {
 		return nil

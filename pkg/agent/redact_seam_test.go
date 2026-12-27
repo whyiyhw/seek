@@ -1,12 +1,7 @@
 package agent
 
-// Acceptance ② of card c_ple2ns: the OUTPUT-side credential seam.
-//
-// The value a tool prints must not survive into the transcript. A tool
-// result becomes a deepseek.Message (that is the whole point of the
-// redactor) and the session JSONL written from those messages is what
-// keeps it forever — so the assertion has to run on the FILE, not just
-// on the in-memory message.
+// The session JSONL keeps tool output forever, so the redaction assertion runs
+// on the file, not only the in-memory message.
 
 import (
 	"context"
@@ -21,11 +16,7 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// No t.Parallel() here on purpose: this test pins a process-wide
-// environment variable (the redactor is built from the environment seek
-// was started with) and t.Setenv panics inside a parallel test — see
-// docs/pitfalls/testing/
-// "t-setenv-inside-a-t-parallel-test-panics-—-and-the-panic-surfaces-from-a-helper-not-the-test.md".
+// No t.Parallel: t.Setenv panics in a parallel test (docs/pitfalls/testing/).
 func TestToolResult_EnvCredentialNeverReachesTranscript(t *testing.T) {
 	const secret = "sk-ple2ns-0123456789abcdef"
 	t.Setenv("DEEPSEEK_API_KEY", secret)

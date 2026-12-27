@@ -6,12 +6,7 @@ import (
 	"github.com/whyiyhw/seek/internal/pricing"
 )
 
-// Rotating tips shown in the input placeholder once the user is past
-// the first turn and no override condition (yolo / off-peak / cache
-// health) applies. Picked by (turn count) mod len so the tip cycles
-// through as the conversation grows.
-//
-// Kept short — placeholders truncate at narrow terminal widths.
+// Kept short: placeholders truncate at narrow terminal widths.
 var rotatingTips = []string{
 	"💡 type @ to reference a file",
 	"💡 type / for slash commands",
@@ -21,28 +16,11 @@ var rotatingTips = []string{
 	"💡 Shift+Tab cycles mode: ask → plan → yolo",
 }
 
-// refreshPlaceholder updates the textarea's hint text based on the
-// current Model state. Called at points where the inputs to the
-// decision change: turn end, off-peak window crossing, yolo flip,
-// stream end. Each spot is cheap — it's just a string format — so we
-// don't bother caching.
 func (m *Model) refreshPlaceholder() {
 	m.input.Placeholder = computePlaceholder(m)
 }
 
-// computePlaceholder picks the best hint for "right now". Priority is
-// strict — the first matching condition wins. The ordering reflects
-// "what does the user most need to know about the current session":
-//
-//  1. Yolo: actively dangerous mode → red warning takes precedence
-//     over any cute tip.
-//  2. Off-peak: time-sensitive pricing fact; only relevant while the
-//     window is open.
-//  3. First turn: welcome new users to the basics (no @/-/Ctrl history
-//     yet — they haven't done anything).
-//  4. Cache extremes: after a few turns we have real signal about
-//     whether the prompt is cache-friendly; surface either side.
-//  5. Rotating tips: teach incrementally; less urgent than the above.
+// Priority is strict — the first matching condition wins.
 func computePlaceholder(m *Model) string {
 	if m.opts.Yolo {
 		return "⚠ YOLO active — bash and out-of-CWD writes auto-approved"

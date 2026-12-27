@@ -1,7 +1,5 @@
 package tui
 
-// The skill segment of /distill (feature-skill-distill M-SD1). The M
-// review flow lives in distill.go; this file is its skill-draft twin.
 // Same modal shape, different accept semantics:
 //
 //   - M candidate 'y'  → Project.Add (distill.go)
@@ -18,19 +16,6 @@ package tui
 //     looseness follows "has a human seen the content"). `y` keeps the
 //     slow draft lane untouched; the automatic M-SD2 path still has
 //     NO direct-write ability whatsoever.
-//
-// Scheduling: cmdDistill fires both reasoner passes in parallel. Whose
-// result arrives first opens its modal; the other's result waits in
-// pendingSkillCandidates / pendingMCandidates until the open review
-// closes, then chains. In practice M returns first and the user
-// reviews ⚡ entries, then 🛠 entries — the PRD's "skill candidates
-// are reviewed after the M candidates" sequencing without a serial
-// second round-trip.
-//
-// /distill --dry-run (card c_oh2dl3) is the preview twin of the skill
-// segment: same funnel, same rejection lines, but the result lands in
-// renderSkillDryRunReport instead of the modal — layer verdicts +
-// truncated draft previews, zero writes, no M pass.
 
 import (
 	"context"
@@ -44,13 +29,6 @@ import (
 	"github.com/whyiyhw/seek/internal/skillmgr"
 )
 
-// skillDistillDoneMsg fires when the skill-extraction reasoner pass
-// returns. rejected carries the funnel's drops (shape validation,
-// evidence verification, L2 mechanical dedup) with reasons — printed
-// as muted lines so the funnel stays observable. dryRun marks a
-// /distill --dry-run pass: the handler prints the funnel report and
-// draft previews instead of opening the review modal — nothing is
-// ever written.
 type skillDistillDoneMsg struct {
 	candidates []skilldistill.SkillCandidate
 	rejected   []skilldistill.Rejection
@@ -58,12 +36,6 @@ type skillDistillDoneMsg struct {
 	dryRun     bool
 }
 
-// handleSkillDistillDone is the entry point for the async skill pass.
-// Err → one error line (same line in both modes); dry-run → the
-// report-only path (renderSkillDryRunReport); gate empty / funnel
-// rejected everything → one muted line (the funnel working is not a
-// failure); survivors → queue for review, chained after any
-// still-open M review.
 func (m *Model) handleSkillDistillDone(msg skillDistillDoneMsg) []tea.Cmd {
 	m.skillDistilling = false
 
@@ -75,10 +47,8 @@ func (m *Model) handleSkillDistillDone(msg skillDistillDoneMsg) []tea.Cmd {
 			m.skillDistillGate, msg.candidates, msg.rejected))}
 	}
 
-	// NOTE: appendHistory RETURNS the tea.Cmd that actually prints —
-	// calling it as a bare statement silently drops the line (that is
-	// exactly the bug this loop carried until /distill --dry-run made
-	// the rejection lines a comparison surface; see docs/pitfalls.md).
+	// appendHistory returns the tea.Cmd that prints: a bare call silently
+	// drops the line. See docs/pitfalls.md.
 	var cmds []tea.Cmd
 	for _, r := range msg.rejected {
 		cmds = append(cmds, m.appendHistory(styleMuted.Render("  · skill candidate rejected — "+r.String())))
@@ -114,10 +84,6 @@ func (m *Model) openSkillReview(candidates []skilldistill.SkillCandidate) []tea.
 		"  · skill distill: %d draft candidate(s) — [y] save draft  [s] install to project  [n] drop  [q] quit", len(candidates))))}
 }
 
-// handleSkillDistillKey is the skill review modal's handler. y/s/n/q —
-// no edit mode in the first delivery: a draft is an ordinary file,
-// editing it post-save (`seek skill status` / any editor) is the
-// natural place, and the modal's job here is the accept/drop decision.
 func (m Model) handleSkillDistillKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if !m.skillReviewOpen {
 		return m, nil
@@ -142,19 +108,9 @@ func (m Model) handleSkillDistillKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// skillInstallCurrent is `s`: install the current candidate straight
-// to <project>/.seek/skills/ (bridge §4, M-B3). Zero conversion calls
-// — unlike the ⚡ review's `s`, whose M candidate must pay a reasoner
-// round-trip to rewrite tagline→description, the 🛠 candidate's
-// description IS the extraction reasoner's when-to-use already. The
-// overlap verdict needs no re-run either: the candidate only reached
-// this modal by passing L2 CheckNovelty against this same Set in this
-// same review session (§4). The same-name refusal is the caller-side
-// contract from §2.3: any layer owning the name means "edit the
-// existing skill", never a second copy — refused with a line, no
-// advance, y/n stay live. Render/write failures degrade exactly like
-// skillAcceptCurrent's: error line, count as dropped, advance — the
-// review survives one bad candidate.
+// The same-name refusal is the caller-side contract from §2.3: any layer
+// owning the name means "edit the existing skill", never a second copy —
+// refused with a line, no advance, y/n stay live.
 func (m Model) skillInstallCurrent() (tea.Model, tea.Cmd) {
 	if m.skillIdx >= len(m.skillCandidates) {
 		return m.exitSkillReview(false)
@@ -198,10 +154,6 @@ func (m Model) skillInstallCurrent() (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-// skillAcceptCurrent writes the current candidate as a draft via
-// DraftStore. Render failures (a candidate whose SKILL.md won't
-// parse) surface as an error line and count as dropped — the review
-// continues so one bad candidate can't strand the rest.
 func (m Model) skillAcceptCurrent() (tea.Model, tea.Cmd) {
 	if m.skillIdx >= len(m.skillCandidates) {
 		return m.exitSkillReview(false)
@@ -259,10 +211,6 @@ func (m Model) exitSkillReview(aborted bool) (tea.Model, tea.Cmd) {
 	}
 	cmds := []tea.Cmd{m.appendHistory(styleMuted.Render(summary + suffix))}
 
-	// Chain: if the M pass finished while the skill review was open,
-	// its candidates were held in distill.go's pending queue — open
-	// them now. (cmdDistill normally completes M first, so this path
-	// only triggers on an unusual round-trip ordering.)
 	if len(m.pendingMCandidates) > 0 {
 		cands := m.pendingMCandidates
 		m.pendingMCandidates = nil
@@ -273,11 +221,6 @@ func (m Model) exitSkillReview(aborted bool) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-// openMReviewFromPending opens the M review with candidates that
-// arrived during a skill review. Kept tiny (and on Model value
-// semantics like every other handler) — it reuses handleDistillDone's
-// opening logic minus the rejection reporting, which already printed
-// when the M pass landed.
 func (m Model) openMReviewFromPending(cands memoryCandidates) (tea.Model, tea.Cmd) {
 	m.distillCandidates = cands
 	m.distillIdx = 0
@@ -294,11 +237,6 @@ func (m Model) openMReviewFromPending(cands memoryCandidates) (tea.Model, tea.Cm
 		"  · distill: %d candidate(s) — review with [y] save  [n] drop  [e] edit  [s] → skill  [q] quit", len(cands))))
 }
 
-// saveSkillDraft renders the candidate and writes it via DraftStore,
-// with the provenance sidecar: manual path ⇒ status "reviewable"
-// (the user IS the recurrence evidence), single source, L2 trace from
-// the funnel (grey-zone warnings survive into the sidecar so a later
-// reviewer sees why it nearly died).
 func saveSkillDraft(m Model, cand skilldistill.SkillCandidate) (string, error) {
 	md, err := skilldistill.RenderSKILLMD(cand)
 	if err != nil {
@@ -337,10 +275,8 @@ func saveSkillDraft(m Model, cand skilldistill.SkillCandidate) (string, error) {
 	return store.WriteDraft(md, side)
 }
 
-// currentDraftSource records which session produced the draft. Session
-// ID and project ID come from the TUI's own handles; missing handles
-// (tests, --no-save) degrade to empty strings rather than blocking the
-// write — provenance is best-effort, the draft itself is the point.
+// Missing session or project handles degrade to empty strings rather than
+// blocking the draft write.
 func currentDraftSource(m Model) skillmgr.DraftSource {
 	src := skillmgr.DraftSource{At: time.Now().UTC().Format(time.RFC3339)}
 	if m.opts.Session != nil {
@@ -352,10 +288,6 @@ func currentDraftSource(m Model) skillmgr.DraftSource {
 	return src
 }
 
-// renderSkillReview draws the skill-candidate modal. First screen is
-// description (the manifest trigger — the highest-leverage field,
-// PRD §1.3) + evidence (verbatim transcript excerpts — the
-// anti-hallucination check the human runs by eye) + body below.
 func (m Model) renderSkillReview() string {
 	if !m.skillReviewOpen || m.skillIdx >= len(m.skillCandidates) {
 		return ""
@@ -400,21 +332,10 @@ func (m Model) renderSkillReview() string {
 	return sb.String()
 }
 
-// skillDryRunBodyPreviewLines caps the per-candidate body preview in
-// the /distill --dry-run report — enough to judge a draft's shape
-// without flooding scrollback; the full body shows in the real run's
-// review modal.
 const skillDryRunBodyPreviewLines = 20
 
-// renderSkillDryRunReport renders the /distill --dry-run completion
-// report (butler card c_oh2dl3): the same rejection lines the real
-// run prints (byte-identical, so a dry run and a real run can be
-// diffed side by side), a one-line tally of every funnel layer's
-// verdict (L0 gate · L1 extraction yield · per-stage drops), and one
-// preview block per survivor shaped like the review modal but with
-// the body truncated. Pure function of its inputs — the handler
-// appends the result to scrollback verbatim, and the tests assert on
-// it directly.
+// The rejection lines are byte-identical to the real run's, so the two can be
+// diffed.
 func renderSkillDryRunReport(gateDetail string, kept []skilldistill.SkillCandidate, rejected []skilldistill.Rejection) string {
 	var sb strings.Builder
 	for _, r := range rejected {
@@ -438,10 +359,6 @@ func renderSkillDryRunReport(gateDetail string, kept []skilldistill.SkillCandida
 			grey++
 		}
 	}
-	// L0 is always PASS here — a failing gate never starts the pass
-	// (cmdDistillDryRun cuts early with the same skip line the real
-	// run prints). The report states it anyway so every layer has a
-	// verdict on the page.
 	l0 := "L0 PASS"
 	if gateDetail != "" {
 		l0 += " — " + gateDetail
@@ -481,11 +398,8 @@ func renderSkillDryRunReport(gateDetail string, kept []skilldistill.SkillCandida
 		}
 		sb.WriteString("\n")
 
-		// The draft preview proper: the SKILL.md this candidate WOULD
-		// become, rendered in memory (never on disk). A render failure
-		// here is exactly the failure 'y' would hit in the real
-		// review — surface it now so the dry run can't preview a
-		// draft that can't be saved.
+		// Rendered in memory only; surfaces the render failure 'y' would hit
+		// in the real review.
 		if _, err := skilldistill.RenderSKILLMD(cand); err != nil {
 			sb.WriteString(styleErr.Render(fmt.Sprintf("  ⚠ would fail to render: %v", err)))
 			sb.WriteString("\n")
@@ -514,10 +428,6 @@ func renderSkillDryRunReport(gateDetail string, kept []skilldistill.SkillCandida
 	return sb.String()
 }
 
-// startSkillDistillCmd runs the skill-extraction round-trip as a
-// tea.Cmd. Same 90s bound and parent-ctx propagation as the M pass —
-// one reasoner round-trip, no tool loop. dryRun rides along on the
-// done-msg so the handler routes to the report instead of the modal.
 func startSkillDistillCmd(m *Model, dryRun bool) tea.Cmd {
 	distiller := m.opts.SkillDistiller
 	history := m.opts.Agent.Messages()

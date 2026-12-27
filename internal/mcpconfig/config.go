@@ -30,23 +30,14 @@ type ServerEntry struct {
 	Command string            `json:"command"`
 	Args    []string          `json:"args"`
 	Env     map[string]string `json:"env"`
-	// Prefix opts out of the default "<server>__<tool>" registration:
-	// an explicit false restores the server's bare tool names. Absent
-	// or true keeps the prefixed form (the default). Pointer so the
-	// absent case is distinguishable from an explicit false. Escape
-	// hatch only — not advertised.
+	// Pointer so absent (prefixed "<server>__<tool>", the default) differs
+	// from an explicit false (bare tool names).
 	Prefix *bool `json:"prefix,omitempty"`
-	// Hint is optional free-form guidance (最高优先) describing what
-	// this server is for and when to reach for its tools. When set, it
-	// replaces seek's own per-server copy in the system-prompt MCP
-	// section verbatim — the user knows their server better than seek
-	// does (docs/prd/archive/feature-mcp-client.md §3.2, tier 1 of 3).
+	// Hint, when set, replaces seek's per-server copy in the system-prompt MCP
+	// section verbatim.
 	Hint string `json:"hint,omitempty"`
-	// Guard opts this server's tools into seek's permission gate
-	// (permission.KindMCP): readOnlyHint tools pass, everything else
-	// asks under PrefAsk and is denied under PrefDeny / plan-analyze.
-	// Absent/false keeps the historical ungated behaviour, so existing
-	// rosters (butler, semble, …) are unchanged.
+	// Guard puts this server's tools behind the permission gate
+	// (permission.KindMCP); off by default.
 	Guard bool `json:"guard,omitempty"`
 }
 
@@ -94,13 +85,10 @@ func (e ServerEntry) HeaderList() [][2]string {
 	return out
 }
 
-// Config is the top-level structure of mcp.json.
 type Config struct {
 	MCPServers map[string]ServerEntry `json:"mcpServers"`
-	// MCPPrompt disables the system-prompt MCP section when explicitly
-	// set to false. Tools stay registered — only the prompt guidance is
-	// suppressed (the A2 "tool exists, no guidance" eval arm, §5.1).
-	// nil (absent) means enabled; a pointer distinguishes the two.
+	// false suppresses only the system-prompt MCP section; tools stay
+	// registered. nil means enabled.
 	MCPPrompt *bool `json:"mcp_prompt,omitempty"`
 }
 
@@ -111,10 +99,7 @@ func (c Config) PromptEnabled() bool {
 	return c.MCPPrompt == nil || *c.MCPPrompt
 }
 
-// Load reads the config from the default path (~/.seek/mcp.json, or
-// $SEEK_HOME/mcp.json if SEEK_HOME is set).
-// Returns an empty Config (not an error) when the file does not exist —
-// having no MCP servers configured is a normal, valid state.
+// A missing file returns an empty Config, not an error.
 func Load() (Config, error) {
 	path, err := paths.MCPConfig()
 	if err != nil {

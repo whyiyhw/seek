@@ -121,7 +121,6 @@ func TestServerUnknownMethod(t *testing.T) {
 	}
 }
 
-// TestServerPromptEmptyText verifies that agent/prompt rejects an empty text.
 func TestServerPromptEmptyText(t *testing.T) {
 	fakeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
 	defer fakeSrv.Close()

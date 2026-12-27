@@ -1,27 +1,6 @@
-// Package judge is the pure-logic kernel of `seek judge` — PRD
-// docs/prd/feature-judge-engine.md §6 work item 5, front half (card
-// c_42a7rf): one entry in, one verdict out, rows aggregated into a
-// trailing `_meta` line.
-//
-// Boundaries (PRD §6 "不碰" + §7 "明确不做"):
-//   - Judging is ONE pkg/deepseek.Chat call per entry. No agent loop, no
-//     tool registry (the request carries no `tools` field at all), no
-//     internal/permission — the judge face cannot execute anything.
-//   - Zero state. This package opens no file for writing and imports no
-//     path/os package: the CLI layer owns JSONL I/O, the caller owns the
-//     rubric file, and `~/.seek` is not a concept here. TestNoStateImports
-//     pins this structurally (AST import whitelist), not by convention.
-//   - ResponseFormat is deliberately NOT set. PRD §4 D4 downgraded it to
-//     an optional hardening; the 2026-11-24 baseline (§8.1-1) measured
-//     100% format compliance without it. Wiring it "while we're here"
-//     would change the wire bytes every batch pays for.
-//
-// CLI and concurrency live in cmd/seek/judge.go: the flag surface, the
-// streaming JSONL I/O, the bounded worker pool (rows come out in input
-// order — the ordered emitter is the only writer), the --max-cost gate
-// and the 0/1/2/3 exit codes. `--isolated` is accepted there and is a
-// no-op by construction, because this lane never loads the environment
-// state the switch exists to suppress.
+// Package judge is the pure-logic kernel of `seek judge`: one Chat call per
+// entry, no tools, zero state (TestNoStateImports). ResponseFormat is
+// deliberately unset: setting it would change the wire bytes.
 package judge
 
 import (
@@ -35,34 +14,20 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// Verdict values. keep/drop/gray is the PRD §3.3 three-value contract,
-// isomorphic to internal/verifier's pass/fail/doubt: gray is the design
-// core — an unsure entry is neither kept nor thrown away, it is stacked
-// for a human.
 const (
 	VerdictKeep = "keep"
 	VerdictDrop = "drop"
 	VerdictGray = "gray"
 )
 
-// defaultMaxTokens bounds the reply. PRD §8.1-3 measured output as 92%
-// of a judge call's cost, so an uncapped reply is the one place a single
-// entry can cost 4× its expected price. 4k is comfortably above a
-// low-effort reply (reasons + signals) while still bounding a runaway.
+// Output dominates a judge call's cost, so the reply must be capped.
 const defaultMaxTokens = 4096
 
-// Chatter is the narrow seam over *deepseek.Client. Narrowed the same
-// way internal/verifier's judge does it: tests inject an httptest-backed
-// client (zero real key), and this package can never grow a second
-// provider path behind the kernel's back.
 type Chatter interface {
 	Chat(ctx context.Context, req *deepseek.ChatRequest) (*deepseek.ChatResponse, error)
 }
 
-// Judge judges entries against one caller-owned rubric. Construct via
-// New; safe for concurrent use (it holds no mutable state once built —
-// the embedded client is concurrent-safe, and Batch writes only to its
-// own Result).
+// Judge is safe for concurrent use.
 type Judge struct {
 	client      Chatter
 	model       string
@@ -77,17 +42,11 @@ type Judge struct {
 // Option configures a Judge.
 type Option func(*Judge)
 
-// WithTemperature pins the sampling temperature. nil (the default) sends
-// no temperature key at all, keeping the request byte-identical to its
-// pre-knob form (prefix-cache discipline); a pointer to 0 is the real,
-// different request the judge lane wants (PRD §4 D6).
+// nil (default) sends no temperature key, keeping the request byte-identical;
+// a pointer to 0 is a different request.
 func WithTemperature(t *float64) Option { return func(j *Judge) { j.temperature = t } }
 
-// WithEffort sets reasoning_effort on the wire ("" = no override, the
-// model's own default). The value is passed through verbatim — the CLI
-// layer validates the token (cmd/seek's parseEffortFlag) — and it is
-// echoed into `_meta` because §8.1-4 measured effort as one of the three
-// knobs that explain drift between two runs.
+// "" sends no reasoning_effort override.
 func WithEffort(e string) Option { return func(j *Judge) { j.effort = e } }
 
 // WithMaxTokens overrides the reply cap (default 4096). Values ≤ 0 are
@@ -101,17 +60,11 @@ func WithMaxTokens(n int) Option {
 	}
 }
 
-// WithTier selects the pricing window used for `_meta.cost_usd`
-// (pricing.TierStandard by default, i.e. peak — the conservative
-// direction for a cost audit). The CLI computes it once from the clock
-// (pricing.CurrentTier); the kernel takes it as an argument so tests
-// never depend on wall time.
+// Default is pricing.TierStandard (peak), the conservative direction for a
+// cost audit.
 func WithTier(t pricing.Tier) Option { return func(j *Judge) { j.tier = t } }
 
-// New builds a Judge. model may be empty (defaults to DeepSeek's V4.1
-// Flash, the judge lane's default); rubric must be non-empty — an empty
-// rubric would make every verdict a guess, and the rubric is
-// caller-owned by design (PRD §4 D1), so there is no built-in fallback.
+// New: empty model means the default; rubric must be non-empty.
 func New(client Chatter, model, rubric string, opts ...Option) (*Judge, error) {
 	if client == nil {
 		return nil, errors.New("judge: nil client")
@@ -141,15 +94,9 @@ func New(client Chatter, model, rubric string, opts ...Option) (*Judge, error) {
 // Model returns the wire model id the judge sends (and echoes in _meta).
 func (j *Judge) Model() string { return j.model }
 
-// Batch judges every input entry, sequentially, and returns one row per
-// entry in input order (PRD §3.3 invariant 1: output order matches input,
-// and the id — never the position — is what the caller joins on).
-//
-// Insulated per entry (invariant 5): a malformed input line, a transport
-// failure, a malformed reply, or one entry's invalid verdict contaminates
-// only its own row; the rest are judged and reported. A canceled ctx
-// stops new calls but still emits a row for every remaining entry — the
-// output never has a half line and never silently loses an input.
+// Rows come back in input order, one per entry; a failure affects only its own
+// row. A canceled ctx stops new calls but still emits a row for every
+// remaining entry.
 func (j *Judge) Batch(ctx context.Context, entries []Entry) *Result {
 	res := &Result{Rows: make([]Row, 0, len(entries))}
 	fold := j.NewFolder()
@@ -164,10 +111,8 @@ func (j *Judge) Batch(ctx context.Context, entries []Entry) *Result {
 	return res
 }
 
-// one performs the single Chat call for one entry. billed reports
-// whether the provider returned a response whose Usage must be counted —
-// true even when the REPLY was unusable (the tokens were still paid
-// for), false when the call itself failed (no usage exists).
+// billed is true whenever the provider returned a response, even an unusable
+// one (tokens were paid for).
 func (j *Judge) one(ctx context.Context, it Item) (row Row, u deepseek.Usage, billed bool) {
 	req := &deepseek.ChatRequest{
 		Model: j.model,
@@ -181,10 +126,8 @@ func (j *Judge) one(ctx context.Context, it Item) (row Row, u deepseek.Usage, bi
 		Temperature: j.temperature,
 		MaxTokens:   j.maxTokens,
 	}
-	// Mirror pkg/agent's request building so the judge lane and the
-	// measured baseline (§8.1) are the same request shape: V4.1-Flash
-	// opts into thinking explicitly, and an explicit effort both pins
-	// reasoning_effort and enables thinking.
+	// Mirrors pkg/agent's request building so both lanes send the same request
+	// shape.
 	if deepseek.ShouldEnableThinking(j.model) {
 		req.Thinking = &deepseek.ThinkingMode{Type: "enabled"}
 	}
@@ -221,14 +164,8 @@ func sha256Hex(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Cost prices ONE outcome: what the provider actually billed for it, at
-// this Judge's model and tier. Zero when the call never reached the wire
-// (Billed false) — an unmetered failure must not eat a budget.
-//
-// Exported because the CLI's --max-cost gate has to accumulate the same
-// number the trailing `_meta.cost_usd` reports: one pricing authority, so
-// "the figure we stopped on" and "the figure we printed" cannot drift
-// apart (PRD §6 item 7, card c_qjuags).
+// Zero when the call never reached the wire, so an unmetered failure doesn't
+// eat a budget.
 func (j *Judge) Cost(o Outcome) float64 {
 	if !o.Billed {
 		return 0
@@ -236,20 +173,8 @@ func (j *Judge) Cost(o Outcome) float64 {
 	return priceUsage(j.model, j.tier, o.Usage)
 }
 
-// priceUsage prices one call's usage block.
-//
-// pricing.Cost keys off PromptCacheHitTokens + PromptCacheMissTokens,
-// which are DeepSeek-specific fields a response MAY omit (a relay or a
-// future wire shape can report prompt_tokens alone). If the cache split
-// does not add up to prompt_tokens, the remainder is treated as cache
-// MISS — the expensive side. Over-reporting cost is the safe direction
-// for an audit field: under-reporting would let a --max-cost cap
-// (PRD §6 item 7) sail past its budget.
-//
-// Prior art for WHY this guard exists: pricing.Cost structurally prices
-// input only through those two buckets, so a usage block that carries
-// prompt_tokens alone prices input at $0 (docs/pitfalls/
-// llm-provider-quirks-m6/pricing-cost-bills-input-only-via-cache-hit-miss-buckets-*.md).
+// The cache hit/miss fields may be omitted, so any remainder of prompt_tokens
+// is priced as a miss: under-reporting would let --max-cost overrun.
 func priceUsage(model string, tier pricing.Tier, u deepseek.Usage) float64 {
 	hit, miss := u.PromptCacheHitTokens, u.PromptCacheMissTokens
 	if missing := u.PromptTokens - hit - miss; missing > 0 {

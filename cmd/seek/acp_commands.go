@@ -1,24 +1,8 @@
 package main
 
-// acp_commands.go — the post-handshake session notifications (c_zbxkgu
-// item 4): the slash-command inventory and the session title.
-//
-// Commands. What is honestly usable over ACP is the installed skill set:
-// the Skill tool serves it, and "/<skill> [task]" arriving as prompt text
-// is rewritten to exactly the text the TUI's `/skill use <skill> [task]`
-// submits (skill.UsePrompt) — the model never sees a slash, it sees the
-// same request the TUI would send. Nothing else is advertised: /plan is
-// the session-mode channel, /model is configOptions, and the rest of the
-// TUI verbs stay TUI-only (docs/guide-zed.md §5.3). With no skills the
-// inventory is sent EMPTY on purpose — Paseo settles its command picker
-// on an empty batch instead of waiting out its 1.5 s quiet window.
-//
-// Title. session/list's chain (session.ResolveTitle: generated header
-// title > first user message, first line, 80-rune cut), announced via
-// session_info_update once a saved turn makes it derivable and again only
-// if it changes. The TUI's LLM title suggester is not run on this lane: it
-// is a paid side call, and the derived title is what session/list already
-// shows for the same session.
+// Post-handshake notifications. With no skills the command inventory is still
+// sent, empty: Paseo settles its picker on an empty batch instead of waiting
+// out its quiet window.
 
 import (
 	"strings"
@@ -101,11 +85,8 @@ func (b *acpBackend) SessionStarted(sessionID string, send func(acp.SessionUpdat
 	b.announceTitle(st, sessionID, send)
 }
 
-// announceTitle sends session_info_update when st's derived title is
-// non-empty and differs from the last one announced. No store (--no-save)
-// means no transcript to derive from — nothing is sent. Called from the
-// turn goroutine (gate held) or the read loop for a session no turn is
-// touching, so st.title needs no lock.
+// Called from the turn goroutine (gate held) or the read loop for a session no
+// turn is touching, so st.title needs no lock.
 func (b *acpBackend) announceTitle(st *acpSession, sessionID string, send func(acp.SessionUpdate)) {
 	if st == nil || b.store == nil {
 		return

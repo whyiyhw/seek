@@ -1,13 +1,5 @@
 package controlplane
 
-// W1.3 per-conv tests (card c_nl4nqg acceptance; feature-web-frontend
-// §2.3 D-W3, §8): conv resolution (header / ?conv= / legacy default),
-// two-conversation isolation, multi-tab fanout within one conv, SSE
-// client-disconnect leak hygiene, unauthenticated /events 401, /state
-// per conv, and the serve-restart survival of a legacy web:default
-// binding. The c_qucxtu baseline family in webfrontend_test.go stays
-// untouched and green alongside.
-
 import (
 	"bufio"
 	"context"
@@ -118,10 +110,6 @@ func wantQuiet(t *testing.T, tap <-chan string, window time.Duration) {
 	}
 }
 
-// TestWeb_ConvFromRequest pins the D-W3 resolution order and charset:
-// header first, ?conv= fallback (EventSource), neither → legacy
-// web:default, garbage → error (never a silent reroute — that would
-// cross-wire conversations, the exact bug W1.3 exists to prevent).
 func TestWeb_ConvFromRequest(t *testing.T) {
 	f, _, _ := newTestWeb(t)
 	mk := func(header, param string) *http.Request {
@@ -321,10 +309,6 @@ func TestWeb_EventsUnauth401(t *testing.T) {
 	}
 }
 
-// TestWeb_SSEDisconnectUnsubscribes is the leaktest acceptance item:
-// the client hangs up → the hub unregisters the subscriber and the
-// handler goroutine exits (no stack frame left in handleEvents), and
-// the conv's map entry leaves with its last subscriber.
 func TestWeb_SSEDisconnectUnsubscribes(t *testing.T) {
 	f, _, _ := newTestWeb(t)
 	srv := httptest.NewServer(f.handler())
@@ -411,10 +395,6 @@ func TestWeb_StatePerConv(t *testing.T) {
 	}
 }
 
-// TestWeb_DefaultBindingSurvivesRestart is the compat acceptance item:
-// a web:default binding written by a pre-W1.3 serve is visible and
-// continuable after "restart" — a fresh frontend over the same serve
-// dir. Header-less requests still address it; nothing is migrated.
 func TestWeb_DefaultBindingSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
 	tokenPath := dir + "/web.token"

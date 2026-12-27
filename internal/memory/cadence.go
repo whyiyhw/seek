@@ -13,16 +13,7 @@ import (
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
-// DreamState is the persisted cadence tracker for M5.8's auto-dream.
-// One file at ~/.seek/dream-state.json — shared across projects
-// because dreaming itself is cross-project by design.
-//
-// SessionsSinceDream counts non-trivial seek sessions that have ended
-// since the last dream completed (incremented at SessionStart by the
-// auto-dream gate). LastDreamAt is updated when an auto-dream
-// successfully completes; manual `seek -dream` invocations do NOT
-// reset it — manual runs are exploratory and shouldn't pause the
-// automatic cadence.
+// Shared across projects; manual `seek -dream` runs do not reset LastDreamAt.
 type DreamState struct {
 	SchemaVersion      int       `json:"schema_version"`
 	LastDreamAt        time.Time `json:"last_dream_at,omitzero"`
@@ -113,15 +104,7 @@ type DueResult struct {
 	SinceLastDream  time.Duration // for telemetry; zero if never dreamed
 }
 
-// IsDreamDue evaluates the cadence rule against the current state +
-// current time. Either trigger fires Due=true; both are reported so
-// callers can show "auto-dream: every 20 sessions or 14 days, current
-// 17 / 12 days" hints.
-//
-// First-run semantics: a zero LastDreamAt is treated as "the user
-// just installed seek a moment ago" — the days trigger uses
-// SessionsSinceDream as a fallback proxy to avoid auto-dreaming
-// immediately on day 1.
+// A zero LastDreamAt counts as just installed, so day 1 does not auto-dream.
 func (s *DreamState) IsDreamDue(now time.Time) DueResult {
 	sessionCap := readIntEnv(envDreamSessions, defaultDreamEverySessions)
 	dayCap := readIntEnv(envDreamDays, defaultDreamEveryDays)
@@ -147,10 +130,6 @@ func (s *DreamState) IsDreamDue(now time.Time) DueResult {
 	return r
 }
 
-// readIntEnv reads an int from the named env var, falling back to the
-// default on missing / non-positive / unparseable. Silent fallback
-// matches halfLifeFromEnv's "broken env var degrades gracefully"
-// philosophy.
 func readIntEnv(name string, fallback int) int {
 	v := os.Getenv(name)
 	if v == "" {
@@ -163,11 +142,7 @@ func readIntEnv(name string, fallback int) int {
 	return n
 }
 
-// autoDreamEnabled returns true when $SEEK_AUTO_DREAM is unset or set to
-// a truthy value (1/true/yes/on). Default enabled — dream is low-frequency
-// (every ~14 days) with a pre-check that skips the reasoner call when
-// there are <2 projects with entries. Controls auto-dream cadence check;
-// manual `seek -dream` is always available regardless.
+// Enabled by default; manual `seek -dream` ignores this.
 func autoDreamEnabled() bool {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv(envAutoDream)))
 	if v == "" {

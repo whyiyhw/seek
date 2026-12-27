@@ -28,7 +28,6 @@ func TestUnified_SingleLineChange(t *testing.T) {
 	if !strings.Contains(out, "+LINE2") {
 		t.Error("missing insertion marker")
 	}
-	// Context lines
 	if !strings.Contains(out, " line1") {
 		t.Error("missing context line before change")
 	}

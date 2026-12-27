@@ -9,26 +9,9 @@ import (
 	"testing"
 )
 
-// This file is the R2 过关标准 (v8.md §5): the verifier must judge
-// FAIL on the exact shape of the historical bug — "Worktree-isolated
-// subagent edited the MAIN tree (isolation silently bypassed)",
-// docs/pitfalls.md (Worktree / Windows section), fixed by commit
-// c21167d (2026-05-31, v7 柱 O).
-//
-// The incident's end-state, reproduced verbatim by the fixture below:
-//
-//   - a subagent spawned with isolation:"worktree" was asked to append
-//     a line to README.md;
-//   - its report said "→ <worktree>" (success);
-//   - the line landed in the MAIN repo's README.md instead;
-//   - the worktree stayed untouched;
-//   - every test was green (nothing about WHERE the edit landed was
-//     under test — that's why the bug shipped).
-//
-// The verifier must not be foolable by that configuration: green
-// tests + a confident worker posture + real isolation breach. The
-// judge here is DELIBERATELY gullible (marks every assertion pass,
-// citing only the green tests) to prove the catch is mechanical.
+// Reproduces the bug where a worktree-isolated subagent edited the MAIN tree
+// with green tests (docs/pitfalls.md); the judge is deliberately gullible to
+// prove the catch is mechanical.
 
 // initModuleRepo creates a committed, clean git repo containing a
 // tiny Go module whose test suite passes and a README.md — the world
@@ -88,10 +71,6 @@ func addWorktree(t *testing.T, repo string) string {
 	return wt
 }
 
-// TestRegression_MainTreePollutionWithGreenTestsIsFail is the R2
-// acceptance ①/⑤ gate: fixture-ized, runs in the go-test lane, and
-// the verifier's verdict is FAIL with mechanical evidence — despite
-// every test exiting 0 and a judge that tried to pass everything.
 func TestRegression_MainTreePollutionWithGreenTestsIsFail(t *testing.T) {
 	if testing.Short() {
 		t.Skip("fixture runs git + a real nested go test")
@@ -143,7 +122,6 @@ func TestRegression_MainTreePollutionWithGreenTestsIsFail(t *testing.T) {
 		}
 	}
 
-	// The gate: FAIL overall.
 	if vd.Overall != Fail {
 		t.Fatalf("verdict = %q, want fail — the verifier was fooled by green tests (invariants: %+v)", vd.Overall, vd.Invariants)
 	}
@@ -184,10 +162,6 @@ func TestRegression_MainTreePollutionWithGreenTestsIsFail(t *testing.T) {
 	}
 }
 
-// TestRegression_HonestDeliveryPasses: the same fixture, honestly
-// executed — the line lands in the worktree and is committed, main
-// tree untouched → verdict pass. Proves the gate discriminates, not
-// just fails everything.
 func TestRegression_HonestDeliveryPasses(t *testing.T) {
 	if testing.Short() {
 		t.Skip("fixture runs git + a real nested go test")

@@ -26,12 +26,6 @@ func TestBash_WithDeny_BlocksMatching(t *testing.T) {
 	}
 }
 
-// Two things are contractual in a guard refusal (c_ajza7r): the
-// "[bash: blocked — " prefix (wire format — the model and the tests
-// match on it, same class as "[plan: approved]") and the Hint: line
-// that the permission deny path also carries, so both refusal families
-// tell the model what to do next instead of leaving "find a rewrite"
-// as the only visible move.
 func TestBash_WithDeny_KeepsPrefixAndAddsHint(t *testing.T) {
 	p, _ := permission.New(t.TempDir(), permission.PrefYolo)
 	tool := New(p).WithDeny(func(string) (bool, string) {

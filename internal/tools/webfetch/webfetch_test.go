@@ -12,10 +12,6 @@ import (
 	"time"
 )
 
-// newTestTool builds a Tool that skips IP validation (since httptest
-// servers bind to 127.0.0.1, which is loopback and would otherwise be
-// blocked). URL-level checks still run, exercising the rest of the
-// SSRF gate.
 func newTestTool() *Tool {
 	t := New(ValidationOptions{
 		AllowHTTP:    true, // httptest serves over http://
@@ -39,10 +35,6 @@ func makeRequestRaw(t *testing.T, url string, maxBytes int) json.RawMessage {
 	return raw
 }
 
-// extractServerHost returns the host:port of an httptest server, with
-// the schema port (80/443/8080/8443) substituted where needed so the
-// port allowlist passes. httptest binds to an ephemeral high port; we
-// override AllowedPorts in the Tool for these tests instead.
 func toolForServer(t *testing.T, srv *httptest.Server) *Tool {
 	t.Helper()
 	// httptest binds to an ephemeral high port; inject that port into
@@ -71,8 +63,6 @@ func serverPort(srv *httptest.Server) int {
 	}
 	return p
 }
-
-// --- Happy paths ----------------------------------------------------
 
 func TestExecute_HappyTextHTML(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -120,19 +110,10 @@ func TestExecute_HappyApplicationJSON(t *testing.T) {
 	}
 }
 
-// TestExecute_AutoDecodesGzip exercises the case the model hit during
-// smoke: server gzips the response, webfetch must transparently
-// decode it. Regression test for the explicit Accept-Encoding header
-// bug — if the bug returns, this test sees raw gzip bytes instead of
-// the expected text.
 func TestExecute_AutoDecodesGzip(t *testing.T) {
 	const plaintext = "<html><body><p>Decoded content from gzip</p></body></html>"
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Server advertises gzip and serves gzipped bytes IF the
-		// client signalled acceptance. We check the negotiated
-		// header rather than guessing — that way the test also
-		// asserts "Go's transport requested gzip on our behalf".
 		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 			t.Errorf("test server expected gzip negotiation; got Accept-Encoding=%q", r.Header.Get("Accept-Encoding"))
 			http.Error(w, "no gzip", http.StatusBadRequest)
@@ -173,8 +154,6 @@ func TestExecute_TextPlainPassthrough(t *testing.T) {
 	}
 }
 
-// --- Redirects ------------------------------------------------------
-
 func TestExecute_FollowsBenignRedirect(t *testing.T) {
 	var hop2URL string
 	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -189,7 +168,6 @@ func TestExecute_FollowsBenignRedirect(t *testing.T) {
 	}))
 	defer srv1.Close()
 
-	// Build tool with BOTH server ports in the allowlist.
 	tool := New(ValidationOptions{
 		AllowHTTP:    true,
 		AllowedPorts: []int{serverPort(srv1), serverPort(srv2), 80, 443, 8080, 8443},
@@ -251,8 +229,6 @@ func TestExecute_RejectsRedirectLoop(t *testing.T) {
 	}
 }
 
-// --- 4xx / 5xx ------------------------------------------------------
-
 func TestExecute_HTTP404(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -294,8 +270,6 @@ func TestExecute_HTTP500(t *testing.T) {
 		t.Errorf("500 path missing status / snippet:\n%s", out)
 	}
 }
-
-// --- Content-Type filter --------------------------------------------
 
 func TestExecute_RejectsBinaryContentType(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -353,8 +327,6 @@ func TestExecute_RejectsMissingContentType(t *testing.T) {
 	}
 }
 
-// --- Size cap -------------------------------------------------------
-
 func TestExecute_BodyTruncatedAtLimit(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
@@ -393,8 +365,6 @@ func TestExecute_BodyExactlyLimitIsNotTruncated(t *testing.T) {
 	}
 }
 
-// --- Timeout / ctx --------------------------------------------------
-
 func TestExecute_ContextCancelStopsRequest(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -420,8 +390,6 @@ func TestExecute_ContextCancelStopsRequest(t *testing.T) {
 		t.Errorf("server should have been hit once, got %d", hits.Load())
 	}
 }
-
-// --- Validator integration through Execute --------------------------
 
 func TestExecute_RejectsFileScheme(t *testing.T) {
 	tool := newTestTool()

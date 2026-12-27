@@ -1,18 +1,4 @@
-// Package skillcli is the `seek skill ...` command dispatcher
-// (PRD v2 §5.1). It's shared between two consumers:
-//
-//   - cmd/seek for the `seek skill ...` CLI invocation
-//   - internal/tui for the `/skill ...` slash command
-//
-// Both call Run(args, stdout, stderr); the TUI buffers the writers
-// so the output renders as scrollback text. Keeping the dispatcher
-// in one place is what makes the PRD §5.2 promise ("TUI mirrors
-// CLI, same flags + output") cheap to maintain.
-//
-// Each subcommand owns its own flag.FlagSet (instead of leaning on
-// the global flag package) — `seek skill install --force` mustn't
-// share flag namespace with the top-level binary's --force etc.,
-// and FlagSet's per-call usage strings give cleaner help.
+// Package skillcli is the `seek skill ...` command dispatcher (PRD v2 §5.1).
 package skillcli
 
 import (
@@ -89,8 +75,6 @@ Commands:
 Run 'seek skill <command> --help' for command-specific flags.`)
 }
 
-// ---------- install ----------
-
 func cmdSkillInstall(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("seek skill install", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -152,8 +136,6 @@ Flags:`)
 	return nil
 }
 
-// ---------- uninstall ----------
-
 func cmdSkillUninstall(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("seek skill uninstall", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -181,8 +163,6 @@ Flags:`)
 	fmt.Fprintf(stdout, "uninstalled %s (removed %s)\n", res.Name, res.Path)
 	return nil
 }
-
-// ---------- update ----------
 
 func cmdSkillUpdate(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("seek skill update", flag.ContinueOnError)

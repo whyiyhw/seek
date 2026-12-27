@@ -1,11 +1,5 @@
 package bash
 
-// Runner-seam tests (card c_jvz5cu ②): WithRunner delegates ONLY a
-// foreground execution, the guards above it still run, and the result
-// string is byte-identical to the local path (modulo the elapsed clock).
-// The ACP lane's real implementation is tested end to end in
-// cmd/seek/acp_terminal_test.go; these pin the seam itself.
-
 import (
 	"context"
 	"encoding/json"
@@ -27,10 +21,6 @@ var elapsedRE = regexp.MustCompile(`elapsed=[^,)]+`)
 
 func stripElapsed(s string) string { return elapsedRE.ReplaceAllString(s, "elapsed=<time>") }
 
-// TestBash_RunnerResultIsByteIdenticalToLocal: a runner reporting exactly
-// what the local shell would have reported yields the same string, so the
-// model cannot tell whether the command ran locally or in a client
-// terminal (the ACP lane's whole premise).
 func TestBash_RunnerResultIsByteIdenticalToLocal(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX argv asserted")
@@ -173,13 +163,6 @@ func TestBash_RunnerTimeoutAnnotation(t *testing.T) {
 	}
 }
 
-// TestBash_RunnerRequestCarriesTheScrubbedEnvironment (c_jvz5cu rework,
-// R1): the seam hands the runner the SAME environment the local path would
-// exec with — credential-scrubbed, passthrough applied. That is the whole
-// contract of the seam: a runner executes somewhere seek does not own the
-// process table (a client that spawns from its own environment), so the
-// one thing it must reproduce is this list. OS-agnostic on purpose — the
-// runner here is canned.
 func TestBash_RunnerRequestCarriesTheScrubbedEnvironment(t *testing.T) {
 	t.Setenv("DEEPSEEK_API_KEY", "sk-do-not-reach-the-runner")
 	t.Setenv("SEEK_HOME", "/tmp/seek-home-withheld-from-children")
@@ -206,10 +189,6 @@ func TestBash_RunnerRequestCarriesTheScrubbedEnvironment(t *testing.T) {
 	}
 }
 
-// TestBash_SandboxedToolNeverDelegates: the OS jail wraps the LOCAL argv,
-// and a client terminal is not a process seek can jail. A tool with both
-// a sandbox and a runner runs locally — delegating would execute an
-// unjailed copy of a command the lane asked to confine.
 func TestBash_SandboxedToolNeverDelegates(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no seatbelt/landlock jail to assert")

@@ -37,7 +37,6 @@ func TestACPUpdate_Mapping(t *testing.T) {
 		return u.Update.(map[string]any)
 	}
 
-	// message chunk
 	m := upd(agent.MessageDelta{Delta: "hello"})
 	if m["sessionUpdate"] != "agent_message_chunk" {
 		t.Fatalf("message delta → %v", m)
@@ -66,10 +65,6 @@ func TestACPUpdate_Mapping(t *testing.T) {
 		t.Fatalf("streaming answer delta → %v, want agent_thought_chunk", m)
 	}
 
-	// tool call start: full protocol surface — name, kind, locations,
-	// rawInput (parsed to an object — paseo's detail panel renders
-	// objects, its own mock sends them) alongside the id/title/status
-	// triple, and the title carries the arg summary.
 	ts := upd(agent.ToolExecStart{
 		CallID: "c1", Name: "bash",
 		Args: `{"command":"go test ./..."}`,
@@ -92,7 +87,7 @@ func TestACPUpdate_Mapping(t *testing.T) {
 
 	// Tool-call end, success: rawOutput is a KIND-SHAPED OBJECT, not a
 	// bare string — paseo's detail builders drop a string (readRecord),
-	// leaving an empty card body (card c_7caqcj).
+	// leaving an empty card body.
 	teOK := upd(agent.ToolExecEnd{CallID: "c1", Name: "bash", Result: "ok", Args: `{"command":"ls"}`})
 	if teOK["sessionUpdate"] != "tool_call_update" || teOK["status"] != "completed" {
 		t.Fatalf("tool end ok → %v", teOK)
@@ -111,11 +106,6 @@ func TestACPUpdate_Mapping(t *testing.T) {
 		t.Fatalf("failed rawOutput must be {error: …} → %T %v", teErr["rawOutput"], teErr["rawOutput"])
 	}
 
-	// Tool-call end after a session/cancel (c_ypfwjz): ACP v1's status enum
-	// has no "cancelled" member, so the closing frame says failed and the
-	// result text carries the annotation. Neither half alone is enough —
-	// failed without the text is a lie ("it broke"), the text without
-	// failed is a success card for a command that never finished.
 	cancelledResult := "$ sleep 60\n(exit=-1, elapsed=1.2s" + bash.CancelledAnnotation + ")\n"
 	teCancel := upd(agent.ToolExecEnd{CallID: "c3", Name: "bash", Result: cancelledResult, Args: `{"command":"sleep 60"}`})
 	if teCancel["status"] != "failed" {
@@ -185,10 +175,9 @@ func TestACPRawValue(t *testing.T) {
 	}
 }
 
-// TestACPToolOutput pins the kind-shaped rawOutput wrappers. This is the
-// regression test for the "Shell card shows only the command" bug: paseo's
-// per-kind detail builders read rawOutput via readRecord(), which drops any
-// non-object value, so a bare string loses the whole body.
+// This is the regression test for the "Shell card shows only the command" bug:
+// paseo's per-kind detail builders read rawOutput via readRecord(), which
+// drops any non-object value, so a bare string loses the whole body.
 func TestACPToolOutput(t *testing.T) {
 	body := "$ git log\n(exit=0, elapsed=12ms)\noneline-one\noneline-two\n"
 
@@ -223,12 +212,10 @@ func TestACPToolOutput(t *testing.T) {
 		t.Fatalf("webfetch → %v", acpToolOutput("webfetch", "page body\n", nil))
 	}
 
-	// Failures carry {error: text} — readErrorMessage reads ["message","error"].
 	if out, ok := acpToolOutput("bash", "", errors.New("permission denied")).(map[string]any); !ok || out["error"] != "permission denied" {
 		t.Fatalf("failure → %v", acpToolOutput("bash", "", errors.New("permission denied")))
 	}
 
-	// Empty result with no error carries no rawOutput at all.
 	if out := acpToolOutput("read", "", nil); out != nil {
 		t.Fatalf("empty result → nil, got %v", out)
 	}
@@ -254,10 +241,6 @@ func TestACPToolOutput(t *testing.T) {
 	}
 }
 
-// TestACPUpdate_ReasoningDelta: a second-tier lane's chain-of-thought
-// reaches the client on the thought channel, exactly like the DeepSeek
-// lane's. (Before llm.ReasoningDelta the compatible adapters dropped it,
-// so OpenDesign/GLM/OpenCode turns showed no thinking at all.)
 func TestACPUpdate_ReasoningDelta(t *testing.T) {
 	u, ok := acpUpdate("s1", "/proj", agent.MessageDelta{Delta: "需要先算一下", Reasoning: true}, nil)
 	if !ok {
@@ -358,12 +341,10 @@ func TestACPUpdate_Locations(t *testing.T) {
 	}
 }
 
-// TestACPUpdate_Content: ONLY edit-success emits a diff block — the
-// single content variant that validates on every SDK generation.
-// Everything else (other tools, failures, unparseable args) emits
-// NOTHING: paseo's runtime zod has no skip-invalid on the content
-// array, so a never-satisfiable text block poisons the whole
-// tool_call_update (stuck-spinner failure mode, 2026-11-19).
+// Everything else (other tools, failures, unparseable args) emits NOTHING:
+// paseo's runtime zod has no skip-invalid on the content array, so a
+// never-satisfiable text block poisons the whole tool_call_update
+// (stuck-spinner failure mode, 2026-11-19).
 func TestACPUpdate_Content(t *testing.T) {
 	diff := acpToolContent("edit", `{"path":"a.go","old_string":"x","new_string":"y"}`, "ok", nil)
 	if len(diff) != 1 || diff[0]["type"] != "diff" || diff[0]["path"] != "a.go" ||
@@ -421,11 +402,6 @@ func TestACPBackend_AdvertisesImage(t *testing.T) {
 	}
 }
 
-// TestACPBackend_InitializeNegotiatesVersion: protocolVersion is a real
-// negotiation (card c_4pczu3 ①), not an echo. A client asking for a
-// version seek does not speak is answered with the newest one it does,
-// and the downgrade is declared — on the wire (the response IS the
-// declaration) and on stderr (so a human watching `seek acp` can tell).
 func TestACPBackend_InitializeNegotiatesVersion(t *testing.T) {
 	b := &acpBackend{}
 	cases := []struct {
@@ -450,10 +426,6 @@ func TestACPBackend_InitializeNegotiatesVersion(t *testing.T) {
 	}
 }
 
-// D-1 (feature-paseo-provider.md §2.2): NewSession must anchor BOTH cwd
-// conventions to p.Cwd and return the project name as sessionId — the
-// deep dispatch-path behaviour is covered in internal/acp; this pins
-// the production backend's wiring (policy handoff + name).
 func TestACPBackend_NewSessionAnchorsCwd(t *testing.T) {
 	old, err := os.Getwd()
 	if err != nil {
@@ -488,10 +460,8 @@ func TestACPBackend_NewSessionAnchorsCwd(t *testing.T) {
 		t.Fatalf("default policy cwd = %q, want %q", got, old)
 	}
 
-	// Explicit cwd on a SECOND session/new (P1-2: a new session is
-	// minted, not a re-anchor of the live one). The new session is
-	// record-only: its anchor (both halves) takes effect at its first
-	// turn — anchoring here would yank the cwd out from under the
+	// The new session is record-only: its anchor (both halves) takes effect at
+	// its first turn — anchoring here would yank the cwd out from under the
 	// installed session.
 	res, err = b.NewSession(acp.NewSessionParams{Cwd: dir})
 	if err != nil {
@@ -570,18 +540,11 @@ func TestBuildACPPromptText(t *testing.T) {
 	if got, parts := build(deepseek.ModelV41Flash, txt("keep"), img("!!!not-base64!!!", "image/png")); got != "keep" || parts != nil {
 		t.Fatalf("corrupt base64 must be skipped: %q %v", got, parts)
 	}
-	// Non-image mimeType → skipped.
 	if got, parts := build(deepseek.ModelV41Flash, txt("keep"), img(png, "application/pdf")); got != "keep" || parts != nil {
 		t.Fatalf("non-image mime must be skipped: %q %v", got, parts)
 	}
 }
 
-// TestBuildACPPromptText_Ordering pins acceptance ④ (card c_4pczu3):
-// a mixed text/image prompt reaches the model with the blocks in wire
-// order — the image marker sits BETWEEN the sentences that surround it,
-// not appended at the end. Also pins that consecutive text blocks still
-// join with a single newline (byte-identical to the pre-Segments shape
-// for text-only prompts, which is what the prefix cache cares about).
 func TestBuildACPPromptText_Ordering(t *testing.T) {
 	vroute := visionRouter{assetsDir: t.TempDir()}
 	froute := fileroute.Router{}
@@ -624,12 +587,6 @@ func TestBuildACPPromptText_Ordering(t *testing.T) {
 	}
 }
 
-// TestBuildACPPromptText_FileRefs: a document reference typed into the
-// ACP prompt text routes through the file router (feature-deepseek-
-// app-api F3). Two contracts: an incapable model gets the switch-model
-// note in-band with no parts; a file-capable model on a second-tier
-// lane (no Files API client) gets the store-and-attach path — the part
-// carries the asset and the send path materialises the bytes.
 func TestBuildACPPromptText_FileRefs(t *testing.T) {
 	t.Setenv("SEEK_HOME", t.TempDir()) // butler c_rzsvk5：fileroute.New→ProjectAssets 会写进真实 ~/.seek
 	dir := t.TempDir()
@@ -663,13 +620,10 @@ func TestBuildACPPromptText_FileRefs(t *testing.T) {
 	}
 
 	// The store-and-attach write is content-addressed into
-	// ~/.seek/projects/<id>/assets/ — the exact shape 坑8 keeps tripping
-	// over (butler c_7vpiz5): with the isolation missing, this test seeds
-	// a NEW project dir under the developer's real ~/.seek on every run
-	// and nothing above notices (every marker assertion still passes).
-	// Two assertions make it mechanical instead of a comment: the store
-	// resolves under the isolated SEEK_HOME, and that home is a temp dir,
-	// not the real ~/.seek.
+	// ~/.seek/projects/<id>/assets/ — the exact shape 坑8 keeps tripping over
+	// (butler c_7vpiz5): with the isolation missing, this test seeds a NEW
+	// project dir under the developer's real ~/.seek on every run and nothing
+	// above notices (every marker assertion still passes).
 	home, err := paths.Home()
 	if err != nil {
 		t.Fatal(err)
@@ -688,8 +642,6 @@ func TestBuildACPPromptText_FileRefs(t *testing.T) {
 		t.Fatalf("document asset is not in the isolated project store: %v", err)
 	}
 }
-
-// --- Model selection over ACP (feature-paseo-provider.md §3.4, "C") ---
 
 // stubLaneProvider satisfies llm.Provider for lane-swap assertions; its
 // methods must never be called in these tests (no turns are run).
@@ -714,13 +666,6 @@ func acpTestMenu() []acp.ConfigOption {
 	}}
 }
 
-// newSwitchTestBackend builds an acpBackend wired for lane-switch
-// assertions: a real agent on the DeepSeek lane (dummy key, no network
-// at construction), the standard test menu, and a laneFor stub that
-// hands out the two lanes the menu advertises. Since P1-2 the state
-// model carries a session table, so the harness registers one live
-// session by hand (id sess-1, installed) — the state NewSession would
-// have built, minus the anchoring side effects these tests don't want.
 func newSwitchTestBackend(t *testing.T) *acpBackend {
 	t.Helper()
 	ag, err := agent.New(agent.Config{
@@ -775,8 +720,6 @@ func TestACPBackend_NewSessionServesMenu(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Model select first, then (DeepSeek lane) the effort select, then the
-	// context-length select (every lane).
 	if len(res.ConfigOptions) != 3 || res.ConfigOptions[0].ID != "model" || res.ConfigOptions[1].ID != acpEffortConfigID || res.ConfigOptions[2].ID != acpContextConfigID {
 		t.Fatalf("session/new must carry the model menu (C) + effort + context select: %+v", res.ConfigOptions)
 	}
@@ -861,10 +804,6 @@ func TestACPBackend_SetConfigOption_Rejections(t *testing.T) {
 	}
 }
 
-// TestACPModelMenu pins the menu builder against a SEEK_HOME-isolated
-// config: providers appear only when a key resolves, currentValue
-// follows the startup model, and a freeform startup model yields NO
-// menu (a dropdown whose current isn't in its own list would lie).
 func TestACPModelMenu(t *testing.T) {
 	// Neutralise every provider env var (KeyFor checks env BEFORE the
 	// config file — a developer shell exporting DEEPSEEK_API_KEY would
@@ -898,7 +837,6 @@ func TestACPModelMenu(t *testing.T) {
 		t.Fatalf("currentValue = %q, want the startup lane", opt.CurrentValue)
 	}
 
-	// Startup on glm: current follows.
 	menu = acpModelMenu("glm-5.3", nil)
 	if len(menu) != 1 || menu[0].CurrentValue != "glm:glm-5.3" {
 		t.Fatalf("glm startup menu = %+v", menu)
@@ -910,10 +848,6 @@ func TestACPModelMenu(t *testing.T) {
 	}
 }
 
-// TestACPUpdate_ModelMigrated: the provider-forced model swap rides the
-// "_seek_*" extension channel (same shape as _seek_turn_stop). A client
-// that ignores unknown sessionUpdate variants loses only the notice —
-// the turn keeps streaming, so this is never an error frame.
 func TestACPUpdate_ModelMigrated(t *testing.T) {
 	u, ok := acpUpdate("s1", "/proj", agent.ModelMigrated{
 		From: "longcat-2.5-free", To: "longcat-2.5", Reason: "deprecated",

@@ -1,10 +1,5 @@
 package controlplane
 
-// GET /subagents endpoint tests (W3.1 acceptance): the token gate,
-// GET-only, the conv→binding→project resolution, and the folded list
-// over a hand-made subagents.jsonl (柱 G existing events + D1/D3 P1
-// shapes) — handler-level via httptest, same pattern as the MVP suite.
-
 import (
 	"encoding/json"
 	"net/http"
@@ -34,10 +29,6 @@ type subagentFixture struct {
 	} `json:"tokens,omitempty"`
 }
 
-// seedSubagentsIndex binds web:default to a temp project and writes
-// the hand-made event lines into that project's subagents.jsonl
-// (SEEK_HOME redirected so paths.SubagentsIndex resolves in-test).
-// Returns the frontend (handler-ready).
 func seedSubagentsIndex(t *testing.T, fe *WebFrontend, lines ...string) {
 	t.Helper()
 	t.Setenv("SEEK_HOME", t.TempDir())
@@ -139,7 +130,6 @@ func TestWeb_SubagentsList(t *testing.T) {
 		`{"event":"completed","sub_sid":"sync-1","ts":"2026-01-01T10:05:00Z","tokens":{"prompt":100,"completion":20,"cache_hit":80}}`,
 		// D1 background row, still running.
 		`{"event":"started","sub_sid":"bg-1","ts":"2026-01-02T09:00:00Z","parent_sid":"sess-A","type":"general-purpose","description":"scan deps","background":true}`,
-		// D1+D3 background row, completed + notified.
 		`{"event":"started","sub_sid":"bg-2","ts":"2026-01-02T10:00:00Z","parent_sid":"sess-A","type":"explore","description":"audit","background":true}`,
 		`{"event":"completed","sub_sid":"bg-2","ts":"2026-01-02T10:09:00Z","tokens":{"prompt":50,"completion":10,"cache_hit":0}}`,
 		`{"event":"notified","sub_sid":"bg-2","ts":"2026-01-02T10:10:00Z","parent_turn":8}`,
@@ -156,7 +146,6 @@ func TestWeb_SubagentsList(t *testing.T) {
 	if len(rows) != 4 {
 		t.Fatalf("got %d rows, want 4: %+v", len(rows), rows)
 	}
-	// Newest first: other-1, bg-2, bg-1, sync-1.
 	wantOrder := []string{"other-1", "bg-2", "bg-1", "sync-1"}
 	for i, sid := range wantOrder {
 		if rows[i].SubSid != sid {
@@ -205,10 +194,6 @@ func TestWeb_SubagentsBoundProjectWithoutIndex(t *testing.T) {
 	}
 }
 
-// TestWeb_SubagentsDetail (W3.3): the ?sub= mode — folded row plus
-// the sub transcript's last assistant entry; unknown sid 404; a row
-// with no transcript on disk answers "" (an answer, not an error);
-// `sub` wins over a simultaneous `parent`.
 func TestWeb_SubagentsDetail(t *testing.T) {
 	fe, _, _ := newTestWeb(t)
 	fe, project := newBoundWebWithIndex(t, fe,

@@ -1,16 +1,7 @@
 package tui
 
-// Mid-turn compaction on the TUI lane (internal/tui/midturn.go;
-// docs/design/midturn-compact.md §3.1). A real agent runs against a fake
-// httptest upstream: two tool rounds, the second crossing the 5000 trigger,
-// then a text answer — the round must compact INSIDE the single Prompt and
-// finish by itself on the forked child.
-//
-// The Model is driven directly (Update + the returned tea.Cmd executed in
-// turn) rather than through teatest: the PreCompact hook + Ready ride a
-// tea.Cmd, so the handshake only completes when the program actually runs
-// the cmds Update hands back. Driving it here keeps that explicit and avoids
-// teatest's initialSizeCmd clobbering (docs/pitfalls/tui/initialSizeCmd-…).
+// Driven directly rather than through teatest, whose initialSizeCmd clobbers
+// state (docs/pitfalls/tui/initialSizeCmd-…).
 
 import (
 	"context"
@@ -123,10 +114,6 @@ func printLineBody(msg tea.Msg) (string, bool) {
 	return f.String(), true
 }
 
-// driveTurn pumps one submitted turn to completion: it runs the cmds Update
-// hands back (including the agent event reader, which blocks on the next
-// event) until streamEndMsg lands. It returns every Println line seen, in
-// order, so a test can assert the scrollback notices.
 func driveTurn(t *testing.T, m *Model, first tea.Cmd) []string {
 	t.Helper()
 	var lines []string

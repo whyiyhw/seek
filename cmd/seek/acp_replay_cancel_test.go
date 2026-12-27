@@ -8,10 +8,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// A cancelled tool call replays as failed with the annotation in
-// rawOutput (c_ypfwjz): session/load must restage the same pair the live
-// turn sent, otherwise a reload turns an interrupted command back into
-// "completed" and the card reads as "it ran".
 func TestACPReplay_CancelledToolCallIsFailed(t *testing.T) {
 	msgs := []deepseek.Message{
 		{Role: deepseek.RoleAssistant, ToolCalls: []deepseek.ToolCall{{

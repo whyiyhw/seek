@@ -75,24 +75,12 @@ const (
 	maxAllowedMatches   = 200
 	maxFileSizeBytes    = 2 * 1024 * 1024 // 2 MiB — skip binary/generated blobs
 
-	// maxOutputBytes is the hard upper bound on the formatted grep
-	// result string returned to the model. Picked so two back-to-back
-	// greps cost ≤ ~8K tokens — well inside the 128K context window
-	// even on top of a verbose transcript. PRD: see CLAUDE.md "Token
-	// & prefix-cache constraints" §2 — tool output limits MUST be
-	// enforced inside the tool itself.
-	//
-	// Why this matters: a broad pattern like `grep -r "llm"` against a
-	// large codebase can return 20 matches × ~7 lines × variable line
-	// length and easily exceed 50 KiB. Two such calls fill the model's
-	// context, leaving zero room for /compact to recover. Hard cap
-	// here is the safety belt for that failure mode.
+	// maxOutputBytes caps the formatted result so two broad greps cannot fill
+	// the model's context; enforced inside the tool.
 	maxOutputBytes = 16 * 1024
 
-	// maxLineChars truncates single matched lines that are absurdly
-	// long (minified JS, generated TypeScript, multi-MB JSON declared
-	// on one line). Without this a single match can blow the per-
-	// output cap on its own.
+	// maxLineChars truncates single matched lines that are absurdly long
+	// (minified JS, generated TypeScript, multi-MB JSON declared on one line).
 	maxLineChars = 240
 )
 
@@ -174,22 +162,18 @@ func (t Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 		note = fmt.Sprintf("\n(%d path(s) not searched: they lead outside the working directory)\n", skipped)
 	}
 
-	// count_only answers "how many" exactly. It deliberately does NOT
-	// honour max_matches: the whole point is that a capped count is a
-	// wrong count, and max_matches' cap notice reports the TRUNCATED
-	// number (see eval/cases/grep-refine-not-flood). The output is one
-	// line per file, so the budget is bounded by the file row cap below,
-	// not by match count.
+	// count_only deliberately ignores max_matches: the whole point is that a
+	// capped count is a wrong count, and max_matches' cap notice reports the
+	// TRUNCATED number (see eval/cases/grep-refine-not-flood).
 	if a.CountOnly {
 		return t.countResults(a.Pattern, a.Path, files, re, a.Invert) + note, nil
 	}
 
-	// files_only is grep -l: "which files contain at least one match".
-	// It must NOT be capped by max_matches (that is a MATCH budget; a
-	// file with three hits would eat three slots before the next file is
-	// even opened). Its own bound is maxAllowedMatches FILES, which keeps
-	// the row count and the byte size bounded for the same reason
-	// count_only bounds its breakdown.
+	// files_only is NOT capped by max_matches (that is a MATCH budget; a file
+	// with three hits would eat three slots before the next file is even
+	// opened). Its own bound is maxAllowedMatches FILES, which keeps the row
+	// count and the byte size bounded for the same reason count_only bounds
+	// its breakdown.
 	if a.FilesOnly {
 		return t.filesOnlyResults(a.Pattern, a.Path, files, re, a.Invert) + note, nil
 	}
@@ -224,18 +208,13 @@ func (t Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 	}
 
 	out := formatResults(a.Pattern, results, totalHits, capped)
-	// Final safety belt: even with match capping + per-line truncation,
-	// the formatted output can still exceed budget when every match
-	// has the maximum context window AND many files contribute. Trim
-	// to maxOutputBytes here so two greps never fill the context.
 	return truncateOutput(out, maxOutputBytes-len(note)) + note, nil
 }
 
-// maxCountRows bounds the per-file rows in count_only output. The TOTAL
-// is always exact; only the breakdown is capped, sorted desc so the
-// biggest contributors survive. Without this a count over a big tree
-// would silently lose its tail to the byte clamp — and a truncated list
-// of counts reads as a complete one.
+// The TOTAL is always exact; only the breakdown is capped, sorted desc so the
+// biggest contributors survive. Without this a count over a big tree would
+// silently lose its tail to the byte clamp — and a truncated list of counts
+// reads as a complete one.
 const maxCountRows = 40
 
 // countResults renders grep -c: exact total plus per-file counts. A file
@@ -283,10 +262,8 @@ func (t Tool) countResults(pattern, path string, files []string, re *regexp.Rege
 	return sb.String()
 }
 
-// countFileHits returns how many lines in path satisfy the pattern —
-// the exact number, uncapped. Same file guards as searchFile (size,
-// binary) so a count never disagrees with a listing about what counts as
-// a readable file.
+// Same file guards as searchFile (size, binary) so a count never disagrees
+// with a listing about what counts as a readable file.
 func countFileHits(path string, re *regexp.Regexp, invert bool) (int, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -311,10 +288,9 @@ func countFileHits(path string, re *regexp.Regexp, invert bool) (int, error) {
 	return n, nil
 }
 
-// filesOnlyResults renders grep -l: just the paths, uncapped by
-// max_matches (see the call site). Capped at maxAllowedMatches files so
-// a search over a huge tree still fits the byte budget; the notice says
-// how many were left out so a truncated list never reads as complete.
+// Capped at maxAllowedMatches files so a search over a huge tree still fits
+// the byte budget; the notice says how many were left out so a truncated list
+// never reads as complete.
 func (t Tool) filesOnlyResults(pattern, path string, files []string, re *regexp.Regexp, invert bool) string {
 	var hits []string
 	for _, f := range files {
@@ -347,11 +323,9 @@ func (t Tool) filesOnlyResults(pattern, path string, files []string, re *regexp.
 	return sb.String()
 }
 
-// filterInclude keeps files whose base name OR path matches the glob.
-// `**` is accepted and stripped so `**/*.go` behaves as `*.go` — the
-// docs say to express deep paths with `path` instead, but silently
-// returning zero matches for the documented-as-unsupported form would be
-// a trap.
+// `**` is accepted and stripped so `**/*.go` behaves as `*.go` — the docs say
+// to express deep paths with `path` instead, but silently returning zero
+// matches for the documented-as-unsupported form would be a trap.
 func filterInclude(files []string, include string) []string {
 	glob := strings.TrimPrefix(include, "**/")
 	glob = strings.TrimPrefix(glob, "./")
@@ -372,10 +346,8 @@ func filterInclude(files []string, include string) []string {
 	return out
 }
 
-// truncateOutput trims out to fit limit bytes and replaces the tail
-// with a human-readable notice telling the model exactly how to refine
-// the call. Cuts on a line boundary so the last visible match isn't a
-// half-line that confuses the LLM.
+// Cuts on a line boundary so the last visible match isn't a half-line that
+// confuses the LLM.
 func truncateOutput(out string, limit int) string {
 	if len(out) <= limit {
 		return out
@@ -520,14 +492,10 @@ func formatResults(pattern string, results []fileResult, total int, capped bool)
 	return sb.String()
 }
 
-// expandPath gates a path argument and resolves it into a sorted list of
-// regular files. Supports: exact file, directory (recursive walk), and
-// globs including **.
-//
-// Files are spelled the way the caller spelled the path (relative in,
-// relative out); policy.Resolve turns a spelling back into the path to
-// open. skipped counts the paths left out because they lead outside what
-// the policy allows, almost always through a symlink.
+// Files are spelled the way the caller spelled the path (relative in, relative
+// out); policy.Resolve turns a spelling back into the path to open. skipped
+// counts the paths left out because they lead outside what the policy allows,
+// almost always through a symlink.
 func (t Tool) expandPath(raw string) (files []string, skipped int, err error) {
 	clean := filepath.Clean(raw)
 	before, after, doubleStar := strings.Cut(raw, "**")
@@ -598,10 +566,10 @@ func (t Tool) expandPath(raw string) (files []string, skipped int, err error) {
 	return files, skipped, nil
 }
 
-// scopedDir is the tree fs.Glob matches in. It refuses to list a directory
-// the scope does not allow: filtering the matches afterwards would hide the
-// files, but whether anything was filtered would still tell a pattern like
-// "link*/a*" which names exist on the other side of the link.
+// scopedDir refuses to list a directory the scope does not allow: filtering the
+// matches afterwards would hide the files, but whether anything was filtered
+// would still tell a pattern like "link*/a*" which names exist on the other
+// side of the link.
 type scopedDir struct {
 	fs.FS
 	root    string
@@ -637,13 +605,13 @@ func splitGlob(clean string) (base, rest string) {
 	return filepath.Clean(dir), clean[len(dir):]
 }
 
-// walkSkip reports whether a walked entry should be filtered out as hidden.
-// Dot-prefixed entries are skipped — EXCEPT the walk ROOT itself. WalkDir hands
-// the root back with its literal name, so for `grep .` the root's Name() IS
-// ".", and a naive hidden check SkipDir'd the whole walk: every search of the
-// working directory returned "no matches" with no error. The root is always an
-// explicit user choice (`grep .github` means "search .github"), while hidden
-// CHILDREN stay filtered so a `.` root still doesn't descend into .git.
+// Dot-prefixed entries are skipped — EXCEPT the walk ROOT itself. WalkDir
+// hands the root back with its literal name, so for `grep .` the root's Name()
+// IS ".", and a naive hidden check SkipDir'd the whole walk: every search of
+// the working directory returned "no matches" with no error. The root is
+// always an explicit user choice (`grep .github` means "search .github"),
+// while hidden CHILDREN stay filtered so a `.` root still doesn't descend into
+// .git.
 func walkSkip(path, root string, d os.DirEntry) bool {
 	if path == root {
 		return false
@@ -710,11 +678,7 @@ func isBinary(data []byte) bool {
 	return bytes.IndexByte(check, 0) >= 0
 }
 
-// truncateLine clips a single source line to maxLineChars when it
-// would otherwise blow the output budget on its own (minified JS,
-// generated declarations, multi-MB JSON-on-one-line). Rune-aware so
-// CJK / UTF-8 source doesn't get cut mid-codepoint. Returns the line
-// unchanged when it fits.
+// Rune-aware so CJK / UTF-8 source doesn't get cut mid-codepoint.
 func truncateLine(s string) string {
 	// Fast path: ASCII check. Most source lines are ASCII; counting
 	// bytes is enough.

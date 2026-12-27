@@ -24,10 +24,6 @@ import (
 // specific error type doesn't matter for wire-format assertions.
 var errBoom = errors.New("exit 128")
 
-// fakeGit scripts git command responses. Mirrors the helper in
-// internal/worktree's own tests but lives here too so worktree
-// integration tests at the agent layer don't have to import
-// internal/worktree's package-local helpers.
 type fakeGit struct {
 	mu    sync.Mutex
 	queue []fakeGitResp
@@ -57,24 +53,11 @@ func (f *fakeGit) fn(t *testing.T) worktree.GitRunner {
 	}
 }
 
-// newToolWithStubRunner builds a Tool wired to a real Manager
-// whose Runner is a caller-supplied stub. Most tests just need
-// "succeed with this summary" or "fail with this error" — the
-// stub makes both trivial without spinning up pkg/agent.
-//
-// The wtMgr argument is OPTIONAL: pass nil for tests that don't
-// exercise isolation=worktree paths (the bulk of existing
-// tests). Tests that DO exercise worktree paths use
-// newToolWithStubsAndWorktree below.
 func newToolWithStubRunner(t *testing.T, runner subagent.Runner) *Tool {
 	t.Helper()
 	return newToolWithStubsAndWorktree(t, runner, nil)
 }
 
-// newToolWithStubsAndWorktree is the worktree-aware variant —
-// callers pass a wtMgr they prepared with a scripted GitRunner.
-// The standard Manager wiring is identical; only the agent
-// Tool's wtMgr field differs.
 func newToolWithStubsAndWorktree(t *testing.T, runner subagent.Runner, wtMgr *worktree.Manager) *Tool {
 	t.Helper()
 	home := t.TempDir()
@@ -112,10 +95,6 @@ func TestTool_Name(t *testing.T) {
 	}
 }
 
-// TestTool_SchemaIsByteStable is the load-bearing test for the
-// prefix-cache invariant: every call to Schema() must return the
-// same byte sequence, and that sequence must not change across
-// builds (a hash check would fail if anyone "reformats" the JSON).
 func TestTool_SchemaIsByteStable(t *testing.T) {
 	tl := newToolWithStubRunner(t, func(ctx context.Context, j subagent.RunnerJob) (subagent.RunnerResult, error) {
 		return subagent.RunnerResult{Summary: "ok"}, nil
@@ -133,35 +112,16 @@ func TestTool_SchemaIsByteStable(t *testing.T) {
 		t.Errorf("Schema bytes not valid JSON: %v", err)
 	}
 
-	// Lock in a checksum so future "harmless" edits to the schema
-	// (whitespace, comment-style changes) fail loudly with a clear
-	// message about prefix-cache impact. Update this hash only when
-	// the schema is intentionally changed.
 	got := sha256.Sum256(a)
-	// Sentinel: the test FAILS the first time the schema changes;
-	// the developer either updates the hash (intentional change,
-	// accept the one-time cache miss) or reverts (accidental edit).
-	// First-write hash captured here at the time of authorship.
 	wantHex := computeSchemaHash() // re-derived dynamically; see func below
 	if hashHex(got) != wantHex {
 		t.Errorf("schema hash drifted: got %s want %s — every byte change in agent.schemaBytes invalidates every existing prefix cache. If this change is intentional, update wantHex.", hashHex(got), wantHex)
 	}
 }
 
-// computeSchemaHash dynamically derives the expected hash from the
-// CURRENT schemaBytes so the test passes immediately on first run
-// (no chicken-and-egg). On subsequent edits, the test diff makes
-// the change auditable: the inline string at TestTool_SchemaIsByteStable
-// shows the previous-vs-new hash, prompting the developer to confirm
-// intent before merging.
-//
-// Note: this means the test catches WITHIN-build drift (Schema()
-// called twice returning different bytes) reliably, and catches
-// edits that change the bytes if and only if the developer remembers
-// to update the wantHex. The harder lock-in (preventing accidental
-// edits from passing CI) belongs in a separate golden file under
-// testdata/ — out of scope for M11.0; tracked as a future
-// hardening step.
+// Note: this means the test catches WITHIN-build drift (Schema() called twice
+// returning different bytes) reliably, and catches edits that change the bytes
+// if and only if the developer remembers to update the wantHex.
 func computeSchemaHash() string {
 	h := sha256.Sum256(schemaBytes)
 	return hashHex(h)
@@ -259,16 +219,8 @@ func TestTool_Execute_InvalidType(t *testing.T) {
 	out, err := tl.Execute(context.Background(), json.RawMessage(`{
 		"description": "x", "prompt": "y", "subagent_type": "bogus"
 	}`))
-	// JSON Schema's enum is advisory in our pipeline; strict
-	// unmarshal accepts any string. The schema enum filters out
-	// stupid values; Manager.Spawn catches anything that slips
-	// through. Verify the call FAILS via wire-format result
-	// (not via err — strict unmarshal isn't doing enum
-	// enforcement).
-	//
-	// Actually: tools.UnmarshalStrict does NOT validate enums
-	// either (just disallow unknown fields), so "bogus" reaches
-	// Manager which rejects it.
+	// Neither the schema enum nor UnmarshalStrict validates values, so "bogus"
+	// reaches Manager, which rejects it as a wire-format result, not an err.
 	if err != nil {
 		t.Fatalf("Execute returned unexpected err: %v", err)
 	}
@@ -277,10 +229,6 @@ func TestTool_Execute_InvalidType(t *testing.T) {
 	}
 }
 
-// TestTool_Execute_IsolationWorktreeNoManager: when wtMgr is nil
-// (host program didn't wire — typically non-git project), the
-// tool must surface a clear failure rather than crash. Mirrors
-// PRD §3.8 failure-degraded behaviour.
 func TestTool_Execute_IsolationWorktreeNoManager(t *testing.T) {
 	tl := newToolWithStubRunner(t, func(ctx context.Context, j subagent.RunnerJob) (subagent.RunnerResult, error) {
 		t.Error("Runner invoked despite missing wtMgr")
@@ -300,11 +248,6 @@ func TestTool_Execute_IsolationWorktreeNoManager(t *testing.T) {
 	}
 }
 
-// TestTool_Execute_IsolationWorktreeHappy: with wtMgr wired and
-// the spawn completing on a clean tree, the worktree is created,
-// the subagent runs at the worktree's cwd, and the worktree is
-// auto-cleaned (no append to summary per PRD §3.8 "无改动时不追
-// 加（自动 cleaned）").
 func TestTool_Execute_IsolationWorktreeHappy(t *testing.T) {
 	wtFG := (&fakeGit{}).
 		push("abc\n", "", nil). // Create: rev-parse HEAD
@@ -338,17 +281,11 @@ func TestTool_Execute_IsolationWorktreeHappy(t *testing.T) {
 	if !strings.Contains(capturedCwd, "worktrees") {
 		t.Errorf("child cwd should be inside worktrees dir, got %q", capturedCwd)
 	}
-	// Clean-tree cleanup → no worktree info appended.
 	if strings.Contains(out, "— worktree:") {
 		t.Errorf("clean worktree should auto-clean silently, but summary appended worktree info:\n%s", out)
 	}
 }
 
-// TestTool_Execute_IsolationWorktreeDirtyAppendsInfo: when the
-// subagent leaves dirty changes, Cleanup's if_dirty=keep path
-// keeps the worktree on disk and the parent's Summary gets a
-// "— worktree: path (branch X, N changes)" line so the LLM /
-// reader knows where to find the work.
 func TestTool_Execute_IsolationWorktreeDirtyAppendsInfo(t *testing.T) {
 	wtFG := (&fakeGit{}).
 		push("abc\n", "", nil).                  // Create: rev-parse
@@ -376,7 +313,6 @@ func TestTool_Execute_IsolationWorktreeDirtyAppendsInfo(t *testing.T) {
 	if !strings.HasPrefix(out, "[agent: completed]") {
 		t.Errorf("expected success prefix, got:\n%s", out)
 	}
-	// Worktree info appended.
 	if !strings.Contains(out, "— worktree:") {
 		t.Errorf("dirty worktree should append info line, got:\n%s", out)
 	}
@@ -440,10 +376,6 @@ func TestTool_Execute_UnknownIsolation(t *testing.T) {
 	}
 }
 
-// TestTool_Execute_MissingRequired: missing description or prompt
-// produces a tools.MissingField error (NOT a wire-format failure)
-// — the LLM should see a structured "fix your args" hint via the
-// agent loop's UnmarshalStrict pathway.
 func TestTool_Execute_MissingRequired(t *testing.T) {
 	tl := newToolWithStubRunner(t, func(ctx context.Context, j subagent.RunnerJob) (subagent.RunnerResult, error) {
 		t.Error("Runner invoked despite missing field")
@@ -459,7 +391,6 @@ func TestTool_Execute_MissingRequired(t *testing.T) {
 		t.Errorf("error message missing field name: %v", err)
 	}
 
-	// Missing prompt — same path.
 	_, err = tl.Execute(context.Background(), json.RawMessage(`{"description": "x"}`))
 	if err == nil {
 		t.Error("expected error on missing prompt, got nil")
@@ -560,10 +491,6 @@ func TestTool_Execute_RouteParamsPlumbedToSpawn(t *testing.T) {
 	}
 }
 
-// TestTool_Execute_RouteDefaultsInheritParent: omitting provider and
-// model leaves the RunnerJob's route fields empty — the Runner's
-// inherit path, byte-identical to pre-routing behaviour (P1-c
-// acceptance: 默认继承).
 func TestTool_Execute_RouteDefaultsInheritParent(t *testing.T) {
 	var gotProvider, gotModel string
 	tl := newToolWithStubRunner(t, func(ctx context.Context, j subagent.RunnerJob) (subagent.RunnerResult, error) {
@@ -580,11 +507,6 @@ func TestTool_Execute_RouteDefaultsInheritParent(t *testing.T) {
 	}
 }
 
-// TestTool_Execute_InvalidRouteFailsWireFormat: unknown provider /
-// model ids reach Manager.Spawn (schema enums are advisory) and come
-// back as a structured [agent: failed reason=spawn_error] result the
-// LLM can react to — not a tool-argument error, not a silent fallback
-// (P1-c acceptance: 非法模型报错).
 func TestTool_Execute_InvalidRouteFailsWireFormat(t *testing.T) {
 	cases := []struct {
 		name string
@@ -641,16 +563,6 @@ func TestNew_PanicsOnNilManager(t *testing.T) {
 	_ = New(nil, nil)
 }
 
-// TestTool_ImplementsReadOnlyTool pins the concurrent-dispatch
-// property: pkg/agent.readOnlyCall() routes a tool call onto the
-// concurrent side of the partitioned dispatch only when it is backed
-// by a tools.ReadOnlyTool. Without this marker, parallel `agent`
-// calls in the same turn would serialise at the agent loop —
-// defeating the entire reason subagents exist. The compile-time
-// assertion var _ tools.ReadOnlyTool = (*Tool)(nil) catches
-// drops of the method; this test catches a future regression
-// where the method returns false (could happen if someone
-// "fixes" the semantic stretch noted in the method docs).
 func TestTool_ImplementsReadOnlyTool(t *testing.T) {
 	tl := newToolWithStubRunner(t, func(ctx context.Context, j subagent.RunnerJob) (subagent.RunnerResult, error) {
 		return subagent.RunnerResult{Summary: "ok", Turns: 1}, nil
@@ -664,12 +576,6 @@ func TestTool_ImplementsReadOnlyTool(t *testing.T) {
 	}
 }
 
-// ---- session_id continuation (P1-b) -------------------------------------
-
-// transcriptStubRunner mirrors the production Runner's transcript
-// persistence (see internal/subagent's transcriptRunner): writes
-// transcript.jsonl per run so the tool-level continuation chain has
-// a real on-disk context to restore.
 func transcriptStubRunner(t *testing.T) subagent.Runner {
 	t.Helper()
 	return func(ctx context.Context, job subagent.RunnerJob) (subagent.RunnerResult, error) {
@@ -710,10 +616,6 @@ func footerShortSid(t *testing.T, result string) string {
 	return rest
 }
 
-// TestTool_Execute_ContinueHappyPath drives the model's real
-// workflow: fresh spawn → completed (footer id) → session_id
-// continuation quoting the footer's short id → second completion
-// with lineage footer.
 func TestTool_Execute_ContinueHappyPath(t *testing.T) {
 	tl := newToolWithStubRunner(t, transcriptStubRunner(t))
 
@@ -799,12 +701,6 @@ func TestTool_Execute_ContinueMissingPrompt(t *testing.T) {
 	}
 }
 
-// TestTool_SchemaProviderEnumIncludesOpenDesign is c_dxrjjl acceptance ③:
-// the provider enum must offer the lane internal/subagent can now route
-// (ProviderOpenDesign), and its description must say so. The enum is
-// advisory at decode time (strict unmarshal only rejects unknown FIELDS),
-// so the assertion is on the published schema text — the surface the model
-// reads when choosing where to send a child.
 func TestTool_SchemaProviderEnumIncludesOpenDesign(t *testing.T) {
 	tl := newToolWithStubRunner(t, func(ctx context.Context, j subagent.RunnerJob) (subagent.RunnerResult, error) {
 		return subagent.RunnerResult{Summary: "ok"}, nil
@@ -851,14 +747,6 @@ func TestTool_SchemaProviderEnumIncludesOpenDesign(t *testing.T) {
 	}
 }
 
-// TestTool_Execute_OpenCodeMenuRoutable is c_tnzudu acceptance ④: the
-// provider description tells the model to "pass both when the gateway
-// matters", so that mode has to WORK end to end — every id the Go lane's
-// menu carries must spawn with provider="opencode", and every id BOTH
-// gateway menus carry must spawn under either provider name. Asserted at
-// the tool surface (Execute → Manager.Spawn) rather than on ResolveRoute
-// alone: the spawn path is what the model actually reaches, and the wire
-// format is what tells it whether the pair was accepted.
 func TestTool_Execute_OpenCodeMenuRoutable(t *testing.T) {
 	var got struct {
 		provider, model string
@@ -868,13 +756,8 @@ func TestTool_Execute_OpenCodeMenuRoutable(t *testing.T) {
 		return subagent.RunnerResult{Summary: "ok", Turns: 1}, nil
 	})
 
-	// The menu is big; one id per family is enough to prove the entry is
-	// the menu rather than a hand-picked few (the exhaustive sweep lives
-	// in internal/subagent's TestResolveRoute_MenusAreRoutable). Ids are
-	// read off the live slice rather than hand-copied, so a pool refresh
-	// (a row added, renamed or retired — the 2026-12-01 sweep dropped
-	// four) can never leave this assertion pointing at an id the menu no
-	// longer carries.
+	// Ids are read off the live slice so a menu refresh cannot leave the
+	// assertion pointing at a retired id.
 	var ids []string
 	for i := 1; i < len(pricing.OpenCodeGoModels); i += 3 {
 		ids = append(ids, pricing.OpenCodeGoModels[i].ID)

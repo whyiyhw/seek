@@ -37,76 +37,31 @@ type subagentRunnerOpts struct {
 	client    *deepseek.Client
 	provider  llm.Provider
 	parentReg *tools.Registry
-	// hooksFn resolves the child's hooks Registry per spawn — a
-	// LAZY closure (not a pointer) because the parent's registry
-	// keeps growing after Manager construction (memory hook
-	// registers later), while the child must NEVER see the
-	// background-completion Notifier: a child Prompt runs
-	// ApplyPrePrompt too, and an unscoped Notifier would drain the
-	// parent's pending background notices into the child's
-	// transcript (feature-orchestration §4.1 D2). cmd/seek wires
-	// hooksReg.CloneWithout(notifier). nil = no hooks for children.
-	hooksFn   func() *hooks.Registry
-	maxTokens int
-	maxTurns  int
-	getModel  func() string
-	getEffort func() string
-	// temperature is the session's --temperature value, inherited by
-	// children. A plain field rather than a getter: unlike effort (which
-	// /effort rewrites mid-session) the temperature is a startup flag and
-	// cannot change while the process lives. nil = key absent on the wire.
+	// A lazy closure because the parent's registry grows after Manager
+	// construction. The child must never see the background Notifier, or it
+	// would drain the parent's pending notices. nil = no hooks.
+	hooksFn     func() *hooks.Registry
+	maxTokens   int
+	maxTurns    int
+	getModel    func() string
+	getEffort   func() string
 	temperature *float64
-	// safetyCheck is the session's safety_check level ("high" or ""),
-	// inherited by children: an operator who opts in for compliance
-	// means every DeepSeek-lane request the process sends, and a child
-	// on the DeepSeek lane is one of them. Startup posture like
-	// temperature, so a plain field. Second-tier routes ignore it (their
-	// wire has no such key).
 	safetyCheck string
-	// routes maps routing lane names (subagent.ProviderDeepSeek /
-	// ProviderGLM / ProviderOpenCode — validated in
-	// internal/subagent.ResolveRoute) to
-	// the backend a child spawned on that lane should use
-	// (feature-orchestration.md D7). Built once at startup from
-	// config keys: a lane appears here only when its API key exists,
-	// so "named provider without key" fails the spawn with a
-	// structured error at Runner time instead of silently running on
-	// the parent's lane. Nil/empty map = routing params always fail
-	// (tests that don't exercise routing).
+	// routes maps lane names to child backends. A lane is present only when
+	// its API key exists, so a named lane without a key fails the spawn
+	// instead of silently running on the parent's lane.
 	routes map[string]subagentRoute
-	// bashGuard, when non-nil, wraps the child's bash tool with the
-	// no-remote guard — the same value the main agent's bash mounts, so a
-	// lane cannot guard one and not the other. nil = no guard. A resolved
-	// predicate rather than a lane label (c_wi7hzl): whether a lane mounts
-	// the guard at all is decided by the remote_guard policy
-	// (internal/autopilot.GuardPolicy), while the refusal still names the
-	// lane it was actually mounted on (c_ajza7r).
-	bashGuard func(command string) (deny bool, reason string)
-	// bashSandbox, when true, confines the child's bash to its own
-	// worktree via the OS sandbox (v7 柱 O integration; macOS only for
-	// now). Each autopilot subagent thus can't write outside the worktree
-	// it was given. Static because the autopilot lane is unattended by
-	// definition — its posture cannot change mid-run.
+	// bashGuard, when non-nil, wraps the child's bash with the same no-remote
+	// guard the main agent mounts.
+	bashGuard   func(command string) (deny bool, reason string)
 	bashSandbox bool
-	// bashSandboxYolo is the yolo-lane half of the same wiring (card
-	// c_5hdekz): true when config `"sandbox": {"enabled": true}` resolved
-	// to a gate. The child's bash then jails itself IFF the CHILD policy's
-	// live preference is yolo — a child spawned by a yolo session inherits
-	// yolo (ParentPolicy.Spawn copies the pref), while one spawned under
-	// plan workflow or an ask posture does not, and the two must not be
-	// confined alike. Superseded by bashSandbox (autopilot's worktree jail
-	// already covers that lane, and the gate would only re-derive it).
+	// bashSandboxYolo: the child's bash jails itself only if the child
+	// policy's own preference is yolo. Superseded by bashSandbox.
 	bashSandboxYolo bool
-	// bashEnvKeep carries config.BashEnvPassthrough down to the child's
-	// bash tool. Subagents run the SAME scrub as the parent — an
-	// unattended child is exactly where a leaked credential is least
-	// likely to be noticed, so the default is not relaxed here.
+	// Subagents run the same env scrub as the parent: an unattended child is
+	// where a leaked credential is least likely to be noticed.
 	bashEnvKeep []string
-	// bgMgr backs the child bash tool's run_in_background. The child's
-	// bash is rebuilt with the child (worktree) policy, so it needs the
-	// background manager re-attached; nil disables background jobs in the
-	// subagent (graceful — run_in_background just errors).
-	bgMgr *bgjob.Manager
+	bgMgr       *bgjob.Manager
 	// read-vision (docs/prd/feature-read-vision.md §8): without the
 	// loader and store the child's read declines in-band instead of
 	// showing the image to a vision child.
@@ -115,30 +70,17 @@ type subagentRunnerOpts struct {
 	toolImageStore agent.ToolImageStore
 }
 
-// subagentRoute is one lane entry in subagentRunnerOpts.routes.
-// Exactly one of client / provider is set, mirroring agent.Config's
-// two-path contract: client = first-class DeepSeek, provider = a
-// pkg/llm lane (GLM rides pkg/llm/compatible with the pinned
-// bigmodel.cn endpoint).
+// Exactly one of client / provider is set, mirroring agent.Config's two-path
+// contract: client = first-class DeepSeek, provider = a pkg/llm lane (GLM
+// rides pkg/llm/compatible with the pinned bigmodel.cn endpoint).
 type subagentRoute struct {
 	client   *deepseek.Client
 	provider llm.Provider
 }
 
-// buildSubagentRoutes constructs the routing table for per-agent
-// model routing (feature-orchestration.md D6/D7): deepseek always
-// (reusing the parent's client when the parent lane IS deepseek, else
-// building one from the config key), glm when GLM_API_KEY /
-// providers.glm is configured, opencode when OPENCODE_API_KEY /
-// providers.opencode is. Explicit names only — no key-probing
-// chain (the "paseo provider 首次无头冒烟" pitfall): a lane is in the
-// table iff its key exists.
-//
-// baseURLFlag is the parent's --base-url: the GLM and OpenCode routes
-// resolve their endpoints through the same <lane>Endpoint precedence as
-// the startup lane, so a Coding Plan preset or a proxy/mirror override
-// (config/env or flag) also governs subagents — otherwise explore/plan
-// children silently bill the wrong endpoint.
+// Explicit lane names only, no key probing: a lane is in the table iff its key
+// exists. baseURLFlag also governs child routes, otherwise children silently
+// bill the wrong endpoint.
 func buildSubagentRoutes(parentClient *deepseek.Client, baseURLFlag string) map[string]subagentRoute {
 	cfg, _ := config.Load()
 	routes := make(map[string]subagentRoute)
@@ -164,12 +106,6 @@ func buildSubagentRoutes(parentClient *deepseek.Client, baseURLFlag string) map[
 		// to it, which is the lane's main cost argument.
 		routes[subagent.ProviderOpenCode] = subagentRoute{provider: p}
 	}
-	// OpenDesign Cloud lane (c_dxrjjl). Same one-line shape as GLM /
-	// OpenCode and the same endpoint resolver the startup lane uses —
-	// newOpenDesignProvider owns the OPENDESIGN_BASE_URL > --base-url >
-	// pinned-default precedence, so a proxied parent doesn't leave its
-	// children on the pinned host. No OAuth analogue: the lane has one
-	// credential kind (sk-amr-…).
 	if k := config.KeyFor(cfg, "opendesign"); k != "" {
 		routes[subagent.ProviderOpenDesign] = subagentRoute{
 			provider: newOpenDesignProvider(cfg, k, baseURLFlag),
@@ -178,36 +114,10 @@ func buildSubagentRoutes(parentClient *deepseek.Client, baseURLFlag string) map[
 	return routes
 }
 
-// buildSubagentRunner returns the production subagent.Runner that
-// wires a child pkg/agent.Agent and drains its events into the
-// child cache.Tracker.
-//
-// The file tools and bash are rebuilt on the child's permission.Policy.
-// Every other tool is the parent's instance, projected by NAME (filtered
-// via the template's ToolNames). A few of those hold the PARENT's Policy
-// (memory_remember, skill_commit, MCP tools), so for them the child's
-// tightened Policy (PRD §2.3) is not consulted; what keeps `explore` and
-// `plan` subagents read-only there is the ToolNames whitelist, which
-// carries none of them. `general-purpose` subagents inherit the parent's
-// pref+workflow, so the two policies agree at spawn.
-//
-// writeSubagentTranscript persists the subagent's session
-// JSONL to job.SessionDir/transcript.jsonl per PRD
-// feature-subagent.md §3.3. PRD promised it; M11.0 production
-// wiring missed it (audit G1). Without this `seek -resume
-// <sub-sid>`, the /agents detail view (v0.6.x dot), and
-// feature-inspect-rpc all have nothing to read.
-//
-// Best-effort: a write failure logs to stderr but does NOT
-// fail the spawn. The subagent ran successfully by the time
-// we reach here (Manager.MarkRun has already classified it as
-// completed); losing the transcript shouldn't poison the
-// parent's tool result.
-//
-// Extracted from buildSubagentRunner's closure so unit tests
-// can exercise the file landing without spinning up the full
-// pkg/agent.Agent + DeepSeek client + per-platform
-// subprocess machinery.
+// The child's file tools and bash are rebuilt on the child policy; other tools
+// are the parent's instances, some holding the parent's policy, so read-only
+// agent types rely on the ToolNames whitelist. Transcript writing is
+// best-effort.
 func writeSubagentTranscript(job subagent.RunnerJob, msgs []deepseek.Message, model string, usage deepseek.Usage, turns int) {
 	subSess := session.New(model, job.Policy.Cwd(), job.SystemPrompt, true, false)
 	subSess.ID = job.SubSid
@@ -222,12 +132,6 @@ func writeSubagentTranscript(job subagent.RunnerJob, msgs []deepseek.Message, mo
 
 func buildSubagentRunner(opts subagentRunnerOpts) subagent.Runner {
 	return func(ctx context.Context, job subagent.RunnerJob) (subagent.RunnerResult, error) {
-		// Per-agent model routing (feature-orchestration.md D7):
-		// job.Provider non-empty → resolve the lane's backend from
-		// the route table; empty → inherit the parent instances and
-		// the live session model (the pre-routing path, unchanged).
-		// The effective model feeds agent.Config, Tracker.Record
-		// (per-lane pricing) and the transcript header alike.
 		client, provider, model := opts.client, opts.provider, opts.getModel()
 		if job.Provider != "" {
 			r, ok := opts.routes[job.Provider]
@@ -239,24 +143,11 @@ func buildSubagentRunner(opts subagentRunnerOpts) subagent.Runner {
 			model = job.Model // non-empty by ResolveRoute contract
 		}
 
-		// Filter parent registry by ToolNames. The Filter the
-		// Manager performs already strips `agent` and `ask_user`
-		// universally; here we just project parent's registered
-		// instances onto the survivor name list.
-		// The policy-bearing tools (every case below) MUST be rebuilt with
-		// the CHILD policy — for isolation:"worktree" that policy's
-		// CWD is the worktree, so the subagent's file/shell ops stay inside
-		// it. Reusing the parent's instances (which embed the parent policy
-		// = main tree) silently breaks worktree isolation — found by
-		// autopilot e2e (a subagent's edit hit the MAIN README). Other
-		// tools reuse the parent instance; see the function comment for the
-		// few that hold the parent's policy.
+		// Policy-bearing tools must be rebuilt with the child policy: reusing
+		// the parent's instances silently breaks worktree isolation.
 		childReg := tools.New()
-		// Per-subagent observation set, NOT the parent's. A subagent
-		// works in its own worktree; inheriting the parent's "already
-		// read" set would let it blind-overwrite a same-named file in a
-		// tree it never looked at — the exact isolation bug the child
-		// policy exists to prevent.
+		// A per-subagent observation set: inheriting the parent's would let
+		// the child blind-overwrite a file in a tree it never read.
 		childObserved := fsobserve.New()
 		// Loop reminders count per conversation, and a subagent never has
 		// ask_user to be pointed at.
@@ -281,8 +172,8 @@ func buildSubagentRunner(opts subagentRunnerOpts) subagent.Runner {
 				}
 				if opts.bashGuard != nil {
 					// The policy already bound this to the run's lane, so
-					// the refusal names it (c_ajza7r) — and it is nil when
-					// remote_guard leaves that lane unguarded (c_wi7hzl).
+					// the refusal names it — and it is nil when
+					// remote_guard leaves that lane unguarded.
 					bt = bt.WithDeny(opts.bashGuard)
 				}
 				if opts.bashSandbox {
@@ -290,11 +181,9 @@ func buildSubagentRunner(opts subagentRunnerOpts) subagent.Runner {
 						bt = bt.WithSandbox(sandbox.Options{WritableDirs: []string{wt}})
 					}
 				} else if opts.bashSandboxYolo {
-					// The yolo-lane half (c_5hdekz): a gate on the CHILD
-					// policy, so the jail follows the pref the child was
-					// actually spawned with — not the parent's live value,
-					// which may have moved since (e.g. the parent left yolo
-					// mid-run while this child keeps its inherited pref).
+					// The gate is on the child policy, so the jail follows the
+					// pref the child was spawned with, not the parent's live
+					// value.
 					bt = bt.WithSandboxGate(bash.YoloSandboxGate(job.Policy))
 				}
 				childReg.Add(bt)
@@ -305,16 +194,9 @@ func buildSubagentRunner(opts subagentRunnerOpts) subagent.Runner {
 			}
 		}
 
-		// Build child agent. InitialMessages is nil for fresh spawns
-		// (subagent gets a fresh context per PRD §2.1); continuations
-		// (Manager.Continue) seed job.PriorMessages loaded from the
-		// prior run's transcript — context continuity for follow-up
-		// instructions. No PrepareMessages (suggester disabled for
-		// subagents per PRD §3.5). Hooks ARE shared with the parent —
-		// pre_tool deny / post_tool observer / audit log all apply to
-		// subagent tool calls (PRD §5.3) — resolved through hooksFn
-		// so parent-only hooks (the background Notifier) stay
-		// excluded (see subagentRunnerOpts).
+		// Hooks are shared with the parent (pre_tool deny and audit apply to
+		// subagents), resolved through hooksFn so parent-only hooks stay
+		// excluded.
 		var childHooks *hooks.Registry
 		if opts.hooksFn != nil {
 			childHooks = opts.hooksFn()
@@ -332,11 +214,7 @@ func buildSubagentRunner(opts subagentRunnerOpts) subagent.Runner {
 			MaxTokens:       opts.maxTokens,
 			MaxTurns:        opts.maxTurns,
 			Hooks:           childHooks,
-			// The child's conversation identity is its sub-sid (fresh
-			// per run, continuations included) — a subagent on the
-			// OpenCode lane thus gets its own stable x-opencode-session,
-			// distinct from the parent's and from sibling spawns.
-			SessionID: func() string { return job.SubSid },
+			SessionID:       func() string { return job.SubSid },
 			// The child's model decides (modelcap) whether it sees
 			// images; a route may move it to a non-vision lane.
 			ImageLoader:    opts.imageLoader,
@@ -347,30 +225,20 @@ func buildSubagentRunner(opts subagentRunnerOpts) subagent.Runner {
 			return subagent.RunnerResult{}, fmt.Errorf("subagent agent.New: %w", err)
 		}
 
-		// Drain events. Per-turn Usage rolls into the child
-		// Tracker, which has already been AdoptChild'd by the
-		// parent — so the cost shows up in the status bar
-		// automatically without further plumbing here.
+		// The child Tracker is already adopted by the parent, so its cost
+		// reaches the status bar without further plumbing.
 		var (
 			totalUsage deepseek.Usage
 			turnCount  int
 			lastErr    error
 		)
-		// Subagent progress → parent ACP stream (paseo). The pump is a
-		// no-op unless this turn installed a sink (ACP lane only); every
-		// other lane keeps the old discard-on-drain behaviour byte-for-byte.
-		// Sync spawns derive runCtx from the caller's ctx, so the sink only
-		// reaches runs whose parent turn is still in flight — a background
-		// child derives from SessionCtx and never sees it.
+		// The pump is a no-op unless this turn installed a sink (ACP only);
+		// background children derive from SessionCtx and never see it.
 		progress := newSubagentProgressPump(ctx, job.SubSid)
 		events := sub.Prompt(ctx, job.UserPrompt)
 		for ev := range events {
 			switch e := ev.(type) {
 			case agent.MessageDelta:
-				// Reasoning and answer text both ride the client's
-				// reasoning region via agent_thought_chunk — the process
-				// is the point ("过程"), and the final answer already
-				// lands in the tool result.
 				progress.write(e.Delta)
 			case agent.ToolExecStart:
 				progress.note("→ " + e.Name)
@@ -397,13 +265,6 @@ func buildSubagentRunner(opts subagentRunnerOpts) subagent.Runner {
 			return subagent.RunnerResult{}, ctx.Err()
 		}
 
-		// Extract summary: the most recent assistant message
-		// without tool calls (i.e. the terminal assistant turn).
-		// pkg/agent.Prompt only ends when this exists (or on
-		// MaxTurns / ctx cancel / error — which we handled
-		// above), so finding nothing here is a contract violation
-		// — surface it as an error so Manager classifies it as
-		// spawn_error rather than wrapping an empty Summary.
 		msgs := sub.Messages()
 		var summary string
 		for _, msg := range slices.Backward(msgs) {
@@ -416,10 +277,6 @@ func buildSubagentRunner(opts subagentRunnerOpts) subagent.Runner {
 			return subagent.RunnerResult{}, fmt.Errorf("subagent produced no terminal assistant message")
 		}
 
-		// G1 fix: persist the subagent's transcript per PRD
-		// feature-subagent.md §3.3. Extracted to a helper so
-		// the persistence logic is unit-testable without
-		// spinning up the full Runner closure.
 		writeSubagentTranscript(job, msgs, model, totalUsage, turnCount)
 
 		return subagent.RunnerResult{

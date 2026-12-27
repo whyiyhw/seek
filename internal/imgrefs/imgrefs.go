@@ -1,12 +1,6 @@
-// imgrefs — detect image-file references in user input text.
-//
-// Migrated verbatim from internal/ocr when 柱 Q was decommissioned
-// (feature-vision M-V.0): the stat-gated detector is pure text+stat
-// logic with zero OCR coupling, and the vision input router still
-// needs it to find @-references. The stat-gate is the load-bearing
-// correctness guard (柱 Q PRD §路径假阳性): a bare ".png" substring
-// inside a code snippet, URL, or error message is NOT a file and must
-// not trigger image attachment.
+// Package imgrefs detects image-file references in user input. The stat gate
+// is load-bearing: a bare ".png" inside a snippet, URL or error message must
+// not attach an image.
 package imgrefs
 
 import (
@@ -43,10 +37,6 @@ func Detect(text string) []string {
 	return out
 }
 
-// cleanToken peels @ prefixes, surrounding quotes/backticks/brackets,
-// and trailing sentence punctuation — looping until stable so nested
-// wrappers like "(@shot.png)," resolve to "shot.png" regardless of
-// order.
 func cleanToken(tok string) string {
 	for {
 		prev := tok

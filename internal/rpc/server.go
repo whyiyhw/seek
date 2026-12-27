@@ -1,30 +1,4 @@
 // Package rpc implements a JSON-RPC 2.0 server over stdio.
-//
-// seek --rpc starts this server so host processes (IDE extensions, scripts)
-// can drive the agent programmatically without a terminal.
-//
-// Protocol: JSON-RPC 2.0 (https://www.jsonrpc.org/specification)
-//
-// # Methods (host → seek)
-//
-//	agent/prompt    run a prompt; streams events back as notifications
-//	agent/info      return server capabilities and current state
-//	session/list    list saved sessions
-//
-// # Notifications (seek → host, during agent/prompt)
-//
-//	agent/event     one per agent event; params shape is eventLine
-//
-// # Example session
-//
-//	→ {"jsonrpc":"2.0","id":1,"method":"agent/info"}
-//	← {"jsonrpc":"2.0","id":1,"result":{"version":"0.9.0","model":"deepseek-flash","yolo":false}}
-//
-//	→ {"jsonrpc":"2.0","id":2,"method":"agent/prompt","params":{"text":"hello"}}
-//	← {"jsonrpc":"2.0","method":"agent/event","params":{"type":"turn_start","index":0}}
-//	← {"jsonrpc":"2.0","method":"agent/event","params":{"type":"text_delta","delta":"Hi!"}}
-//	← {"jsonrpc":"2.0","method":"agent/event","params":{"type":"turn_end","index":0,...}}
-//	← {"jsonrpc":"2.0","id":2,"result":{"turns":1,"tool_calls":0,...}}
 package rpc
 
 import (
@@ -121,8 +95,6 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest) {
 	}
 }
 
-// ---------- method: agent/prompt ----------
-
 type promptParams struct {
 	Text string `json:"text"`
 }
@@ -201,12 +173,9 @@ func (s *Server) handlePrompt(ctx context.Context, req rpcRequest) {
 			s.saveSession(turns, toolCalls)
 
 		case agent.ModelMigrated:
-			// The provider retired this session's model mid-run (HTTP 410)
-			// and the agent re-issued the turn on the id it named. Follow
-			// it locally so agent/info and the per-turn cost accounting
-			// name the model that actually ran. No wire addition: the
-			// frozen --rpc surface keeps its three methods and its event
-			// shape — the swap simply shows up in the NEXT agent/info.
+			// Follow the swapped model so agent/info and cost accounting name
+			// the model that ran; no wire addition, the --rpc surface is
+			// frozen.
 			s.model = e.To
 
 		case agent.ErrorEvent:
@@ -229,8 +198,6 @@ func (s *Server) handlePrompt(ctx context.Context, req rpcRequest) {
 	s.sendResult(req.ID, result)
 }
 
-// ---------- method: agent/info ----------
-
 type infoResult struct {
 	Version   string `json:"version"`
 	Model     string `json:"model"`
@@ -245,8 +212,6 @@ func (s *Server) handleInfo(req rpcRequest) {
 	}
 	s.sendResult(req.ID, r)
 }
-
-// ---------- method: session/list ----------
 
 type sessionListResult struct {
 	Sessions []sessionEntry `json:"sessions"`
@@ -285,8 +250,6 @@ func (s *Server) handleSessionList(req rpcRequest) {
 	s.sendResult(req.ID, sessionListResult{Sessions: entries})
 }
 
-// ---------- session saving ----------
-
 func (s *Server) saveSession(turns, toolCalls int) {
 	if s.sess == nil || s.store == nil {
 		return
@@ -299,8 +262,6 @@ func (s *Server) saveSession(turns, toolCalls int) {
 	s.sess.Yolo = s.yolo
 	_ = s.store.Save(s.sess)
 }
-
-// ---------- JSON-RPC 2.0 wire types ----------
 
 // Standard JSON-RPC 2.0 error codes.
 const (
@@ -341,8 +302,7 @@ type rpcNotify struct {
 type eventLine struct {
 	Type string `json:"type"`
 	// turn_start / turn_end
-	Index int `json:"index,omitempty"`
-	// text_delta / reasoning_delta / tool_delta
+	Index     int    `json:"index,omitempty"`
 	Delta     string `json:"delta,omitempty"`
 	Reasoning bool   `json:"reasoning,omitempty"`
 	// tool_start / tool_delta / tool_end
@@ -362,8 +322,6 @@ type eventLine struct {
 	// the in-band placeholder marker — card c_jxwsfz).
 	FinishReason string `json:"finish_reason,omitempty"`
 }
-
-// ---------- send helpers ----------
 
 func (s *Server) sendResult(id int64, v any) {
 	raw, _ := json.Marshal(v)

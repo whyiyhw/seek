@@ -1,12 +1,5 @@
 package controlplane
 
-// Web frontend MVP tests (card c_qucxtu acceptance): the handler-level
-// contract via httptest — the embedded page, the token gate on POST
-// /msg, the inbound pushed by a valid POST, and one SSE reply injected
-// through Send. A Run-lifecycle test covers the real listener + banner
-// + ctx shutdown. Real-browser smoke stays a post-merge action (the
-// card parks it with the main session).
-
 import (
 	"bufio"
 	"bytes"
@@ -30,15 +23,7 @@ import (
 	"golang.org/x/net/html"
 )
 
-// newTestWeb builds a WebFrontend wired to temp paths and a known
-// token, with the inbox channel a test drains manually.
-//
-// SEEK_HOME is isolated here for the whole web surface (butler c_7vpiz5,
-// 坑8). Today /attach stages under the serve dir derived from StorePath —
-// no path resolver reaches ~/.seek — so this is belt-and-braces rather
-// than a fix for a live leak: it keeps any FUTURE paths.* call in a web
-// handler from landing in the developer's real ~/.seek (the ACP
-// fileroute leak shape, cmd/seek/acp_test.go).
+// SEEK_HOME is isolated here for the whole web surface (butler c_7vpiz5, 坑8).
 func newTestWeb(t *testing.T) (*WebFrontend, chan Inbound, string) {
 	t.Helper()
 	// Default (not override): a test that already pinned SEEK_HOME to a
@@ -399,13 +384,9 @@ func TestWeb_PageAvoidsHTMLParsingSinks(t *testing.T) {
 	}
 }
 
-// TestWeb_PageSessionsBrowser pins the W4.4 asset-plane UI contract: the
-// embedded page consumes exactly the merged W4.2 method set over /rpc and
-// walks messages by cursor. A method rename on either side strands the
-// browser silently (a dead button, not a crash), so the names are pinned
-// here against the page the same way the renderer is pinned above.
-// (W5 c_txz6vz kept the data plane verbatim — only the chrome moved from
-// a popup pane to the persistent sidebar, so these pins still hold.)
+// A method rename on either side strands the browser silently (a dead button,
+// not a crash), so the names are pinned here against the page the same way the
+// renderer is pinned above.
 func TestWeb_PageSessionsBrowser(t *testing.T) {
 	page := string(webPage)
 	for _, need := range []string{
@@ -430,11 +411,9 @@ func TestWeb_PageSessionsBrowser(t *testing.T) {
 	}
 }
 
-// TestWeb_PagePaneEntriesWired pins the five top-bar pane entries' click
-// wiring. The audit entry lost its listener in a merge (the `panes.hooks`
-// table kept the button, so every table-shaped pin stayed green) and only
-// a real-browser hooksaudit run caught it — c_25d2ey. A string pin per
-// entry is cheap; a missing line here is a dead entry.
+// The audit entry lost its listener in a merge (the `panes.hooks` table kept
+// the button, so every table-shaped pin stayed green) and only a real-browser
+// hooksaudit run caught it — c_25d2ey.
 func TestWeb_PagePaneEntriesWired(t *testing.T) {
 	page := string(webPage)
 	for _, need := range []string{
@@ -451,16 +430,6 @@ func TestWeb_PagePaneEntriesWired(t *testing.T) {
 	}
 }
 
-// TestWeb_PageSessionSidebar pins the left rail: the W5 card (c_txz6vz)
-// made it persistent, and the workspace-tree card turned it into a
-// TWO-LEVEL tree (workspace headers over session rows). What survives
-// verbatim from W5 is pinned here — the rail, the collapse affordance
-// with its localStorage bit and narrow-viewport default, the search box,
-// the row paging, and the transcript swap on row click. The ＋新建 that
-// used to live in the header moved onto each workspace header (its wire
-// text is pinned in TestWeb_PageCommandSurface). It also asserts the
-// retired W4.4 popup left no dead references behind: no browse button,
-// no sess-view class, no sessions entry in the pane switcher.
 func TestWeb_PageSessionSidebar(t *testing.T) {
 	page := string(webPage)
 	for _, need := range []string{
@@ -489,24 +458,9 @@ func TestWeb_PageSessionSidebar(t *testing.T) {
 			t.Errorf("embedded page still carries the retired W4.4 popup piece %q (W5 c_txz6vz must leave no dead reference)", gone)
 		}
 	}
-	// The header ＋新建 that W5 shipped is retired in favour of per-header ＋
-	// (a click on the old id would now be a no-op button — silently dead).
-	// W6-2 (c_onxxge) reintroduces #side-new as the sidebar's full-width
-	// primary action (dsh shape) — this time wired to /new · openDirPicker,
-	// so the W5 prohibition is lifted; the per-workspace ＋ stays too.
 
 }
 
-// TestWeb_PageThemeSettings pins the W5 theme/settings card (c_ni7mzw):
-// the two token blocks and the single-attribute switch, the head
-// bootstrap that runs BEFORE the stylesheet (that ordering is the whole
-// anti-FOUC mechanism — a <script> after <style> would flash), the
-// three-state runtime, and the settings panel that consumes the
-// `settings/get` snapshot and EDITS it through `settings/set`
-// (c_o4v4h7 — every control writes on change, the model menu comes from
-// `settings/models`). Also pins the no-naked-colour rule: the
-// style block must not carry raw hex outside the two token blocks, or a
-// new component would silently stop following the theme.
 func TestWeb_PageThemeSettings(t *testing.T) {
 	page := string(webPage)
 	for _, need := range []string{
@@ -543,10 +497,6 @@ func TestWeb_PageThemeSettings(t *testing.T) {
 	if strings.Count(page, "color-scheme:") < 2 {
 		t.Errorf("want a color-scheme declaration per theme (dark + light)")
 	}
-	// No naked colour outside the token blocks: component rules must all
-	// go through var(--seek-*), or the next component silently ignores
-	// the theme. The two palette blocks are the exemption (they ARE the
-	// palette), so the check starts after the light block's last line.
 	styleEnd := strings.Index(page, "</style>")
 	palAnchor := strings.Index(page, "--seek-shadow:0 4px 14px rgba(0,0,0,.12);")
 	if styleEnd < 0 || palAnchor < 0 {
@@ -565,14 +515,9 @@ func TestWeb_PageThemeSettings(t *testing.T) {
 // hexColourRE matches #rgb / #rrggbb literals in CSS.
 var hexColourRE = regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b`)
 
-// TestWeb_PageStreamingBubble pins the W2.1 chat increment: the page
-// folds the W1.4 named SSE events into a streaming bubble — deltas
-// accumulate per run id, tool calls render as folded single-line
-// status rows — and the run-bearing reply replaces the whole bubble
-// with the authoritative final text. The event names are the §2.5
-// wire contract: a rename on either side silently strands the bubble
-// (an eternal caret, not a crash), so both ends are pinned to the
-// page the same way the renderer and the sessions browser are above.
+// The event names are the §2.5 wire contract: a rename on either side silently
+// strands the bubble (an eternal caret, not a crash), so both ends are pinned
+// to the page the same way the renderer and the sessions browser are above.
 func TestWeb_PageStreamingBubble(t *testing.T) {
 	page := string(webPage)
 	for _, need := range []string{
@@ -596,17 +541,10 @@ func TestWeb_PageStreamingBubble(t *testing.T) {
 	}
 }
 
-// TestWeb_PageStopButton pins the c_5m3fm6 dsh-InputBar alignment: while
-// a streamed run is live the SEND key becomes the STOP key. The fork
-// lives at the click layer — a submit event names #send as the
-// submitter for Enter's implicit submission too, so click vs Enter
-// cannot be told apart at submit — and the stop click sends the SAME
-// /cancel command text as the top bar. The armed run's run-bearing ack
-// closes the bubble WITHOUT the authoritative replace (on an
-// interrupted run the accumulated deltas ARE the content): a cut
-// marker is appended instead, stream state resets, and the key state
-// follows the run table (first stream event flips it, close-out
-// reverts it — no stop key when idle).
+// The fork lives at the click layer — a submit event names #send as the
+// submitter for Enter's implicit submission too, so click vs Enter cannot be
+// told apart at submit — and the stop click sends the SAME /cancel command
+// text as the top bar.
 func TestWeb_PageStopButton(t *testing.T) {
 	page := string(webPage)
 	for _, need := range []string{
@@ -631,17 +569,10 @@ func TestWeb_PageStopButton(t *testing.T) {
 	}
 }
 
-// pageFuncBody returns the source of a top-level JS function in the
-// embedded page: from its declaration line (sig, e.g. "function
-// closePhantom(") to the first "\n}\n" — a closing brace at column 0,
-// which inside this page means the end of a top-level function. Fails
-// when the declaration is gone: a renamed/deleted function is exactly
-// what the pins below exist to catch.
-//
-// Why scope the assertions instead of a page-wide Contains: a page-wide
-// check passes as soon as ANY code in the file spells the token, so a
-// moved or rewritten function keeps the test green while the behaviour
-// it pinned is gone.
+// Why scope the assertions instead of a page-wide Contains: a page-wide check
+// passes as soon as ANY code in the file spells the token, so a moved or
+// rewritten function keeps the test green while the behaviour it pinned is
+// gone.
 func pageFuncBody(t *testing.T, page, sig string) string {
 	t.Helper()
 	i := strings.Index(page, sig)
@@ -656,30 +587,19 @@ func pageFuncBody(t *testing.T, page, sig string) string {
 	return "" // unreachable
 }
 
-// TestWeb_PagePhantomRunResetsStopKey pins c_6mbjfq: the stop key must
-// not stay stuck at ⏹ when a run's close-out frame was lost.
-//
 // The bug: SSE replays nothing, so a run that ends while the page is
 // disconnected leaves the client-side run table holding an entry whose
-// close-out never arrives — renderSend keeps reading runs.size > 0 and
-// the send key stays a stop key forever. Clicking it sends /cancel,
-// which the server answers run-less ("当前没有正在运行的任务。") — and
-// the pre-fix page dropped that answer on the plain-message path
-// without touching the table, so the key never recovered.
+// close-out never arrives — renderSend keeps reading runs.size > 0 and the
+// send key stays a stop key forever. Clicking it sends /cancel, which the
+// server answers run-less ("当前没有正在运行的任务。") — and the pre-fix page
+// dropped that answer on the plain-message path without touching the table, so
+// the key never recovered.
 //
-// The fix is client-only and adds no mechanism: reuse the c_5m3fm6
-// "armed run" slot. A /cancel that comes back run-less is proof the
-// server had no run left to interrupt, i.e. the armed run is over and
-// only its close-out is missing — so close that entry the way an
-// interrupted run is closed (keep the partial, mark it) and let
-// renderSend take its runs.size = 0 branch.
-//
-// Rejected alternative (recorded here because the shape recurs): clear
-// the run table on every (re)connect. EventSource reconnects on ANY
-// transient blip, so that would drop the bookkeeping of a genuinely
-// live run mid-stream — its later deltas would open a second bubble and
-// the half already on screen would be orphaned. Age-based pruning needs
-// per-run timestamps plus a sweep, i.e. a new resident mechanism.
+// Rejected alternative (recorded here because the shape recurs): clear the run
+// table on every (re)connect. EventSource reconnects on ANY transient blip, so
+// that would drop the bookkeeping of a genuinely live run mid-stream — its
+// later deltas would open a second bubble and the half already on screen would
+// be orphaned.
 func TestWeb_PagePhantomRunResetsStopKey(t *testing.T) {
 	page := string(webPage)
 
@@ -737,11 +657,8 @@ func TestWeb_PagePhantomRunResetsStopKey(t *testing.T) {
 	}
 }
 
-// TestWeb_PageMemoryStats pins the W4.5 asset-plane UI contract: the
-// page consumes exactly the W4.3 method set (memory/projects|list|get,
-// stats/cache — plus W4.2's session/list as the stats picker) over the
-// same /rpc route. A rename on either side strands a dead button, so
-// the names are pinned against the page like the sessions set above.
+// A rename on either side strands a dead button, so the names are pinned
+// against the page like the sessions set above.
 func TestWeb_PageMemoryStats(t *testing.T) {
 	page := string(webPage)
 	for _, need := range []string{
@@ -761,10 +678,6 @@ func TestWeb_PageMemoryStats(t *testing.T) {
 			t.Errorf("embedded page lost the memory/stats piece %q (W4.5)", need)
 		}
 	}
-	// Additivity: chat plane AND the sessions browser both survive the
-	// W4.5 panes (the pane switcher hides by class, never unmounts).
-	// W5 c_txz6vz moved the sessions list into the persistent sidebar
-	// (the 📚 popup button retired), so the pin rides the sidebar ids.
 	for _, keep := range []string{
 		"id=\"form\"", "addEventListener('submit'",
 		"id=\"sess-list\"", "id=\"side-toggle\"", "session/messages", "加载更多",
@@ -780,11 +693,6 @@ func TestWeb_PageMemoryStats(t *testing.T) {
 	}
 }
 
-// TestWeb_PageStatsTrend pins the cross-session trend card (c_6xktw4):
-// the page consumes stats/trend over the same /rpc route, draws with
-// hand-written SVG (document.createElementNS, zero vendor — §4.2), keeps
-// the hover readout + window switcher, carries an empty-state hint, and
-// still never prices anything itself (§2.5).
 func TestWeb_PageStatsTrend(t *testing.T) {
 	page := string(webPage)
 	for _, need := range []string{
@@ -835,11 +743,10 @@ func freeAddr(t *testing.T) string {
 	return fmt.Sprintf("127.0.0.1:%d", ln.Addr().(*net.TCPAddr).Port)
 }
 
-// TestWeb_DefaultAddrPinned: the zero WebConfig resolves to the
-// loopback default and DefaultWebAddr keeps its shipped value — both
-// are compat surfaces (configs that omit web_addr; scripts and
-// tailscale forwards that point at 127.0.0.1:8790). Temp paths keep
-// the serve dir out of the picture; only Addr resolution is exercised.
+// TestWeb_DefaultAddrPinned: the zero WebConfig resolves to the loopback
+// default and DefaultWebAddr keeps its shipped value — both are compat
+// surfaces (configs that omit web_addr; scripts and tailscale forwards that
+// point at 127.0.0.1:8790).
 func TestWeb_DefaultAddrPinned(t *testing.T) {
 	if DefaultWebAddr != "127.0.0.1:8790" {
 		t.Errorf("DefaultWebAddr = %q, want 127.0.0.1:8790 (compat pin)", DefaultWebAddr)
@@ -854,12 +761,6 @@ func TestWeb_DefaultAddrPinned(t *testing.T) {
 	}
 }
 
-// TestWeb_RunBadAddr: a malformed address fails Run's listen with the
-// address in the error. The listen owns syntax and port-in-use
-// validation (scope is gated earlier — TestWeb_AddrScope) and there is
-// never a silent fallback to the default address. Run returns the
-// listen error synchronously, before the serve loop parks, so the call
-// needs no goroutine.
 func TestWeb_RunBadAddr(t *testing.T) {
 	dir := t.TempDir()
 	const bad = "127.0.0.1:no-port-digits"
@@ -874,11 +775,8 @@ func TestWeb_RunBadAddr(t *testing.T) {
 	}
 }
 
-// TestWeb_AddrScope: the three states of the web_addr allowlist
-// (2026-11-15 decision, c_x7ehom rework) — loopback passes, tailnet
-// CGNAT passes, everything else is refused with the address named.
-// Boundary IPs pin the /10 mask: 100.63.x and 100.128.x are NOT
-// tailnet. 127.0.0.2 documents that the whole 127/8 is loopback.
+// Boundary IPs pin the /10 mask: 100.63.x and 100.128.x are NOT tailnet.
+// 127.0.0.2 documents that the whole 127/8 is loopback.
 func TestWeb_AddrScope(t *testing.T) {
 	for _, tc := range []struct {
 		addr string
@@ -931,11 +829,6 @@ func TestWeb_AddrScope(t *testing.T) {
 	}
 }
 
-// TestWeb_RunForbiddenAddr: a well-formed but out-of-scope web_addr
-// (0.0.0.0) never reaches a listener — NewWeb's deferred cfgErr
-// surfaces synchronously from Run, naming the address and the
-// allowlist (the servecli plane-level exit is TestServePlane_
-// BadWebAddrFails in internal/servecli).
 func TestWeb_RunForbiddenAddr(t *testing.T) {
 	dir := t.TempDir()
 	const bad = "0.0.0.0:8790"
@@ -953,11 +846,6 @@ func TestWeb_RunForbiddenAddr(t *testing.T) {
 	}
 }
 
-// auditIndentREs read the two halves of the audit row's continuation indent
-// off the breakpoint block: the row's padding-left, then the timestamp's
-// negative margin-left. auditFontREs match a font shorthand/family/size
-// declaration inside any .hk-row {…} / .hk-ts {…} rule — the properties that
-// would make the two `ch` lengths resolve differently.
 var auditIndentREs = []*regexp.Regexp{
 	regexp.MustCompile(`\.hk-row \{[^{}]*\bpadding-left:\s*([^;}]+);`),
 	regexp.MustCompile(`\.hk-row \.hk-ts \{ margin-left:\s*-([^;}]+);`),
@@ -983,10 +871,6 @@ func cssRuleAt(page, sel string) string {
 	return page[i : i+end]
 }
 
-// cssBlockAt returns the body of the CSS block opening with `open` (the
-// string up to and including its opening "{"), brace-matched so an assertion
-// can say "inside the ≤480px breakpoint" instead of "somewhere in the page".
-// Comments are left alone — the selectors asserted off it are inside rules.
 func cssBlockAt(page, open string) (string, error) {
 	i := strings.Index(page, open)
 	if i < 0 {
@@ -1018,12 +902,6 @@ var (
 	reBorderRadius = regexp.MustCompile(`border-radius:\s*([\d.]+)px`)
 )
 
-// TestWeb_PageLazyResumeW65 pins the W6-5 click-to-enter flow (c_mo7quv):
-// the read-only browser (#browser/#sess-detail/#sess-back/#sess-continue) is
-// GONE, the history renders into #hist with the same four-form renderer, and
-// — the load-bearing safety — sending from a viewed session routes through
-// ensureContext, which posts "/resume <sid>" (or the lazy /new · /bind)
-// BEFORE the body and gives up (keeping the draft) on failure.
 func TestWeb_PageLazyResumeW65(t *testing.T) {
 	page := string(webPage)
 	for _, gone := range []string{"sess-continue", "sess-back", "sess-detail", `id="browser"`, `id="sess-msgs"`} {
@@ -1031,13 +909,6 @@ func TestWeb_PageLazyResumeW65(t *testing.T) {
 			t.Errorf("page still carries the retired read-only browser piece %q (W6-5 must delete, not stack)", gone)
 		}
 	}
-	// 看历史是内容态（2026-11-27 返工）：实时列表空着时 chat-empty-on 还挂着，
-	// 空态布局（会话头绝对化/内容居中/composer 上浮）不能跟进历史视图。
-	// 提示可见 + 看历史闸（同日二次返工，验证 blocker ③）：看历史态 #list 是
-	// display:none，懒收口的提示/错误必须落到 #hist、错误行用红字；当前会话
-	// 生成中时发送钮禁用（停止去实时视图做）。W6-5 主提交还连带删了「面板打开
-	// 时聊天面让位」的规则（32 张面板镜头全破没人看，web-subagents 一族红）——
-	// 找回并钉住；面板从看历史态进入时会话头/高亮回实时口径。
 	for _, need := range []string{
 		"ensureContext",      // the lazy-context split lives in one function
 		"'/resume ' + sid",   // the resume POST is built before the body
@@ -1065,20 +936,11 @@ func TestWeb_PageLazyResumeW65(t *testing.T) {
 	}
 }
 
-// TestWeb_PageHistFootExitsWithHist pins c_qy37cr: #hist-foot (the history
-// pager — 「加载更多」/「— 已到末尾 —」) is an appendage of #hist, so every
-// path that hides #hist must hide the foot in the same breath. Both exits
-// (viewLive, closePanes) used to drop only the pane: back on the live face
-// the previously viewed session's foot stayed on under the live list — under
-// the empty-state Hero, where「已到末尾」reads as nonsense (390 and 1440
-// alike; the mobile lens just photographed first).
-//
-// The CSS fallback is scoped to the empty state and MUST keep
-// :not(.viewing): chat-empty-on keys off the live #list alone and stays on
-// while a session is viewed, where the pager has to stay reachable — the
-// unguarded selector would delete pagination from the most common viewing
-// state (fresh load, live list empty). Same trap as the empty-state
-// conv-head (c_mo7quv rework).
+// The CSS fallback is scoped to the empty state and MUST keep :not(.viewing):
+// chat-empty-on keys off the live #list alone and stays on while a session is
+// viewed, where the pager has to stay reachable — the unguarded selector would
+// delete pagination from the most common viewing state (fresh load, live list
+// empty).
 func TestWeb_PageHistFootExitsWithHist(t *testing.T) {
 	page := string(webPage)
 	for _, sig := range []string{"function viewLive() {", "function closePanes() {"} {
@@ -1117,11 +979,6 @@ func assertNoResidentGlobalKeydown(t *testing.T, page string) {
 	}
 }
 
-// TestWeb_PageSettingsModalW66 pins the W6-6 shape: settings is a MODAL
-// (role=dialog + aria-modal, scrim + centred box, three tabs), not the old
-// middle-pane card stack. Pinned both sides: the modal pieces present, the
-// retired .pane form absent, and the page free of dispatch-internal wording
-// ("卡面口径" / "本卡配额") that only the card writer should ever read.
 func TestWeb_PageSettingsModalW66(t *testing.T) {
 	page := string(webPage)
 	for _, need := range []string{
@@ -1152,7 +1009,7 @@ func TestWeb_PageSettingsModalW66(t *testing.T) {
 		"setScrim.addEventListener('click'", // overlay click closes
 		"back.focus();",                     // focus returns to #set-btn
 		"settings/get",                      // the snapshot the form is built from
-		// Editable service tab (c_o4v4h7): per-control immediate write, the
+		// Editable service tab: per-control immediate write, the
 		// model menu comes from settings/models, and the save result is
 		// reported in TWO lines (live / restart) — never "改了就生效".
 		"rpc('settings/set', patch)",
@@ -1207,9 +1064,6 @@ func TestWeb_PageSettingsModalW66(t *testing.T) {
 		}
 	}
 	// Dispatch-internal wording must never reach users.
-	// W6-6's read-only panel is retired (c_o4v4h7): the old "these values
-	// are read-only, edit config.json and restart" note must NOT survive —
-	// it would tell the user the opposite of what the controls do.
 	for _, banned := range []string{"卡面口径", "本卡配额", "这些值只读"} {
 		if strings.Contains(page, banned) {
 			t.Errorf("page exposes dispatch-internal or retired wording %q — user language, editable since c_o4v4h7", banned)
@@ -1217,13 +1071,6 @@ func TestWeb_PageSettingsModalW66(t *testing.T) {
 	}
 }
 
-// TestWeb_PageInputEnhancements pins the c_7lsngm input contract: a
-// multi-line input that sends on Enter and newlines on Shift+Enter, a
-// registry-driven '/' command menu (↑↓ / Tab / Enter / Esc), and an '@'
-// session reference fed by session/list. The keyboard paths are the
-// acceptance surface, and every one of them is a string in the page — a
-// rename or a "simpler" rewrite strands the feature silently, so they are
-// pinned here the way W2.1/W4.4/W4.5 pin their own pieces.
 func TestWeb_PageInputEnhancements(t *testing.T) {
 	page := string(webPage)
 	for _, need := range []string{
@@ -1232,10 +1079,6 @@ func TestWeb_PageInputEnhancements(t *testing.T) {
 		"ev.key === 'Enter' && !ev.shiftKey",
 		"Shift+Enter",     // the comment stating the contract
 		"function grow()", // height follows content
-		// ② '/' command menu: registry + filter + keyboard navigation.
-		// The registry is a RESIDUE list now: the workspace tree owns
-		// project/session navigation, so only the two gestures the tree
-		// has no equivalent for stay typeable (/resume, /cancel).
 		"const CMDS = [",
 		"'/resume'", "'/cancel'",
 		"function slashHits()",
@@ -1256,13 +1099,8 @@ func TestWeb_PageInputEnhancements(t *testing.T) {
 			t.Errorf("embedded page lost the c_7lsngm input-enhancement piece %q", need)
 		}
 	}
-	// The chat plane keeps its old entry points: the form still submits
-	// through the ONE passthrough, and the quick buttons stay wired.
 	// Enter does not grow a second send path — it calls form.requestSubmit(),
 	// so the attachment gate / "/" argument rule stay single-sourced.
-	// (The top-bar command buttons are retired — the workspace tree carries
-	// project/session navigation, pinned in TestWeb_PageCommandSurface; this
-	// guard keeps only the SHARED passthrough pieces.)
 	for _, keep := range []string{
 		`id="form"`, "sendText(typed, true, ready)", "form.requestSubmit()",
 	} {
@@ -1276,44 +1114,10 @@ func TestWeb_PageInputEnhancements(t *testing.T) {
 	assertNoResidentGlobalKeydown(t, page)
 }
 
-// a11yBaselineProblems returns every way `page` falls short of the
-// accessibility baseline the 2026-11-27 page review pinned (card c_jkyu7a),
-// against accessibility-baseline.md + color.md. Empty = good.
-//
 // A page string goes in on purpose: the good state runs against the embedded
 // page, and the paired TestWeb_A11yBaselineDetects feeds it corrupted
 // transforms of that same string — two states per group, or the green could be
 // vacuous (same shape as tagBalanceProblems / the c_lxe3lz structure guard).
-//
-// What the review found, and what this now pins:
-//
-//	① #input carried only a placeholder — a placeholder is not a label
-//	   (1.3.1 / 3.3.2), and it disappears on the first keystroke;
-//	② .sess-row / .ws-head were div[tabindex=0] with Enter/Space already
-//	   wired but no role — the CSS comment said role=button while AT saw
-//	   a bare div; the .cur row had no aria-current either. c_jkyu7a then
-//	   added role=button to the containers, which hosted real buttons; c_3ygovq
-//	   inverted that shape (native main button + bare container, see group ②);
-//	③ the only <main> was #list, which display:none's in five of the six
-//	   views — those views had no landmark at all;
-//	④ the input classes swapped a 1px border colour on :focus with no
-//	   ring (the composer had none at all: border 0 + outline none), and
-//	   the focus colour missed 3:1 — dark vs the panel (2.38:1), light vs
-//	   the unfocused border (2.50–2.92:1). Focus indicator vs adjacent
-//	   colour AND vs the unfocused state needs 3:1; 2.4.13 wants a 2px
-//	   area, so a 1px border never qualifies even at 3:1;
-//	⑤ .ws-caret was 2px padding + a 13px icon = 17×17, inside a row that
-//	   is itself clickable — AA is 24×24 (2.5.8) and the Spacing exception
-//	   does not apply;
-//	⑦ the selected/active state rode background --seek-sel alone
-//	   (1.11:1 light / 1.34:1 dark against adjacent surfaces) with no
-//	   non-colour cue.
-//
-// The numeric half is measured, not pinned to literals: the theme tokens
-// are parsed out of the page and run through WCAG contrast, so a future
-// re-tint is free to move the values as long as the ratios hold. The
-// rendered half (computed style on a real page, screenshots) is the main
-// session's headless probe — out/ evidence, not this test.
 func a11yBaselineProblems(page string) []string {
 	var probs []string
 	bad := func(format string, args ...any) { probs = append(probs, fmt.Sprintf(format, args...)) }
@@ -1327,29 +1131,13 @@ func a11yBaselineProblems(page string) []string {
 		return probs
 	}
 
-	// ② native controls beat div[role=button] (references/accessibility-baseline.md
-	// 「键盘可达与语义结构 → 原生控件优先」). Through c_jkyu7a the two tree rows were
-	// div[tabindex=0][role=button] that ALSO hosted real buttons (the workspace
-	// caret and ＋, the row's rename / archive): a button role with interactive
-	// descendants is the nested-control shape AT need not announce at all, and it
-	// is the one thing a static CSS/AT check cannot see. c_3ygovq inverted it —
-	// the container is a bare layout div, the main action a real <button>
-	// (.sess-open / .ws-name-btn), the action groups its SIBLINGS. This group
-	// asserts the whole shape (③ nesting guard below is the DOM-level half):
-	//   · the role / tabindex / keydown trio is gone from both containers, and
-	//     Enter/Space now ride the native button's own click (no hand-written
-	//     keydown, so no re-entry hazard against inner buttons);
-	//   · the two main actions ARE createElement('button') at their one site;
-	//   · .sess-acts / .ws-acts are appended to the CONTAINER, never into the
-	//     main button — a rename button inside the row button is the regression
-	//     this group exists for.
 	probs = append(probs, nestedInteractiveProblems(page)...)
 	for _, gone := range []string{
 		`row.setAttribute('role', 'button');`,
 		`head.setAttribute('role', 'button');`,
 		`row.tabIndex = 0;`,
 		`head.tabIndex = 0;`,
-		// The hand-written Enter/Space guards (c_jkyu7a). A native button gets
+		// The hand-written Enter/Space guards. A native button gets
 		// them from the browser; keeping the handler would re-enter on the
 		// inner buttons' own Enter.
 		`if (ev.target !== row || (ev.key !== 'Enter' && ev.key !== ' ')) return;`,
@@ -1372,11 +1160,8 @@ func a11yBaselineProblems(page string) []string {
 		`nameBtn.className = 'ws-name-btn';`,
 		`head.appendChild(nameBtn);`,
 		`head.appendChild(acts);`,
-		// Accessible names stay explicit: the head's content now starts at the
-		// folder icon (the caret is a SIBLING), but a content-derived name would
-		// still read「proj 3」without the verb, and the row's name would pick up
-		// the hovered action buttons. Same reading as c_jkyu7a measured, one
-		// element further in.
+		// Accessible names are explicit: a content-derived name would lack the
+		// verb and would pick up the hovered action buttons.
 		`nameBtn.setAttribute('aria-label', (g.noBind ? '工作区 ' : '切换到工作区 ') + g.name`,
 		`open.setAttribute('aria-label', (s.archived ? '已归档，' : '') + (s.title || '（无标题）')`,
 	} {
@@ -1384,10 +1169,9 @@ func a11yBaselineProblems(page string) []string {
 			bad("embedded page lost the native-row piece %q (c_3ygovq)", need)
 		}
 	}
-	// .cur and aria-current have ONE writer. The box carries .cur (the CSS and
-	// the headless scripts read the container), the button carries aria-current;
-	// both writes live in setCur, so the AT state cannot drift behind the visual
-	// one. A bare classList write on 'cur' anywhere else is that drift starting.
+	// The box carries .cur (the CSS and the headless scripts read the
+	// container), the button carries aria-current; both writes live in setCur,
+	// so the AT state cannot drift behind the visual one.
 	if !strings.Contains(page, "function setCur(el, on) {") ||
 		!strings.Contains(page, "const box = el.closest('.sess-row, .ws-head') || el;") ||
 		!strings.Contains(page, "box.classList.toggle('cur', !!on);") ||
@@ -1434,10 +1218,6 @@ func a11yBaselineProblems(page string) []string {
 		}
 	}
 
-	// ③ one main landmark that every view lives inside: the centre column is
-	// <main id="center">, and the four asset panes plus the composer are
-	// inside it. #list is a plain div now (it was the landmark that
-	// display:none'd away).
 	centerStart := strings.Index(page, `<main id="center">`)
 	if centerStart < 0 {
 		bad("#center is not the page's <main> landmark (c_jkyu7a) — five of six views would be landmark-less")
@@ -1499,8 +1279,7 @@ func a11yBaselineProblems(page string) []string {
 	// form:has(#input:focus-visible) is (1,1,1) and outranks body.dropping
 	// form's (0,1,1): with the textarea focused (its normal state — it is
 	// autofocused) the 2px dashed drop target is replaced by the solid ring.
-	// Measured on the first cut of this card: outline "2px solid", offset 1px,
-	// under body.dropping. The body:not(.dropping) prefix is what restores it.
+	// The body:not(.dropping) prefix is what restores it.
 	if strings.Contains(page, "\n  form:has(#input:focus-visible) {") {
 		bad("composer focus ring is not scoped past body.dropping — it outranks the drag-drop cue and hides the drop target while the input holds focus (c_jkyu7a)")
 	}
@@ -1533,11 +1312,6 @@ func a11yBaselineProblems(page string) []string {
 		}
 	}
 
-	// ⑦ the selected/active state carries a non-colour cue for every family
-	// the review named: rows get a left bar (the W6 skeleton's「▌当前会话」,
-	// same as .ws-head.cur), borderless toggle buttons a brand ring, and the
-	// theme picker — which owns a 1px --seek-line border already — swaps that
-	// border for the brand colour (an inset ring there would double the line).
 	for _, need := range []string{
 		`.sess-row.cur, .mem-row.cur, .ag-row.cur { box-shadow: inset 2px 0 0 var(--seek-brand); }`,
 		`#side-arch.on, #side-find.on { background: var(--seek-sel); box-shadow: inset 0 0 0 1px var(--seek-brand); }`,
@@ -1552,13 +1326,8 @@ func a11yBaselineProblems(page string) []string {
 	}
 	// #hk-pause.held needs no CSS on purpose: its state is carried by icon
 	// shape (pause→play) and label (暂停→恢复) — non-colour already, at every
-	// width (≤480px hides the label, the icon shape stays). What it lacked
-	// was the AT state, pinned above via aria-pressed.
+	// width (≤480px hides the label, the icon shape stays).
 
-	// Numeric half: the focus ring and the selection cue must clear 3:1
-	// against every surface they can land on (color.md「UI 组件对其相邻
-	// 表面 / 焦点指示器对相邻色与未聚焦态 3:1」). Ratios are COMPUTED from
-	// the page's tokens, so a re-tint passes as long as the floor holds.
 	for _, theme := range []struct {
 		name   string
 		anchor string
@@ -1600,18 +1369,12 @@ func a11yBaselineProblems(page string) []string {
 					bad("%s: focus ring %s vs %s %s = %.2f:1, want >= 3:1 (focus indicator vs adjacent surface)",
 						theme.name, focus, surface, hex, r)
 				}
-				// The brand cue rides the same surfaces when the row is selected…
 				if r := wcagContrast(brand, hex); r < 3 {
 					bad("%s: selection cue %s vs %s %s = %.2f:1, want >= 3:1 (UI component vs adjacent surface)",
 						theme.name, brand, surface, hex, r)
 				}
 			}
 		}
-		// …and against the UNFOCUSED state — the 1px border each input wears at
-		// rest (--seek-line over the inset field for #side-search / .dirfilter /
-		// .sess-edit, --seek-line-2 over the panel card for the composer). This
-		// is the pair the old light token failed (2.50–2.92:1) while passing
-		// every surface pair: "vs unfocused" is a separate axis, not implied.
 		for _, rest := range []struct{ line, under string }{
 			{"--seek-line", "--seek-inset"},
 			{"--seek-line-2", "--seek-panel"},
@@ -1632,10 +1395,6 @@ func a11yBaselineProblems(page string) []string {
 					theme.name, focus, border, rest.line, rest.under, r)
 			}
 		}
-		// …and over the selected control's own composite fill, which is the
-		// tighter pair (--seek-sel is a translucent overlay). Rows sit on the
-		// sidebar panel and the asset panes' inset; the window buttons ride a
-		// soft card — the light soft pair is the tightest on the page (3.29:1).
 		for _, under := range []string{"--seek-panel", "--seek-inset", "--seek-soft"} {
 			if hex := surfaceHex(under); hex != "" {
 				composite, err := blendOver(sel, hex)
@@ -1653,24 +1412,6 @@ func a11yBaselineProblems(page string) []string {
 	return probs
 }
 
-// nestedInteractiveProblems is the structural half of group ② (c_3ygovq): an
-// element that carries button semantics must not host interactive descendants.
-//
-// Why a DOM walk and not a string test: the retired shape was
-// div[role=button] wrapping the row's rename / archive buttons and the head's
-// caret / ＋. Reading that off the source text needs the tree, and reading it
-// off the rendered page needs a browser — neither `grep role=button` nor a
-// CSS rule can see containment.
-//
-// Two scopes, because the two rows are built at runtime:
-//   - static markup: the page is parsed and every element with role="button"
-//     (or a native-but-shrunk role set later) is checked for a button / a /
-//     input / select / textarea descendant;
-//   - JS-built tree: the row and head exist only after mount, so a static
-//     parse can never see them. What it CAN see is whether any code injects
-//     role="button" at all — that is the single way the container shape
-//     returns (both sites were setAttribute('role', 'button')). Zero is the
-//     invariant.
 func nestedInteractiveProblems(page string) []string {
 	var probs []string
 	bad := func(format string, args ...any) { probs = append(probs, fmt.Sprintf(format, args...)) }
@@ -1698,20 +1439,15 @@ func nestedInteractiveProblems(page string) []string {
 		bad(`page injects role="button" from JS %d× — the tree rows are built at runtime, so this is exactly the shape the static walk cannot see; the container is a bare layout div and the main action is a real <button> (c_3ygovq)`, n)
 	}
 
-	// The runtime half, read off the two builders: the main action is a real
-	// <button>, appended to the container, and the action group is appended
-	// to the container as its SIBLING. Anything appended into the main button
-	// is the retired nesting again.
-	//
 	// `order` pins the DOM order of the container's appends, because DOM order
 	// IS the tab order here — the two rows carry no CSS `order` (that would
-	// reorder Tab against the visual sequence), and the retired div-with-
-	// keydown could be re-entered from any inner button. caret → workspace
-	// main button → ＋ is the head; main button → rename → archive is the row
-	// (c_3ygovq acceptance ③). A builder that reaches for insertBefore /
-	// prepend reorders without tripping the literals below, so those are
-	// refused outright, and so is a hand-written keydown (acceptance ④:
-	// Enter / Space ride the native button's own click).
+	// reorder Tab against the visual sequence), and the retired
+	// div-with-keydown could be re-entered from any inner button. caret →
+	// workspace main button → ＋ is the head; main button → rename → archive
+	// is the row (c_3ygovq acceptance ③). A builder that reaches for
+	// insertBefore / prepend reorders without tripping the literals below, so
+	// those are refused outright, and so is a hand-written keydown (acceptance
+	// ④: Enter / Space ride the native button's own click).
 	for _, b := range []struct {
 		sig, main, mainAppend, container, acts, what string
 		order                                        []string
@@ -1819,10 +1555,8 @@ func TestWeb_PageA11yBaseline(t *testing.T) {
 	}
 }
 
-// TestWeb_A11yBaselineDetects proves the guard goes red on constructed
-// regressions of the real page — one transform per group, so a check that
-// silently stopped matching cannot hide behind the others' green. Each case
-// also requires the RIGHT group to fire (a problem naming its subject).
+// Each case also requires the RIGHT group to fire (a problem naming its
+// subject).
 func TestWeb_A11yBaselineDetects(t *testing.T) {
 	page := string(webPage)
 	for _, g := range []struct {
@@ -1920,10 +1654,6 @@ func TestWeb_A11yBaselineDetects(t *testing.T) {
 	}
 }
 
-// TestWeb_A11yContrastHelpersBite: the numeric half is only worth anything if
-// its floor can fail. The helpers are checked against WCAG's published
-// reference pairs, then the tokens this card retired go through the same
-// floor and have to come out red on exactly the pairs the review named.
 func TestWeb_A11yContrastHelpersBite(t *testing.T) {
 	for _, c := range []struct {
 		a, b string

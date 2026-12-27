@@ -1,24 +1,12 @@
-// Package session persists seek conversations to disk so they can be
-// resumed across runs, branched, and summarised. One session = one
-// JSONL file in ~/.seek/sessions/ (or $SEEK_SESSIONS_DIR if overridden;
-// see NewStore for the full precedence ladder).
+// Package session persists seek conversations to disk so they can be resumed
+// across runs, branched, and summarised.
 //
 // File format (JSONL, one JSON object per line):
 //
 //	line 1:    session header — all metadata fields, no messages key
 //	line 2..N: one deepseek.Message per line, in order
 //
-// Benefits over a single JSON blob:
-//   - Append-friendly: new messages can be streamed without rewriting
-//     the header (future optimisation).
-//   - Partial-crash safety: a truncated write loses at most one message
-//     line; earlier lines are always valid.
-//   - grep/tail/jq friendly: standard ML dataset format.
-//
-// Trade-offs:
-//   - Save still rewrites the whole file atomically (temp + rename).
-//     True append optimisation is a follow-up; correctness first.
-//   - No locking. seek is single-user / single-process.
+// There is no locking: seek is single-user / single-process.
 package session
 
 import (
@@ -79,38 +67,30 @@ type Session struct {
 	// ParentID is set for sessions created by /branch or /compact —
 	// points at the session this one was forked from.
 	ParentID string `json:"parent_id,omitempty"`
-	// Title is the LLM-derived one-line label written once after the
-	// first natural turn (internal/titlesug). Empty = no generated title
-	// yet, and list surfaces fall back to FirstUserTitle's derivation.
-	// Additive like Effort/Tools — old readers ignore the unknown key,
-	// so schema_version stays 3. The header never enters an API request
-	// body (messages are separate JSONL lines), so this costs no prefix
-	// cache. A human rename (sessmeta) still overrides this everywhere.
+	// Title is the LLM-derived one-line label written once after the first
+	// natural turn (internal/titlesug). Empty = no generated title yet, and
+	// list surfaces fall back to FirstUserTitle's derivation. The header never
+	// enters an API request body (messages are separate JSONL lines), so this
+	// costs no prefix cache.
 	Title string `json:"title,omitempty"`
-	// Effort overrides the reasoning_effort sent to DeepSeek. Empty
-	// (the on-disk default) means "do not override" — the agent falls
-	// back to ShouldEnableThinking() on the active model. Values: "" |
-	// "low" | "high" | "max" ("low" arrives only via `seek --effort
-	// low`; the TUI's /effort picker stays off|high|max). Persists
-	// per-session so a one-off escalation doesn't silently leak to
-	// future sessions; omitempty keeps the JSONL header tidy for the
-	// common no-override case.
+	// Empty (the on-disk default) means "do not override" — the agent falls
+	// back to ShouldEnableThinking() on the active model. Values: "" | "low" |
+	// "high" | "max" ("low" arrives only via `seek --effort low`; the TUI's
+	// /effort picker stays off|high|max). Persists per-session so a one-off
+	// escalation doesn't silently leak to future sessions; omitempty keeps the
+	// JSONL header tidy for the common no-override case.
 	Effort string `json:"effort,omitempty"`
 	// ContextBudget is the ACP lane's context-length select value
-	// (acp_context.go): "default" | "300k" | "" (a transcript written
-	// before the select existed — loads at the process default
-	// SEEK_ACP_CONTEXT, else "default"). A client-side budget only: the
-	// request bytes are untouched; it caps the meter window and the
-	// auto-compact trigger. Additive like Effort — schema stays 3.
+	// (acp_context.go): "default" | "300k" | "" (a transcript written before
+	// the select existed — loads at the process default SEEK_ACP_CONTEXT, else
+	// "default"). A client-side budget only: the request bytes are untouched;
+	// it caps the meter window and the auto-compact trigger.
 	ContextBudget string `json:"context_budget,omitempty"`
-	// Tools records the sorted tool-name set this session runs with
-	// (v8·T1 `-tools` whitelist; the full default registry when the
-	// flag is absent). Additive like Effort — sessions written before
-	// the field exists simply lack it, and a resume of such a session
-	// skips the tool-set-changed warning rather than guessing. The
-	// tools array rides every request, so a mismatch on -resume means
-	// one accepted prefix-cache invalidation — hence the stderr hint
-	// in cmd/seek instead of silently eating the cache bust.
+	// Tools records the sorted tool-name set this session runs with (v8·T1
+	// `-tools` whitelist; the full default registry when the flag is absent).
+	// The tools array rides every request, so a mismatch on -resume means one
+	// accepted prefix-cache invalidation — hence the stderr hint in cmd/seek
+	// instead of silently eating the cache bust.
 	Tools []string `json:"tools,omitempty"`
 }
 
@@ -141,14 +121,9 @@ func New(model, cwd, systemPrompt string, yolo, plan bool) *Session {
 }
 
 // generateID returns a sortable ID: "20260121-103045-a1b2c3d4e5f6a7b8"
-// (timestamp + 16 random hex chars). Lexical order == creation order.
-// 8 random bytes (64 bits) of suffix entropy — same widening as
-// internal/routines.NewRunID and subagent.newSubSid: the old 6-hex
-// suffix (24 bits) birthday-collides at same-second scale (CI
-// recorded it for run IDs at 500 draws; concurrent sessions / resume
-// fan-out are the production exposure here).
-// On entropy exhaustion it falls back to a nanosecond-precision hex
-// suffix so sessions never collide from a zero-valued random buffer.
+// (timestamp + 16 random hex chars). Lexical order == creation order. On
+// entropy exhaustion it falls back to a nanosecond-precision hex suffix so
+// sessions never collide from a zero-valued random buffer.
 func generateID(t time.Time) string {
 	var rnd [8]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
@@ -162,13 +137,12 @@ func generateID(t time.Time) string {
 		hex.EncodeToString(rnd[:]))
 }
 
-// Touch updates UpdatedAt to now.
 func (s *Session) Touch() { s.UpdatedAt = time.Now().UTC() }
 
-// Repair fixes two replay-blocking shapes in the message history and
-// returns the number of trailing messages dropped (0 == no trimming
-// done — empty-content backfills are silent because they don't change
-// history length).
+// Repair fixes two replay-blocking shapes in the message history and returns
+// the number of trailing messages dropped (0 == no trimming done —
+// empty-content backfills are silent because they don't change history
+// length).
 //
 // Failure modes covered:
 //
@@ -193,11 +167,10 @@ func (s *Session) Repair() int {
 	return dropped
 }
 
-// emptyToolContentPlaceholder mirrors pkg/agent.emptyToolContentPlaceholder.
-// Duplicated rather than imported because internal/session must not
-// depend on pkg/agent (the dependency goes the other way). The two
-// constants are tested for byte-equality in session_test.go via a
-// reference string check so a future drift is caught.
+// Duplicated rather than imported because internal/session must not depend on
+// pkg/agent (the dependency goes the other way). The two constants are tested
+// for byte-equality in session_test.go via a reference string check so a
+// future drift is caught.
 const emptyToolContentPlaceholder = "(no output)"
 
 // backfillEmptyToolContent mutates msgs in place: tool-role messages
@@ -257,13 +230,10 @@ func (s *Session) Fork() *Session {
 	}
 }
 
-// Archive returns a full copy of s under a fresh ID — Fork's mirror
-// image. Every header field is kept (counters, usage, title, effort,
-// goal, and ParentID, so the copy sits where s sat in the lineage);
-// messages are copied independently. It exists for in-place compaction
-// (internal/compact.InPlace), where the session id is owned by a client
-// and must not move: the copy becomes the frozen full-history record and
-// s keeps its id and continues.
+// Archive returns a full copy of s under a fresh ID — Fork's mirror image. It
+// exists for in-place compaction (internal/compact.InPlace), where the session
+// id is owned by a client and must not move: the copy becomes the frozen
+// full-history record and s keeps its id and continues.
 func (s *Session) Archive() *Session {
 	c := *s
 	c.SchemaVersion = CurrentSchemaVersion
@@ -287,8 +257,6 @@ func copyMessages(in []deepseek.Message) []deepseek.Message {
 	}
 	return msgs
 }
-
-// ---------- Store ----------
 
 // Store reads and writes Sessions to a directory.
 type Store struct{ dir string }
@@ -336,22 +304,13 @@ func (s *Store) Save(sess *Session) error {
 	return SaveTo(final, sess)
 }
 
-// SaveTo writes sess to an arbitrary path using the JSONL header
-// + N messages layout. Used by v5 柱 G subagent transcripts
-// which land OUTSIDE the flat ~/.seek/sessions/<id>.jsonl
-// hierarchy (under sessions/<sid>/subagents/<sub-sid>/
-// transcript.jsonl — see feature-subagent.md §3.3). Atomic
-// rewrite via the same tmp+rename dance Save uses; Touch()
-// fires so UpdatedAt reflects the write moment.
+// SaveTo writes sess to an arbitrary path using the JSONL header + N messages
+// layout.
 //
-// Lazy MkdirAll on the parent dir — subagent paths under
-// projects/<pid>/sessions/<sid>/subagents/<sub-sid>/ may not
-// exist before the first transcript write.
-//
-// Caller-supplied path means SaveTo doesn't know whether the
-// existing file (if any) belongs to the same logical session.
-// Caller is responsible for path uniqueness; using a sub-sid-
-// derived path (as the subagent runner does) keeps that safe.
+// Caller-supplied path means SaveTo doesn't know whether the existing file (if
+// any) belongs to the same logical session. Caller is responsible for path
+// uniqueness; using a sub-sid-derived path (as the subagent runner does) keeps
+// that safe.
 func SaveTo(path string, sess *Session) error {
 	if sess == nil {
 		return errors.New("session: SaveTo nil")
@@ -392,17 +351,11 @@ func SaveTo(path string, sess *Session) error {
 	return nil
 }
 
-// LoadFrom reads a session JSONL from an arbitrary path — the
-// load-side sibling of SaveTo. Used by the subagent continuation
-// path (internal/subagent Manager.Continue), which needs to seed a
-// child agent with the messages of a PRIOR subagent's transcript
-// living outside the flat ~/.seek/sessions/<id>.jsonl hierarchy.
+// LoadFrom reads a session JSONL from an arbitrary path — the load-side
+// sibling of SaveTo.
 //
-// The returned Session's ID is whatever the file's header carries
-// (for subagent transcripts, the sub-sid) — callers who only need
-// Messages can ignore it. Missing file surfaces as a wrapped
-// *os.PathError so callers can distinguish "no transcript" (broken
-// chain) from "transcript corrupt".
+// Missing file surfaces as a wrapped *os.PathError so callers can distinguish
+// "no transcript" (broken chain) from "transcript corrupt".
 func LoadFrom(path string) (*Session, error) {
 	if path == "" {
 		return nil, errors.New("session: LoadFrom empty path")
@@ -415,7 +368,6 @@ func LoadFrom(path string) (*Session, error) {
 	return decodeJSONL(f, filepath.Base(path))
 }
 
-// Load reads a session by ID.
 func (s *Store) Load(id string) (*Session, error) {
 	if id == "" {
 		return nil, errors.New("session: Load empty id")
@@ -507,11 +459,8 @@ type SessionInfo struct {
 	// that bucket sessions by project hash it with paths.ProjectID
 	// (skill auto-distillation's batch scan, M-SD2).
 	CWD string
-	// Usage is the header's cumulative usage — the same block
-	// stats/cache serves. It rides SessionInfo because loadMeta already
-	// decodes the whole header object: the asset plane's cost column
-	// (session/list) and per-session trend points (stats/trend) get it
-	// with no second read per session.
+	// Usage is the header's cumulative usage — the same block stats/cache
+	// serves.
 	Usage deepseek.Usage
 }
 

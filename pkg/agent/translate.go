@@ -9,31 +9,14 @@ import (
 	"github.com/whyiyhw/seek/pkg/llm"
 )
 
-// msgsToLLM converts the agent's internal deepseek.Message history into
-// the provider-agnostic llm.Message format for second-tier providers,
-// dropping attachments with an in-band note so the model knows content
-// existed — same never-error posture as the vision router. This is the
-// TRANSCRIPT-shaped conversion (summarise / compact), where paying for
-// image bytes is waste: the markers inside Content remain.
-//
-// Carrying attachments to a provider is the sibling below
-// (msgsToLLMWithAttachments) — an opt-in, not the default, so the side
-// channels can't start uploading bytes by accident.
+// Drops attachments, leaving an in-band note: the text-only default for
+// summarise/compact, so side channels never upload bytes by accident.
 func msgsToLLM(msgs []deepseek.Message) []llm.Message {
 	return msgsToLLMWithAttachments(msgs, false, false)
 }
 
-// msgsToLLMWithAttachments is msgsToLLM with the capability decisions
-// made by the caller: keepImages / keepFiles are the results of asking
-// whoever knows whether the active model accepts each attachment class
-// (internal/modelcap), evaluated at send time exactly as the DeepSeek
-// path's gates are. When keep is true, every URL-form ImagePart rides
-// along as an llm.Image and every file part materialised by
-// deepseek.ResolveFileData rides as an llm.File (the caller resolves
-// assets BEFORE conversion, at the same send station the DeepSeek path
-// uses). Files whose media type the second-tier transports can't
-// encode (Word/PPT — PDF is the only shared format) stay behind with
-// their own note.
+// Callers decide keepImages/keepFiles (internal/modelcap) and resolve assets
+// before conversion; non-PDF documents stay behind with a note.
 func msgsToLLMWithAttachments(msgs []deepseek.Message, keepImages, keepFiles bool) []llm.Message {
 	out := make([]llm.Message, 0, len(msgs))
 	for _, m := range msgs {
@@ -67,11 +50,6 @@ func msgsToLLMWithAttachments(msgs []deepseek.Message, keepImages, keepFiles boo
 					}
 				}
 			}
-			// Two distinct causes, two distinct notes: the model can't take
-			// documents at all (gate said no), or it can but this format is
-			// not on the second-tier wire (Word/PPT — PDF is the only one
-			// every adapter encodes). Collapsing them into one sentence
-			// leaves the user guessing which fix applies.
 			switch {
 			case !keepFiles:
 				lm.Content += fmt.Sprintf("\n\n[file: %d 个文档未透传 — 当前模型不支持文件输入]", len(m.Files))

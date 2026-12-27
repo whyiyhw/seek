@@ -34,12 +34,8 @@ func skipDir(name string) bool {
 	return false
 }
 
-// scanWorkspace walks root once and returns up to pathScanLimit
-// repo-relative file paths. Sorted for stable display order. Called
-// from cmd/seek (before tui.Run) so the warm-up doesn't show up as
-// "the TUI took a second to appear" — but it's cheap enough that even
-// inline at TUI start is fine. We keep it here so the cost is owned
-// by the consumer that needs it.
+// scanWorkspace walks root once and returns up to pathScanLimit repo-relative
+// file paths. Sorted for stable display order.
 func scanWorkspace(root string) []string {
 	var out []string
 	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
@@ -83,19 +79,8 @@ type pathCompleterState struct {
 	token      string // the partial text after "@" (may be empty)
 }
 
-// updatePathCompleter recomputes whether the @-menu is open based on
-// the current input value and cursor position. We approximate "cursor
-// position" with "end of input" since bubbles/textarea doesn't expose
-// a robust offset and the common case is typing at the end.
-//
-// Open conditions:
-//   - input contains "@"
-//   - the segment between the LAST "@" and the end of input has no
-//     whitespace (i.e. the user is mid-token)
-//
-// On open, we populate filtered with paths whose basename starts with
-// the token (case-insensitive). If filtered comes back empty we keep
-// open=true with an empty list so the View shows "(no matches)".
+// We approximate "cursor position" with "end of input" since bubbles/textarea
+// doesn't expose a robust offset and the common case is typing at the end.
 func (m *Model) updatePathCompleter() {
 	v := m.input.Value()
 	idx := strings.LastIndex(v, "@")
@@ -121,12 +106,8 @@ func (m *Model) updatePathCompleter() {
 	}
 }
 
-// filterPaths returns up to 20 paths whose basename starts with query
-// (case-insensitive). Rank is: basename prefix > path substring
-// contains; within each tier the underlying sort.Strings order wins.
-//
-// 20 is a soft cap to keep the dropdown short; longer lists feel
-// useless once they scroll off-screen.
+// Rank is: basename prefix > path substring contains; within each tier the
+// underlying sort.Strings order wins.
 func filterPaths(all []string, query string) []string {
 	const cap = 20
 	if query == "" {

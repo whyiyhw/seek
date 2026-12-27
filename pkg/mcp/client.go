@@ -17,14 +17,9 @@ import (
 type ServerConfig struct {
 	Command string
 	Args    []string
-	// Env holds extra "KEY=VALUE" pairs layered on top of the SCRUBBED
-	// parent environment (see childenv): credential-shaped variables and
-	// seek's own SEEK_* namespace are never passed implicitly, because an
-	// MCP server is a third-party binary named in user config.
-	//
-	// A server that genuinely needs a credential declares it here — that
-	// is the explicit channel, and entries here win over anything the
-	// parent had (cmd.Env is last-wins).
+	// Env is layered over the SCRUBBED parent environment (see childenv):
+	// credentials are never passed implicitly to a third-party server, only
+	// declared here; last wins.
 	Env []string
 }
 

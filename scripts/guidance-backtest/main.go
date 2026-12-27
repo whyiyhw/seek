@@ -1,36 +1,8 @@
 package main
 
-// replay — offline backtest of internal/guidance against real session
-// transcripts. Not part of the shipped binary (this file lives under
-// scripts/), because it exists to answer ONE question before the rules
-// earn a permanent place: would they have fired on real work, and would
-// the firings have been tolerable?
-//
-// The question is not rhetorical. The bash success-path advisory fired
-// 3,871 times and changed nothing (docs/pitfalls/eval/success-path-hints-
-// do-not-teach). Firing COUNT alone cannot distinguish "useful nudge"
-// from "expensive noise", but it can rule out the worst case before a
-// rule ever reaches a live session — and it tells us whether a threshold
-// is calibrated for real tool cadence or only for the test fixtures.
-//
-// Usage:
-//
-//	go run ./scripts/guidance-backtest [-dir ~/.seek/sessions] [-v]
-//
-// Fidelity note — what this DOES and DOES NOT model:
-//
-//   - It replays the exact TurnBrief the loop builds: one brief per
-//     assistant turn WITH tool calls, tools in dispatch order, TextChars
-//     = len(assistant content).
-//   - It consults Guidance only at the in-loop boundary (turn > 0), the
-//     only place the live loop calls it (the settle point is excluded
-//     there, and here).
-//   - It cannot know about human injections (QueueUserMessage supersedes
-//     guidance at the same boundary). Transcripts on disk do not record
-//     which user messages were injections. So these firing counts are an
-//     UPPER BOUND.
-//   - It cannot know about Esc or MaxTurns exhaustion; a rule's lifetime
-//     cap (2 per session) is the only ceiling applied.
+// Offline backtest of internal/guidance against real session transcripts (go
+// run ./scripts/guidance-backtest [-dir ~/.seek/sessions] [-v]). Counts are an
+// UPPER BOUND: human injections are not recorded.
 
 import (
 	"encoding/json"

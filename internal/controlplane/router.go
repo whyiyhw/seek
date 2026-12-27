@@ -1,23 +1,10 @@
 package controlplane
 
-// M2 router: the plane's per-message brain. One Inbound flows through
-// the §4 lifecycle IN THIS ORDER (the order is the PRD contract):
-//
-//	去重(EventID LRU) → DirectAt 过滤 → 校验 → 指令 / ConvID→binding 路由
-//
-// Commands (/bind /projects /switch /new /cancel) are plane-parsed and
-// frontend-agnostic (D-C2); ordinary prompts look up the ConvID's
-// binding, exec seek in the bound directory via the M3 Executor
-// (executor.go), write the fresh session id back into the binding
-// (D-C3) and push the reply out through the frontend the conversation
-// came from (Send-by-prefix, D-C1). An unbound conversation's first
-// ordinary message is answered with a "bind first" hint, not an error.
-//
-// /cancel is router-owned, deliberately OUTSIDE the executor: a cancel
-// must never queue behind the run it is meant to kill. The router
-// tracks each conversation's live run contexts; /cancel fires them all
-// (the in-flight one AND any still queued behind the per-conv gate —
-// "stop this conversation's work" is the honest UX).
+// /cancel is router-owned, deliberately OUTSIDE the executor: a cancel must
+// never queue behind the run it is meant to kill. The router tracks each
+// conversation's live run contexts; /cancel fires them all (the in-flight one
+// AND any still queued behind the per-conv gate — "stop this conversation's
+// work" is the honest UX).
 
 import (
 	"container/list"
@@ -39,9 +26,7 @@ const defaultDedupCapacity = 1024
 // serve CLI maps plane config onto this struct (projects candidates,
 // global yolo posture).
 type RouterConfig struct {
-	// Projects are the candidate directories the /projects command
-	// renders (config `serve.projects`, used as given). Binding to any
-	// other existing directory stays legal — candidates are a
+	// Binding to any other existing directory stays legal — candidates are a
 	// convenience, not an allowlist.
 	Projects []string
 	// Yolo is the global serve.yolo switch: exec requests run with
@@ -49,27 +34,16 @@ type RouterConfig struct {
 	Yolo bool
 	// DedupCapacity bounds the EventID seen-set; <=0 → default.
 	DedupCapacity int
-	// Speaker is the OPTIONAL outbound-voice sink (V1a,
-	// feature-deepseek-app-api §4.3): when set, every reply the router
-	// delivers via Send is ALSO synthesized and spoken on the serve
-	// host, after Send — audio is the secondary channel and never
-	// delays the text. nil → replies stay text-only (the default;
-	// production enablement lands with V1b's voice.enabled). The
-	// speaker owns its own per-conv throttle; its failures are logged
-	// and dropped, the plane's universal best-effort posture.
+	// Optional: when set, every reply is also spoken after Send, so audio
+	// never delays the text; nil = text-only.
 	Speaker *Speaker
-	// LookupSession is the OPTIONAL read seam /resume uses to validate a
-	// session id and learn the project it lived in (a resume switches the
-	// binding there — the web page's "@ reference" pick rides this). nil →
-	// the id is taken on trust and the current project kept (fresh routers).
-	// servecli wires it to the same session store the /rpc plane reads.
+	// Optional: /resume uses it to validate a session id and learn its cwd;
+	// nil = the id is taken on trust and the current project kept.
 	LookupSession func(id string) (cwd string, err error)
 }
 
-// Router is the plane's inbound handler: hand it to Serve as `handle`
-// and every dispatched Inbound goes through the lifecycle above. Safe
-// for concurrent use (Serve dispatches each message in its own
-// goroutine; the store, dedup set and active-run map are all guarded).
+// Safe for concurrent use (Serve dispatches each message in its own goroutine;
+// the store, dedup set and active-run map are all guarded).
 type Router struct {
 	fronts map[string]Frontend // by Name() — Send-by-ConvID-prefix lookup
 	store  *BindingStore
@@ -109,15 +83,12 @@ func NewRouter(fronts []Frontend, store *BindingStore, exec *Executor, cfg Route
 	}
 }
 
-// Handle is the Serve handler: one Inbound in, zero or one Send out.
-// It blocks until the reply is delivered (for prompts: until the seek
-// run finishes) — Serve runs it on the handler goroutine, and the
-// executor's per-conv gate, not Handle, owns serialisation.
+// Handle blocks until the reply is delivered (for prompts: until the seek run
+// finishes) — Serve runs it on the handler goroutine, and the executor's
+// per-conv gate, not Handle, owns serialisation.
 func (r *Router) Handle(ctx context.Context, m Inbound) {
-	// 1. Dedup (§4): at-least-once channels redeliver; the first
-	// sighting processes, repeats die here. Empty EventID (a frontend
-	// without native ids — e.g. a webhook adapter) is NEVER deduped:
-	// collapsing those would eat distinct messages.
+	// Empty EventID is never deduped: collapsing those would eat distinct
+	// messages.
 	if m.EventID != "" && !r.dedup.firstSighting(m.EventID) {
 		return
 	}
@@ -149,10 +120,9 @@ func (r *Router) Handle(ctx context.Context, m Inbound) {
 	r.handlePrompt(ctx, m)
 }
 
-// cutCommand splits "/bind /some/path" into ("bind", "/some/path",
-// true). A leading word starting with "/" claims the command
-// namespace; unknown names still route as commands so the user gets
-// the command list back instead of a baffling seek run.
+// A leading word starting with "/" claims the command namespace; unknown names
+// still route as commands so the user gets the command list back instead of a
+// baffling seek run.
 func cutCommand(text string) (cmd, rest string, ok bool) {
 	word, rest, _ := strings.Cut(text, " ")
 	if !strings.HasPrefix(word, "/") || len(word) < 2 {
@@ -160,8 +130,6 @@ func cutCommand(text string) (cmd, rest string, ok bool) {
 	}
 	return strings.TrimPrefix(word, "/"), strings.TrimSpace(rest), true
 }
-
-// ---- commands (D-C2) ----
 
 func (r *Router) handleCommand(ctx context.Context, m Inbound, cmd, rest string) {
 	switch cmd {
@@ -182,11 +150,6 @@ func (r *Router) handleCommand(ctx context.Context, m Inbound, cmd, rest string)
 	}
 }
 
-// resolveProjectPath turns a user-typed path into an absolute one:
-// leading ~ expands against the home dir (a phone user cannot type
-// /Users/<name>/... comfortably), relatives resolve against the serve
-// process CWD, and the result must be an existing directory — /bind
-// validating here is what keeps the store free of dead paths.
 func resolveProjectPath(raw string) (string, error) {
 	p := raw
 	if p == "~" || strings.HasPrefix(p, "~/") {
@@ -214,10 +177,8 @@ func resolveProjectPath(raw string) (string, error) {
 	return abs, nil
 }
 
-// existingBinding returns the current binding (ok=true) so /bind and
-// /switch can preserve the hand-editable Yolo flag across rebinds —
-// changing the project must not silently reset a deliberate trust
-// posture (bindings.json yolo:true is the only Yolo source in v1).
+// Keeps the hand-set Yolo flag across rebinds: changing project must not
+// silently reset a deliberate trust posture.
 func (r *Router) existingBinding(conv ConvID) (Binding, bool) {
 	b, err := r.store.Get(conv)
 	if err != nil {
@@ -236,10 +197,8 @@ func (r *Router) putBinding(ctx context.Context, m Inbound, b Binding) bool {
 	return true
 }
 
-// cmdBind: /bind <path> — bind (or rebind) the conversation to a
-// project directory, always with a FRESH session (D-C2 "session 留空").
-// Rebinding the very same path is legal and also resets the session:
-// /bind is "start over here", not "no-op if unchanged".
+// Rebinding the very same path is legal and also resets the session: /bind is
+// "start over here", not "no-op if unchanged".
 func (r *Router) cmdBind(ctx context.Context, m Inbound, rawPath string) {
 	if rawPath == "" {
 		r.reply(ctx, m.Conv, "用法：/bind <项目路径>（目录必须存在；~ 开头会展开）")
@@ -295,22 +254,15 @@ func (r *Router) cmdSwitch(ctx context.Context, m Inbound, rawPath string) {
 // /new so every "you need a binding first" reply reads the same.
 const unboundHint = "该会话还没绑定项目。先发 /bind <项目路径>（目录必须存在），或 /projects 看候选。"
 
-// cmdResume: /resume <会话 id> — point the conversation at an EXISTING
-// session instead of a fresh one: the next message resumes that transcript
-// (`seek -resume <sid>`). This is the "continue that conversation" half of
-// the web page's @ reference (the pick inserts the id and sends this).
-//
-// Project: a stored session carries the cwd it ran in; when the seam knows
-// it, the binding follows — that is what makes "@ this session" mean
-// "continue it where it lived". Without the seam the id is taken on trust
-// and a bad one self-heals on the next message (executor's -resume retry).
+// Without the seam the id is taken on trust and a bad one self-heals on the
+// next message (executor's -resume retry).
 //
 // Unbound conversations: the workspace tree's "go to that workspace" gesture
 // rides /resume from a fresh page, where there is no binding yet. When the
 // seam can name the session's cwd, that IS the binding — creating it here is
-// the same fact /bind would record, minus the "start over" reset (so a
-// resume never needs a throwaway /bind first). Without a known cwd the
-// unbound hint stands: there is no directory to run in.
+// the same fact /bind would record, minus the "start over" reset (so a resume
+// never needs a throwaway /bind first). Without a known cwd the unbound hint
+// stands: there is no directory to run in.
 func (r *Router) cmdResume(ctx context.Context, m Inbound, rawID string) {
 	id := strings.TrimSpace(rawID)
 	if id == "" {
@@ -364,10 +316,6 @@ func (r *Router) cmdNew(ctx context.Context, m Inbound) {
 	r.reply(ctx, m.Conv, fmt.Sprintf("已开新会话（项目不变：%s）。", old.ProjectPath))
 }
 
-// cmdProjects: /projects — render the configured candidates, marking
-// the one this conversation is bound to. Candidates are read-only
-// convenience (config `serve.projects`); binding elsewhere stays legal,
-// and a binding outside the list is still shown.
 func (r *Router) cmdProjects(ctx context.Context, m Inbound) {
 	var sb strings.Builder
 	sb.WriteString("候选项目：\n")
@@ -395,10 +343,9 @@ func (r *Router) cmdProjects(ctx context.Context, m Inbound) {
 	r.reply(ctx, m.Conv, sb.String())
 }
 
-// cmdCancel: /cancel — fire the cancellation of every live/queued run
-// of THIS conversation. The run's own Handle observes the dead ctx and
-// sends the terminal "已中断" reply (below); this ack confirms the
-// request, it does not wait for the kill to land.
+// The run's own Handle observes the dead ctx and sends the terminal "已中断"
+// reply (below); this ack confirms the request, it does not wait for the kill
+// to land.
 func (r *Router) cmdCancel(ctx context.Context, m Inbound) {
 	r.mu.Lock()
 	cancels := r.active[m.Conv]
@@ -419,8 +366,6 @@ func (r *Router) cmdCancel(ctx context.Context, m Inbound) {
 	r.reply(ctx, m.Conv, "已中断 "+noun+"。")
 }
 
-// ---- prompts: binding lookup → exec → session writeback → reply ----
-
 func (r *Router) handlePrompt(ctx context.Context, m Inbound) {
 	b, err := r.store.Get(m.Conv)
 	if err != nil {
@@ -440,35 +385,17 @@ func (r *Router) handlePrompt(ctx context.Context, m Inbound) {
 	r.trackRun(m.Conv, rc)
 	defer r.untrackRun(m.Conv, rc)
 
-	// Streaming seam (feature-web-frontend.md §2.4 seam 1 + W0.2): the
-	// conversation's frontend MAY implement the optional StreamSender
-	// extension. Upcast at the send site: a hit drives the run through
-	// RunStream, forwarding each live event to the conversation in emit
-	// order; a miss keeps the plain Run path — fake / feishu bytes
-	// unchanged. Either way the final Reply still goes out via Send
-	// below (the streaming bubble closes on the reply; clients key
-	// runs, so dedup is theirs). SendStream is best-effort, same
-	// posture as Send: a failure is logged and dropped, never fed back
-	// into the run.
+	// SendStream is best-effort, same posture as Send: a failure is logged and
+	// dropped, never fed back into the run.
 	req := ExecRequest{
 		Conv:      string(m.Conv),
 		Dir:       b.ProjectPath,
 		SessionID: b.SessionID,
 		Message:   m.Text,
 		Yolo:      r.cfg.Yolo || b.Yolo,
-		// Per-binding model override (card c_sbiect, the web model chip).
-		// Empty = no override: the child resolves the model itself
-		// (resumed session.Model > config `model` > lane default — config
-		// is not a flag since c_rek5gq's rework). Priority is pinned on
-		// Binding.Model: binding --model > resumed session.Model >
-		// config.model > lane default.
-		Model: b.Model,
+		Model:     b.Model,
 	}
 	fe := r.fronts[m.Conv.FrontendName()]
-	// Approval seam (W5 c_n37tnr child half): a frontend with an
-	// approval surface gets a per-run router, which turns on the child's
-	// --approval-stdin channel. A frontend without one leaves Approval
-	// nil — the child's argv and deny-by-default posture are unchanged.
 	if af, ok := fe.(ApprovalFrontend); ok {
 		req.Approval = af.ApprovalRoute()
 	}
@@ -514,11 +441,10 @@ func (r *Router) handlePrompt(ctx context.Context, m Inbound) {
 	r.reply(ctx, m.Conv, text)
 }
 
-// trackRun / untrackRun maintain the per-conv cancel registry.
-// Multiple entries per conv are normal: a message queued behind a
-// running sibling registers BEFORE the executor grants it the gate —
-// /cancel must reach both. untrack matches by pointer so a finished
-// run never unregisters a successor's cancel.
+// Multiple entries per conv are normal: a message queued behind a running
+// sibling registers BEFORE the executor grants it the gate — /cancel must
+// reach both. untrack matches by pointer so a finished run never unregisters a
+// successor's cancel.
 func (r *Router) trackRun(conv ConvID, rc *runCancel) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -537,12 +463,10 @@ func (r *Router) untrackRun(conv ConvID, rc *runCancel) {
 	}
 }
 
-// reply delivers one Reply through the frontend the conversation came
-// from (Send-by-prefix, D-C1). Best-effort: a failed Send is logged
-// and dropped — the Frontend port's own posture — never propagated.
-// When a Speaker is configured (V1a) the same text is also spoken,
-// AFTER Send: the text answer is the primary channel, and Speak's own
-// best-effort posture (throttle drops, synth failures, wav-file
+// Best-effort: a failed Send is logged and dropped — the Frontend port's own
+// posture — never propagated. When a Speaker is configured (V1a) the same text
+// is also spoken, AFTER Send: the text answer is the primary channel, and
+// Speak's own best-effort posture (throttle drops, synth failures, wav-file
 // degrade) only ever loses the audio.
 func (r *Router) reply(ctx context.Context, conv ConvID, text string) {
 	fe, ok := r.fronts[conv.FrontendName()]
@@ -560,13 +484,9 @@ func (r *Router) reply(ctx context.Context, conv ConvID, text string) {
 	}
 }
 
-// ---- EventID dedup (bounded LRU) ----
-
-// eventDedup is a mutex-guarded bounded set of recently seen event ids
-// with true LRU eviction (repeat sightings refresh recency, matching
-// the PRD's "LRU 去重" wording). At-least-once channels redeliver
-// within seconds; capacity only bounds memory, and eviction beyond it
-// costs at worst one duplicate execution of a long-gone event.
+// At-least-once channels redeliver within seconds; capacity only bounds
+// memory, and eviction beyond it costs at worst one duplicate execution of a
+// long-gone event.
 type eventDedup struct {
 	mu   sync.Mutex
 	cap  int

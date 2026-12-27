@@ -1,15 +1,5 @@
 package methods
 
-// Session method set tests (W4.2 acceptance, all sandbox: a temp-dir
-// store with fake multi-session JSONL — no real key, no real home):
-//
-//  1. session/messages pagination walk == whole-file order (the
-//     inspect-rpc §6.4 / card ① criterion), at several page sizes;
-//  2. concurrent tail reads while a writer appends (deliberately torn)
-//     never block and never surface a torn line (card ②);
-//  3. bad cursors / missing sessions / invalid sids answer the §3.5
-//     codes (card ③).
-
 import (
 	"context"
 	"encoding/json"
@@ -38,10 +28,8 @@ const (
 	unknownSID = "20260101-000000-0000000000000000"
 )
 
-// writeFixture builds the fake multi-session store: a multi-turn
-// session with tool-call lines, a /branch child of it, and an empty
-// header-only session. Save order fixes UpdatedAt order, so list is
-// newest-first [empty, branch, main] deterministically.
+// Save order fixes UpdatedAt order, so list is newest-first [empty, branch,
+// main] deterministically.
 func writeFixture(t *testing.T) *session.Store {
 	t.Helper()
 	st, err := session.NewStoreAt(filepath.Join(t.TempDir(), "sessions"))
@@ -106,7 +94,6 @@ func TestSessionList(t *testing.T) {
 	if len(got.Sessions) != 3 {
 		t.Fatalf("sessions = %d, want 3 (%+v)", len(got.Sessions), got)
 	}
-	// Newest first (Save order main → branch → empty).
 	if got.Sessions[0].SID != emptySID || got.Sessions[1].SID != branchSID || got.Sessions[2].SID != mainSID {
 		t.Errorf("order = %s %s %s, want empty branch main (newest first)",
 			got.Sessions[0].SID, got.Sessions[1].SID, got.Sessions[2].SID)
@@ -134,10 +121,6 @@ func TestSessionList(t *testing.T) {
 	}
 }
 
-// TestSessionListTitleFallbackChain pins the three-level precedence at
-// the RPC read surface: sessmeta rename > generated header title >
-// derived first user line. The header-title leg is written directly
-// into a fixture session so no generator/LLM is involved.
 func TestSessionListTitleFallbackChain(t *testing.T) {
 	st, err := session.NewStoreAt(t.TempDir())
 	if err != nil {
@@ -321,10 +304,6 @@ func TestSessionMessagesPaginationWalkEqualsFile(t *testing.T) {
 	}
 }
 
-// Card ②: the serve process tails a session while a writer (modelled
-// on the §3.3 two-process append — direct O_APPEND, deliberately torn
-// writes) appends. Readers must never block, never surface a torn
-// line, and see a monotonically growing prefix.
 func TestSessionMessagesTailReadConcurrentWithAppend(t *testing.T) {
 	reg, st := newFixtureRegistry(t)
 	path := filepath.Join(st.Dir(), mainSID+".jsonl")
@@ -412,10 +391,6 @@ func TestSessionMessagesTailReadConcurrentWithAppend(t *testing.T) {
 	}
 }
 
-// Card ③: the §3.5 error codes — -32602 for malformed params and
-// cursors, -32001 for a well-formed but absent session (with the sid
-// in structured data); store-internal failures stay plain errors that
-// the host maps to -32603.
 func TestSessionErrorCodes(t *testing.T) {
 	reg, _ := newFixtureRegistry(t)
 
@@ -512,10 +487,8 @@ func TestNewSessionsFromEnvLazyResolve(t *testing.T) {
 		t.Errorf("env-resolved list = %+v", got.Sessions)
 	}
 
-	// Stickiness: a family whose root cannot exist fails the same way
-	// on every call (plain error → host maps -32603), never silently
-	// resolving elsewhere. The blocker file makes MkdirAll fail with
-	// ENOTDIR — deterministic on every OS.
+	// The blocker file makes MkdirAll fail with ENOTDIR, deterministic on
+	// every OS.
 	blocker := filepath.Join(home, "blocker")
 	if err := os.WriteFile(blocker, []byte("file, not dir"), 0o600); err != nil {
 		t.Fatal(err)

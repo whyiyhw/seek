@@ -1,25 +1,7 @@
 package agent
 
-// Mid-turn injection tests (inject.go). The invariants under test are
-// the ones whose violation would be expensive:
-//
-//  1. A queued message lands BETWEEN two model calls of the same round,
-//     after the tool batch's results are already in history — never
-//     before them (that would orphan assistant tool_calls).
-//  2. Nothing is injected before the user's own turn (turn 0).
-//  3. An injection racing the model's decision to stop turns "about to
-//     return" into one more turn instead of being dropped.
-//  4. QueueUserMessage outside a round reports false (never leaks into
-//     the next round), and Esc's cancel clears what was queued.
-//  5. Caps are enforced at queue time, not by silent truncation.
-//
-// Timing note: the queue is filled from an OnPostTurn observer rather
-// than from the test's event loop. Observed events are consumed
-// asynchronously (the channel is buffered), so queueing "when
-// ToolExecEnd arrives" races the producer and would make these tests
-// flaky in a way that says nothing about the feature. OnPostTurn runs ON
-// the agent goroutine, synchronously at exactly the boundary the
-// feature targets.
+// The queue is filled from OnPostTurn, which runs on the agent goroutine;
+// queueing on observed events races the producer and flakes.
 
 import (
 	"context"
@@ -55,11 +37,6 @@ func (q *queueOnPostTurn) OnPostTurn(_ context.Context, ev hooks.PostTurnEvent) 
 	q.ok = q.ag.QueueUserMessage(q.text)
 }
 
-// TestInjectionLandsAtToolBoundary is the load-bearing shape test: the
-// injected text must appear in the SECOND request's messages, and must
-// appear AFTER the tool result message (otherwise the request would
-// carry assistant(tool_calls) not immediately followed by its tool
-// result, which DeepSeek rejects).
 func TestInjectionLandsAtToolBoundary(t *testing.T) {
 	t.Parallel()
 
@@ -294,10 +271,6 @@ func TestQueueUserMessageCaps(t *testing.T) {
 	}
 }
 
-// TestInjectionClearedByCancel: Esc cancels the round; whatever was
-// queued must not survive into the next one. This is the "Esc stops
-// everything includes latent state" rule the TUI's queue/steer fields
-// already follow.
 func TestInjectionClearedByCancel(t *testing.T) {
 	t.Parallel()
 

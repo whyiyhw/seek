@@ -14,30 +14,15 @@ import (
 	"time"
 )
 
-// This file implements the Feishu 企业自建应用 bot push path, which replaces
-// the old custom-bot incoming webhook (FormatFeishuFlow) and the old
-// unsigned-custom-bot interpretation of FormatFeishu. The new path delivers
-// via the IM open API:
+// Two non-obvious contracts of the IM open API:
 //
-//	1. POST /open-apis/auth/v3/tenant_access_token/internal  → tenant token
-//	2. POST /open-apis/im/v1/messages?receive_id_type=<t>    → send message
-//
-// Two non-obvious contracts (see docs/pitfalls.md "Feishu IM API returns
-// HTTP 200 on business errors"):
 //   - The IM API signals business failure with HTTP 200 + body code != 0,
 //     NOT a 4xx/5xx. We must read and parse the body.
 //   - The `content` field of the send-message body is itself a JSON STRING
 //     (double-encoded): the outer body is JSON, and the value of `content`
 //     is another JSON document serialized to a string.
-//
-// All network calls are stdlib net/http only — the official SDK is a large
-// monolith for two calls, and seek's posture is stdlib-first.
 
-// feishuBase is the open-platform API root. Constant so tests can swap it
-// via a local httptest server by pointing an *http.Client transport at it
-// is NOT supported — instead the URL is built from this constant, and the
-// dispatcher/probe path always hits the real open.feishu.cn. Tests inject
-// via a transport that rewrites the host (see webhook_test.go).
+// Tests redirect this host with a rewriting transport.
 const feishuBase = "https://open.feishu.cn/open-apis"
 
 // feishuTokenEndpoint / feishuMessageEndpoint are appended to feishuBase.
@@ -154,7 +139,6 @@ func validateFeishuBot(t WebhookTarget) error {
 	return nil
 }
 
-// feishuReceiveIDType returns the receive_id_type, defaulting to chat_id.
 func feishuReceiveIDType(t WebhookTarget) string {
 	if t.ReceiveIDType == "" {
 		return "chat_id"
@@ -173,10 +157,8 @@ func postFeishuBot(ctx context.Context, client *http.Client, holder *feishuToken
 	}
 }
 
-// sendFeishuBot delivers one message via the IM API, parsing the body
-// code (HTTP 200 can still mean failure). On a token-invalid/expired code
-// it refreshes the token once and retries. Returns the underlying error
-// so the probe path can surface it.
+// HTTP 200 can still mean failure, so the body code is parsed; a token error
+// refreshes once and retries.
 func sendFeishuBot(ctx context.Context, client *http.Client, holder *feishuTokenHolder,
 	t WebhookTarget, title, text string) error {
 	text = truncateFeishu(text)
@@ -236,13 +218,8 @@ type feishuAPIResult struct {
 	Msg  string `json:"msg"`
 }
 
-// isFeishuTokenError reports whether code indicates an invalid/expired
-// tenant_access_token (worth one refresh+retry).
-//   - 99991663: access token invalid
-//   - 99991664: access token expired
-//   - 99991671: include refresh token
-//   - 99991668: token type mismatch
-//   - 99991672: permission denied (sometimes transient right after grant)
+// Codes worth one token refresh and retry; 99991672 (permission denied) is
+// sometimes transient right after a grant.
 func isFeishuTokenError(code int) bool {
 	switch code {
 	case 99991663, 99991664, 99991668, 99991671, 99991672:

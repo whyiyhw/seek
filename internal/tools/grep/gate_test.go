@@ -55,7 +55,6 @@ func symlink(t *testing.T, target, link string) {
 	}
 }
 
-// gateTree returns base/proj (the project) next to base/other/secret.txt.
 func gateTree(t *testing.T) (proj, other string) {
 	t.Helper()
 	base := t.TempDir()
@@ -254,7 +253,6 @@ func TestGate_NoticeFitsTheOutputCap(t *testing.T) {
 	}
 }
 
-// "Always allow read" is one answer for every tool that reads.
 func TestGate_SessionGrantCoversGrep(t *testing.T) {
 	proj, other := gateTree(t)
 	symlink(t, filepath.Join(other, "secret.txt"), filepath.Join(proj, "link.txt"))

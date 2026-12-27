@@ -1,35 +1,8 @@
 package main
 
-// W5 card c_n37tnr, child half (feature-web-frontend.md §13.1's
-// c_n37tnr contract): the print-mode approval channel. With
-// `seek -p … --json --approval-stdin` the host registers askFn on the
-// permission policy — instead of denying silently it emits one
-// additive JSONL line
-//
-//	{"type":"approval_request","req_id":"<minted>","kind":"bash",
-//	 "summary":"…","command":"…","diff":"…"}
-//
-// and blocks reading stdin decision lines
-//
-//	{"type":"approval_decision","req_id":"…","decision":"y|n|a|d"}
-//
-// "a" means allow + a per-Kind session grant (the TUI's
-// "[a] always: <kind>" answer, permission.Policy.SetAlwaysAllow); "d"
-// is its mirror — deny + a per-Kind session deny (the TUI's "[d] never",
-// ACP's reject_always, permission.Policy.SetAlwaysDeny; c_x56oce).
-// Anything else — "n", a malformed line, EOF — is a denial, which the
-// tool layer already renders as the ErrDenied tool result (§6
-// verified ②), so the fallback experience is unchanged. A request
-// still pending when the run ends emits
-//
-//	{"type":"approval_cancel","req_id":"…"}
-//
-// so the consumer can withdraw the card.
-//
-// The channel is OPT-IN: plain `seek -p` keeps print mode's documented
-// default (deny). The plane's executor passes the flag and holds the
-// child's stdin writer (internal/controlplane/executor.go, "child
-// half" seam), writing each browser decision back keyed by req_id.
+// Print-mode approval over JSONL (opt-in with --approval-stdin):
+// approval_request out, approval_decision y|n|a|d in; anything else or EOF
+// denies, and a pending request emits approval_cancel.
 
 import (
 	"bufio"
@@ -45,10 +18,9 @@ import (
 	"github.com/whyiyhw/seek/internal/permission"
 )
 
-// approvalDecision is one stdin decision line. Type is optional on the
-// read side (a bare {"req_id","decision"} is accepted) — the producer
-// is the plane, and being lenient here costs nothing while a stricter
-// parser would turn a producer slip into a hung run.
+// Type is optional on the read side (a bare {"req_id","decision"} is accepted)
+// — the producer is the plane, and being lenient here costs nothing while a
+// stricter parser would turn a producer slip into a hung run.
 type approvalDecision struct {
 	Type     string `json:"type"`
 	ReqID    string `json:"req_id"`
@@ -92,10 +64,9 @@ func newApprovalRelay(in io.Reader) *approvalRelay {
 	}
 }
 
-// start launches the stdin reader exactly once. EOF closes lines,
-// which every waiter reads as "no decider attached" → deny. Junk lines
-// are skipped (a wrapper echoing logs on the same fd must not kill the
-// channel); a decision nobody is waiting for is dropped rather than
+// EOF closes lines, which every waiter reads as "no decider attached" → deny.
+// Junk lines are skipped (a wrapper echoing logs on the same fd must not kill
+// the channel); a decision nobody is waiting for is dropped rather than
 // blocking the reader.
 func (r *approvalRelay) start() {
 	r.once.Do(func() {

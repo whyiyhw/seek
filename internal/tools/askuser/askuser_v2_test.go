@@ -10,11 +10,6 @@ import (
 	auser "github.com/whyiyhw/seek/internal/askuser"
 )
 
-// TestExecute_V1SingleQuestion_BackwardCompat is the load-bearing
-// pin: v1 schema input must produce v1 result shape (no `answers`
-// wrapper). Any future refactor that wraps every result in
-// `{answers: [...]}` would break every skill / prompt trained on
-// v1. This test catches that.
 func TestExecute_V1SingleQuestion_BackwardCompat(t *testing.T) {
 	policy := auser.New(auser.ModeAsk)
 	policy.SetAskFn(func(_ auser.Question) auser.Answer {
@@ -115,10 +110,6 @@ func TestExecute_V2BatchFive_Rejected(t *testing.T) {
 	}
 }
 
-// TestExecute_OptionPreview_FlowsThrough confirms the new
-// `preview` field reaches the askuser internal layer. Without
-// this, models could send preview content that gets silently
-// dropped — a worse failure mode than rejecting unknown fields.
 func TestExecute_OptionPreview_FlowsThrough(t *testing.T) {
 	var captured auser.Question
 	policy := auser.New(auser.ModeAsk)
@@ -172,10 +163,6 @@ func TestExecute_V1HeaderFieldFlowsThrough(t *testing.T) {
 	}
 }
 
-// TestExecute_NeitherV1NorV2_Rejected covers the empty-payload
-// case: model called the tool with no question / questions at all.
-// Should fail in validation with a clear message rather than
-// silently no-op or hang on an empty picker.
 func TestExecute_NeitherV1NorV2_Rejected(t *testing.T) {
 	policy := auser.New(auser.ModeAsk)
 	policy.SetAskFn(func(_ auser.Question) auser.Answer {
@@ -188,10 +175,7 @@ func TestExecute_NeitherV1NorV2_Rejected(t *testing.T) {
 	}
 }
 
-// TestExecute_V2BatchValidationPropagatesPerQuestionError pins
-// the error-message format from ValidateBatch — "question N:
-// <inner err>". Without index pointers the model can't tell
-// which question is malformed and just blindly retries.
+// The "question N:" index lets the model tell which question is malformed.
 func TestExecute_V2BatchValidationPropagatesPerQuestionError(t *testing.T) {
 	policy := auser.New(auser.ModeAsk)
 	policy.SetAskBatchFn(func(_ auser.Batch) []auser.Answer {
@@ -215,10 +199,6 @@ func TestExecute_V2BatchValidationPropagatesPerQuestionError(t *testing.T) {
 	}
 }
 
-// TestExecute_V2BatchVsV1Precedence: when the LLM hedged and
-// sent BOTH a top-level `question` and `questions` array, v2
-// wins (the explicit array form is the model's stronger
-// intent). Documented behavior per Execute's branching logic.
 func TestExecute_V2BatchVsV1Precedence(t *testing.T) {
 	var batchCalled, singleCalled bool
 	policy := auser.New(auser.ModeAsk)

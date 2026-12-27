@@ -1,25 +1,10 @@
-// auto.go — the automatic path of skill distillation
-// (feature-skill-distill M-SD2): a SessionStart hook that batch-
-// distills the current project's recent sessions in a background
-// goroutine, through the same funnel the manual /distill path uses,
-// and lands DRAFTS — never installs.
+// auto.go — the automatic path of skill distillation (feature-skill-distill
+// M-SD2): a SessionStart hook that batch-distills the current project's recent
+// sessions in a background goroutine, through the same funnel the manual
+// /distill path uses, and lands DRAFTS — never installs.
 //
-// Shape is deliberately line-by-line parallel to memory's
-// maybeAutoDream / runAutoDream (internal/memory/hook.go): SessionStart
-// cadence check → reset state BEFORE spawning (a crash mid-batch
-// doesn't loop) → fire-and-forget goroutine → silently-swallowed
-// errors. The differences from dream are the point of this file:
+// The differences from dream are the point of this file:
 //
-//   - default OFF ($SEEK_AUTO_SKILL_DISTILL; dream is default-on) —
-//     the safety net here is only "drafts never install themselves",
-//     weaker than dream's live notifications, so dogfooding is opt-in
-//     (PRD §3.1 D);
-//   - per-project state (dream's is global because dreaming is
-//     cross-project; distillation batches are per-project);
-//   - funnel telemetry (三期, card c_jqwd72): every layer's verdict is
-//     a staged row in .stats.jsonl — an unattended pipeline that
-//     can't show where its candidates die is a pipeline nobody can
-//     tune (report: `seek skill stats --distill`);
 //   - IRON RULE, pinned by tests: this path has no install capability.
 //     Its only writes under ~/.seek/skills/ go through
 //     skillmgr.DraftStore (drafts area) and skillstats (telemetry
@@ -47,13 +32,9 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// ---- cadence state (mirrors memory.DreamState, per-project) ----
-
-// AutoState is the persisted cadence tracker for the auto path, one
-// file per project at ~/.seek/projects/<pid>/skill-distill-state.json.
 // SessionsSinceDistill increments on every (enabled) SessionStart;
-// LastDistillAt is the watermark of the last fired batch — sessions
-// updated AFTER it are the next batch's input.
+// LastDistillAt is the watermark of the last fired batch — sessions updated
+// AFTER it are the next batch's input.
 type AutoState struct {
 	SchemaVersion        int       `json:"schema_version"`
 	LastDistillAt        time.Time `json:"last_distill_at,omitzero"`
@@ -140,8 +121,6 @@ func saveAutoState(projectDir string, s *AutoState) error {
 	return atomicfile.Write(filepath.Join(projectDir, autoStateFile), append(data, '\n'), 0o644)
 }
 
-// ---- session access (injectable for tests) ----
-
 // SessionRef is one project session the batch may distill.
 type SessionRef struct {
 	ID        string
@@ -149,9 +128,6 @@ type SessionRef struct {
 }
 
 // SessionReader is the read-only session surface the batch needs.
-// An interface so end-to-end tests drive fake histories without
-// touching disk, while production uses SessionStore over the real
-// *session.Store.
 type SessionReader interface {
 	// ProjectSessions returns the project's root sessions (forks
 	// excluded), oldest first.
@@ -160,9 +136,8 @@ type SessionReader interface {
 	Messages(sessionID string) ([]deepseek.Message, error)
 }
 
-// SessionStore adapts the real session store. ListProject skips
-// forked sessions on purpose: a /branch or /compact child shares
-// history with its parent, and L4's "N≥2 INDEPENDENT sessions"
+// ListProject skips forked sessions on purpose: a /branch or /compact child
+// shares history with its parent, and L4's "N≥2 INDEPENDENT sessions"
 // recurrence invariant must not count one conversation twice.
 type SessionStore struct{ Store *session.Store }
 
@@ -186,20 +161,13 @@ func (s SessionStore) Messages(sessionID string) ([]deepseek.Message, error) {
 	return sess.Messages, nil
 }
 
-// ---- the hook ----
-
-// AutoHook implements hooks.SessionStartObserver. Zero-value fields
-// disable it: OnSessionStart no-ops unless Distiller, Drafts,
-// Sessions and ProjectID are all set and the env switch is on.
+// Zero-value fields disable it: OnSessionStart no-ops unless Distiller,
+// Drafts, Sessions and ProjectID are all set and the env switch is on.
 //
-// Concurrency: one batch per process at a time (running flag under
-// mu). A SessionStart arriving while a batch runs only increments the
-// counter — correct, because the running batch already advanced the
-// watermark past every pre-batch session, so this start is the first
-// session of the NEXT cycle. Two concurrent PROCESSES both pass the
-// cadence check only in the tiny window between state load and save;
-// worst case is a duplicated extraction whose L4 merge then
-// strengthens the same draft (noise, never an install) — same
+// Concurrency: one batch per process at a time (running flag under mu). Two
+// concurrent PROCESSES both pass the cadence check only in the tiny window
+// between state load and save; worst case is a duplicated extraction whose L4
+// merge then strengthens the same draft (noise, never an install) — same
 // accepted posture as auto-dream.
 type AutoHook struct {
 	Distiller  *Distiller
@@ -278,11 +246,7 @@ type batchItem struct {
 	boosted  bool
 }
 
-// runBatch walks the funnel over the project's unprocessed sessions:
-// window-select → L0 gate → (L1+evidence+L2 in Extract) → L3 filter →
-// L4 merge into drafts → GC. Every failure is per-session: one broken
-// transcript never sinks the batch. Errors are swallowed — this is a
-// best-effort background pass (runAutoDream's posture).
+// Every failure is per-session: one broken transcript never sinks the batch.
 func (h *AutoHook) runBatch(ctx context.Context, prev, watermark time.Time) {
 	bctx, cancel := context.WithTimeout(ctx, batchTimeout)
 	defer cancel()
@@ -344,10 +308,6 @@ func (h *AutoHook) runBatch(ctx context.Context, prev, watermark time.Time) {
 	for _, item := range queue {
 		kept, rejected, err := h.extractOne(bctx, item, manifest)
 		if err != nil {
-			// Malformed reasoner output etc: silent log-and-skip for the
-			// pipeline (PRD §8 #12), but the funnel report still sees it
-			// — an unattended path whose failures are invisible is a
-			// path nobody can trust.
 			h.statStage(StageL1, VerdictError, "", item.ref.ID)
 			continue
 		}
@@ -360,7 +320,7 @@ func (h *AutoHook) runBatch(ctx context.Context, prev, watermark time.Time) {
 	}
 }
 
-// Funnel-stage names for telemetry rows (card c_jqwd72). shape/evidence/
+// Funnel-stage names for telemetry rows. shape/evidence/
 // L2 ride on Rejection.Stage from Extract; the rest are observed here.
 // StageL1 additionally marks a whole extraction call that failed.
 const (
@@ -381,10 +341,6 @@ const (
 	VerdictStrengthen = "STRENGTHEN" // L4: an existing draft's recurrence++
 )
 
-// extractOne is the per-session reasoner call (L1 prompt-internal
-// dedup + evidence verification + L2 mechanical dedup all live inside
-// Distiller.Extract — same funnel as the manual path). The rejected
-// list flows out so the funnel report can count per-stage drops.
 func (h *AutoHook) extractOne(ctx context.Context, item batchItem, manifest string) ([]SkillCandidate, []Rejection, error) {
 	ctx, cancel := context.WithTimeout(ctx, extractCallTimeout)
 	defer cancel()
@@ -401,10 +357,8 @@ func (h *AutoHook) distillCandidate(ctx context.Context, cand SkillCandidate, re
 	greyBodies := h.greyBodies(cand)
 	res, _, err := h.Distiller.Filter(ctx, cand, manifest, h.MIndex, greyBodies)
 	if err != nil {
-		// A filter the auto path can't run is a filter that didn't
-		// pass: reject conservatively ("宁可漏过，不可放过"). The
-		// watermark has already moved, so this candidate is gone —
-		// acceptable for an unattended, human-gated pipeline.
+		// A filter that can't run didn't pass: reject. The watermark has
+		// already moved, so the candidate is gone.
 		h.statStage(StageL3, VerdictError, cand.Name, ref.ID)
 		return
 	}
@@ -458,12 +412,10 @@ func (h *AutoHook) greyBodies(cand SkillCandidate) []string {
 	return bodies
 }
 
-// mergeDraft is L4: match the candidate against existing drafts by
-// name or description similarity → StrengthenDraft; no match → a new
-// WEAK draft (recurrence=1, invisible in the inbox until a second
-// independent session confirms it). Never installs, never overwrites
-// a draft's SKILL.md. The returned flag tells the caller which L4
-// verdict to write (STRENGTHEN vs DRAFT).
+// mergeDraft is L4: match the candidate against existing drafts by name or
+// description similarity → StrengthenDraft; no match → a new WEAK draft
+// (recurrence=1, invisible in the inbox until a second independent session
+// confirms it). Never installs, never overwrites a draft's SKILL.md.
 func (h *AutoHook) mergeDraft(cand SkillCandidate, src skillmgr.DraftSource, trace []skillmgr.FilterTraceEntry) (strengthened bool, err error) {
 	all, err := h.Drafts.ListAllDrafts()
 	if err != nil {
@@ -512,10 +464,8 @@ func (h *AutoHook) mergeDraft(cand SkillCandidate, src skillmgr.DraftSource, tra
 	return false, nil
 }
 
-// statStage appends one funnel telemetry row to .stats.jsonl
-// (best-effort): provider=distill-auto rows carry stage+verdict so the
-// funnel report can count hits/drops per layer; call-count aggregation
-// skips them.
+// statStage is best-effort; call-count aggregation skips these
+// provider=distill-auto rows.
 func (h *AutoHook) statStage(stage, verdict, name, sessionID string) {
 	if h.Stats == nil {
 		return

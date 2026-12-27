@@ -1,12 +1,5 @@
 package controlplane
 
-// Voice frontend v2 tests (card c_f6ayyg acceptance): the push-to-talk
-// inbound path driven END-TO-END through the real web handler stack
-// (auth → validate → queue) with a stub ASR — upload → Inbound, the
-// transcript echo, the reply delivery, and every failure mode of the
-// upload surface. Real-API ASR and real-browser recording are the
-// separately-run smoke (the card parks both with the main session).
-
 import (
 	"bytes"
 	"context"
@@ -69,10 +62,6 @@ func (s *stubVoiceASR) lastClip() []byte {
 	return s.clips[len(s.clips)-1]
 }
 
-// testWAV builds a minimal 16-bit PCM mono 16 kHz WAV of the given
-// length — byte content is silence, only the container shape matters
-// to the plane (the stub never decodes; the real client's checks are
-// its own tests).
 func testWAV(seconds float64) []byte {
 	const rate = uint32(16000)
 	dataLen := uint32(seconds * float64(rate) * 2)
@@ -93,12 +82,9 @@ func testWAV(seconds float64) []byte {
 	return b
 }
 
-// newTestVoice assembles the full v2 stack with the stub ASR: web
-// frontend + attached voice frontend over httptest, voice.Run live on
-// a cancellable ctx. Returns the pieces the tests poke at. The billing
-// ledger is redirected into the test's temp tree — the frontend's
-// default is <serve>/voice-usage.jsonl (paths.ServeDir), which a test
-// must never touch (voiceusage_test.go asserts the rows).
+// The billing ledger is redirected into the test's temp tree — the frontend's
+// default is <serve>/voice-usage.jsonl (paths.ServeDir), which a test must
+// never touch (voiceusage_test.go asserts the rows).
 func newTestVoice(t *testing.T, asr VoiceASR) (*WebFrontend, *VoiceFrontend, chan Inbound, string) {
 	t.Helper()
 	web, _, tok := newTestWeb(t)
@@ -151,10 +137,6 @@ func postVoice(t *testing.T, url, device, event, conv string, body []byte) *http
 	return resp
 }
 
-// TestVoice_FullPath is the card's acceptance: stub ASR, the whole
-// inbound path — authenticated upload → validated clip → transcript →
-// transcript echo → Inbound with the pinned v2 semantics — plus the
-// reply riding back over the web conv's SSE.
 func TestVoice_FullPath(t *testing.T) {
 	asr := &stubVoiceASR{text: "今天天气怎么样"}
 	web, v, in, url := newTestVoice(t, asr)

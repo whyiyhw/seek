@@ -6,34 +6,17 @@ import (
 	"strings"
 )
 
-// Lanes that mount the no-remote guard. The label rides the refusal
-// reason because the fact "nobody is watching" belongs to the LANE, not
-// to this package: under SEEK_ACP_YOLO a human is present and may have
-// asked for the push themselves — the original wording claimed
-// "autopilot runs unattended" there, which was false and taught the
-// model to route around the guard (c_ajza7r, 2026-11-19).
+// The lane label goes into the refusal: whether a human is present depends on
+// the lane, and a false "unattended" claim taught the model to route around
+// the guard.
 const (
 	LaneAutopilot = "autopilot" // seek autopilot run
 	LaneGoal      = "goal"      // seek goal "<goal>"
 	LaneACP       = "acp"       // seek acp with SEEK_ACP_YOLO=1
 )
 
-// LaneGuardDefault is the COMPILED posture per lane — the answer when
-// neither the config file nor the env says otherwise. The distinction
-// is the whole point of c_wi7hzl: "is a human in the loop?" is a
-// property of the lane, and the two populations answer it differently.
-//
-//   - acp: a human is AT the editor (Zed, paseo). A push is often the
-//     user's next explicit instruction, and refusing it made the model
-//     route around the guard (2026-11-19 incident, then again as
-//     c_wi7hzl). Default OFF — the lane keeps its own approval story:
-//     non-yolo ACP asks per action over session/request_permission, and
-//     yolo ACP is an explicit trusted-local opt-in.
-//   - goal / autopilot: nobody is there to answer an ask. Default ON —
-//     those runs produce LOCAL commits for the morning review
-//     (PRD §4 D2).
-//   - any other lane: ON (fail closed — a lane this package has never
-//     heard of must not silently inherit the loosest posture).
+// LaneGuardDefault is the compiled posture: off for acp (a human is there to
+// ask), on for goal, autopilot and any unknown lane (fail closed).
 func LaneGuardDefault(lane string) bool {
 	switch lane {
 	case LaneACP:
@@ -44,29 +27,15 @@ func LaneGuardDefault(lane string) bool {
 	return true
 }
 
-// GuardPattern is one user-appended pattern (the `remote_guard.append`
-// section of ~/.seek/config.json): a regexp plus the clause the refusal
-// reads out. Pattern is compiled by ResolveGuardPolicy; a bad regexp is
-// reported and skipped, never fatal (a hand-edited config must not
-// brick bash).
+// GuardPattern is a user-appended pattern; a bad regexp is skipped, never
+// fatal.
 type GuardPattern struct {
 	Pattern string
 	Refusal string
 }
 
-// GuardConfig is everything ~/.seek/config.json (plus its env override)
-// says about the guard, translated into plain data by cmd/seek so this
-// package never imports internal/config — lanes and patterns stay
-// here, file-format shapes stay there.
-//
-//   - Lanes: explicit per-lane overrides. nil map (or a missing key) =
-//     LaneGuardDefault. Present key wins.
-//   - Append: extra patterns. Additive only — the compiled default set
-//     cannot be removed from the file, so "the guard stopped blocking
-//     git push" always means a lane switch, never a truncated table.
-//   - Env: the raw SEEK_REMOTE_GUARD value (empty = unset). Beats Lanes
-//     for one launch, same precedence shape as SEEK_AUTO_COMPACT —
-//     CI / one-off runs inject it without touching the user's file.
+// GuardConfig is the guard's configuration as plain data: Lanes overrides
+// (missing = default), Append (additive only) and Env, which beats Lanes.
 type GuardConfig struct {
 	Lanes  map[string]bool
 	Append []GuardPattern
@@ -74,17 +43,13 @@ type GuardConfig struct {
 }
 
 // GuardEnvVar is the one-launch override. Format: comma-separated
-// `<lane>=<on|off>` pairs, e.g. "acp=on,autopilot=off". Values accept
-// the same truthiness sets as the rest of seek's env knobs
-// (on/true/yes/1 and off/false/no/0, case-insensitive). Any other token
-// is ignored (the file's setting stands) rather than guessed at — a
-// typo must not silently flip a lane's posture.
+// `<lane>=<on|off>` pairs, e.g. "acp=on,autopilot=off". Values accept the same
+// truthiness sets as the rest of seek's env knobs (on/true/yes/1 and
+// off/false/no/0, case-insensitive).
 const GuardEnvVar = "SEEK_REMOTE_GUARD"
 
-// GuardPolicy is the resolved guard: per-lane enablement plus the
-// pattern set (compiled defaults followed by user appends). The ZERO
-// VALUE is the shipped posture (no overrides, no appends) — so
-// `GuardPolicy{}` can never fail open.
+// GuardPolicy is the resolved guard. The zero value is the shipped posture, so
+// it never fails open.
 type GuardPolicy struct {
 	lanes    map[string]bool
 	patterns []compiledPattern
@@ -198,49 +163,25 @@ func (p GuardPolicy) Check(lane, command string) (bool, string) {
 	return false, ""
 }
 
-// IsRemoteMutating reports whether a shell command performs a REMOTE
-// mutation — pushing commits or creating/merging PRs/releases. Autopilot
-// subagents run unattended and must NOT reach the remote (PRD §4 D2):
-// they produce LOCAL commits for the user to review in the morning.
-//
-// This is the policy half of the no-remote guard; bash.Tool.WithDeny is
-// the mechanism. It is best-effort string matching (defense-in-depth, not
-// a security boundary — 柱 O's OS sandbox is the kernel-level guarantee).
-// Read-only network ops (git fetch / pull, gh pr view) are allowed.
-//
-// Lane-less entry point, kept for the existing callers and tests: the
-// reason reports the autopilot lane and the COMPILED posture. Live mount
-// points build a GuardPolicy from config and call GuardPolicy.Check, so
-// the refusal cannot assert a lane it is not on.
+// IsRemoteMutating reports whether a command pushes or creates/merges PRs or
+// releases. Best-effort string matching, not a security boundary.
 func IsRemoteMutating(command string) (bool, string) {
 	return GuardPolicy{}.Check(LaneAutopilot, command)
 }
 
-// IsRemoteMutatingOnLane is IsRemoteMutating with the calling lane named
-// in the reason AND the lane's compiled posture applied (c_wi7hzl: on
-// the acp lane that means "not blocked by default"). The reason is
-// disposition guidance, not a fact claim: it says what the guard is
-// (best-effort matching), where it is mounted (the named lane), and what
-// a human-authorised session should do instead of engineering a bypass.
-// The guard cannot know whether a human is present or has authorised the
-// operation; it must not say.
+// IsRemoteMutatingOnLane names the lane and applies its compiled posture. The
+// reason must not claim whether a human is present.
 func IsRemoteMutatingOnLane(lane, command string) (bool, string) {
 	return GuardPolicy{}.Check(lane, command)
 }
 
-// reasonFormat composes a refusal from the lane and the pattern's clause.
-// The sandbox clause is deliberately hedged: the OS sandbox is only the
-// real guarantee where it is actually available/enabled, and the guard
-// must not assert an enforcement fact it cannot see (the same mistake as
-// the old "runs unattended" text, c_ajza7r).
+// The sandbox clause is hedged: the guard cannot see whether the OS sandbox is
+// enabled.
 const reasonFormat = "no-remote guard on the %s lane: this lane %s. " +
 	"The guard is best-effort string matching, not a security boundary — where the OS sandbox is available it is the real guarantee. " +
 	"If the user explicitly asked for this operation in this session, it is theirs to run — in their terminal, or via a shell script they run — not something to route around."
 
-// defaultPatterns is the compiled baseline table. It is ADDITIVE with
-// config: users can append patterns, never remove these (removing
-// `git push` protection is a LANE switch — remote_guard.lanes.<lane>
-// — which keeps the reason copy honest about why nothing fired).
+// defaultPatterns is the baseline; config can append but never remove.
 var defaultPatterns = []compiledPattern{
 	{regexp.MustCompile(`\bgit\s+push\b`), "does not push — local commits are left for review"},
 	{regexp.MustCompile(`\bgit\s+remote\s+(add|set-url|rename|remove|set-head)\b`), "does not change git remotes"},

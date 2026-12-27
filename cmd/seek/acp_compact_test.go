@@ -1,11 +1,5 @@
 package main
 
-// ACP-lane auto-compact (acp_compact.go): in place, synchronous, inside the
-// turn. In-process against the REAL acpBackend (agent + fake upstream +
-// session store), like acp_multi_test.go. Every "must not compact" case is a
-// real failure mode: a --no-save run losing its only history, a cancel or a
-// failed summary rewriting state, a concurrent session/new tearing the slot.
-
 import (
 	"context"
 	"encoding/json"
@@ -403,14 +397,10 @@ func TestACPAutoCompact_CancelDuringSummaryLeavesSessionUnchanged(t *testing.T) 
 	}
 }
 
-// session/new runs in the read loop WITHOUT the turn gate. A FIRST
-// session/new (a prompt ran bare before any session existed) writes the
-// live slot's CWD; landing while the summary is in flight, that write must
-// survive the compaction. The summary is held at a gate so this interleave
-// is deterministic, and -race watches the slot traffic. (The narrower
-// window — session/new landing during InPlace's own disk writes — is what
-// the field-wise write-back in maybeAutoCompact guards; it has no seam to
-// hold it open from a test.)
+// session/new runs in the read loop WITHOUT the turn gate. A FIRST session/new
+// (a prompt ran bare before any session existed) writes the live slot's CWD;
+// landing while the summary is in flight, that write must survive the
+// compaction.
 func TestACPAutoCompact_FirstNewSessionDuringSummaryKeepsCWD(t *testing.T) {
 	up := newCompactUpstream(t)
 	up.mode.Store("gate")
@@ -482,17 +472,6 @@ func TestACPAutoCompactAt_ReadsEnvOverride(t *testing.T) {
 	}
 }
 
-// --- compaction-marker channel -------------------------------------------
-//
-// Two shapes, one gate (internal/acp/compaction.go):
-//   - client advertised session.compaction → typed compaction_update frames
-//     (in_progress → completed / failed / cancelled), keyed by one
-//     compactionId per attempt;
-//   - otherwise → visible agent_message_chunk notices, each with its OWN
-//     messageId so a client merges neither with the answer text nor with
-//     each other (Paseo renders thought chunks as collapsed reasoning, so
-//     the old agent_thought_chunk fallback was invisible).
-
 // advertisedBackend arms the marker channel on b exactly as Initialize does.
 func advertisedBackend(t *testing.T, up *compactUpstream, at int) (*acpBackend, string) {
 	t.Helper()
@@ -560,7 +539,6 @@ func TestACPAutoCompact_AdvertisedEmitsCompactionUpdates(t *testing.T) {
 	if chunks := rec.noticeChunks(); len(chunks) != 0 {
 		t.Fatalf("advertised client also got fallback chunks: %+v", chunks)
 	}
-	// The termination frame is still last.
 	rec.mu.Lock()
 	lastUp := rec.ups[len(rec.ups)-1]
 	rec.mu.Unlock()
@@ -619,10 +597,6 @@ func TestACPAutoCompact_AdvertisedCancelClosesWithCancelled(t *testing.T) {
 	}
 }
 
-// Mid-turn, advertised: CompactStart opens in_progress with the mid-task
-// text, the meter frame lands first, then CompactEnd closes completed with
-// the archive id in the summary — all under one compactionId, unchanged
-// from the CompactStart site's mint to CompactEnd.
 func TestACPMidTurn_AdvertisedEmitsCompactionUpdates(t *testing.T) {
 	up := newMidTurnUpstream(t)
 	b, sid := midTurnBackend(t, up)
@@ -735,10 +709,6 @@ func TestACPCompactMarker_IDsAreDistinctPerAttempt(t *testing.T) {
 	}
 }
 
-// Initialize arms the marker channel exactly as the schema demands: only a
-// client whose initialize params carry `clientCapabilities.session.compaction`
-// as an object flips the lane to compaction_update frames. Without it the
-// lane stays on the visible message-chunk fallback.
 func TestACPCompactMarker_InitializeArmsFromCapability(t *testing.T) {
 	b := multiBackend(t, "http://127.0.0.1:1") // Initialize never reaches the lane
 	b.compactMarker = newACPCompactMarker()

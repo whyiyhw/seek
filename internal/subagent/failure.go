@@ -8,26 +8,12 @@ import (
 	"github.com/whyiyhw/seek/pkg/llm"
 )
 
-// Failure causes — a FINER, additive tag recorded on `failed` events next
-// to the wire-format `reason` enum (internal/subagent/wireformat.go).
+// The wire `reason=` string is UNCHANGED (closed enum discipline). `cause` is
+// index-only (Event.Cause / Subagent.Cause), omitted when empty, so older
+// indexes fold byte-identically and older readers ignore the key.
 //
-// Why this exists: `reason` is a CLOSED wire-format enum the model reads
-// (`[agent: failed reason=spawn_error]`), and before this file every
-// Runner error — a 429 quota wall, an empty upstream completion, a
-// transport EOF — folded into `spawn_error`. The hint (carrying the real
-// text) only ever lived in the PARENT's tool result; subagents.jsonl, the
-// index `/agents` and transcript-stats fold, kept just "spawn_error". So
-// the operator could not answer "how many subagents died to the provider
-// quota?" from the index — measured 2026-12-19 on this machine: 147 of
-// 152 failures were spawn_error; the wire text split into 112 rate_limit
-// / 13 balance / 8 empty_response / 2 transport.
-//
-// The wire `reason=` string is UNCHANGED (closed enum discipline). `cause`
-// is index-only (Event.Cause / Subagent.Cause), omitted when empty, so
-// older indexes fold byte-identically and older readers ignore the key.
-//
-// `cause` is an OPEN set for readers: unknown values fold as-is; this
-// list is what classifyFailureCause emits today.
+// `cause` is an OPEN set for readers: unknown values fold as-is; this list is
+// what classifyFailureCause emits today.
 const (
 	// CauseRateLimit — HTTP 429 (quota or per-window rate limit).
 	CauseRateLimit = "rate_limit"

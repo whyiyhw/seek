@@ -1,16 +1,5 @@
-// convert.go — the M→skill converter (feature-memory-skill-bridge.md
-// §3.2/§3.3, M-B2). One on-demand reasoner call turns a memory-review
-// candidate into a SkillCandidate whose description is a REWRITTEN
-// when-to-use trigger — the review's `s` fast lane pays for it only
-// when pressed (option B of §3.2), never at extraction time.
-//
-// Field mapping is deliberately asymmetric in effort (§8.1/§8.3):
-// description is the reasoner's whole job (semantic flip from
-// "what was decided" to "when to apply"), while name/body/keywords are
-// mechanical — name reused, body copied verbatim, tags passed through.
-// The anti-copy guardrail below enforces the rewrite mechanically:
-// a description equal to the tagline is a contract violation, not a
-// degraded-but-acceptable answer (no copy-tagline fallback exists).
+// The description is rewritten by the reasoner as a when-to-use trigger; a
+// description equal to the tagline is rejected, with no copy fallback.
 
 package skilldistill
 
@@ -24,10 +13,8 @@ import (
 	"github.com/whyiyhw/seek/internal/skill"
 )
 
-// MCandidate mirrors memory.Candidate the same way MEntry mirrors
-// memory.IndexEntry: skilldistill does not import internal/memory, so
-// the dependency arrow points at the small type, not the memory
-// subsystem (§3.3).
+// MCandidate mirrors memory.Candidate because skilldistill does not import
+// internal/memory.
 type MCandidate struct {
 	Name    string
 	Tagline string
@@ -40,10 +27,8 @@ type MCandidate struct {
 // promises, so a prompt rewrite must bump it.
 const ConvertPromptRev = "m-to-skill-convert-v1"
 
-// ConvertSystemPrompt frames the conversion call. The GOOD/BAD pair is
-// the P1 constraint's prompt-side anchor (§8.1): the mechanical
-// description==tagline check below is the parser-side anchor, and the
-// two are calibrated together.
+// The GOOD/BAD pair is calibrated with the parser's description==tagline
+// check.
 const ConvertSystemPrompt = `You are a memory-to-skill converter.
 
 You get ONE project-memory candidate — a decision this project
@@ -116,20 +101,15 @@ type convertResponse struct {
 	Description string `json:"description"`
 }
 
-// ConvertToSkill runs one reasoner call and the mechanical funnel
-// around it:
+// ConvertToSkill runs one reasoner call and the mechanical funnel around it:
 //
 //  1. parse (fence/prose tolerant, same as every other parser here);
 //  2. guardrails — empty description = "no when-to-use trigger, keep
 //     it in M" failure; description == tagline = contract violation
 //     (§8.1: reject, never fall back to a tagline copy);
-//  3. assemble the candidate (name reused, body = content verbatim);
-//  4. CheckNovelty against installed skills + the M index — REJECT
-//     returns the L2Result with a zero candidate and no error; GREY
-//     rides along as the candidate's L2Note for the preview state.
 //
-// The returned error covers transport/parse/guardrail failures; an
-// L2Reject is NOT an error (the caller shows l2.Reason verbatim).
+// The returned error covers transport/parse/guardrail failures; an L2Reject is
+// NOT an error (the caller shows l2.Reason verbatim).
 func (d *Distiller) ConvertToSkill(ctx context.Context, cand MCandidate, skills *skill.Set, mIndex []MEntry) (SkillCandidate, L2Result, error) {
 	if d.Client == nil {
 		return SkillCandidate{}, L2Result{}, errors.New("skilldistill convert: Client is required")
@@ -199,20 +179,14 @@ func parseConvertResponse(raw string) (string, error) {
 	return cr.Description, nil
 }
 
-// InstalledVersion is the frontmatter version stamped on `s`-landed
-// project skills (§3.4): a live skill, deliberately NOT DraftVersion —
-// `seek skill status` must not advertise the drafts-approve flow for
-// something that is already installed.
+// InstalledVersion is deliberately not DraftVersion: `seek skill status` must
+// not advertise drafts approve for an installed skill.
 const InstalledVersion = "0.1.0"
 
-// RenderProjectSkillMD renders the installed-skill variant of a
-// converted candidate: RenderSKILLMD's shape with the keywords list
-// (the M candidate's tags — §8.3's first production keywords writer)
-// and InstalledVersion instead of the draft prerelease. Keywords use
-// the block-list shape: tags are freeform single-line strings, and the
-// block list survives commas/colons that an inline flow list would
-// mis-split. Same self-check contract as RenderSKILLMD: the output
-// must survive skill.Parse unchanged.
+// Keywords use the block-list shape: tags are freeform single-line strings,
+// and the block list survives commas/colons that an inline flow list would
+// mis-split. Same self-check contract as RenderSKILLMD: the output must
+// survive skill.Parse unchanged.
 func RenderProjectSkillMD(cand SkillCandidate, keywords []string) ([]byte, error) {
 	var sb strings.Builder
 	sb.WriteString("---\n")

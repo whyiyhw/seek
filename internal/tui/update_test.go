@@ -25,24 +25,10 @@ func streamingModel(t *testing.T, input string) Model {
 	return m
 }
 
-// TestApplyAgentEvent_PureToolCallTurnSkipsCommit covers the
-// "no (no content) blocks" UX rule: when an assistant turn carries
-// only reasoning + tool_calls (no narrative text), MessageEnd must
-// NOT emit a scrollback line. Without this guard the live region
-// would render `▸ seek\n(no content)` for every silent tool round —
-// noisy when the model chains several greps before answering.
-//
-// Buffers must still be reset so the next turn's commit doesn't
-// inherit this turn's reasoning text.
 func TestApplyAgentEvent_PureToolCallTurnSkipsCommit(t *testing.T) {
 	t.Parallel()
 	m := emptyModel()
 
-	// Simulate the stream: reasoning deltas arrive, content stays empty,
-	// then MessageEnd fires for the assistant turn (with tool_calls on
-	// the wire, though we don't need to populate them for the rendering
-	// branch under test — applyAgentEvent's MessageEnd path only reads
-	// Role + the model's curContent/curReasoning buffers).
 	m.applyAgentEvent(agent.MessageDelta{Delta: "thinking about it…", Reasoning: true})
 	cmds := m.applyAgentEvent(agent.MessageEnd{
 		Message: deepseek.Message{Role: deepseek.RoleAssistant},
@@ -57,10 +43,6 @@ func TestApplyAgentEvent_PureToolCallTurnSkipsCommit(t *testing.T) {
 	}
 }
 
-// TestApplyAgentEvent_TextTurnCommits is the positive control for the
-// guard above: when content is non-empty, MessageEnd MUST commit a
-// `▸ seek` block to scrollback (one tea.Println cmd) and reset the
-// live buffers.
 func TestApplyAgentEvent_TextTurnCommits(t *testing.T) {
 	t.Parallel()
 	m := emptyModel()
@@ -79,11 +61,6 @@ func TestApplyAgentEvent_TextTurnCommits(t *testing.T) {
 	}
 }
 
-// TestApplyAgentEvent_ToolMessageEndIgnored covers the unchanged
-// invariant that MessageEnd for a tool-role message is a no-op at the
-// rendering layer (ToolExecEnd is the commit point for tool lines).
-// Including this test means a future MessageEnd refactor that
-// accidentally widened the role guard would fail loudly.
 func TestApplyAgentEvent_ToolMessageEndIgnored(t *testing.T) {
 	t.Parallel()
 	m := emptyModel()
@@ -152,12 +129,6 @@ func TestHandleKey_StreamingAltEnter_TriggersSteer(t *testing.T) {
 	}
 }
 
-// TestHandleKey_ShiftEnterInsertsNewline: on terminals that report
-// modifiers (v2 CSI-u / kitty protocol / Windows coninput), Shift+Enter
-// must insert a newline instead of submitting — the v1-era "Shift+Enter
-// is indistinguishable from Enter" limitation (docs/pitfalls.md, resolved
-// by the v2 migration). Terminals without modifier reporting collapse
-// Shift+Enter to plain Enter, which submits as before (safe degradation).
 func TestHandleKey_ShiftEnterInsertsNewline(t *testing.T) {
 	t.Parallel()
 	// v2 String() contract: the modifier must survive into the string the
@@ -183,7 +154,6 @@ func TestHandleKey_ShiftEnterInsertsNewline(t *testing.T) {
 		t.Fatalf("Shift+Enter should insert a newline after the text, input = %q", got)
 	}
 
-	// Plain Enter on the same model still submits.
 	out2, cmd2 := mm.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	mm2 := out2.(Model)
 	if !mm2.streaming {
@@ -237,10 +207,8 @@ func TestHandleKey_StreamingEnter_EmptyInputWithdrawsQueue(t *testing.T) {
 
 func TestHandleKey_StreamingEnter_EmptyInputWithdrawsSteer(t *testing.T) {
 	t.Parallel()
-	// Same shape, steer instead of queue. A pending steer means
-	// cancelStream has already been called (it's how steer works) —
-	// withdrawal here just clears the about-to-fire submission, the
-	// stream is already on its way out.
+	// A pending steer means cancelStream was already called; withdrawal only
+	// clears the submission.
 	m := streamingModel(t, "")
 	m.pendingSteerText = "wait, undo that"
 
@@ -298,21 +266,13 @@ func TestHandleKey_StreamingEsc_ClearsQueueAndSteer(t *testing.T) {
 		t.Errorf("Esc must clear queuedText and pendingSteerText, got queue=%q steer=%q",
 			m2.queuedText, m2.pendingSteerText)
 	}
-	// Esc restores queued text into the textarea so the user can
-	// edit and re-submit, but does NOT restore steer text (steer
-	// is "cancel and replace" — cancelling the replacement means
-	// the user changed their mind entirely).
+	// Esc restores queued text but not steer text: cancelling a replacement
+	// means the user changed their mind entirely.
 	if got := m2.input.Value(); got != "stale queue" {
 		t.Errorf("Esc should restore queued text into input, got %q", got)
 	}
 }
 
-// TestHandleKey_CtrlL_RequestsClearScreen pins the only "visible blank
-// without state reset" escape hatch left after /clear and /new were
-// unified into a full-reset handler. Ctrl+L returns tea.ClearScreen
-// directly — no session save, no agent rebuild, no counter reset —
-// which preserves the rare "I just want to wipe my screen" use case
-// (matching shell `clear` semantics) without bloating /clear's contract.
 func TestHandleKey_CtrlL_RequestsClearScreen(t *testing.T) {
 	t.Parallel()
 	m := *emptyModel()
@@ -328,12 +288,6 @@ func TestHandleKey_CtrlL_RequestsClearScreen(t *testing.T) {
 
 func TestHandleKey_CommandMenuOpen_EnterDispatchesCandidate(t *testing.T) {
 	t.Parallel()
-	// When the slash-command menu is open with candidates, Enter
-	// dispatches the highlighted candidate directly (no intermediate
-	// "accept and add trailing space" step). This is the user-expected
-	// behaviour: a visibly-selected /help entry should run on Enter,
-	// not stage "/help " for a second Enter. Tab keeps the accept-only
-	// flow for when the user wants to type args.
 	m := Model{input: textarea.New()}
 	m.input.SetValue("/h")
 	cmds := filterCommands(allCommands(), "/h")
@@ -411,10 +365,6 @@ func TestHandleKey_CommandMenuOpen_TabBareSlashCompletesHighlighted(t *testing.T
 
 func TestHandleKey_CommandMenuOpen_TabNoMatchEmitsBell(t *testing.T) {
 	t.Parallel()
-	// M9.5 PRD §3.3: Tab when the typed prefix has NO matches emits a
-	// terminal bell and leaves the input untouched. The menu is still
-	// "open" (set by updateCommandMenu because input starts with `/`)
-	// but with an empty filtered slice.
 	m := Model{input: textarea.New()}
 	m.input.SetValue("/zzz")
 	m.commandMenuOpen = true
@@ -434,14 +384,6 @@ func TestHandleKey_CommandMenuOpen_TabNoMatchEmitsBell(t *testing.T) {
 
 func TestHandleKey_CommandMenuOpen_TabFillsLongestCommonPrefix(t *testing.T) {
 	t.Parallel()
-	// Readline/bash-style Tab completion: when multiple candidates share
-	// a longer common prefix than the user has typed, Tab fills to that
-	// longer prefix (visible progress). The picker stays open so the
-	// user can either keep typing to disambiguate or arrow + Enter.
-	//
-	// `/ski` filters to [/skill, /skills] — LCP is `/skill` (one char
-	// longer than `/ski`). Tab should fill to `/skill` and keep the
-	// picker open showing both.
 	m := Model{input: textarea.New()}
 	m.input.SetValue("/ski")
 	cmds := filterCommands(allCommands(), "/ski")
@@ -465,11 +407,6 @@ func TestHandleKey_CommandMenuOpen_TabFillsLongestCommonPrefix(t *testing.T) {
 
 func TestHandleKey_CommandMenuOpen_TabExactNameAcceptsShorter(t *testing.T) {
 	t.Parallel()
-	// `/skill` matches both /skill and /skills (HasPrefix). Without the
-	// exact-name rule, LCP equals input → bell. With the rule, the
-	// user's explicit typing of "/skill" is honoured: accept it as the
-	// canonical and add trailing space — the shorter, more-commonly-used
-	// command wins over the longer-prefix sibling.
 	m := Model{input: textarea.New()}
 	m.input.SetValue("/skill")
 	cmds := filterCommands(allCommands(), "/skill")
@@ -493,10 +430,6 @@ func TestHandleKey_CommandMenuOpen_TabExactNameAcceptsShorter(t *testing.T) {
 
 func TestHandleKey_CommandMenuOpen_TabAliasAcceptsCanonical(t *testing.T) {
 	t.Parallel()
-	// `/s` is an alias for /steer (per the {"/steer","/s"} names tuple).
-	// User typing `/s` + Tab should accept the command and PROMOTE to
-	// canonical: input becomes "/steer " (not "/s "). Mirrors bash where
-	// aliases expand on completion.
 	m := Model{input: textarea.New()}
 	m.input.SetValue("/s")
 	cmds := filterCommands(allCommands(), "/s")
@@ -520,11 +453,6 @@ func TestHandleKey_CommandMenuOpen_TabAliasAcceptsCanonical(t *testing.T) {
 
 func TestHandleKey_CommandMenuOpen_TabAtLcpAcceptsHighlighted(t *testing.T) {
 	t.Parallel()
-	// "/re" matches /review, /restore, /redo; their longest common prefix
-	// is "/re" == input, so Tab can't extend the prefix. Instead of a
-	// (silent) bell it now completes the HIGHLIGHTED candidate — same as a
-	// single-candidate Tab — with ↑/↓ choosing which row. This was the
-	// canonical "Tab does nothing" complaint.
 	m := Model{input: textarea.New()}
 	m.input.SetValue("/re")
 	cmds := filterCommands(allCommands(), "/re")
@@ -588,10 +516,6 @@ func TestLongestCommonCandidatePrefix(t *testing.T) {
 
 func TestHandleKey_CommandMenuOpen_EscClearsInput(t *testing.T) {
 	t.Parallel()
-	// Esc on an open slash menu = "cancel this command entirely" —
-	// must clear the partial `/foo` text along with the menu. Earlier
-	// behaviour kept the input, which looked like submission residue
-	// from the user's point of view.
 	m := Model{input: textarea.New()}
 	m.input.SetValue("/he")
 	cmds := filterCommands(allCommands(), "/he")
@@ -615,11 +539,6 @@ func TestHandleKey_CommandMenuOpen_EscClearsInput(t *testing.T) {
 
 func TestHandleKey_SlashMenuEnter_HandsOffToModelPicker(t *testing.T) {
 	t.Parallel()
-	// User flow: type "/model" → slash menu opens with /model highlighted →
-	// press Enter. The expected result is that the model picker opens
-	// immediately (not on the NEXT keystroke). With Enter-dispatches
-	// behaviour, /model is dispatched directly: cmdModel opens its
-	// picker, the textarea resets, and pickerPurpose is set.
 	m := emptyModel()
 	m.opts.Model = "deepseek-v4-flash"
 	m.input.SetValue("/model")
@@ -647,10 +566,6 @@ func TestHandleKey_SlashMenuEnter_HandsOffToModelPicker(t *testing.T) {
 
 func TestUpdateCommandMenu_AutoOpensModelPickerOnSpace(t *testing.T) {
 	t.Parallel()
-	// Regression: when the user types "/model<space>" the model picker
-	// should auto-open. Before this fix, the slash menu closed (because
-	// it forbids spaces in args mode) and nothing replaced it — the
-	// user saw nothing until they hit Enter.
 	m := emptyModel()
 	m.opts.Model = "deepseek-flash"
 	m.input.SetValue("/model ")
@@ -666,7 +581,6 @@ func TestUpdateCommandMenu_AutoOpensModelPickerOnSpace(t *testing.T) {
 	if m.commandMenuOpen {
 		t.Error("slash menu should be closed when picker is open (mutually exclusive)")
 	}
-	// Current model preselected.
 	if m.modelPickerFiltered[m.modelPickerSelected].id != "deepseek-flash" {
 		t.Errorf("expected current model preselected, got %q",
 			m.modelPickerFiltered[m.modelPickerSelected].id)
@@ -695,10 +609,6 @@ func TestUpdateCommandMenu_ClosesAutoPickerOnBackspace(t *testing.T) {
 	}
 }
 
-// TestUpdateCommandMenu_SubcommandVerbPicker covers the generic
-// "/<cmd> <verb>" completion added for CLI-mirror commands. Typing
-// "/memory " must open a verb picker (purpose "subcmd:/memory") listing
-// the command's declared subcommands, with the slash menu closed.
 func TestUpdateCommandMenu_SubcommandVerbPicker(t *testing.T) {
 	t.Parallel()
 	m := emptyModel()
@@ -786,11 +696,6 @@ func TestUpdateCommandMenu_SubcommandClosesPastVerb(t *testing.T) {
 
 func TestCmdModel_NoArgsOpensPicker(t *testing.T) {
 	t.Parallel()
-	// /model with no args should open the picker for a curated provider
-	// (DeepSeek), with the current model preselected. Since the V4.1
-	// launch (2026-09-10) the curated DeepSeek list is a single row —
-	// every retired V4 id is server-routed to V4.1 Flash and billed at
-	// Flash prices, so rows for them would mislead.
 	m := &Model{}
 	m.opts.Model = "deepseek-flash"
 	m.opts.ProviderName = "" // DeepSeek
@@ -813,13 +718,6 @@ func TestCmdModel_NoArgsOpensPicker(t *testing.T) {
 	}
 }
 
-// TestCmdModel_LegacyReasonerNotInPicker pins the policy decision: the
-// picker lists only the live V4.1 id — the retired "deepseek-reasoner"
-// alias and the server-routed V4 ids must never (re)appear in the
-// curated list (see knownModelsForProvider). If someone re-adds one
-// this test fails on purpose. Direct-id use via /model <any-id>
-// remains available (covered elsewhere) — the picker curates, it does
-// not gate.
 func TestCmdModel_LegacyReasonerNotInPicker(t *testing.T) {
 	t.Parallel()
 	m := &Model{}
@@ -842,11 +740,8 @@ func TestCmdModel_LegacyReasonerNotInPicker(t *testing.T) {
 	}
 }
 
-// ---- Paste folding tests ----------------------------------------------
-
 func TestPasteFolding_FoldOnMultiLinePaste(t *testing.T) {
 	t.Parallel()
-	// Paste with lines exceeding textarea height should fold.
 	m := Model{input: textarea.New(), opts: Options{}}
 	m.input.SetHeight(3)
 	lines := "line1\nline2\nline3\nline4" // 4 lines > 3 height
@@ -866,7 +761,6 @@ func TestPasteFolding_FoldOnMultiLinePaste(t *testing.T) {
 
 func TestPasteFolding_NoFoldOnShortPaste(t *testing.T) {
 	t.Parallel()
-	// Paste with lines ≤ textarea height should NOT fold.
 	m := Model{input: textarea.New(), opts: Options{}}
 	m.input.SetHeight(3)
 	lines := "line1\nline2\nline3" // 3 lines ≤ 3 height
@@ -939,12 +833,6 @@ func TestPasteFolding_PlaceholderShowsLineCount(t *testing.T) {
 
 func TestPasteFolding_NoFoldOnNonPasteTyping(t *testing.T) {
 	t.Parallel()
-	// handlePasteFolding is ONLY called on paste events (tea.PasteMsg or
-	// the conhost CRLF-Enter guard). Verify a plain character key does NOT
-	// fold even if the textarea has >3 lines.
-	//
-	// We simulate this by calling handleKey with a plain character event
-	// after setting up multi-line content.
 	lines := "line1\nline2\nline3\nline4\nline5\nline6"
 	m := Model{input: textarea.New(), opts: Options{}}
 	m.input.SetValue(lines)
@@ -987,8 +875,6 @@ func TestPasteFolding_ExactThreshold(t *testing.T) {
 		}
 	})
 }
-
-// ---- Paste resolution on Enter ----------------------------------------
 
 func TestPasteFolding_StreamingEnterResolvesPaste(t *testing.T) {
 	t.Parallel()
@@ -1059,10 +945,6 @@ func TestPasteFolding_StreamingAltEnterResolvesPaste(t *testing.T) {
 
 func TestPasteFolding_StreamingEnterPasteNotEmptyOnEmptyTyping(t *testing.T) {
 	t.Parallel()
-	// Streaming + Enter with only the marker in the textarea (no extra
-	// typing) should produce a non-empty queuedText = the pasted content.
-	// Regression: the old empty-text check must not fire when the
-	// resolved value is the paste itself.
 	content := "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8"
 	m := streamingModel(t, "")
 	m.streaming = true
@@ -1218,7 +1100,6 @@ func TestCmdSetup_OpensProviderPicker(t *testing.T) {
 	if len(m.modelPickerFiltered) != 4 {
 		t.Errorf("expected 4 provider choices, got %d", len(m.modelPickerFiltered))
 	}
-	// DeepSeek should be preselected (provider id of "" defaults to DeepSeek).
 	if m.modelPickerFiltered[m.modelPickerSelected].id != "deepseek" {
 		t.Errorf("expected DeepSeek preselected, got %q",
 			m.modelPickerFiltered[m.modelPickerSelected].id)
@@ -1302,10 +1183,6 @@ func TestHandleKey_SetupKeyEntry_EscCancels(t *testing.T) {
 
 func TestHandleKey_SetupKeyEntry_EnterEmptyDoesNotSave(t *testing.T) {
 	t.Parallel()
-	// Pressing Enter with an empty key shouldn't save garbage to
-	// config — finishSetup returns a "cancelled" Println and clears
-	// state. We verify state-clear here; config side-effect-absence
-	// is covered structurally (empty key short-circuits before Save).
 	m := emptyModel()
 	m.setupKeyEntry = true
 	m.setupProvider = "deepseek"
@@ -1342,14 +1219,8 @@ func TestHandleKey_ModelPickerOpen_EscDismisses(t *testing.T) {
 	}
 }
 
-// TestHandleKey_EffortPicker_AutoOpened_EnterUsesPickerNotTyped covers
-// the behaviour where the auto-opened picker captures Enter. When the
-// user types "/effort high" while the picker is showing, pressing Enter
-// applies the picker's highlighted row — NOT the typed "high". The
-// textarea shows "/effort high" but Enter selects whatever row is
-// highlighted (e.g. "off" or "max"). This is the current behaviour for
-// all auto-open pickers (/model, /effort); the test documents it
-// so any future change to "Enter takes the typed value" is deliberate.
+// Pins current behaviour of auto-open pickers: Enter applies the highlighted
+// row, not the typed value.
 func TestHandleKey_EffortPicker_AutoOpened_EnterUsesPickerNotTyped(t *testing.T) {
 	t.Parallel()
 	m := Model{input: textarea.New()}
@@ -1401,7 +1272,6 @@ func TestHandleKey_EffortPicker_AutoOpened_EnterAppliesMaxWhenHighlighted(t *tes
 	if m2.modelPickerOpen {
 		t.Error("Enter should close the picker")
 	}
-	// Picker row "max" wins, not the typed "off".
 	if captured != "max" {
 		t.Errorf("SetEffort called with %q, want %q (picker row wins over typed text)", captured, "max")
 	}
@@ -1435,11 +1305,6 @@ func TestHandleKey_PathPickerOpen_EnterAcceptsHighlighted(t *testing.T) {
 
 func TestHandleKey_StreamingEnter_SlashCommandRunsImmediately(t *testing.T) {
 	t.Parallel()
-	// Regression: while streaming, typing "/help all" and pressing Enter
-	// must fire the slash command immediately — NOT stash "/help all"
-	// into queuedText and dispatch it as a user message when the turn
-	// ends. Slash commands are TUI-side, not LLM-bound. We use "all"
-	// to get the overlay directly (bare /help now opens a topic picker).
 	m := streamingModel(t, "/help all")
 
 	out, cmd := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -1510,13 +1375,11 @@ func TestShiftTab_CyclesModes(t *testing.T) {
 		t.Fatal("expected default Ask mode")
 	}
 
-	// Shift+Tab 1: Ask → Plan
 	m.cycleMode()
 	if !m.opts.Plan || m.opts.Yolo {
 		t.Errorf("after 1st cycle: want Plan, got Plan=%v Yolo=%v", m.opts.Plan, m.opts.Yolo)
 	}
 
-	// Shift+Tab 2: Plan → Yolo
 	m.cycleMode()
 	if !m.opts.Yolo || m.opts.Plan {
 		t.Errorf("after 2nd cycle: want Yolo, got Plan=%v Yolo=%v", m.opts.Plan, m.opts.Yolo)
@@ -1528,13 +1391,9 @@ func TestShiftTab_CyclesModes(t *testing.T) {
 		t.Errorf("after 3rd cycle: want Ask, got Plan=%v Yolo=%v", m.opts.Plan, m.opts.Yolo)
 	}
 
-	// Verify hooks were called with correct values.
-	// Plan: false→true (Ask→Plan), true→false (Plan→Yolo),
-	//       false→false (Yolo→Ask, no-op for symmetry with cmdYolo)
 	if len(planCalls) != 3 || planCalls[0] != true || planCalls[1] != false || planCalls[2] != false {
 		t.Errorf("planCalls = %v, want [true, false, false]", planCalls)
 	}
-	// Yolo: false→true (Plan→Yolo), true→false (Yolo→Ask)
 	if len(yoloCalls) != 2 || yoloCalls[0] != true || yoloCalls[1] != false {
 		t.Errorf("yoloCalls = %v, want [true, false]", yoloCalls)
 	}
@@ -1691,13 +1550,6 @@ func TestTruncateOneLine(t *testing.T) {
 	}
 }
 
-// --- /skill verb + name pickers -----------------------------------------
-//
-// The "auto-open on trailing space" pattern matches /model /effort
-// /review; these tests verify the new /skill branches follow the same
-// state-machine rules: open on `/skill `, narrow as you type, hand off
-// to the name picker on `use`, close once you compose past the name.
-
 func attachSkills(m *Model, names ...string) {
 	set := skill.NewSet()
 	for _, n := range names {
@@ -1837,11 +1689,6 @@ func TestUpdateCommandMenu_SkillNamePickerNoSkillsLoaded(t *testing.T) {
 
 func TestApplyModelChoice_SkillVerbInsertsAndHandsOffOnUse(t *testing.T) {
 	t.Parallel()
-	// Accepting `use` from the verb picker must (a) write `/skill use `
-	// into the textarea — the trailing space is what triggers the
-	// re-evaluation — and (b) immediately open the name picker on the
-	// same Update tick so the user doesn't see a dead "/skill use "
-	// with no dropdown.
 	m := emptyModel()
 	attachSkills(m, "dual-model", "go-test-runner")
 	// Simulate the state at the moment of accept.
@@ -1898,15 +1745,8 @@ func TestApplyModelChoice_SkillVerbNonUseClosesPicker(t *testing.T) {
 
 func TestApplyModelChoice_SkillNameInsertsWithTrailingSpace(t *testing.T) {
 	t.Parallel()
-	// Skill-name accept lands at "/skill use <name> " WITH a trailing
-	// space — cursor sits in the inline-task position so the user can
-	// immediately type a task. submit()'s TrimSpace still allows
-	// Enter-to-arm without the user manually removing the space.
-	//
-	// The trailing space ALSO prevents the prior bug where the next
-	// updateCommandMenu invocation re-opened the name picker on the
-	// just-accepted row (since `tail` now contains a space and routes
-	// to the "user past name" branch).
+	// The trailing space also stops updateCommandMenu from re-opening the name
+	// picker on the just-accepted row.
 	m := emptyModel()
 	attachSkills(m, "dual-model", "go-test-runner")
 	m.modelPickerFiltered = skillNameChoices(m.opts.Skills)
@@ -1934,13 +1774,6 @@ func pickerIDs(choices []modelChoice) []string {
 	}
 	return out
 }
-
-// --- ask_user picker ---------------------------------------------------
-//
-// The picker is the user-facing surface of the ask_user tool. These
-// tests exercise the key-handler state machine directly — without
-// firing up bubbletea — by setting m.pendingQuestion + selection
-// state and driving handleQuestionKey with synthetic KeyMsgs.
 
 // armQuestion attaches a pending Question to a fresh Model and
 // returns a reply channel so the test can read the Answer that the
@@ -2032,7 +1865,6 @@ func TestHandleQuestionKey_MultiSelectSpaceThenEnter(t *testing.T) {
 	}
 	m, reply := armQuestion(t, q)
 
-	// Space toggles row 0 (X) on.
 	updated, _ := m.handleQuestionKey(keySpace())
 	m2 := updated.(Model)
 	if !m2.pendingQuestionSelected[0] {
@@ -2130,10 +1962,6 @@ func TestHandleQuestionKey_FreeTextEscReturnsToChoices(t *testing.T) {
 }
 
 func TestHandleQuestionKey_MultiSelectOtherIsExclusive(t *testing.T) {
-	// Toggling Other while other rows are on must clear them, and
-	// vice versa: toggling a non-Other row while Other is on must
-	// clear Other. Otherwise we'd produce nonsensical answers like
-	// "ids=[a] AND free_text='...'" which the schema forbids.
 	q := askuser.Question{
 		Question:    "Pick",
 		MultiSelect: true,
@@ -2144,7 +1972,6 @@ func TestHandleQuestionKey_MultiSelectOtherIsExclusive(t *testing.T) {
 
 	// Pre-select a + b.
 	m.pendingQuestionSelected = map[int]bool{0: true, 1: true}
-	// Cursor to Other; toggle it on.
 	m.pendingQuestionCursor = otherIdx
 	updated, _ := m.handleQuestionKey(keySpace())
 	m2 := updated.(Model)
@@ -2192,13 +2019,6 @@ func TestHandleQuestionKey_CursorBoundsClamped(t *testing.T) {
 	}
 }
 
-// --- Plan substate event handlers (P4 of feature-plan-mode) -------
-
-// TestApplyAgentEvent_PlanProposalApproved verifies that the propose
-// tool's "user approved" signal flips the TUI into plan-execute
-// substate and notifies the host (cmd/seek) so it can switch the
-// permission policy from ModePlan to ModeAsk. The host wiring itself
-// lives in cmd/seek; this test only pins the TUI's contract.
 func TestApplyAgentEvent_PlanProposalApproved(t *testing.T) {
 	t.Parallel()
 	m := emptyModel()
@@ -2223,11 +2043,6 @@ func TestApplyAgentEvent_PlanProposalApproved(t *testing.T) {
 	}
 }
 
-// TestApplyAgentEvent_PlanProposalAdjustRequested verifies the
-// "adjust" path: substate snaps back to analyze (in case it was
-// somehow on execute), Plan stays on, and the optional free-text
-// feedback gets surfaced in the scrollback line so the user can see
-// what their picker selection conveyed.
 func TestApplyAgentEvent_PlanProposalAdjustRequested(t *testing.T) {
 	t.Parallel()
 	m := emptyModel()
@@ -2273,10 +2088,6 @@ func TestApplyAgentEvent_PlanProposalAdjustRequested_NoFeedback(t *testing.T) {
 	}
 }
 
-// TestApplyAgentEvent_PlanProposalCancelled verifies that cancellation
-// from inside the propose picker is equivalent to /plan off: Plan
-// flips to false, substate clears, and the host is notified via
-// SetPlan (not SetPlanSubstate — full exit, not substate change).
 func TestApplyAgentEvent_PlanProposalCancelled(t *testing.T) {
 	t.Parallel()
 	m := emptyModel()
@@ -2308,11 +2119,6 @@ func TestApplyAgentEvent_PlanProposalCancelled(t *testing.T) {
 	}
 }
 
-// TestApplyAgentEvent_PlanProposalApproved_NilHostCallbackSafe pins
-// that the TUI updates its local state even when the host (cmd/seek)
-// hasn't wired the SetPlanSubstate callback. The status bar should
-// still reflect the new substate; only the permission-policy
-// side-effect is lost (which is the host's responsibility anyway).
 func TestApplyAgentEvent_PlanProposalApproved_NilHostCallbackSafe(t *testing.T) {
 	t.Parallel()
 	m := emptyModel()

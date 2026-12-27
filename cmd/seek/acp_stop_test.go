@@ -15,13 +15,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/retry"
 )
 
-// acp_stop_test.go — the fixture states for structured turn termination
-// (c_vfgeam ③): normal / truncated / cancelled are the card's required
-// three, timeout and internal-error pin the remaining enum values. Each
-// fixture drives the REAL acpBackend.Prompt (agent + deepseek client)
-// against a canned SSE upstream and asserts exactly one _seek_turn_stop
-// frame, its classification, and the spec-side session/prompt response.
-
 // stopTestBackend wires an acpBackend to an agent whose upstream is the
 // given SSE server. store/sess stay nil (saveTurn no-ops — persistence
 // is not what these fixtures assert).
@@ -115,10 +108,6 @@ func TestACPBackend_Prompt_TerminationFixtures(t *testing.T) {
 			wantResp:  acp.StopEndTurn,
 		},
 		{
-			// The c_4ap2ra killer: upstream ends the stream with
-			// finish_reason=length (opencode lane's truncation family).
-			// The turn COMPLETED — partial answer delivered — so the
-			// client must see max_tokens, not a generic failure.
 			name: "length truncation",
 			serve: func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
@@ -156,11 +145,8 @@ func TestACPBackend_Prompt_TerminationFixtures(t *testing.T) {
 			wantResp:  acp.StopCancelled,
 		},
 		{
-			// A driver-imposed deadline runs out while the upstream
-			// stalls — the in-process analogue of the silent death
-			// (the 5-minute provider HTTP Timeout lands the same
-			// shape). Response answers cancelled (the spec enum has no
-			// timeout value); the frame names silent_timeout.
+			// Response answers cancelled (the spec enum has no timeout value);
+			// the frame names silent_timeout.
 			name: "deadline timeout",
 			serve: func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
@@ -177,10 +163,6 @@ func TestACPBackend_Prompt_TerminationFixtures(t *testing.T) {
 			wantResp:  acp.StopCancelled,
 		},
 		{
-			// Round-level cumulative token bound: turn 1 spends 13 tokens
-			// against a 10-token budget → the loop stops at the turn
-			// boundary. The frame carries the lexical truth (token_budget);
-			// the spec response enum answers max_tokens.
 			name: "token budget",
 			serve: func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
@@ -217,13 +199,6 @@ func TestACPBackend_Prompt_TerminationFixtures(t *testing.T) {
 			wantResp:     acp.StopCancelled,
 		},
 		{
-			// Round-level turn bound exhausted: every iteration ends in a
-			// tool round, so the loop falls off MaxTurns without a final
-			// answer. The frame names the bound (max_turns), the spec
-			// response answers max_turn_requests, and a visible notice
-			// chunk precedes the frame so a client that folds every
-			// non-cancelled stopReason into "turn completed" still shows
-			// the human why it stopped.
 			name: "max turns",
 			serve: func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
@@ -325,13 +300,6 @@ func TestACPBackend_Prompt_EmptyPromptTerminates(t *testing.T) {
 	}
 }
 
-// TestACPBackend_Prompt_MaxTurnsNoticePrecedesFrame: the max_turns stop
-// carries one visible notice (agent_message_chunk with its own messageId,
-// rendered as a separate assistant message by clients that ignore the
-// _seek_turn_stop extension) placed after the last tool update and BEFORE
-// the termination frame — the frame stays the final update ahead of the
-// response. The notice says which bound was hit and that the next prompt
-// continues.
 func TestACPBackend_Prompt_MaxTurnsNoticePrecedesFrame(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

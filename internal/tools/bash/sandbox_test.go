@@ -12,10 +12,6 @@ import (
 	"github.com/whyiyhw/seek/internal/sandbox"
 )
 
-// A bash tool with WithSandbox must confine writes to the allowed dirs —
-// a write outside is kernel-denied (the write that powers autopilot's
-// "can't escape the repo" guarantee). Real seatbelt on macOS, real
-// Landlock via the trampoline (main_test.go's TestMain) on Linux.
 func TestBash_WithSandbox_ConfinesWrites(t *testing.T) {
 	if !sandbox.Available() {
 		t.Skip("OS sandbox unavailable on this host")
@@ -60,7 +56,6 @@ func TestBash_WithSandbox_ConfinesWrites(t *testing.T) {
 		t.Fatalf("/dev/null must stay writable inside the sandbox: %s", devnull)
 	}
 
-	// Write outside is denied by the sandbox (non-zero exit, no file).
 	out2, _ := run(t, tool, Args{Command: "echo no > " + filepath.Join(denied, "f")})
 	if strings.Contains(out2, "exit=0") {
 		t.Fatalf("write outside writable dirs should be denied: %s", out2)
@@ -78,15 +73,6 @@ func TestBash_NoSandbox_Unchanged(t *testing.T) {
 	}
 }
 
-// TestBash_YoloSandboxGate_ConfinesYoloLane is card c_5hdekz's acceptance
-// (①): with `sandbox.enabled`, a YOLO-lane bash cannot write outside its
-// project root, while writes inside it still work — and flipping the
-// preference out of yolo (what `sandbox.enabled` off means for this lane)
-// lets the SAME command through, so the switch is provably consulted rather
-// than a hardcoded boundary moved somewhere else.
-//
-// Real kernel enforcement, both platforms: seatbelt on macOS, Landlock via
-// the re-exec trampoline on Linux (main_test.go's TestMain is the host hook).
 // The forbidden path is anchored under $HOME (not the system temp dir, which
 // both backends always allow) so the "denied" attempt is genuinely outside.
 func TestBash_YoloSandboxGate_ConfinesYoloLane(t *testing.T) {
@@ -118,10 +104,9 @@ func TestBash_YoloSandboxGate_ConfinesYoloLane(t *testing.T) {
 	}
 	tool := New(p).WithSandboxGate(YoloSandboxGate(p))
 
-	// Yolo + sandbox on: write INSIDE the project succeeds. (The assertions
-	// below key off `(exit=N` and the filesystem, never off a string the
-	// command itself printed — the result header echoes the command text, so
-	// a sentinel word would match the echo and prove nothing.)
+	// (The assertions below key off `(exit=N` and the filesystem, never off a
+	// string the command itself printed — the result header echoes the command
+	// text, so a sentinel word would match the echo and prove nothing.)
 	out, err := run(t, tool, Args{Command: "echo ok > ./in.txt"})
 	if err != nil {
 		t.Fatalf("inside write must not error: %v", err)
@@ -143,11 +128,6 @@ func TestBash_YoloSandboxGate_ConfinesYoloLane(t *testing.T) {
 		t.Fatal("outside.txt must not exist — the jail let the write through")
 	}
 
-	// Sandbox off (`"sandbox": {"enabled": false}`, or no section at all):
-	// cmd/seek wires no gate, so the SAME tool shape runs unconfined and the
-	// same command lands. This is the second half of the card's acceptance —
-	// "关掉后两者都成功". (The LIVE-preference half of the gate, /yolo typed
-	// mid-session, is pinned separately in sandboxgate_test.go.)
 	ungated := New(p)
 	if out, err := run(t, ungated, Args{Command: "touch ../outside.txt"}); err != nil {
 		t.Fatalf("ungated touch errored: %v", err)
@@ -163,14 +143,6 @@ func TestBash_YoloSandboxGate_ConfinesYoloLane(t *testing.T) {
 	}
 }
 
-// TestBash_SandboxDenial_IsAttributed closes the loop that the unit
-// tests in sandboxhint_test.go cannot: it drives a REAL seatbelt denial
-// and asserts the resulting output carries the attribution hint.
-//
-// The signatures in denialSignatures() are a claim about what the kernel
-// and shell actually print. Only a real denial can validate that claim —
-// if macOS ever changes the errno text, this test fails and the hint
-// stops silently working instead of silently lying.
 func TestBash_SandboxDenial_IsAttributed(t *testing.T) {
 	if !sandbox.Available() {
 		t.Skip("OS sandbox unavailable on this host")

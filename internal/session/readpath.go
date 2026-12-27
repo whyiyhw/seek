@@ -1,17 +1,5 @@
-// Lock-free, page-shaped read paths over the session JSONL store —
-// the W4.2 asset-plane readers (feature-web-frontend §3.3 caveat).
-//
-// The serve process sharing these files with the seek subprocess
-// writing them is TWO processes: no mutex crosses that line, so these
-// readers take no locks at all — plain open + line scan. Safety is
-// line-level: the writer's on-disk contract (one JSON object per
-// '\n'-terminated line, header first, history never rewritten — see
-// the package comment) means a reader can only ever observe (a) whole
-// earlier lines, (b) a torn trailing chunk mid-append. (b) is skipped;
-// the next read sees the finished line. seek's Save is tmp+rename
-// atomic, which is strictly friendlier than that — but the reader
-// deliberately does not rely on it, so a future true-append write path
-// stays drop-in.
+// The writing seek subprocess is a separate process, so these readers take no
+// locks; a torn trailing line mid-append is skipped.
 
 package session
 
@@ -27,10 +15,8 @@ import (
 	"strings"
 )
 
-// NewStoreAt returns a Store rooted at an explicit directory (created
-// if missing). The *At shape follows controlplane.OpenBindingStoreAt:
-// embedders and tests inject a concrete root while production resolves
-// the env ladder in NewStore.
+// NewStoreAt returns a Store rooted at an explicit directory (created if
+// missing).
 func NewStoreAt(dir string) (*Store, error) {
 	if dir == "" {
 		return nil, errors.New("session: NewStoreAt empty dir")
@@ -55,13 +41,10 @@ func (s *Store) path(id string) (string, error) {
 	return filepath.Join(s.dir, id+".jsonl"), nil
 }
 
-// LoadHeader reads only line 1 (the header object) of session id's
-// JSONL; Messages stay nil. The cheap metadata read behind asset-plane
-// session/get: the whole file may be mid-append by another process,
-// but the header line predates every message append, so a torn tail
-// never reaches this reader. A legacy v1 body (messages inline in the
-// single JSON object) is nil-ed defensively — callers get header
-// fields only, same as the JSONL shape.
+// LoadHeader reads only line 1 (the header object) of session id's JSONL;
+// Messages stay nil. The cheap metadata read behind asset-plane session/get:
+// the whole file may be mid-append by another process, but the header line
+// predates every message append, so a torn tail never reaches this reader.
 func (s *Store) LoadHeader(id string) (*Session, error) {
 	path, err := s.path(id)
 	if err != nil {
@@ -80,24 +63,19 @@ func (s *Store) LoadHeader(id string) (*Session, error) {
 	return &sess, nil
 }
 
-// ReadMessagesPage returns up to limit messages of session id starting
-// at message index offset (message 0 is file line 2), as raw JSON —
-// bytes verbatim from the file, unknown fields included — plus whether
-// at least one more complete message exists past the returned page.
-// Together with a cursor of "offset just past the returned page" this
-// is a pagination stable under appends: line offsets never shift when
-// lines are only added.
+// ReadMessagesPage returns up to limit messages of session id starting at
+// message index offset (message 0 is file line 2), as raw JSON — bytes
+// verbatim from the file, unknown fields included — plus whether at least one
+// more complete message exists past the returned page. Together with a cursor
+// of "offset just past the returned page" this is a pagination stable under
+// appends: line offsets never shift when lines are only added.
 //
-// Tail semantics (the §3.3 caveat, made concrete): a trailing chunk
-// WITHOUT '\n' is an append in progress — skipped unless its bytes
-// already form complete JSON (a write torn exactly after the closing
-// brace is a whole message; including it now and after the '\n'
-// arrives gives the same index, so either choice is stable). A
-// COMPLETE line that is not valid JSON is corruption and errors, the
-// same posture as Load. Blank lines are skipped (Load's decoder skips
-// inter-value whitespace too). v2+ JSONL only: a legacy v1 single-JSON
-// session has no message lines and reads as empty (v1 files carry a
-// .json extension and never surface through List by id).
+// Tail semantics (the §3.3 caveat, made concrete): a trailing chunk WITHOUT
+// '\n' is an append in progress — skipped unless its bytes already form
+// complete JSON (a write torn exactly after the closing brace is a whole
+// message; including it now and after the '\n' arrives gives the same index,
+// so either choice is stable). A COMPLETE line that is not valid JSON is
+// corruption and errors, the same posture as Load.
 func (s *Store) ReadMessagesPage(id string, offset, limit int) ([]json.RawMessage, bool, error) {
 	if offset < 0 || limit <= 0 {
 		return nil, false, fmt.Errorf("session: ReadMessagesPage offset=%d limit=%d: want offset>=0, limit>0", offset, limit)

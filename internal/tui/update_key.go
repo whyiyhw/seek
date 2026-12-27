@@ -14,23 +14,13 @@ import (
 	"github.com/whyiyhw/seek/internal/uitrace"
 )
 
-// beepCmd emits a terminal bell (BEL, \a). Written to os.Stderr so it
-// bypasses bubbletea's render buffer — most terminals beep on the byte
-// regardless of alt-screen / cursor state. Used by Tab completion
-// when there's no match (PRD docs/prd/archive/feature-tui-ergonomics.md §3.3).
-//
-// Best-effort: terminals with bell muted or VT-bell-disabled will see
-// nothing, which is fine; the rest of the UI doesn't depend on this
-// signal landing.
+// Written to os.Stderr so it bypasses bubbletea's render buffer — most
+// terminals beep on the byte regardless of alt-screen / cursor state.
 var beepCmd tea.Cmd = func() tea.Msg {
 	fmt.Fprint(os.Stderr, "\a")
 	return nil
 }
 
-// defaultKeymapFallback is used when Options.Keymap is nil — e.g.
-// in unit tests that construct a Model directly. cmd/seek/main.go
-// always passes a fully-resolved keymap, so production never hits
-// this path. Cheap: package init builds the table once.
 var defaultKeymapFallback = keymap.NewDefault()
 
 // keymap returns the active KeyMap for this Model. Always non-nil so
@@ -43,17 +33,12 @@ func (m Model) keymap() *keymap.KeyMap {
 }
 
 func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	// Help overlay: dismiss on any key. The overlay is purely
-	// informational and blocks the view until dismissed. Esc and q
-	// are the advertised dismiss keys; any other key also dismisses
-	// so the user doesn't feel stuck.
 	if m.helpOverlayOpen {
 		m.helpOverlayOpen = false
 		m.helpContent = ""
 		// The interrupt action (default ctrl+c) must quit even with the
-		// overlay open — the help text itself advertises "ctrl+c → quit
-		// seek", and swallowing it would make the user press it twice.
-		// Resolved through keymap so user rebinds (e.g. ctrl+q) still work.
+		// overlay open — the help text itself advertises "ctrl+c → quit seek",
+		// and swallowing it would make the user press it twice.
 		if m.keymap().Resolve(msg) == keymap.ActionInterrupt {
 			(&m).persistSession()
 			return m, tea.Quit
@@ -68,22 +53,14 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.handleApprovalKey(msg)
 	}
 
-	// v2 multi-question batch picker is checked BEFORE the single-
-	// question path — and that order is load-bearing. handleBatchKey
-	// installs a TRANSIENT faux m.pendingQuestion for the active
-	// question on every keypress and can leave it set between keys
-	// (e.g. after an arrow-key nav that didn't complete an answer). If
-	// the single-question branch ran first, that leaked faux request
-	// would capture the next key and route it to handleQuestionKey,
-	// whose completion sends to an orphaned channel — silently dropping
-	// the answer. That was the "only the first option works" bug: the
-	// first option completes inside one handleBatchKey call, but any
-	// option reached via ↓ first leaked pendingQuestion and lost the
-	// follow-up Enter. Batch-first makes an active batch authoritative
-	// regardless of any leaked pendingQuestion. The batch handler
-	// delegates to the same per-question key logic as v1 — the cursor /
-	// selected / freeText state is shared — and advances
-	// pendingBatchIdx when each question completes.
+	// v2 multi-question batch picker is checked BEFORE the single-question
+	// path — and that order is load-bearing. handleBatchKey installs a
+	// TRANSIENT faux m.pendingQuestion for the active question on every
+	// keypress and can leave it set between keys (e.g. after an arrow-key nav
+	// that didn't complete an answer). If the single-question branch ran
+	// first, that leaked faux request would capture the next key and route it
+	// to handleQuestionKey, whose completion sends to an orphaned channel —
+	// silently dropping the answer.
 	if m.pendingBatch != nil {
 		return m.handleBatchKey(msg)
 	}
@@ -101,10 +78,6 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.handleDistillKey(msg)
 	}
 
-	// Skill review modal — same all-keys grab, one at a time after the
-	// M review (or instead of it, when M found nothing). Checked after
-	// the M review because the two modals are mutually exclusive by
-	// construction (whichever opens second queues behind pending*).
 	if m.skillReviewOpen {
 		return m.handleSkillDistillKey(msg)
 	}
@@ -118,11 +91,8 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.applyPathCompletion()
 			return m, nil
 		case "enter":
-			// Picker open with results: Enter accepts the highlighted
-			// path, same as Tab. Two Enters total reach a "submit with
-			// path inserted" outcome (accept → submit), matching IDE
-			// convention. With zero results we fall through so the user
-			// can still submit / queue plain text starting with @.
+			// With zero results we fall through so the user can still submit /
+			// queue plain text starting with @.
 			if len(m.pathPicker.filtered) > 0 {
 				m.applyPathCompletion()
 				return m, nil
@@ -153,11 +123,6 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.commandMenuOpen {
 		switch msg.String() {
 		case "tab":
-			// Tab completion semantics — readline / bash / fish style
-			// (refined from the M9.5 PRD §3.3 design after dogfood
-			// feedback that "Tab does nothing visible on ambiguous
-			// prefix" felt broken):
-			//
 			//   exact-name match (any alias) → accept that command
 			//                                  (+ trailing space). Handles
 			//                                  /skill when /skills also
@@ -186,9 +151,6 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			//                                  it still differs from Enter,
 			//                                  which RUNS the command now vs
 			//                                  Tab staging it for args.)
-			//
-			// Enter on the menu still dispatches the highlighted command
-			// directly (fast `/h` + Enter → /help flow).
 			input := m.input.Value()
 			// Exact-name match wins over LCP — user typed the full
 			// canonical name (or an alias), accept this command.
@@ -218,24 +180,15 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.commandMenuOpen = false
 				m.commandMenuFiltered = nil
 				m.commandMenuSelected = 0
-				// Accepting a command that takes args (e.g. /model)
-				// should immediately hand off to its argument picker.
-				// updateCommandMenu's state machine reads the new
-				// textarea value and opens the model picker when it
-				// sees "/model<space>" — without this call the user
-				// gets a stuck "/model " with no candidates until
-				// the next keystroke.
+				// updateCommandMenu's state machine reads the new textarea
+				// value and opens the model picker when it sees
+				// "/model<space>" — without this call the user gets a stuck
+				// "/model " with no candidates until the next keystroke.
 				m.updateCommandMenu()
 				return m, nil
 			default:
 				lcp := longestCommonCandidatePrefix(m.commandMenuFiltered)
 				if lcp == "" || lcp == input {
-					// Prefix is already at the unambiguous max — Tab can't
-					// extend it. Rather than ring an (often silent) bell,
-					// complete the highlighted row, exactly like a single-
-					// candidate Tab; ↑/↓ chooses which one. Keeps Tab
-					// meaning "complete" (Enter still means "run now") while
-					// guaranteeing Tab always does something visible.
 					name := m.commandMenuFiltered[m.commandMenuSelected].names[0]
 					m.input.SetValue(name + " ")
 					m.commandMenuOpen = false
@@ -251,12 +204,6 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 		case "enter":
-			// Menu open with candidates: Enter dispatches the highlighted
-			// command immediately — typing "/h" + Enter fires /help. This
-			// matches user expectation: pressing Enter while a candidate
-			// is visibly selected is "submit this thing", not "stage it
-			// for editing". Tab still does accept-and-add-space when the
-			// user actually wants to edit args (e.g. "/model gpt-4").
 			// Zero candidates (user typed "/xxxxx") → fall through so the
 			// literal text can be queued/submitted.
 			if len(m.commandMenuFiltered) > 0 {
@@ -281,14 +228,6 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case "esc":
-			// Menu open & not streaming: Esc = "cancel this slash
-			// command entirely" — clears the partial `/foo` text along
-			// with the menu. Previous behaviour kept the input contents
-			// (the assumption being "user might want to keep typing a
-			// literal /path/..."), but in practice users hit Esc to
-			// abort the command intent, not to repurpose the leading `/`
-			// as plain text; the leftover `/` then looked like residue
-			// after submission.
 			m.commandMenuOpen = false
 			m.commandMenuFiltered = nil
 			m.commandMenuSelected = 0
@@ -300,25 +239,8 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		// then refreshes the filter via updateCommandMenu).
 	}
 
-	// Model / setup picker. Same key vocabulary as the slash menu /
-	// path picker: Tab + Enter accept, Up/Down navigate, Esc dismisses.
-	//
-	// Two opening paths affect what other keys do:
-	//
-	//   - /setup picker: fully modal. The textarea is empty (cmdSetup
-	//     opens a fresh picker on a clean input), there's nothing for
-	//     stray characters to mean.
-	//   - /model picker auto-opened from "/model " in updateCommandMenu:
-	//     the textarea still holds "/model ..." and the user might want
-	//     to back out (Backspace deletes the space → picker closes via
-	//     updateCommandMenu's "stale picker" branch → slash menu reopens)
-	//     OR type a freeform model id (characters flow through; once
-	//     the input no longer starts with "/model ", the picker also
-	//     auto-closes).
-	//
-	// So Backspace and printable characters fall through to the
-	// textarea when purpose=="model"; for purpose=="setup-provider"
-	// (and any future modal picker) we swallow them to stay modal.
+	// Backspace and printable characters fall through to the textarea when
+	// purpose=="model"; every other picker swallows them to stay modal.
 	if m.modelPickerOpen {
 		switch msg.String() {
 		case "tab", "enter":
@@ -344,13 +266,12 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.pickerPurpose = ""
 			return m, nil
 		}
-		// Auto-opened pickers (/model, /effort, /review, /skill, /skill use, /help with trailing space):
-		// Backspace + printable chars fall through so the user can keep
-		// editing the textarea (backspace the space to dismiss, or type
-		// a full id to bypass the picker). Modal pickers (e.g. /setup,
-		// or Enter-opened with empty input) swallow all other keys.
-		// Backspace on an already-empty input is a harmless no-op, so
-		// it's safe to allow unconditionally.
+		// Auto-opened pickers (/model, /effort, /review, /skill, /skill use,
+		// /help with trailing space): Backspace + printable chars fall through
+		// so the user can keep editing the textarea (backspace the space to
+		// dismiss, or type a full id to bypass the picker). Modal pickers
+		// (e.g. /setup, or Enter-opened with empty input) swallow all other
+		// keys.
 		autoOpened := strings.HasPrefix(m.pickerPurpose, subcmdPurposePrefix)
 		switch m.pickerPurpose {
 		case "model", "effort", "review", "skill-verb", "skill-name", "help-topic":
@@ -372,10 +293,6 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// Inline mode: PgUp/PgDn/Home/End and the mouse wheel all go to
 	// the terminal's native scrollback. We no longer intercept them.
 
-	// v4 柱 D suggested-reply: Tab accepts the pending prediction when
-	// no picker / menu wants Tab for its own purpose AND the input box
-	// is empty (Tab on non-empty input is the textarea-native "insert
-	// tab char" / focus-jump). PRD docs/prd/archive/feature-suggested-reply.md §4.4.
 	if msg.Code == tea.KeyTab &&
 		m.suggestedReply != "" &&
 		m.suggestedReplyValid &&
@@ -388,11 +305,6 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// Action-based dispatch. The keymap layer (internal/keymap) translates
-	// raw bubbletea key events into named, user-rebindable Actions. The
-	// switch below dispatches by Action; only the very-special cases
-	// (CRLF-paste insertion, picker key vocabulary) still inspect
-	// msg.Code directly. PRD docs/prd/archive/feature-tui-ergonomics.md §4.
 	action := m.keymap().Resolve(msg)
 	switch action {
 	case keymap.ActionInterrupt:
@@ -400,10 +312,6 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 
 	case keymap.ActionCancel:
-		// v4 柱 D: Esc hides any active suggestion placeholder. Text
-		// itself stays on the assistant message — the user dismissed
-		// the suggestion UI but session persistence + calibration
-		// signal continue to function. PRD §4.4.
 		m.suggestedReplyValid = false
 		// Cancel in review branch-entry mode cancels without action.
 		// Checked BEFORE the streaming branch so a streaming user
@@ -429,10 +337,6 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if m.opts.RevokePlanPreApproval != nil {
 				m.opts.RevokePlanPreApproval()
 			}
-			// "Cancel stops everything" — clear steer, but restore
-			// queued text into the textarea so the user can edit
-			// and re-submit (the textarea was already cleared on
-			// submit, so this doesn't overwrite anything).
 			if m.queuedText != "" {
 				m.input.SetValue(m.queuedText)
 				m.queuedText = ""
@@ -457,11 +361,10 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case keymap.ActionSubmit, keymap.ActionSteer:
-		// Windows/conhost paste without bracketed mode: each CRLF line
-		// ends with \r which bubbletea maps to Enter. Insert newline
-		// instead of submitting when Enter arrives right after characters.
-		// Tied to raw msg.Code — this is a raw-input concern that
-		// outlives user rebindings of the submit action.
+		// Windows/conhost paste without bracketed mode: each CRLF line ends
+		// with \r which bubbletea maps to Enter. Tied to raw msg.Code — this
+		// is a raw-input concern that outlives user rebindings of the submit
+		// action.
 		if msg.Code == tea.KeyEnter && m.enterInsertsNewlineDuringPaste() {
 			m.input.InsertString("\n")
 			m = m.handlePasteFolding()
@@ -480,12 +383,6 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if branch == "" {
 				return m, (&m).appendHistory(styleErr.Render("review: no branch name entered"))
 			}
-			// Re-dispatch through dispatchCommand so the existing
-			// arg-handling path is reused. Rebuild the /code-review
-			// invocation from the effort+flags stashed when the picker
-			// opened, so a "type a branch name" pick keeps the original
-			// /code-review high --fix (etc.) rather than resetting to
-			// the medium /review default.
 			effort := m.reviewEffort
 			if effort == "" {
 				effort = "quick"
@@ -503,10 +400,6 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, cmd
 		}
-		// Setup key-entry mode: submit saves the typed key to config
-		// and exits setup. Comes BEFORE the streaming branch because
-		// /setup can't be opened while streaming (slash menu is
-		// closed during streams), so there's no ambiguity.
 		if m.setupKeyEntry {
 			(&m).resolvePasteInInput()
 			key := strings.TrimSpace(m.input.Value())
@@ -514,13 +407,12 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			cmd := m.finishSetup(key)
 			return m, cmd
 		}
-		// Streaming branch: submit = queue, steer = interrupt+steer.
-		// Ctrl+J inserts a newline — the textarea has InsertNewline
-		// bound to "ctrl+j" (model.go:626), so the key falls through
-		// to m.input.Update(msg) at the end of handleKey and the
-		// textarea handles it natively. (Ctrl+Enter only newlines on
-		// Unix, where it arrives as \n = KeyCtrlJ; on Windows it is
-		// collapsed to plain Enter and submits.)
+		// Ctrl+J inserts a newline — the textarea has InsertNewline bound to
+		// "ctrl+j" (model.go:626), so the key falls through to
+		// m.input.Update(msg) at the end of handleKey and the textarea handles
+		// it natively. (Ctrl+Enter only newlines on Unix, where it arrives as
+		// \n = KeyCtrlJ; on Windows it is collapsed to plain Enter and
+		// submits.)
 		if m.streaming {
 			(&m).resolvePasteInInput()
 			text := strings.TrimSpace(m.input.Value())
@@ -551,13 +443,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.input.Reset()
-			// Slash commands are TUI-side, not bound for the agent.
-			// Execute immediately rather than queueing/steering —
-			// otherwise "/help" while streaming would arrive as the
-			// next user message to the model instead of opening the
-			// overlay. Commands that genuinely shouldn't run mid-
-			// stream (/branch, /compact, /new) already self-reject
-			// with a "wait for the current turn to finish" notice.
+			// Execute immediately rather than queueing/steering — otherwise
+			// "/help" while streaming would arrive as the next user message to
+			// the model instead of opening the overlay.
 			if handled, cmd := dispatchCommand(&m, text); handled {
 				return m, cmd
 			}
@@ -580,10 +468,6 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 					return m, (&m).appendHistory(styleMuted.Render(
 						"  " + i18n.T("view.queue.injected") + truncateOneLine(text, 60)))
 				}
-				// Fallback: stash text; streamEndMsg auto-submits when the
-				// agent loop reaches its natural end (not userCanceled).
-				// Second submit during the same stream replaces — last
-				// thing you said is what you meant.
 				m.queuedText = text
 				m.traceEvent(uitrace.EventQueue, "", len(text))
 			}
@@ -630,10 +514,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 
 	case keymap.ActionToggleHelp:
-		// Open the help overlay only when the textarea is empty —
-		// otherwise the key (default '?') is a literal character
-		// the user is typing into a prompt. Fall through on
-		// non-empty so the textarea receives it.
+		// Open the help overlay only when the textarea is empty — otherwise
+		// the key (default '?') is a literal character the user is typing into
+		// a prompt.
 		if m.input.Value() == "" {
 			cmdHelp(&m, "")
 			return m, nil
@@ -643,23 +526,19 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// Bracketed terminal paste is handled as a dedicated tea.PasteMsg in
 	// Update (update.go) — v2 no longer folds paste into key events.
 
-	// Ctrl+V reads the OS clipboard directly. The bubbles textarea Paste
-	// cmd returns an unexported pasteMsg that our Update switch never
-	// forwarded — intercept here so Windows Ctrl+V gets the full body.
+	// Ctrl+Shift+V is bound too because Windows terminals EAT one of the two
+	// by default and pass the other through: Windows Terminal binds plain
+	// Ctrl+V to its own text paste (the keypress never reaches us), while
+	// conhost with "Use Ctrl+Shift+C/V as Copy/Paste" checked intercepts
+	// Ctrl+Shift+V instead. Binding both leaves the image grab reachable on a
+	// stock terminal with zero configuration — and the KEY, not the terminal's
+	// paste event, is the only path that can reach the bitmap: a
+	// terminal-level paste of an image-only clipboard injects nothing at all
+	// (paste carries UTF-8 text only).
 	//
-	// Ctrl+Shift+V is bound too because Windows terminals EAT one of the
-	// two by default and pass the other through: Windows Terminal binds
-	// plain Ctrl+V to its own text paste (the keypress never reaches us),
-	// while conhost with "Use Ctrl+Shift+C/V as Copy/Paste" checked
-	// intercepts Ctrl+Shift+V instead. Binding both leaves the image grab
-	// reachable on a stock terminal with zero configuration — and the
-	// KEY, not the terminal's paste event, is the only path that can
-	// reach the bitmap: a terminal-level paste of an image-only clipboard
-	// injects nothing at all (paste carries UTF-8 text only).
-	//
-	// The ctrl+shift match is case-insensitive because Windows console
-	// input capitalises the rune under Shift: the same physical chord can
-	// arrive as Code 'v' or 'V' ("ctrl+shift+v" / "ctrl+shift+V").
+	// The ctrl+shift match is case-insensitive because Windows console input
+	// capitalises the rune under Shift: the same physical chord can arrive as
+	// Code 'v' or 'V' ("ctrl+shift+v" / "ctrl+shift+V").
 	if s := msg.String(); s == "ctrl+v" || strings.EqualFold(s, "ctrl+shift+v") {
 		if pasted, ok := m.tryClipboardPaste(); ok {
 			m = pasted
@@ -694,14 +573,6 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 
-	// Everything else: feed the textarea. The completion affordances (/
-	// menu and @ path picker) are pure display — keep them live during
-	// streaming too, since a queued/steered message routinely references
-	// files ("also look at @internal/server.go") or invokes a TUI-side
-	// slash command ("/help" to peek at bindings without stopping the
-	// agent). Commands that genuinely don't apply mid-stream (/branch,
-	// /compact, /new, …) self-reject at dispatch time with their own
-	// "wait for the current turn to finish" notice.
 	if len(msg.Text) > 0 {
 		m.lastInputRunesAt = time.Now()
 	}
@@ -776,13 +647,8 @@ func (m *Model) modeLabel() string {
 	}
 }
 
-// tryHistoryUp moves backwards through the prompt history. Returns
-// true if the input was updated (so the caller skips forwarding the
-// key to the textarea), false to fall through to normal cursor-up.
-//
-// Eligibility: textarea empty OR we're already in history-nav mode.
-// Without this guard, ↑ in a multi-line draft would clobber the
-// draft.
+// Eligibility: textarea empty OR we're already in history-nav mode. Without
+// this guard, ↑ in a multi-line draft would clobber the draft.
 func (m *Model) tryHistoryUp() bool {
 	if len(m.promptHistory) == 0 {
 		return false
@@ -820,14 +686,8 @@ func (m *Model) tryHistoryDown() bool {
 	return true
 }
 
-// handlePasteFolding checks if the textarea content exceeds its visible
-// height and, if so, replaces the display with a compact marker placeholder.
-// The full content is preserved in m.pastedContent and is substituted at
-// submit time (Enter) when the marker is replaced with the actual pasted
-// content.
-//
-// Only called on paste events (tea.PasteMsg or the conhost CRLF-Enter
-// guard path) so normal typing or Ctrl+J newlines never trigger folding.
+// Only called on paste events (tea.PasteMsg or the conhost CRLF-Enter guard
+// path) so normal typing or Ctrl+J newlines never trigger folding.
 func (m Model) handlePasteFolding() Model {
 	val := normalizePasteText(m.input.Value())
 	lines := pasteLineCount(val)

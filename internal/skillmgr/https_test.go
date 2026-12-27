@@ -15,10 +15,6 @@ import (
 	"testing"
 )
 
-// buildTarGz constructs a tar.gz archive in memory. files maps path
-// (relative inside the archive) → contents. Used as test fixture for
-// the HTTPS tarball install path so we never hit real network or
-// disk.
 func buildTarGz(t *testing.T, files map[string]string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -78,8 +74,6 @@ func serveBytes(t *testing.T, urlPath string, payload []byte) *httptest.Server {
 }
 
 const validSKILL = "---\nname: tarball-skill\ndescription: from tarball\n---\n\n# Body\n"
-
-// ---------- tar.gz ----------
 
 func TestInstall_HTTPS_TarGz_HappyPath(t *testing.T) {
 	payload := buildTarGz(t, map[string]string{
@@ -221,8 +215,6 @@ func TestInstall_HTTPS_HTTPError(t *testing.T) {
 	}
 }
 
-// ---------- zip ----------
-
 func TestInstall_HTTPS_Zip_HappyPath(t *testing.T) {
 	payload := buildZip(t, map[string]string{
 		"SKILL.md":          validSKILL,
@@ -267,8 +259,6 @@ func TestInstall_HTTPS_Zip_StripsLeadingDirectory(t *testing.T) {
 		t.Errorf("SKILL.md not promoted to root: %v", err)
 	}
 }
-
-// ---------- safety: path traversal ----------
 
 func TestInstall_HTTPS_TarGz_RejectsZipSlip(t *testing.T) {
 	// Hand-craft a tar containing a path-traversal entry. archive/tar

@@ -1,22 +1,6 @@
 // Package cuacli implements `seek cua ...` — the short-term Computer Use
 // integration helper: a config wizard for the dsh_cua MCP server plus a
 // permission/readiness self-check.
-//
-// The CUA itself is not built into seek (docs/guide-mcp.md "Example:
-// Computer Use"): DeepSeek Harness serves it as an MCP stdio server
-// (`dsh --profile cua-mcp`), and seek consumes it through the generic
-// MCP stack (image content blocks + opt-in `guard` → permission.KindMCP).
-// What users still had to do by hand was locate dsh, write the guarded
-// mcp.json entry, and discover why a call failed (missing TCC permissions,
-// locked desktop). These verbs close that gap:
-//
-//	status  read-only diagnosis: dsh, mcp.json entry, live capabilities
-//	setup   write the standard guarded entry into ~/.seek/mcp.json
-//	remove  delete that entry again (opt-out)
-//
-// All three short-circuit ahead of flag.Parse in cmd/seek: they need no
-// API keys, no session, and no agent runtime — same posture as
-// hookscli / worktreecli.
 package cuacli
 
 import (
@@ -158,8 +142,6 @@ After setup, start a new seek session (mcp.json is read at startup) and the
 model can call dsh_cua__cua_get_api_reference / dsh_cua__cua_run_code.
 `)
 }
-
-// ---------- status ----------
 
 func cmdStatus(args []string, stdout, stderr io.Writer, e env) error {
 	fs := flag.NewFlagSet("cua status", flag.ContinueOnError)
@@ -415,8 +397,6 @@ func printReport(w io.Writer, r report) {
 	}
 }
 
-// ---------- setup / remove ----------
-
 // entryStruct is the canonical mcp.json entry written by setup.
 type entryStruct struct {
 	Command string            `json:"command"`
@@ -623,8 +603,6 @@ func jsonEqual(a, b any) bool {
 	return err1 == nil && err2 == nil && bytes.Equal(ja, jb)
 }
 
-// ---------- dsh version / live probe ----------
-
 func runDshVersion(ctx context.Context, dsh string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
 	defer cancel()
@@ -642,11 +620,9 @@ func runDshVersion(ctx context.Context, dsh string) (string, error) {
 	return ver, nil
 }
 
-// probeDsh starts `dsh --profile cua-mcp`, lists its tools, and runs a
-// read-only cua_run_code program that prints cua.getCapabilities().
-// DSH_CUA_CONSENT=allow is forced for the probe (dsh's default elicit
-// refuses a client without MCP elicitation; getCapabilities itself
-// requests no consent). The server child is killed by ctx / Close.
+// DSH_CUA_CONSENT=allow is forced for the probe (dsh's default elicit refuses
+// a client without MCP elicitation; getCapabilities itself requests no
+// consent). The server child is killed by ctx / Close.
 func probeDsh(ctx context.Context, dsh string) (probeResult, error) {
 	client, err := mcp.StartServer(ctx, mcp.ServerConfig{
 		Command: dsh,

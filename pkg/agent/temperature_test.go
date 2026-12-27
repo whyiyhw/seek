@@ -14,17 +14,8 @@ import (
 	"github.com/whyiyhw/seek/pkg/llm"
 )
 
-// temperature_test.go pins the --temperature knob's two contracts (card
-// c_trrsn7, judge precondition ①: the flag exists so a batch caller can
-// pin 0 instead of paying for default sampling):
-//
-//  1. nil = NO temperature key on the wire, on BOTH lanes. Anything else
-//     would change the request bytes for every existing user and bust
-//     the prefix cache — the whole prompt prefix is re-billed at the miss
-//     rate (~10×) on the first turn after such a drift.
-//  2. a non-nil pointer rides every request verbatim, including an
-//     explicit 0 (the value that matters most, and the one a `float64`
-//     field would silently collapse into "absent" via omitempty).
+// nil temperature must send no key on either lane (byte identity, prefix
+// cache); an explicit 0 must be sent.
 
 // capturedBodies collects every request body the fake upstream saw.
 func captureWire(t *testing.T, onBody func(raw []byte)) *httptest.Server {
@@ -91,10 +82,8 @@ func TestAgent_TemperatureDeepSeekWire(t *testing.T) {
 			if err := json.Unmarshal(body, &decoded); err != nil {
 				t.Fatalf("decode request: %v\n%s", err, body)
 			}
-			// Presence is asserted on the RAW bytes, not the decoded
-			// pointer: `"temperature":null` would decode to nil and
-			// silently pass the pointer check while still breaking
-			// byte-identity.
+			// Checked on raw bytes: "temperature":null decodes to nil but
+			// still breaks byte identity.
 			hasKey := strings.Contains(string(body), `"temperature"`)
 			if hasKey != c.wantPresent {
 				t.Errorf("temperature key present = %v, want %v\n%s", hasKey, c.wantPresent, body)
@@ -106,11 +95,6 @@ func TestAgent_TemperatureDeepSeekWire(t *testing.T) {
 	}
 }
 
-// TestAgent_TemperatureSecondTierWire is the sibling for llm.Provider
-// lanes: the agent forwards the same pointer, so an Anthropic / OpenAI /
-// Gemini run behaves identically. The fake provider records the request
-// struct directly — the byte-level assertion belongs to each adapter's
-// own suite.
 func TestAgent_TemperatureSecondTierWire(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -158,13 +142,8 @@ func ptrTo(f float64) *float64 { return &f }
 // inside a subtest).
 var _ = llm.ChatRequest{}.Temperature
 
-// TestSummarise_DoesNotInheritTemperature pins the side-channel boundary:
-// the compact/Summarise call is a mechanical compression task, so it must
-// keep its pre-knob request bytes even when the session pins a
-// temperature. Without this assertion, a later "forward the knob
-// everywhere" refactor would silently change /compact's request shape —
-// and a determinism pin meant for the main conversation would be applied
-// to a summariser whose job is to compress, not to classify.
+// The Summarise side channel must not inherit the session temperature: it
+// keeps its own request bytes.
 func TestSummarise_DoesNotInheritTemperature(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex

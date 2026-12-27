@@ -1,27 +1,10 @@
 package main
 
-// home_env_test.go — the home-honesty guard for e2e child processes
-// (card c_vbjp3z).
-//
-// The Windows nightly failed TestProjectMDE2E_HomeFileNeverReachesThePrompt
-// on main a9e57ff2: the test built a fake home, pointed HOME/SEEK_HOME at
-// it, and asserted a home-level AGENTS.md stays out of the prompt. On
-// Windows that file DID reach the prompt — internal/projectmd resolves the
-// home with os.UserHomeDir(), which reads %USERPROFILE% and ignores %HOME%
-// entirely, so the walk compared itself against the runner's REAL home and
-// never saw the fixture as a boundary.
-//
-// The invariant pinned here: when a child is told "this is your home",
-// EVERY variable that can answer "where is home" must carry that value —
-// including ones this host's os.UserHomeDir happens not to read. Setting
-// only HOME is a silent no-op on Windows, and setting only USERPROFILE is
-// one on POSIX; the builder must set both, so the rule holds wherever CI
-// happens to run.
-//
-// That is also why the assertion is NOT gated on runtime.GOOS: a
-// Windows-only branch can only fail on the runner, and the failure then
-// costs a night to find. Asserting on the env SLICE keeps this honest on
-// any host.
+// The invariant pinned here: when a child is told "this is your home", EVERY
+// variable that can answer "where is home" must carry that value — including
+// ones this host's os.UserHomeDir happens not to read. Setting only HOME is a
+// silent no-op on Windows, and setting only USERPROFILE is one on POSIX; the
+// builder must set both, so the rule holds wherever CI happens to run.
 
 import (
 	"runtime"
@@ -41,11 +24,6 @@ func envValue(env []string, key string) (string, bool) {
 	return val, found
 }
 
-// TestEnvValueLaterWins documents the helper's own contract: exec.Cmd lets a
-// later duplicate override an earlier one, which is exactly how the fix works
-// (ambient env first, fixture pairs appended after). Without this, "the
-// override is in the slice" could be true while the child still saw the
-// ambient value.
 func TestEnvValueLaterWins(t *testing.T) {
 	env := []string{"K=ambient", "K=fixture"}
 	if got, _ := envValue(env, "K"); got != "fixture" {
@@ -60,10 +38,9 @@ func TestFreshHomeEnv_HomeIsCoherent(t *testing.T) {
 	const home = "/tmp/fixture-home" // a literal: platform-agnostic spelling
 	env := freshHomeEnv(home)
 
-	// HOME is what os.UserHomeDir reads on POSIX; SEEK_HOME is seek's own
-	// override. USERPROFILE is what os.UserHomeDir reads on Windows — set it
+	// USERPROFILE is what os.UserHomeDir reads on Windows — set it
 	// unconditionally so the rule is testable on any host (see the file
-	// comment). A future platform with a third spelling belongs in this list.
+	// comment).
 	for _, key := range []string{"SEEK_HOME", "HOME", "USERPROFILE"} {
 		got, ok := envValue(env, key)
 		if !ok {

@@ -1,13 +1,5 @@
 package methods
 
-// stats/trend tests (card c_6xktw4 acceptance ①): the cross-session
-// aggregation behind the web stats pane's line chart — one point per
-// recent session folded from the header only, oldest first, with the
-// two boundaries the UI has to survive called out explicitly: an empty
-// store is an empty SUCCESS (not -32001 — "no history yet" is a normal
-// trend state) and a one-point result is a well-formed single point.
-// All sandbox: a temp SEEK_HOME sessions dir, nothing touches ~/.seek.
-
 import (
 	"context"
 	"encoding/json"
@@ -237,10 +229,6 @@ func TestStatsTrendErrorCodes(t *testing.T) {
 	}
 }
 
-// TestSessionListCostColumn pins the sidebar's per-session cost column
-// (c_6xktw4): session/list carries server-priced cost_usd, computed
-// with the same pricing.Cost call stats/cache makes — the page formats
-// it, never prices it (§2.5).
 func TestSessionListCostColumn(t *testing.T) {
 	reg, _ := newFixtureRegistry(t)
 	res, err := reg.Dispatch(context.Background(), "session/list", json.RawMessage(`{}`))

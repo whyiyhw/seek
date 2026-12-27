@@ -1,21 +1,7 @@
-// render.go — turn an HTTP response body into a model-friendly text
-// blob. For most Content-Types we just hand the raw bytes back; HTML
-// is the special case where we strip away script/style/template
-// boilerplate via a streaming tokeniser, leaving only the visible
-// text. The model can parse 30 KiB of "real content" much more
-// cheaply than 200 KiB of HTML wrapping the same 30 KiB.
-//
-// Why not goldmark / pandoc / a real DOM walker:
-//   - golang.org/x/net/html is already in the indirect dep tree
-//     (see go.mod), so we get tokenisation for free with no new
-//     direct dep.
-//   - We don't need round-trip fidelity: this is a one-way "send to
-//     the LLM" pipeline. The model doesn't need our headings to look
-//     like Markdown; it just needs to not waste tokens on <div class="…">
-//     soup.
-//   - A full DOM walker (rebuilding markdown, inline-code detection,
-//     etc.) is its own project. v1 stays simple: tokenise → emit text
-//     between non-blacklist tags → collapse whitespace.
+// render.go — turn an HTTP response body into a model-friendly text blob. For
+// most Content-Types we just hand the raw bytes back; HTML is the special case
+// where we strip away script/style/template boilerplate via a streaming
+// tokeniser, leaving only the visible text.
 
 package webfetch
 
@@ -26,10 +12,8 @@ import (
 	"golang.org/x/net/html"
 )
 
-// blockedHTMLContent is the set of HTML elements whose text content
-// should NOT bleed through into the simplified output. Inline script
-// content, CSS, browser-fallback `<noscript>` blocks, and `<template>`
-// definitions are all noise from the model's perspective.
+// blockedHTMLContent is the set of HTML elements whose text content should NOT
+// bleed through into the simplified output.
 var blockedHTMLContent = map[string]bool{
 	"script":   true,
 	"style":    true,
@@ -97,10 +81,6 @@ func simplifyBody(ct string, body []byte) string {
 }
 
 // htmlToText walks the HTML token stream emitting only visible text.
-// Blocks like <script> / <style> are skipped wholesale (we drop the
-// content between the opening and closing tag rather than tag-only).
-// Block-level open/close inserts a paragraph break; inline tags are
-// transparent.
 func htmlToText(body []byte) string {
 	tok := html.NewTokenizer(bytes.NewReader(body))
 	var (
@@ -110,10 +90,6 @@ func htmlToText(body []byte) string {
 		_           = lastEmitted
 	)
 	emitBreak := func() {
-		// Ensure exactly one blank line between block elements.
-		// strings.Builder doesn't easily support readback; collapse
-		// via TrimRight at the very end, but in the loop we just
-		// always emit "\n\n" and clean up later.
 		if out.Len() > 0 {
 			out.WriteString("\n\n")
 		}
@@ -162,11 +138,6 @@ func htmlToText(body []byte) string {
 	}
 }
 
-// collapseWhitespace normalises whitespace in the simplified output:
-//   - sequences of intra-paragraph whitespace → single space
-//   - sequences of newlines → at most 2 (one blank line between
-//     paragraphs)
-//   - trim leading + trailing whitespace
 func collapseWhitespace(s string) string {
 	var out strings.Builder
 	out.Grow(len(s))

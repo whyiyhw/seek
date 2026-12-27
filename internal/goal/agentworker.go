@@ -7,21 +7,18 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// PromptAgent is the slice of *agent.Agent the headless goal Worker needs.
-// *agent.Agent satisfies it structurally; tests inject a fake. The
-// variadic images parameter mirrors agent.Prompt (feature-vision) —
-// the goal loop itself never passes images.
+// PromptAgent is the slice of *agent.Agent the headless goal Worker needs. The
+// variadic images parameter mirrors agent.Prompt (feature-vision) — the goal
+// loop itself never passes images.
 type PromptAgent interface {
 	Prompt(ctx context.Context, text string, images ...deepseek.ImagePart) <-chan agent.Event
 }
 
-// AgentWorker adapts a PromptAgent to goal.Worker for the headless path:
-// one RunTurn drives a full agent.Prompt to completion — one "turn" of the
-// goal loop = one agent run (possibly several internal tool rounds) — and
+// AgentWorker adapts a PromptAgent to goal.Worker for the headless path: one
+// RunTurn drives a full agent.Prompt to completion — one "turn" of the goal
+// loop = one agent run (possibly several internal tool rounds) — and
 // accumulates the turn's final assistant text, total tool calls, and token
-// spend for the Judge + caps. This is the synchronous analog of the TUI's
-// event handling (handleStreamEnd), which is exactly what the Driver's
-// turn-by-turn loop wants.
+// spend for the Judge + caps.
 type AgentWorker struct{ ag PromptAgent }
 
 // NewAgentWorker wraps ag as a goal.Worker.

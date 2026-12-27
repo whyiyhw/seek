@@ -57,7 +57,6 @@ func TestLoad_FoundAtCwd(t *testing.T) {
 }
 
 func TestLoad_FoundAtProjectRoot(t *testing.T) {
-	// AGENTS.md at <root> (a repo), cwd at <root>/src/pkg/sub.
 	isolateHome(t)
 	root := t.TempDir()
 	markRepo(t, root)
@@ -77,7 +76,6 @@ func TestLoad_FoundAtProjectRoot(t *testing.T) {
 }
 
 func TestLoad_GitFileMarkerCounts(t *testing.T) {
-	// A worktree / submodule carries `.git` as a FILE, not a dir.
 	isolateHome(t)
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, gitMarker), []byte("gitdir: /elsewhere\n"), 0o644); err != nil {
@@ -220,10 +218,8 @@ func TestLoad_HomeFileIsNotReportedWhenAbsent(t *testing.T) {
 }
 
 func TestLoad_HomeRepoDoesNotLeakIntoSubdirs(t *testing.T) {
-	// A dotfiles repo at ~ must not behave like a project root for
-	// directories underneath it — otherwise ~/AGENTS.md is a global
-	// instruction file again, just laundered through `.git`. The refusal
-	// is reported so the wiring layer can point at soul.md.
+	// A dotfiles repo at ~ must not act as a root, or ~/AGENTS.md becomes a
+	// global instruction file again.
 	home := isolateHome(t)
 	markRepo(t, home)
 	homeMD := filepath.Join(home, Filename)

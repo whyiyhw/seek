@@ -1,13 +1,5 @@
 package tui
 
-// Skill-segment tests for /distill (feature-skill-distill M-SD1). The
-// modal mechanics mirror distill_test.go; what's specific here:
-//   - the interleave (skill results queue behind an open M review and
-//     chain when it closes),
-//   - 'y' writes a DRAFT via DraftStore — and nothing else (the
-//     pipeline never installs: no new dir outside .drafts/),
-//   - the L0-gated cmdDistill wiring fires both passes in parallel.
-
 import (
 	"encoding/json"
 	"errors"
@@ -96,7 +88,6 @@ func TestHandleSkillDistillDone_QueuesBehindOpenMReview(t *testing.T) {
 		t.Fatalf("candidate must be queued, pending=%d", len(m.pendingSkill))
 	}
 
-	// M review finishes → skill review chains open.
 	m2, _ := m.exitDistillReview(false)
 	m = m2.(Model)
 	if !m.skillReviewOpen {
@@ -141,7 +132,6 @@ func TestSkillReviewKeys_SaveDropQuit(t *testing.T) {
 		}
 	}
 
-	// n on the second: dropped, no draft.
 	m2, _ = m.handleSkillDistillKey(keyRune('n'))
 	m = m2.(Model)
 	if m.skillDropped != 1 || m.skillIdx != 2 {
@@ -278,8 +268,6 @@ func TestMDistillDone_QueuesBehindOpenSkillReview(t *testing.T) {
 		t.Fatal("M review must chain after the skill review closes")
 	}
 }
-
-// ---------- cmdDistill L0-gate wiring ----------
 
 // gateAgent builds an Agent seeded via Reset with nMessages non-system
 // messages and nCalls tool calls spread over assistant turns — the

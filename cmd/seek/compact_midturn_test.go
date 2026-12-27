@@ -1,14 +1,5 @@
 package main
 
-// Mid-turn compaction on the synchronous print/json lanes
-// (cmd/seek/compact_midturn.go; docs/design/midturn-compact.md §3.1).
-//
-// Same fake-upstream shape as acp_midturn_test.go: a non-streaming request is
-// the summariser, a streaming one is a main turn. The upstream scripts two
-// tool rounds (round 2 crosses the 5000 trigger) and a final text answer, so
-// the compaction happens INSIDE the single Prompt round and the round must
-// finish on the forked child by itself.
-
 import (
 	"context"
 	"encoding/json"

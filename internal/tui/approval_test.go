@@ -255,7 +255,6 @@ func TestRenderApprovalPrompt_FooterFits80Cols(t *testing.T) {
 	}
 }
 
-// [y] allows once — no grant.
 func TestHandleApprovalKey_AllowOnceDoesNotGrant(t *testing.T) {
 	m, reply := approvalModel(permission.Action{Kind: permission.KindBash, Command: "ls"})
 	granted := 0

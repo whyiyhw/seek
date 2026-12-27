@@ -158,10 +158,6 @@ func TestAutoDreamEnabled_TruthyValues(t *testing.T) {
 	}
 }
 
-// TestAutoDream_SingleProjectNoop verifies that auto-dream doesn't waste
-// a reasoner call when there's only one project — the N≥2 filter would
-// reject everything anyway. The goroutine still starts (default-on) but
-// returns before calling the reasoner.
 func TestAutoDream_SingleProjectNoop(t *testing.T) {
 	t.Setenv("SEEK_AUTO_DREAM", "1")
 	t.Setenv("SEEK_AUTO_DREAM_SESSIONS", "1")
@@ -225,13 +221,11 @@ func TestAutoDream_TriggersWhenDueAndWritesPending(t *testing.T) {
 		t.Fatal("auto-dream goroutine did not complete within 2s")
 	}
 
-	// Soul.Pending should now contain the trait.
 	soul, _ := LoadSoul()
 	if soul.Pending == "" || !contains(soul.Pending, "user prefers terse code") {
 		t.Errorf("expected new trait in soul.Pending; got %q", soul.Pending)
 	}
 
-	// DreamState advanced: SessionsSinceDream reset, LastDreamAt set.
 	state, _ := LoadDreamState()
 	if state.SessionsSinceDream != 0 {
 		t.Errorf("SessionsSinceDream should reset on successful dream, got %d", state.SessionsSinceDream)

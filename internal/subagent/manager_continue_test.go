@@ -15,14 +15,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// transcriptRunner is a stub Runner that mirrors the one behaviour of
-// the production Runner (cmd/seek buildSubagentRunner) that
-// continuation depends on: persisting transcript.jsonl into
-// job.SessionDir after a successful run, with the conversation being
-// the seeded PriorMessages (continuations) plus this run's user
-// prompt and assistant reply. Fresh spawns write a two-message
-// transcript; continuations write prior + two more — exactly the
-// self-contained-growth property the production writer has.
 func transcriptRunner(t *testing.T) Runner {
 	t.Helper()
 	return func(ctx context.Context, job RunnerJob) (RunnerResult, error) {
@@ -202,10 +194,6 @@ func TestContinue_DanglingTranscript(t *testing.T) {
 	}
 }
 
-// TestContinue_StillActive: continuing a sub_sid that is currently
-// running returns session_active — and does not disturb the run
-// (the concurrent Spawn finishes normally afterwards). Exercised
-// under -race.
 func TestContinue_StillActive(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -299,10 +287,6 @@ func TestContinue_Promoted(t *testing.T) {
 	}
 }
 
-// TestContinue_RebuildsFromDisk is the event-sourcing acceptance: a
-// Manager constructed FRESH over the same project (zero in-memory
-// carry-over — the parent seek process was "resumed") continues a
-// prior run purely from the on-disk index + transcript.
 func TestContinue_RebuildsFromDisk(t *testing.T) {
 	withHome(t)
 	parentCwd := t.TempDir()
@@ -355,10 +339,6 @@ func TestContinue_RebuildsFromDisk(t *testing.T) {
 	}
 }
 
-// TestContinue_FailedRunHasNoTranscript: a run that ended failed
-// (killed / orphaned behave the same: the production writer only
-// persists on success) yields a continuation error that NAMES the
-// status, so the model understands why the chain is broken.
 func TestContinue_FailedRunHasNoTranscript(t *testing.T) {
 	mgr := newManager(t, func(ctx context.Context, job RunnerJob) (RunnerResult, error) {
 		return RunnerResult{}, context.DeadlineExceeded
@@ -396,10 +376,6 @@ func TestContinue_ArgsValidation(t *testing.T) {
 	}
 }
 
-// TestContinue_ShortSidResolution: quoting just the footer's short
-// suffix (what the model naturally reads back from a result) uniquely
-// resolves the prior run; an ambiguous suffix errors with the full
-// candidates.
 func TestContinue_ShortSidResolution(t *testing.T) {
 	mgr := newManager(t, transcriptRunner(t))
 	res1 := mgr.Spawn(context.Background(), SpawnArgs{
@@ -445,9 +421,6 @@ func TestContinue_ShortSidResolution(t *testing.T) {
 	}
 }
 
-// --- helpers ------------------------------------------------------------
-
-// loadSubTranscript reads <sessionDir>/transcript.jsonl for subSid.
 func loadSubTranscript(t *testing.T, m *Manager, subSid string) *session.Session {
 	t.Helper()
 	dir, err := paths.SubagentSessionDir(m.opts.ProjectAbsPath, m.opts.ParentSidFn(), subSid)

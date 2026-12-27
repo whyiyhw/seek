@@ -169,7 +169,6 @@ func TestAgent_ToolCallFlow(t *testing.T) {
 		t.Errorf("tool args = %v, want {\"path\":\"hello.txt\"}", got)
 	}
 
-	// Tool start/end correlate by CallID.
 	if toolStart.CallID != "call_1" || toolEnd.CallID != "call_1" {
 		t.Errorf("tool ids = (%q, %q), want both call_1", toolStart.CallID, toolEnd.CallID)
 	}
@@ -257,20 +256,9 @@ func TestAgent_NoTools_StraightAnswer(t *testing.T) {
 	}
 }
 
-// TestAgent_PreservesReasoningContentOnToolCallTurns is the wire-level
-// pin for the V4 thinking-mode contract: when a prior assistant turn
-// performed tool_calls, its reasoning_content MUST be replayed in
-// subsequent requests (api-docs.deepseek.com/guides/thinking_mode).
-// Stripping it would yield a 400 from DeepSeek and brick the session.
-//
-// The test runs a two-request agent loop. Request 1 returns a
-// tool_call + reasoning_content; the agent dispatches the (stub) tool
-// and immediately fires Request 2. Request 2's body is captured and
-// the prior assistant message inside its `messages` array is asserted
-// to STILL carry reasoning_content. Companion check: an earlier
-// assistant turn WITHOUT tool_calls in the same history (we inject
-// one via InitialMessages) has its reasoning_content STRIPPED, since
-// the contract only protects tool-call turns.
+// DeepSeek thinking mode: reasoning_content of a tool_calls turn MUST be
+// replayed (else 400); it is stripped from turns without tool_calls
+// (api-docs.deepseek.com/guides/thinking_mode).
 func TestAgent_PreservesReasoningContentOnToolCallTurns(t *testing.T) {
 	t.Parallel()
 	var (
@@ -287,7 +275,6 @@ func TestAgent_PreservesReasoningContentOnToolCallTurns(t *testing.T) {
 		}
 		switch n {
 		case 1:
-			// Stream a tool_call delta WITH reasoning_content interleaved.
 			io.WriteString(w, strings.Join([]string{
 				`data: {"choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"I should read the file."}}]}`,
 				``,
@@ -366,11 +353,8 @@ func TestAgent_PreservesReasoningContentOnToolCallTurns(t *testing.T) {
 	}
 }
 
-// TestAgent_ThinkingParamForReasoningModels verifies the agent sends
-// {"thinking":{"type":"enabled"}} for reasoning models and omits it
-// for fast-chat models. This is the wire-level pin for the V4 routing
-// fix — without it, deepseek-reasoner silently falls back to V4-Flash
-// (the bug that motivated pkg/deepseek.ShouldEnableThinking).
+// Without {"thinking":{"type":"enabled"}}, deepseek-reasoner silently falls
+// back to V4-Flash.
 func TestAgent_ThinkingParamForReasoningModels(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -422,14 +406,6 @@ func TestAgent_ThinkingParamForReasoningModels(t *testing.T) {
 	}
 }
 
-// TestBuildToolResultMsg covers the empty-content contract directly.
-// The helper exists for exactly this case, so a unit test against it
-// (no HTTP, no stream) is the right level of detail to pin the rule:
-//
-//   - non-empty result → passes through unchanged
-//   - empty result + nil error → "(no output)" placeholder
-//   - error → "tool error: ..." takes precedence over result
-//   - error wins even when the partial result is non-empty
 func TestBuildToolResultMsg(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -460,13 +436,8 @@ func TestBuildToolResultMsg(t *testing.T) {
 	}
 }
 
-// TestAgent_EmptyToolResult_WirePresent is the end-to-end regression
-// for the "messages[N]: missing field `content`" failure mode we hit
-// in the wild: memory_observe returned ("", nil), the agent persisted
-// a tool message with Content="", and on the next turn DeepSeek
-// rejected the request because omitempty stripped the `content` key
-// from the wire body. This test captures the second-turn request and
-// asserts the tool message has a `content` field with the placeholder.
+// omitempty drops an empty tool Content from the wire and DeepSeek rejects the
+// request with "missing field `content`".
 func TestAgent_EmptyToolResult_WirePresent(t *testing.T) {
 	t.Parallel()
 	var (
@@ -562,15 +533,6 @@ func TestAgent_EmptyToolResult_WirePresent(t *testing.T) {
 	}
 }
 
-// TestAgent_EffortOverridesThinking covers the /effort wire contract:
-//   - Effort="" sends no reasoning_effort and only enables Thinking when
-//     ShouldEnableThinking(Model) returns true (the old behaviour).
-//   - Effort="high"/"max" forces Thinking on AND sets reasoning_effort —
-//     even on a model that wouldn't think on its own (here: a retired
-//     id, i.e. an unknown model). The explicit user intent ("I want
-//     this turn to think harder") trumps the model's stock default.
-//   - SetEffort changes the value visible on the very next prompt,
-//     without rebuilding the agent.
 func TestAgent_EffortOverridesThinking(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -631,10 +593,6 @@ func TestAgent_EffortOverridesThinking(t *testing.T) {
 	}
 }
 
-// TestAgent_SetEffortVisibleNextPrompt pins that flipping effort
-// between turns takes effect immediately (no rebuild needed). Without
-// this, /effort would feel "sticky" — the user toggles max, sends a
-// prompt, and the agent quietly keeps running at the prior level.
 func TestAgent_SetEffortVisibleNextPrompt(t *testing.T) {
 	t.Parallel()
 	var lastEffort string
@@ -769,16 +727,6 @@ func TestAgent_Summarise_ReturnsContentDoesNotMutateHistory(t *testing.T) {
 	}
 }
 
-// TestAgent_CancelDuringToolCallStreamDoesNotPoisonHistory guards the
-// "An assistant message with 'tool_calls' must be followed by tool
-// messages" regression. The server streams an assistant message that
-// is mid-way through emitting a tool_call delta; the test cancels
-// ctx before [DONE] arrives. We then verify that:
-//
-//   - the agent's history does NOT end with a tool_calls-bearing
-//     assistant message (which would orphan tool_call_ids); and
-//   - a follow-up Prompt against a normal server succeeds, proving
-//     the session is still usable.
 func TestAgent_CancelDuringToolCallStreamDoesNotPoisonHistory(t *testing.T) {
 	t.Parallel()
 	// First server: streams a tool_call delta then blocks forever.
@@ -839,11 +787,6 @@ func TestAgent_CancelDuringToolCallStreamDoesNotPoisonHistory(t *testing.T) {
 	if last.Role == deepseek.RoleAssistant && len(last.ToolCalls) > 0 {
 		t.Errorf("history left with orphan tool_calls assistant message: %+v", last)
 	}
-	// The user message MAY or MAY NOT be in history depending on
-	// where exactly the cancel landed; the load-bearing assertion is
-	// just "no orphan tool_calls". If the user message is present
-	// without an assistant reply, that's fine — the next turn will
-	// send it together with a new prompt.
 
 	// Second server: a normal happy-path turn. If the history above
 	// is well-formed, this Prompt should succeed without DeepSeek
@@ -907,13 +850,8 @@ func (s *streamingStub) ExecuteStream(_ context.Context, _ json.RawMessage, push
 	return "final result", nil
 }
 
-// TestAgent_StreamingTool_RoutesToolDeltaEvents pins the contract
-// dispatchTool relies on: when a tool implements tools.StreamingTool,
-// the agent must surface its intermediate output as ToolDelta events
-// in-order between the matching ToolExecStart and ToolExecEnd.
 func TestAgent_StreamingTool_RoutesToolDeltaEvents(t *testing.T) {
 	t.Parallel()
-	// Server: emits one tool_call delta for "stream_me" then closes.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		io.WriteString(w, strings.Join([]string{
@@ -990,16 +928,8 @@ func TestAgent_StreamingTool_RoutesToolDeltaEvents(t *testing.T) {
 	}
 }
 
-// --- Boundary stress: paths to corrupt state -----------------------
-//
-// The orphan-tool_calls regression (commit 986a485) lived under green
-// CI for weeks because the suite only covered the happy-path stream
-// shape. The tests below exercise every way runTurn can return an
-// assistant message whose finish_reason disagrees with its tool_calls
-// — ctx-cancel was just one of them. Each test asserts the same
-// invariant: history MUST NOT end with an assistant message that
-// carries unverified tool_calls, and a follow-up Prompt against the
-// same agent must succeed.
+// Every way a turn can end early must leave history without unanswered
+// tool_calls, and a follow-up Prompt must succeed.
 
 // agentTurnResult drains every event off an agent.Prompt channel and
 // returns a categorized summary. Pulled out so the assertions in each
@@ -1047,10 +977,8 @@ func drainAgent(stream <-chan Event) agentTurnResult {
 	return r
 }
 
-// assertNoOrphanToolCalls is the load-bearing assertion shared by
-// every boundary-stress test: the agent's history must NEVER end with
-// an assistant message that has tool_calls but no matching tool
-// result messages after it. That's exactly the shape DeepSeek rejects.
+// DeepSeek rejects an assistant message with tool_calls that has no matching
+// tool results after it.
 func assertNoOrphanToolCalls(t *testing.T, hist []deepseek.Message) {
 	t.Helper()
 	if len(hist) == 0 {
@@ -1079,10 +1007,6 @@ func assertNoOrphanToolCalls(t *testing.T, hist []deepseek.Message) {
 	}
 }
 
-// happyChatServer emits a single content delta + finish=stop. Used to
-// confirm that an agent whose history survived a corrupt turn can
-// still run a follow-up turn without being rejected by the API. Also
-// asserts on the request body that no orphan tool_calls leaked.
 func happyChatServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1105,11 +1029,6 @@ func happyChatServer(t *testing.T) *httptest.Server {
 	}))
 }
 
-// TestAgent_StreamTruncatedMidToolCall is the non-ctx-cancel sibling
-// of 986a485's regression test. The server flushes a tool_call delta
-// and then closes the connection — no [DONE], no finish_reason, no
-// user cancellation. Pre-fix, the agent appended the orphan assistant
-// and the session was bricked.
 func TestAgent_StreamTruncatedMidToolCall(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1155,16 +1074,11 @@ func TestAgent_StreamTruncatedMidToolCall(t *testing.T) {
 	}
 }
 
-// TestAgent_FinishReasonMismatch_DropsOrphanToolCalls covers the
-// defensive case where the server emits tool_calls AND a non-matching
-// finish_reason in the same stream — should never happen per spec
-// but we don't trust the spec to hold across proxies / SDKs.
 func TestAgent_FinishReasonMismatch_DropsOrphanToolCalls(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		io.WriteString(w, strings.Join([]string{
-			// Tool-call delta…
 			`data: {"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_m","type":"function","function":{"name":"edit","arguments":"{}"}}]}}]}`,
 			``,
 			// …but finish_reason says "stop", not "tool_calls".
@@ -1197,10 +1111,6 @@ func TestAgent_FinishReasonMismatch_DropsOrphanToolCalls(t *testing.T) {
 	assertNoOrphanToolCalls(t, ag.Messages())
 }
 
-// TestAgent_DecodeErrorMidStream_DropsTurn pins behaviour for the
-// SSE-decode-failure path. ChatStream surfaces finish_reason like
-// "decode_error:..." in that case, which the new invariant treats as
-// "anything that isn't 'tool_calls' means drop the tool_calls".
 func TestAgent_DecodeErrorMidStream_DropsTurn(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1225,7 +1135,7 @@ func TestAgent_DecodeErrorMidStream_DropsTurn(t *testing.T) {
 	if len(res.errors) == 0 {
 		t.Errorf("expected ErrorEvent for decode error mid-stream")
 	}
-	// Only finish_reason="length" was made salvageable (card c_7kco3z);
+	// Only finish_reason="length" was made salvageable;
 	// a decode error after the retry budget keeps the refusal.
 	if len(res.errors) > 0 && !strings.Contains(res.errors[0].Error(), "refusing to commit turn") {
 		t.Errorf("decode-error path must keep the death sentence, got: %v", res.errors)
@@ -1233,19 +1143,6 @@ func TestAgent_DecodeErrorMidStream_DropsTurn(t *testing.T) {
 	assertNoOrphanToolCalls(t, ag.Messages())
 }
 
-// TestAgent_LengthTruncatedToolCalls_SalvagedAndNudged (card c_7kco3z,
-// defect 1): the stream emitted two tool_call deltas and then closed with
-// finish_reason="length" — the output budget ran out mid-argument (11-21
-// session 628903ab on the flash lane: two big Write calls against the 16K
-// default). Pre-fix that was a turn-level (and in practice session-level)
-// death sentence. Now the unverified calls are dropped, the turn is booked
-// with truncationMarker, the model is nudged to resend smaller, and the
-// loop continues.
-//
-// The assertions are the four from the card: no tool executed, no orphan
-// tool_call_id on disk, the follow-up request is legal (the fake backend
-// answers 400 to any assistant message carrying tool_calls, exactly as the
-// real API does), and the nudge actually rode the continuation.
 func TestAgent_LengthTruncatedToolCalls_SalvagedAndNudged(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
@@ -1352,7 +1249,7 @@ func TestAgent_LengthTruncatedToolCalls_SalvagedAndNudged(t *testing.T) {
 		!strings.Contains(body, "一次一个调用") || !strings.Contains(body, "参数拆小") {
 		t.Errorf("continuation request lacks the corrective nudge: %s", body)
 	}
-	// Session readers must not take the notice for the human (c_eegyfs).
+	// Session readers must not take the notice for the human.
 	notices := 0
 	for _, m := range hist {
 		if MachineUserKind(m) == MachineTruncation {
@@ -1364,11 +1261,6 @@ func TestAgent_LengthTruncatedToolCalls_SalvagedAndNudged(t *testing.T) {
 	}
 }
 
-// TestAgent_LengthTruncatedToolCalls_HardStopsAfterTwo: the upstream
-// keeps truncating tool_calls. One salvage is worth self-healing; two in
-// a row means the model cannot fit its next step into the budget at all,
-// so Prompt stops with a clear error instead of padding the transcript
-// forever (same shape as emptyPlaceholderHardStop).
 func TestAgent_LengthTruncatedToolCalls_HardStopsAfterTwo(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
@@ -1502,19 +1394,8 @@ func TestAgent_LengthTruncatedToolCalls_StreakResetsOnRealTurn(t *testing.T) {
 	assertNoOrphanToolCalls(t, ag.Messages())
 }
 
-// TestAgent_EmptyChoicesUsageOnly verifies that a stream yielding no
-// content and no tool_calls can never poison the next request: the empty
-// assistant message would otherwise leave role=assistant with no content
-// and no tool_calls, which DeepSeek rejects with "content or tool_calls
-// must be set".
-//
-// Since card c_jdel6u the exhausted retry no longer errors immediately —
-// the turn closes with emptyResponseMarker and the loop continues. Two
-// consecutive placeholder turns then trip the hard-stop, which IS an
-// error: this test pins that the terminal outcome still surfaces loudly,
-// that history never holds a contentless assistant message, and that the
-// gate fires only after the per-turn retry budget is spent (2 attempts per
-// turn = 4 requests).
+// DeepSeek rejects an assistant message with neither content nor tool_calls
+// ("content or tool_calls must be set").
 func TestAgent_EmptyChoicesUsageOnly(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
@@ -1541,7 +1422,6 @@ func TestAgent_EmptyChoicesUsageOnly(t *testing.T) {
 	if got := hits.Load(); got != 4 {
 		t.Errorf("server hits = %d, want 4 (two turns, one retry each)", got)
 	}
-	// No orphan tool_calls, and no assistant message with empty content.
 	assertNoOrphanToolCalls(t, ag.Messages())
 	for _, m := range ag.Messages() {
 		if m.Role == deepseek.RoleAssistant && m.Content == "" && len(m.ToolCalls) == 0 {
@@ -1550,11 +1430,6 @@ func TestAgent_EmptyChoicesUsageOnly(t *testing.T) {
 	}
 }
 
-// TestAgent_EmptyResponse_RetriedOnceAndRecovers: the first attempt is a
-// clean empty (200, finish=stop, no deltas at all); the second streams
-// real content. The retry must be invisible in the event stream — one
-// MessageStart, one TurnEnd, no ErrorEvent — because attempt 1 emitted
-// nothing for the UI to duplicate (see errEmptyResponse).
 func TestAgent_EmptyResponse_RetriedOnceAndRecovers(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
@@ -1626,12 +1501,6 @@ func cleanEmptySSE() string {
 	}, "\n")
 }
 
-// TestAgent_EmptyResponse_ExhaustedBooksMarkerAndContinues: the retry
-// budget is spent and the upstream is STILL empty. Instead of killing the
-// turn (which killed whole sessions on the opencode:deepseek-v4.1-flash
-// lane, card c_jdel6u), the agent books emptyResponseMarker as a real
-// assistant message and keeps going: the next turn's history is non-empty
-// and therefore a legal request.
 func TestAgent_EmptyResponse_ExhaustedBooksMarkerAndContinues(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
@@ -1665,7 +1534,6 @@ func TestAgent_EmptyResponse_ExhaustedBooksMarkerAndContinues(t *testing.T) {
 	if len(res.errors) > 0 {
 		t.Fatalf("exhausted clean empty must self-heal, not error: %v", res.errors)
 	}
-	// 2 attempts for the placeholder turn + 1 for the recovering turn.
 	if got := hits.Load(); got != 3 {
 		t.Errorf("server hits = %d, want 3 (retry budget 2, then one recovery turn)", got)
 	}
@@ -1680,7 +1548,6 @@ func TestAgent_EmptyResponse_ExhaustedBooksMarkerAndContinues(t *testing.T) {
 	if n := strings.Count(joined, "MessageDelta"); n < 2 {
 		t.Errorf("marker + recovery must both stream deltas, events: %v", res.events)
 	}
-	// Exactly one marker in history, and it is a legal assistant message.
 	hist := ag.Messages()
 	markers := 0
 	for _, m := range hist {
@@ -1700,10 +1567,6 @@ func TestAgent_EmptyResponse_ExhaustedBooksMarkerAndContinues(t *testing.T) {
 	assertNoOrphanToolCalls(t, ag.Messages())
 }
 
-// TestAgent_EmptyResponse_ConsecutivePlaceholdersHardStop: two turns in a
-// row closing with the marker means the upstream is broken, not flaking.
-// Prompt must stop with an error that names the count, so it is
-// distinguishable from a plain empty-response error.
 func TestAgent_EmptyResponse_ConsecutivePlaceholdersHardStop(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
@@ -1725,7 +1588,6 @@ func TestAgent_EmptyResponse_ConsecutivePlaceholdersHardStop(t *testing.T) {
 	if msg := res.errors[0].Error(); !strings.Contains(msg, "连续空补全占位 2 次") {
 		t.Errorf("hard-stop error must name the count, got: %v", res.errors[0])
 	}
-	// 2 attempts per placeholder turn × 2 turns.
 	if got := hits.Load(); got != 4 {
 		t.Errorf("server hits = %d, want 4 (two turns, two attempts each)", got)
 	}
@@ -1743,10 +1605,6 @@ func TestAgent_EmptyResponse_ConsecutivePlaceholdersHardStop(t *testing.T) {
 	assertNoOrphanToolCalls(t, ag.Messages())
 }
 
-// TestAgent_EmptyResponse_StreakResetsOnRealContent: the hard-stop counts
-// CONSECUTIVE placeholders. A turn that produces real content in between
-// resets the streak, so a flaky lane that recovers once must not trip the
-// gate on the next placeholder.
 func TestAgent_EmptyResponse_StreakResetsOnRealContent(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
@@ -1798,13 +1656,6 @@ func TestAgent_EmptyResponse_StreakResetsOnRealContent(t *testing.T) {
 	}
 }
 
-// TestAgent_ReasoningOnlyEmpty_SelfHealsWithoutRetry: reasoning streamed,
-// then the response ended with no content. The partial block is already
-// visible, so it must NOT be retried (a retry would render the thinking
-// twice) — but since card c_7kco3z it is no longer a session death
-// sentence either: the marker is booked as the assistant content, the
-// loop nudges a continuation, and exactly ONE MessageStart opens the block
-// (the reasoning's), so the TUI never double-renders.
 func TestAgent_ReasoningOnlyEmpty_SelfHealsWithoutRetry(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
@@ -1848,15 +1699,9 @@ func TestAgent_ReasoningOnlyEmpty_SelfHealsWithoutRetry(t *testing.T) {
 	if len(res.errors) > 0 {
 		t.Fatalf("reasoning-only empty must self-heal, not error: %v", res.errors)
 	}
-	// Exactly one request for the reasoning-only turn (no retry), then the
-	// continuation turn: 2 total.
 	if got := hits.Load(); got != 2 {
 		t.Errorf("server hits = %d, want 2 — the reasoning-only turn must NOT be retried (1 + continuation)", got)
 	}
-	// The double-render guard, mechanised: the FIRST turn (the reasoning
-	// one) opens exactly one assistant block. The recovery turn opens its
-	// own, which is correct — what must never happen is a second block
-	// carrying the same reasoning.
 	firstTurn := res.events
 	for i, ev := range res.events {
 		if ev == "TurnEnd" {
@@ -1910,12 +1755,6 @@ func safetyRefusalSSE(finish string) string {
 	}, "\n")
 }
 
-// TestAgent_SafetyRefusal_TurnEndsNormally is the SC1 acceptance path
-// (docs/prd/archive/feature-deepseek-app-api.md §5): with safety_check enabled
-// the API can end a response with finish_reason "refusal" and no
-// content. That is a legitimate terminal outcome, not a stream failure —
-// the agent records the in-band marker as the assistant content and the
-// turn ends normally: no ErrorEvent, no retry, no AutoContinue.
 func TestAgent_SafetyRefusal_TurnEndsNormally(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
@@ -2003,10 +1842,8 @@ func TestAgent_SafetyRefusal_ContentFilterSamePath(t *testing.T) {
 	}
 }
 
-// TestAgent_SafetyCheckOff_AbsentFromRequest: the default (off) lane must
-// not send the key at all. Text-only request bytes then stay identical to
-// their pre-SC1 shape, which is what keeps existing prefix-cache hits
-// hitting (feature-deepseek-app-api.md §5, PRD §7 字节等价 guard).
+// Safety check off must not send the key at all: text-only request bytes stay
+// identical, or prefix-cache hits are lost.
 func TestAgent_SafetyCheckOff_AbsentFromRequest(t *testing.T) {
 	t.Parallel()
 	var body atomic.Value // string
@@ -2040,12 +1877,6 @@ func TestAgent_SafetyCheckOff_AbsentFromRequest(t *testing.T) {
 	}
 }
 
-// TestAgent_MalformedToolArgs_RecordedAsToolError covers the
-// not-the-orphan but adjacent case: the stream completes cleanly with
-// finish=tool_calls, but the arguments string isn't valid JSON. The
-// tool's Execute returns an unmarshal error; the agent must record it
-// as a tool result message so the next turn carries it back to the
-// model, which can then correct itself.
 func TestAgent_MalformedToolArgs_RecordedAsToolError(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2113,15 +1944,6 @@ func (t *strictArgsTool) Execute(_ context.Context, raw json.RawMessage) (string
 	return "ok", nil
 }
 
-// TestAgent_MultiTurn_RoundTripsCleanHistory exercises the resume
-// path the user actually relies on: run a turn that includes a tool
-// call, take the resulting history, seed a fresh agent with it
-// (mimicking --resume), and run another turn. The follow-up request
-// must be API-valid (no orphan tool_calls).
-//
-// This is the load-bearing integration scenario: if any of the
-// earlier tests in this file regress, this one catches the end-to-end
-// effect for the user.
 func TestAgent_MultiTurn_RoundTripsCleanHistory(t *testing.T) {
 	t.Parallel()
 	calls := 0
@@ -2130,11 +1952,6 @@ func TestAgent_MultiTurn_RoundTripsCleanHistory(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		if strings.Contains(string(body), `"role":"assistant"`) &&
 			strings.Contains(string(body), `"tool_calls"`) {
-			// Body contains an assistant tool_calls message. Make
-			// sure each tool_call_id is matched by a tool message
-			// somewhere later in the JSON. The simplest sufficient
-			// check is "if you see call_X in tool_calls, also see it
-			// in tool_call_id". Crude but effective.
 			for _, id := range []string{"call_1"} {
 				if strings.Count(string(body), id) < 2 {
 					t.Errorf("turn %d body has unbalanced tool_call_id %s: %s",
@@ -2245,11 +2062,6 @@ func TestAgent_UnknownToolErrorsCleanly(t *testing.T) {
 	}
 }
 
-// TestAgent_ParallelReadOnlyDispatch proves that when the LLM returns
-// multiple read-only tool calls in one turn the agent dispatches them
-// concurrently. With toolCount tools each sleeping toolLatency the
-// total elapsed time must be less than toolCount×toolLatency — a bound
-// that would be violated if dispatch were sequential.
 func TestAgent_ParallelReadOnlyDispatch(t *testing.T) {
 	t.Parallel()
 	const (
@@ -2367,12 +2179,8 @@ func TestModeReminder(t *testing.T) {
 	}
 }
 
-// TestModeReminderFor_HeadlessLaneSpeaksProse pins the c_agq2v4 split of
-// the plan reminders: on a registry WITHOUT the picker tools (askTools
-// false) neither plan substate may name propose()/ask_user — the model
-// would call a tool the registry cannot resolve. The semantics (read-only,
-// define the problem, design the solution, narrate progress) survive; only
-// the deliverable turns from a tool call into prose.
+// On a registry without the picker tools, neither plan reminder may name
+// propose()/ask_user: the model would call a tool that cannot be resolved.
 func TestModeReminderFor_HeadlessLaneSpeaksProse(t *testing.T) {
 	t.Parallel()
 	analyze := modeReminderFor("plan-analyze", false)
@@ -2404,11 +2212,6 @@ func TestModeReminderFor_HeadlessLaneSpeaksProse(t *testing.T) {
 	}
 }
 
-// TestModeReminder_PlanSubstateMentionsLoadBearingKeywords pins the
-// load-bearing semantic content of the plan substate reminders without
-// over-coupling to exact wording. If the wording changes, these checks
-// surface drift on the bits that drive model behaviour (tool names,
-// "no writes", "summarize what's already done").
 func TestModeReminder_PlanSubstateMentionsLoadBearingKeywords(t *testing.T) {
 	t.Parallel()
 	analyze := modeReminder("plan-analyze")
@@ -2426,10 +2229,6 @@ func TestModeReminder_PlanSubstateMentionsLoadBearingKeywords(t *testing.T) {
 	}
 }
 
-// TestAgent_SetModeLabelVisibleNextPrompt pins that flipping the mode label
-// between turns takes effect immediately — the reminder appears in the next
-// user message sent to the API. This is the per-message equivalent of
-// TestAgent_SetEffortVisibleNextPrompt.
 func TestAgent_SetModeLabelVisibleNextPrompt(t *testing.T) {
 	t.Parallel()
 	var lastUserContent string
@@ -2441,7 +2240,6 @@ func TestAgent_SetModeLabelVisibleNextPrompt(t *testing.T) {
 			} `json:"messages"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		// Grab the content of the last user message.
 		for _, v := range slices.Backward(body.Messages) {
 			if v.Role == "user" {
 				lastUserContent = v.Content
@@ -2467,14 +2265,12 @@ func TestAgent_SetModeLabelVisibleNextPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	// Turn 1: no mode label set → no reminder.
 	for range ag.Prompt(context.Background(), "hi") {
 	}
 	if strings.Contains(lastUserContent, "[Mode:") {
 		t.Errorf("turn 1: unexpected mode reminder in user content: %q", lastUserContent)
 	}
 
-	// Set mode to yolo — reminder should appear in turn 2.
 	ag.SetModeLabel("yolo")
 	for range ag.Prompt(context.Background(), "again") {
 	}
@@ -2499,13 +2295,6 @@ func TestAgent_SetModeLabelVisibleNextPrompt(t *testing.T) {
 	}
 }
 
-// slowMutTool is a NON-read-only tool that sleeps for latency before
-// returning, recording each execution's wall-clock window. Tests use
-// the windows to assert ordering within the sequential stream (and,
-// via total wall-clock, overlap with the concurrent read-only side).
-// Executions never run concurrently with each other — every non-RO
-// call shares one sequential goroutine — but the mutex keeps -race
-// honest about that claim rather than assuming it.
 type slowMutTool struct {
 	latency time.Duration
 	called  atomic.Int32
@@ -2579,7 +2368,6 @@ func mixedBatchBackend(t *testing.T, calls []struct{ name, id string }) *httptes
 	}))
 }
 
-// toolResultIDs extracts the RoleTool message call IDs, in order.
 func toolResultIDs(hist []deepseek.Message) []string {
 	var ids []string
 	for _, m := range hist {
@@ -2590,11 +2378,6 @@ func toolResultIDs(hist []deepseek.Message) []string {
 	return ids
 }
 
-// TestAgent_MixedBatchParallel: a mixed [mut, read, mut, read] batch
-// must NOT serialize wholesale. Partitioned dispatch runs the two
-// reads concurrently alongside the sequential mutating stream, so
-// wall-clock approaches max(seq stream, reads) ≈ 2×latency, far below
-// the sequential bound of 4×latency.
 func TestAgent_MixedBatchParallel(t *testing.T) {
 	t.Parallel()
 	const latency = 80 * time.Millisecond
@@ -2631,10 +2414,8 @@ func TestAgent_MixedBatchParallel(t *testing.T) {
 		t.Errorf("read tool called %d times, want 2", got)
 	}
 
-	// Partitioned: reads (latency, concurrent) overlap the sequential
-	// mut stream (2×latency) → ~2×latency total. Full-serial would be
-	// ≥ 4×latency. The 15% slack absorbs CI scheduling noise while
-	// still failing on wholesale serialization.
+	// The 15% slack absorbs CI scheduling noise while still failing on
+	// wholesale serialization.
 	sequential := 4 * latency
 	if elapsed >= sequential-time.Duration(float64(sequential)*0.15) {
 		t.Errorf("mixed batch appears serialized: elapsed=%v, serial bound=%v", elapsed, sequential)
@@ -2778,10 +2559,6 @@ func TestAgent_MixedBatchFailureIsolation(t *testing.T) {
 	assertNoOrphanToolCalls(t, hist)
 }
 
-// TestAgent_SequentialToolsKeepRelativeOrder: non-read-only calls share
-// ONE sequential goroutine in original order — mutating tool 2 must not
-// start before mutating tool 1 finished, even while the read-only side
-// runs alongside them.
 func TestAgent_SequentialToolsKeepRelativeOrder(t *testing.T) {
 	t.Parallel()
 	const latency = 60 * time.Millisecond
@@ -2821,16 +2598,6 @@ func TestAgent_SequentialToolsKeepRelativeOrder(t *testing.T) {
 		t.Errorf("sequential stream reordered: mut1 ended %v, mut2 started %v", mut.ends[0], mut.starts[1])
 	}
 }
-
-// ----------------------------------------------------------------------
-// turnMaxTokens — effort-linked completion cap.
-//
-// Under the default (--max-tokens 0), /effort max must raise the
-// per-call cap to DeepSeek's own implicit thinking budget (64K) while
-// every other effort state keeps the historical 16K; an explicit
-// --max-tokens wins over the linkage in all cases. Verified at the
-// wire: the max_tokens actually sent on the ChatRequest.
-// ----------------------------------------------------------------------
 
 func TestTurnMaxTokens_EffortLinkage(t *testing.T) {
 	t.Parallel()
@@ -2885,17 +2652,6 @@ func TestTurnMaxTokens_EffortLinkage(t *testing.T) {
 	}
 }
 
-// TestTurnMaxTokens_EffortLinkage_SecondTier is the c_rnhce7 half of the
-// cap contract: runTurnLLM used to read cfg.MaxTokens directly, so
-// /effort max never reached the wire on any second-tier lane and the
-// value was never clamped to the model's real ceiling either. Both
-// halves are asserted here, at the wire (the ChatRequest actually built):
-//
-//   - the effort linkage now applies to this lane too;
-//   - the derived base is clamped to internal/budget's OutputLimit, so a
-//     model that caps output at 8K/16K never receives 64K (a hard 400);
-//   - an explicit --max-tokens still wins verbatim, because it is the
-//     user's deliberate choice and overriding it would be a surprise.
 func TestTurnMaxTokens_EffortLinkage_SecondTier(t *testing.T) {
 	t.Parallel()
 	// A script that closes cleanly so Prompt returns after one turn.
@@ -3046,12 +2802,8 @@ func (f *fakeUsageProvider) ChatStream(ctx context.Context, req llm.ChatRequest)
 }
 func (f *fakeUsageProvider) Name() string { return "fake" }
 
-// TestRunTurnLLM_UsageCacheMapping pins the GLM-lane accounting fix:
-// TurnDone.CachedInputTokens must land in deepseek.Usage's
-// PromptCacheHitTokens bucket with the remainder in
-// PromptCacheMissTokens. Before this mapping both buckets stayed 0 and
-// pricing.Cost — which bills input ONLY via those buckets — reported
-// input cost $0 on every second-tier turn.
+// pricing.Cost bills input only via PromptCacheHitTokens and
+// PromptCacheMissTokens, so CachedInputTokens must be split into them.
 func TestRunTurnLLM_UsageCacheMapping(t *testing.T) {
 	prov := &fakeUsageProvider{events: []llm.Event{
 		llm.TextDelta{Delta: "hi"},
@@ -3076,13 +2828,6 @@ func TestRunTurnLLM_UsageCacheMapping(t *testing.T) {
 	}
 }
 
-// TestRunTurnLLM_StartedEmpty_SelfHeals: the second-tier twin of the
-// reasoning-only case. A provider that opened the assistant block (any
-// TextDelta, even an empty one) and then ended with no content used to
-// return a hand-built hard error — a session death sentence on the
-// reasoning-heavy lanes. Since card c_7kco3z both paths return the same
-// sentinel and Prompt's self-heal gate books the marker, so the loop
-// keeps going until the consecutive-placeholder gate fires.
 func TestRunTurnLLM_StartedEmpty_SelfHeals(t *testing.T) {
 	t.Parallel()
 	prov := &fakeUsageProvider{events: []llm.Event{
@@ -3122,20 +2867,8 @@ func TestRunTurnLLM_StartedEmpty_SelfHeals(t *testing.T) {
 	}
 }
 
-// TestRunTurnLLM_BudgetExhaustedEmpty_SelfHeals is the card c_lh6tlq
-// regression: when a second-tier gateway hides its reasoning (no
-// llm.ReasoningDelta reaches the agent), a turn whose whole
-// completion budget goes into hidden thinking arrives as "zero deltas +
-// finish_reason=length". That means `started` is false, the
-// reasoning-only salvage cannot match, and the guard used to return a
-// hand-built errors.New — an identity no errors.Is could match. Prompt's
-// self-heal gate missed it and the session died with
-// `internal_error: agent: model returned an empty response`.
-//
-// Post-fix: the dedicated sentinel is booked with budgetExhaustedMarker
-// (NOT emptyResponseMarker — this shape is never retried, so the
-// "已重试1次" claim would be a lie) and the loop keeps going until the
-// consecutive-placeholder gate fires.
+// A gateway that hides reasoning delivers a budget spent on thinking as zero
+// deltas with finish_reason=length.
 func TestRunTurnLLM_BudgetExhaustedEmpty_SelfHeals(t *testing.T) {
 	t.Parallel()
 	prov := &fakeUsageProvider{events: []llm.Event{
@@ -3185,12 +2918,6 @@ func TestRunTurnLLM_BudgetExhaustedEmpty_SelfHeals(t *testing.T) {
 	}
 }
 
-// TestRunTurnLLM_CleanEmpty_RetriesThenBooks is the !started + stop
-// shape on the second-tier path: the provider streams nothing at all and
-// closes with finish_reason=stop. That is the RETRYABLE sentinel, so the
-// turn is re-issued once (nothing was rendered, a retry cannot duplicate
-// anything on screen) and only then booked with emptyResponseMarker —
-// which is the one marker that honestly claims a retry happened.
 func TestRunTurnLLM_CleanEmpty_RetriesThenBooks(t *testing.T) {
 	t.Parallel()
 	prov := &fakeUsageProvider{events: []llm.Event{
@@ -3207,7 +2934,6 @@ func TestRunTurnLLM_CleanEmpty_RetriesThenBooks(t *testing.T) {
 	if msg := res.errors[0].Error(); !strings.Contains(msg, "连续空补全占位") {
 		t.Errorf("first error should be the placeholder hard-stop, got: %v", res.errors)
 	}
-	// 2 turns × 2 attempts: the retry budget is spent per turn.
 	if got := prov.calls.Load(); got != 2*emptyPlaceholderHardStop {
 		t.Errorf("provider calls = %d, want %d (one retry per turn, two placeholder turns)",
 			got, 2*emptyPlaceholderHardStop)
@@ -3233,12 +2959,6 @@ func TestRunTurnLLM_CleanEmpty_RetriesThenBooks(t *testing.T) {
 	}
 }
 
-// TestRunTurnLLM_Refusal_IsTerminalNotEmpty pins the second half of card
-// c_lh6tlq: the second-tier path never called isSafetyRefusal, so a
-// deliberate refusal (Anthropic's stop_reason="refusal", an
-// OpenAI-compatible "content_filter") fell through to the empty guard and
-// killed the session. A refusal is a documented terminal outcome — book
-// the marker, no retry, no error.
 func TestRunTurnLLM_Refusal_IsTerminalNotEmpty(t *testing.T) {
 	t.Parallel()
 	for _, finish := range []string{"refusal", "content_filter"} {
@@ -3273,10 +2993,6 @@ func TestRunTurnLLM_Refusal_IsTerminalNotEmpty(t *testing.T) {
 	}
 }
 
-// TestRunTurnLLM_UsageNoCacheDetail: providers that report no cache
-// detail (CachedInputTokens=0, e.g. anthropic/gemini today) price the
-// FULL input at the miss rate — miss=input, hit=0. Conservative, and
-// it is what makes their input billable at all now.
 func TestRunTurnLLM_UsageNoCacheDetail(t *testing.T) {
 	prov := &fakeUsageProvider{events: []llm.Event{
 		llm.TextDelta{Delta: "hi"},
@@ -3298,11 +3014,6 @@ func TestRunTurnLLM_UsageNoCacheDetail(t *testing.T) {
 	}
 }
 
-// TestAttachPredictedNextWritesThroughIndex pins the write-through-index
-// contract: a modernize slices.Backward rewrite once assigned
-// PredictedNext to the loop COPY (silently no-opping the prediction
-// round-trip through session save/resume) and sailed through a green
-// suite because this path had zero coverage.
 func TestAttachPredictedNextWritesThroughIndex(t *testing.T) {
 	ag, err := New(Config{Client: deepseek.New(deepseek.WithAPIKey("t"))})
 	if err != nil {
@@ -3359,13 +3070,6 @@ func (s *scriptedProvider) count() int {
 	return s.calls
 }
 
-// TestRunTurnLLM_StreamBreakBeforeAnyEvent_SelfHeals is the second-tier
-// half of card c_koutux's fix: the openai client now reports an eventless
-// transport break as TurnDone{FinishReason:"stream_error:…"} (the DeepSeek
-// lane's vocabulary). runTurnLLM must fold that into
-// errBudgetExhaustedEmpty so Prompt books the in-band placeholder and
-// nudges the model to continue — NOT surface an ErrorEvent, which is what
-// used to kill an entire unattended round on one HTTP/2 reset.
 func TestRunTurnLLM_StreamBreakBeforeAnyEvent_SelfHeals(t *testing.T) {
 	t.Parallel()
 	prov := &scriptedProvider{scripts: [][]llm.Event{
@@ -3409,7 +3113,7 @@ func TestRunTurnLLM_StreamBreakBeforeAnyEvent_SelfHeals(t *testing.T) {
 		t.Errorf("history must book the budget-exhausted marker, history: %+v", a.Messages())
 	}
 	// The self-heal's user turn is the marked auto-continue, not a bare
-	// "continue" a reader would count as the human (c_eegyfs).
+	// "continue" a reader would count as the human.
 	var nudges []string
 	for _, m := range a.Messages() {
 		if m.Role == deepseek.RoleUser && !strings.HasPrefix(m.Content, "hello") {
@@ -3421,12 +3125,6 @@ func TestRunTurnLLM_StreamBreakBeforeAnyEvent_SelfHeals(t *testing.T) {
 	}
 }
 
-// TestRunTurnLLM_StreamBreakMidToolCalls_AgentRetries pins the other
-// half: a break AFTER tool-call fragments streamed arrives as
-// ToolCallDone events plus a "stream_error:" finish (and never
-// finish_reason="tool_calls"). agent.go's canRetry must recognise that
-// shape and re-issue the turn — otherwise the retry ability added to the
-// client is pointless, because the unverified calls would kill the turn.
 func TestRunTurnLLM_StreamBreakMidToolCalls_AgentRetries(t *testing.T) {
 	t.Parallel()
 	prov := &scriptedProvider{scripts: [][]llm.Event{
@@ -3453,10 +3151,6 @@ func TestRunTurnLLM_StreamBreakMidToolCalls_AgentRetries(t *testing.T) {
 	}
 	res := drainAgent(a.Prompt(context.Background(), "go"))
 
-	// Turn 1 (break) → retried; turn 2 (complete tool_calls) → tool runs;
-	// turn 3 (plain answer) → round settles. Never more, and never an
-	// ErrorEvent: the whole point is that the half-streamed turn is
-	// re-issued instead of refused.
 	if got := prov.count(); got != 3 {
 		t.Fatalf("provider calls = %d, want 3 (break → retry → tool turn → answer)", got)
 	}

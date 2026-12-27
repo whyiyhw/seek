@@ -8,11 +8,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/agent"
 )
 
-// budget_test.go pins the TUI's planned-stop notice (Config.MaxTotalTokens /
-// MaxWallClock): an AgentEnd whose Finish names a round-level bound appends
-// one muted history line after the turn footer, so a user looking at a
-// paused conversation knows why it stopped. Any other finish adds nothing.
-
 func TestApplyAgentEvent_AgentEndBudgetNotice(t *testing.T) {
 	cases := []struct {
 		name   string

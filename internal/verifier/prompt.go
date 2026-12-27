@@ -1,15 +1,11 @@
 // prompt.go — the judge session's system prompt.
 //
-// §8 ❌ clause (v8.md): "把 verifier、评估或壳自身的配置放在 core
-// 写得到的地方" is forbidden — the core session can write the repo
-// tree and its SEEK_HOME state, so a prompt read from any of those
-// places would be a prompt the supervised agent can rewrite. The
-// prompt is therefore a compile-time constant: no file read, no env
-// var, no config key, no constructor parameter can alter it. TestPrompt
-// pins this behaviourally (decoy files under SEEK_HOME and the working
-// tree must not change the bytes on the wire) and the absence of any
-// override surface is enforced by there being no code path that could
-// carry one.
+// §8 ❌ clause (v8.md): "把 verifier、评估或壳自身的配置放在 core 写得到的地方
+// " is forbidden — the core session can write the repo tree and its SEEK_HOME
+// state, so a prompt read from any of those places would be a prompt the
+// supervised agent can rewrite. The prompt is therefore a compile-time
+// constant: no file read, no env var, no config key, no constructor parameter
+// can alter it.
 package verifier
 
 // SystemPrompt is the judge session's system prompt. Constant bytes —

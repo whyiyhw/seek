@@ -10,25 +10,15 @@ import (
 // toolDirs is where every built-in tool lives (cmd/seek only wires them).
 var toolDirs = []string{"internal/tools"}
 
-// toolNamesDynamicPinned lists the Name() methods whose result is not a
-// static string — MCP bridges carry a per-server name. Pinned both ways:
-// a NEW dynamic shape fails (it would silently vanish from the known
-// set), and a stale pin fails too.
+// Pinned both ways: a new dynamic Name() fails (it would silently vanish from
+// the known set), and a stale pin fails too.
 var toolNamesDynamicPinned = []string{
 	"internal/tools/mcptool/bridge.go",
 }
 
-// TestGuardBuiltinAgentTools_RealTree: every tool named by a built-in
-// typed agent (agenttypes.Builtins — explore / plan whitelists) must be
-// declared by some tool under internal/tools. subagent.Template.Filter
-// intersects those whitelists with the live registry silently and
-// built-ins skip the startup D13 check, so retiring a listed tool
-// (`references`, `schedule_wakeup`) quietly narrowed explore/plan. A
-// retirement must edit internal/agenttypes/builtin.go in the same change.
-//
-// Conditional tools (build-tagged, config-gated like web_search) still
-// have declaring code, so they pass; MCP tools have no static name and
-// must never appear in a built-in whitelist.
+// subagent.Template.Filter silently drops unknown names from built-in agent
+// whitelists, so retiring a listed tool must edit
+// internal/agenttypes/builtin.go too.
 func TestGuardBuiltinAgentTools_RealTree(t *testing.T) {
 	rep, err := ToolNames(repoRoot(t), toolDirs)
 	if err != nil {

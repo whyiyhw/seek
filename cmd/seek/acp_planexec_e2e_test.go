@@ -1,24 +1,5 @@
 package main
 
-// acp_planexec_e2e_test.go — propose's outcome drives the workflow on the
-// ACP lane, end to end through the REAL binary
-// (docs/design/acp-plan-execute.md §6).
-//
-// One scripted model per turn: propose → write → "done.". The only
-// variable is the human's answer to the propose form:
-//
-//	approve        → plan-execute: the write LANDS, the client is told
-//	                 current_mode_update(default), the next turn carries
-//	                 the plan-execute reminder.
-//	cancel         → exits plan: current_mode_update(default), write lands.
-//	adjust / bogus → stays plan-analyze: no mode update, write denied.
-//
-// Before the fix, approve left the policy in plan-analyze — the write was
-// denied while the tool result told the model to execute.
-//
-// Sandbox-only: httptest backend + temp SEEK_HOME/HOME, no keys, no
-// network.
-
 import (
 	"encoding/json"
 	"io"
@@ -127,10 +108,6 @@ func (tr planExecTurn) toolOutcome(marker string) bool {
 	return false
 }
 
-// drivePlanExecTurn sends one prompt (id), answers the propose question
-// with answer via answerFn when it appears, and records every frame up to
-// the prompt's response. answerFn nil = no question is expected (a
-// duplicate propose short-circuits the picker).
 func (c *acpChild) drivePlanExecTurn(t *testing.T, id int, sid string, answerFn func(frame map[string]json.RawMessage) bool) planExecTurn {
 	t.Helper()
 	c.rpc(t, id, "session/prompt", map[string]any{
@@ -174,7 +151,6 @@ func (c *acpChild) drivePlanExecTurn(t *testing.T, id int, sid string, answerFn 
 
 func itoa(i int) string { b, _ := json.Marshal(i); return string(b) }
 
-// answerFormWith answers the first elicitation/create with q1=value.
 func (c *acpChild) answerFormWith(t *testing.T, value string) func(map[string]json.RawMessage) bool {
 	answered := false
 	return func(m map[string]json.RawMessage) bool {
@@ -271,11 +247,6 @@ func TestACPPlanExecE2E_AdjustStaysReadOnly(t *testing.T) {
 	}
 }
 
-// A malformed answer (an id the menu never offered) is a non-answer;
-// acp_askuser.go turns every non-answer into a CANCELLED one, and
-// propose's cancel exits plan — the TUI's Esc semantics. What must hold:
-// the model is told "[plan: cancelled]" (never "approved") and the client
-// is told the mode it is now in.
 func TestACPPlanExecE2E_MalformedAnswerIsCancel(t *testing.T) {
 	c, _, sid, _ := planExecSetup(t, true)
 	tr := c.drivePlanExecTurn(t, 4, sid, c.answerFormWith(t, "bogus-id"))

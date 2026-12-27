@@ -1,19 +1,6 @@
-// Package bgjob is the session-scoped registry for background shell
-// jobs (v6 柱 K). It owns nothing OS-specific: the bash tool launches a
-// process, wires the job's io.Writer as the command's stdout/stderr,
-// registers a kill closure, and reports the exit code; the monitor tool
-// reads output and waits. Keeping this package process-agnostic means it
-// imports neither os/exec nor syscall, so it is fully testable without
-// spawning real processes and can be imported by both bash and monitor
-// without coupling them to each other (PRD §4 D2).
-//
-// Lifecycle contract (PRD §3 "零常驻 daemon"): jobs live and die with the
-// seek session. There is no persistence, nothing crosses a restart, and
-// Shutdown kills every survivor so nothing is orphaned. The crucial ctx
-// rule (PRD §4 D5) lives in the callers, not here: a background process
-// must NOT be bound to a turn's context, only to this Manager's
-// Shutdown. Wait, by contrast, IS bound to the turn ctx — cancelling a
-// Wait (Esc) must never kill the job, only stop observing it.
+// Package bgjob is the session-scoped registry for background shell jobs. A
+// job must not be bound to a turn's context, only to Shutdown; cancelling a
+// Wait never kills it.
 package bgjob
 
 import (
@@ -200,7 +187,6 @@ func (m *Manager) Launch(command string) (*Job, error) {
 	return j, nil
 }
 
-// Get returns the job with the given ID.
 func (m *Manager) Get(id string) (*Job, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -239,7 +225,6 @@ func (m *Manager) Poll(id string) (PollResult, error) {
 	}, nil
 }
 
-// WaitResult is what Wait returns.
 type WaitResult struct {
 	Window   []byte
 	Dropped  int64
@@ -249,12 +234,11 @@ type WaitResult struct {
 	Reason   WaitReason
 }
 
-// Wait blocks until the job exits, untilRegex matches new output, the
-// timeout elapses, or ctx is cancelled — whichever comes first. timeout
-// <= 0 uses the 120s default; it is clamped to 600s. A cancelled ctx
-// returns ReasonCancelled AND ctx.Err() so callers can propagate the
-// interrupt; the job is left running (Esc stops observing, not the job).
-// A bad untilRegex returns an error without blocking.
+// Wait blocks until the job exits, untilRegex matches new output, the timeout
+// elapses, or ctx is cancelled — whichever comes first. timeout <= 0 uses the
+// 120s default; it is clamped to 600s. A cancelled ctx returns ReasonCancelled
+// AND ctx.Err() so callers can propagate the interrupt; the job is left
+// running (Esc stops observing, not the job).
 func (m *Manager) Wait(ctx context.Context, id, untilRegex string, timeout time.Duration) (WaitResult, error) {
 	j, ok := m.Get(id)
 	if !ok {

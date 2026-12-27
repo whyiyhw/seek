@@ -13,39 +13,28 @@ import (
 	"time"
 )
 
-// triggerMtimeQuiet is the minimum age a trigger file must
-// have before tick processes it. Defends against the
-// half-written-file race per PRD §8: an external producer
-// (CI / IDE plugin) writing the JSON with stat+rename or
-// streaming chunks could be mid-write when tick scans. One
-// second is the conventional "writer is done" signal in
-// file-dropping inboxes.
+// triggerMtimeQuiet is the minimum age a trigger file must have before tick
+// processes it. Defends against the half-written-file race per PRD §8: an
+// external producer (CI / IDE plugin) writing the JSON with stat+rename or
+// streaming chunks could be mid-write when tick scans.
 const triggerMtimeQuiet = 1 * time.Second
 
 // Trigger is the on-disk shape of one external trigger file
-// (~/.seek/cron/triggers/<trigger-id>.json). External systems
-// (CI hooks, IDE plugins, "I just merged a PR" tools) drop
-// these; tick consumes + deletes. PRD §3.4.
+// (~/.seek/cron/triggers/<trigger-id>.json).
 //
-// Wire format: field renames break in-flight triggers from
-// existing producers. Add new optional fields with omitempty;
-// never rename or drop.
+// Wire format: field renames break in-flight triggers from existing producers.
+// Add new optional fields with omitempty; never rename or drop.
 type Trigger struct {
 	TriggerID   string    `json:"trigger_id"`
 	Prompt      string    `json:"prompt"`
 	CreatedAt   time.Time `json:"created_at,omitzero"`
 	ProjectRoot string    `json:"project_root,omitempty"`
-	// TTLMinutes caps how long a trigger waits in the inbox
-	// before being abandoned. 0 = no TTL (tick consumes
-	// whenever it next runs). Producers set this to bound
-	// "what if seek is offline for a week" — the trigger
-	// auto-expires instead of running with stale context.
+	// TTLMinutes caps how long a trigger waits in the inbox before being
+	// abandoned. 0 = no TTL (tick consumes whenever it next runs).
 	TTLMinutes int `json:"ttl_minutes,omitempty"`
 }
 
-// processTriggers scans triggersDir for .json files, parses
-// each, and dispatches the valid + non-expired ones via the
-// supplied SubprocessFn. Side effects:
+// Side effects:
 //
 //   - Valid + non-expired → spawn subprocess, write run record,
 //     delete the trigger file (consumed).
@@ -58,10 +47,7 @@ type Trigger struct {
 //     files from CI scripts that don't atomic-rename).
 //
 // Returns the count of triggers ACTUALLY dispatched (excluded:
-// skipped-as-too-fresh, expired, malformed). Errors during
-// directory listing surface; per-file errors are stderr WARN
-// and processing continues (one broken trigger doesn't block
-// the rest).
+// skipped-as-too-fresh, expired, malformed).
 func processTriggers(ctx context.Context, triggersDir, runsDir string, now time.Time, subFn SubprocessFn, notify Notifier, webhook WebhookDispatcher, speaker SpeakerDispatcher) (int, error) {
 	entries, err := os.ReadDir(triggersDir)
 	if err != nil {
@@ -92,11 +78,8 @@ func processTriggers(ctx context.Context, triggersDir, runsDir string, now time.
 	return dispatched, nil
 }
 
-// processOneTrigger handles one trigger file. Returns true
-// iff the trigger was actually dispatched (subprocess fired);
-// false on skip/expire/malformed paths. Each non-dispatch
-// reason gets a stderr WARN naming the file so launchd /
-// systemd logs surface actionable hints.
+// Returns true iff the trigger was actually dispatched (subprocess fired);
+// false on skip/expire/malformed paths.
 func processOneTrigger(ctx context.Context, path, runsDir string, now time.Time, subFn SubprocessFn, notify Notifier, webhook WebhookDispatcher, speaker SpeakerDispatcher) bool {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -143,11 +126,7 @@ func processOneTrigger(ctx context.Context, path, runsDir string, now time.Time,
 		}
 	}
 
-	// Dispatch as a one-shot fire. Synthesize a Job-shaped
-	// view so we can reuse SubprocessFn (which builds the
-	// `seek -p` command from Job.Prompt / Job.ProjectRoot /
-	// Job.Yolo). The synthetic job is NEVER persisted to
-	// jobs.jsonl — triggers are ad-hoc, not registered.
+	// The synthetic job is never persisted to jobs.jsonl: triggers are ad-hoc.
 	synthJob := Job{
 		Name:        "trigger-" + trig.TriggerID,
 		Prompt:      trig.Prompt,
@@ -261,11 +240,8 @@ func processOneTrigger(ctx context.Context, path, runsDir string, now time.Time,
 	return true
 }
 
-// quarantine renames the trigger file into triggers/.malformed/
-// so a human can inspect what went wrong without losing the
-// payload. Failure to MkdirAll / rename gets stderr-logged but
-// processing continues — the trigger is going to be deleted
-// anyway (it's broken), the .malformed copy is a courtesy.
+// quarantine renames the trigger file into triggers/.malformed/ so a human can
+// inspect what went wrong without losing the payload.
 func quarantine(path, reason string) {
 	dir := filepath.Dir(path)
 	base := filepath.Base(path)

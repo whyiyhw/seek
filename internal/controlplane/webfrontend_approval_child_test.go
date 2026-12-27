@@ -1,20 +1,5 @@
 package controlplane
 
-// W5 card c_n37tnr, child half — the end-to-end acceptance the card
-// names: 「桩 seek 全流转（事件→卡→点→子进程真收到决定行→继续跑）、
-// cancel 撤卡」. Real components throughout: WebFrontend (httptest) +
-// Router + Executor over the re-exec stub seek speaking the real
-// child contract (approval_roundtrip / approval_leftover modes).
-//
-//	① full loop: stub emits approval_request → SSE `approval` card →
-//	   POST /rpc approval/decide {y|n|a} → the executor's stdin writer
-//	   feeds the child → the child echoes the line it read back as a
-//	   text_delta → the run continues to agent_end and the reply
-//	   close-out carries it. The decision reaching the SUBPROCESS is
-//	   what is asserted, not just the plane's own bookkeeping.
-//	② cancel: the stub ends with the card still pending → the browser
-//	   receives the `cancelled` frame and approval/list stops listing it.
-
 import (
 	"encoding/json"
 	"strings"
@@ -50,7 +35,6 @@ func TestWeb_ApprovalChildRoundTrip(t *testing.T) {
 		t.Errorf("decide result = %s, want applied:true", env["result"])
 	}
 
-	// The receipt frame (resolved) …
 	wantFrame(t, tap, "approval", `"state":"resolved"`, `"decision":"y"`)
 
 	// … then the child's proof it read the line, then the close-out.
@@ -71,10 +55,6 @@ func TestWeb_ApprovalChildRoundTrip(t *testing.T) {
 	}
 }
 
-// TestWeb_ApprovalRunEndWithdrawsCard is acceptance ②: the run ends
-// with the card unanswered → the browser gets `cancelled` and the card
-// stops listing. Nothing but the producer's own run-end can withdraw
-// it (the human never clicked).
 func TestWeb_ApprovalRunEndWithdrawsCard(t *testing.T) {
 	fe, srv, tok := newStreamE2E(t, "approval_leftover")
 	fe.RegisterApprovalMethods(fe.RPCRegistry())
@@ -104,7 +84,7 @@ func TestWeb_ApprovalRunEndWithdrawsCard(t *testing.T) {
 		t.Errorf("late decide reply = %s, want applied:false state:cancelled", env)
 	}
 
-	// Wait out the run's close-out before returning (c_2vst75): the
+	// Wait out the run's close-out before returning: the
 	// cancelled frame fires from the attempt's deferred Cancel, but the
 	// per-message goroutine still owes the D-C3 session writeback
 	// (store.Put → CreateTemp+rename inside this test's first TempDir)
@@ -116,10 +96,6 @@ func TestWeb_ApprovalRunEndWithdrawsCard(t *testing.T) {
 	wantFrame(t, tap, "", `"conv":"web:default"`, `"session_id":"SAL"`)
 }
 
-// TestWeb_ApprovalFrontendImplementsSeam pins the upcast the router
-// relies on: the web frontend is an ApprovalFrontend, and its router
-// is freshly minted per run (ids cached across runs would deliver a
-// dead child's decisions into the next run).
 func TestWeb_ApprovalFrontendImplementsSeam(t *testing.T) {
 	fe, _, _ := newTestWeb(t)
 	af, ok := any(fe).(ApprovalFrontend)

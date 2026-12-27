@@ -38,10 +38,6 @@ func proposeMsgPair(callID string, steps []string, approved bool) []deepseek.Mes
 	}
 }
 
-// proposeMsgPairBatch is proposeMsgPair with the auto-approve-per-step
-// approval variant — the exact bytes propose.approveResult emits for
-// the "approve_batch" pick: "[plan: approved] (auto-approve-per-step)"
-// followed by the re-arm instruction paragraph.
 func proposeMsgPairBatch(callID string, steps []string) []deepseek.Message {
 	pair := proposeMsgPair(callID, steps, true)
 	pair[1].Content = "[plan: approved] (auto-approve-per-step)\n" +
@@ -140,13 +136,8 @@ func TestReconstruct_ApprovedThenStartAndComplete(t *testing.T) {
 	}
 }
 
-// TestReconstruct_PersistedWireShapeNoToolName is the real-transcript
-// regression found by the plan-e2e eval lane (2026-11-21): saved tool
-// rows carry NO `name` field (Message.Name is omitempty and empty at
-// save time for tool results — the name lives in the assistant
-// tool_call), so every Name==… gate above missed real transcripts and
-// resume answered "no active plan" while these unit fixtures stayed
-// green. Same chain as ApprovedThenStartAndComplete, Name blanked.
+// Saved tool rows carry no `name` field; fixtures that hand-fill Name hide
+// that.
 func TestReconstruct_PersistedWireShapeNoToolName(t *testing.T) {
 	t.Parallel()
 	var msgs []deepseek.Message
@@ -275,13 +266,6 @@ func TestReconstruct_StartReplacesPreviousInProgress(t *testing.T) {
 	}
 }
 
-// TestReconstruct_BatchApprovalTagRestored pins the c_n2k6qi §6.2
-// resume gap: propose's auto-approve-per-step variant appends
-// "(auto-approve-per-step)" AFTER the closing bracket, and a
-// prefix-only read threw that away — so a resumed batch plan silently
-// downgraded to per-call y/N (plan(start) disarmed instead of re-arming
-// the per-step gate). The suffix is the transcript's only record of the
-// approval mode; it must come back as the third return value.
 func TestReconstruct_BatchApprovalTagRestored(t *testing.T) {
 	t.Parallel()
 	var msgs []deepseek.Message
@@ -303,10 +287,6 @@ func TestReconstruct_BatchApprovalTagRestored(t *testing.T) {
 	// one: a plain re-approval supersedes a batch approval.
 }
 
-// TestReconstruct_BatchTagReadFromLatestApproval is the supersede
-// direction of the same read: a batch approval followed by a plain
-// re-approval must report batch=false, otherwise resume would re-arm a
-// gate the user explicitly declined the second time round.
 func TestReconstruct_BatchTagReadFromLatestApproval(t *testing.T) {
 	t.Parallel()
 	var msgs []deepseek.Message
@@ -323,10 +303,6 @@ func TestReconstruct_BatchTagReadFromLatestApproval(t *testing.T) {
 	}
 }
 
-// TestReconstruct_BatchTagToleratesSpacing keeps the read robust to
-// the harmless whitespace variation a hand-edited / future-formatted
-// transcript could carry. The marker itself stays a strict prefix; only
-// the separator before the tag is flexible.
 func TestReconstruct_BatchTagToleratesSpacing(t *testing.T) {
 	t.Parallel()
 	msgs := proposeMsgPairBatch("c1", []string{"a"})

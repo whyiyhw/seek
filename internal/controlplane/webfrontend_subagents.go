@@ -1,9 +1,5 @@
 package controlplane
 
-// GET /subagents — the task panel's data source (W3.1 list + W3.3
-// detail, feature-web-frontend §3.2): fold the requesting conv's
-// bound project's subagents.jsonl into the state projection.
-//
 //	?parent=<sid>   list mode: rows filtered by parent session id
 //	                (empty = all). Response is the bare folded array,
 //	                shape-aligned with inspect-rpc §3.1 M12.1
@@ -18,9 +14,9 @@ package controlplane
 //	                simultaneous `parent` (sub_sid is unique in the
 //	                index).
 //
-// Strictly read-only — the panel never writes the index; live list
-// updates arrive via the SSE topic (W3.2), while the detail is
-// pull-per-click (a terminal push can refresh it, see the page).
+// Strictly read-only — the panel never writes the index; live list updates
+// arrive via the SSE topic (W3.2), while the detail is pull-per-click (a
+// terminal push can refresh it, see the page).
 
 import (
 	"errors"
@@ -51,12 +47,9 @@ func (f *WebFrontend) handleSubagents(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	// The project comes from the conv's binding (same lookup as
-	// /state): the panel watches the project this conversation is
-	// driving. An unbound conv has no project to read — unlike /state
-	// there is no meaningful "unbound" projection, so it answers 400
-	// with the /bind hint rather than an empty 200 that would mask
-	// the distinction.
+	// An unbound conv has no project to read — unlike /state there is no
+	// meaningful "unbound" projection, so it answers 400 with the /bind hint
+	// rather than an empty 200 that would mask the distinction.
 	b, err := f.store.Get(conv)
 	if err != nil {
 		if errors.Is(err, ErrBindingNotFound) {
@@ -80,11 +73,8 @@ func (f *WebFrontend) handleSubagents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, subs)
 }
 
-// handleSubagentDetail serves the ?sub= mode: fold the whole project
-// (the fold is the only authority on parent_sid — the detail needs it
-// to address the transcript), find the row, read its transcript tail.
-// A missing row is 404, not 400: the id is well-formed, the resource
-// is absent — same shape session/messages gives an unknown sid.
+// A missing row is 404, not 400: the id is well-formed, the resource is absent
+// — same shape session/messages gives an unknown sid.
 func (f *WebFrontend) handleSubagentDetail(w http.ResponseWriter, r *http.Request, project, subSid string) {
 	subs, err := subagent.ListProject(project, subagent.ListFilter{})
 	if err != nil {

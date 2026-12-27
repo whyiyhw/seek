@@ -1,17 +1,13 @@
 package main
 
-// config_model_temperature_test.go covers card c_c2hckz: the top-level
-// config `model` / `temperature` keys and their precedence against the
-// flags and a resumed session's saved model.
-//
 // Precedence, pinned here as the card's one-line contract:
 //
 //	explicit --model / --temperature (binding level, the TUI chip)
 //	  > config `model` / `temperature`
 //	  > the lane default
 //
-// and a resumed session's saved model sits between the flag and the
-// config (the historical sticky-session rule; only the flag beats it).
+// and a resumed session's saved model sits between the flag and the config
+// (the historical sticky-session rule; only the flag beats it).
 
 import (
 	"bytes"
@@ -64,13 +60,6 @@ func temperatureOf(t *testing.T, body []byte) (bool, float64) {
 	return true, v
 }
 
-// TestConfigModelE2E_LiveWriteLandsNextRun is the c_rek5gq rework's
-// acceptance (c): the settings panel's `live` claim for `model` is real.
-// The serve-side write (config.UpdateRaw, exactly what settings/set runs)
-// changes the file between two child spawns; the SECOND child — same
-// plane, no restart, no --model on its argv — must run on the new id.
-// Before the rework the executor replayed the serve startup snapshot as
-// `--model` and the second child would still have asked for the old id.
 func TestConfigModelE2E_LiveWriteLandsNextRun(t *testing.T) {
 	workDir := t.TempDir()
 
@@ -112,10 +101,6 @@ func TestConfigModelE2E_LiveWriteLandsNextRun(t *testing.T) {
 	}
 }
 
-// TestConfigTemperatureE2E_DefaultsAndFlagOverride is acceptance (a)+(b):
-// with no flag and no config the body carries NO temperature key (the
-// pre-knob bytes the prefix cache depends on); a config value puts the
-// key on the wire; an explicit --temperature still wins.
 func TestConfigTemperatureE2E_DefaultsAndFlagOverride(t *testing.T) {
 	workDir := t.TempDir()
 
@@ -130,7 +115,6 @@ func TestConfigTemperatureE2E_DefaultsAndFlagOverride(t *testing.T) {
 		t.Errorf("no flag + no config must not carry a temperature key:\n%s", body)
 	}
 
-	// (b) config temperature 0.7 → key with 0.7.
 	writeConfig(t, workDir, `{"temperature": 0.7}`)
 	b2 := newE2EBackend(t)
 	stdout, stderr, code = runSeekE2E(t, b2.srv.URL, workDir)
@@ -167,14 +151,9 @@ func TestConfigTemperatureE2E_DefaultsAndFlagOverride(t *testing.T) {
 	}
 }
 
-// TestConfigModelE2E_Precedence is acceptance (c): config `model`
-// becomes the session model when no --model is passed; an explicit
-// --model is not overridden; a resumed session's saved model beats the
-// config (the flag still beats everything).
 func TestConfigModelE2E_Precedence(t *testing.T) {
 	workDir := t.TempDir()
 
-	// No --model, config model → the session model.
 	writeConfig(t, workDir, `{"model": "cfg-model"}`)
 	b := newE2EBackend(t)
 	stdout, stderr, code := runSeekModelE2E(t, b.srv.URL, workDir, false)
@@ -242,7 +221,7 @@ func runSeekBinArgs(t *testing.T, bin, workDir string, args []string) (stdout, s
 		"HOME="+workDir,
 		"OPENAI_API_KEY=e2e-key",
 		// Same seam as startACPChild: the startup catalogue gate keys off
-		// the OpenCode CREDENTIAL (c_nfeloo), so an ambient
+		// the OpenCode CREDENTIAL, so an ambient
 		// OPENCODE_API_KEY in the developer's shell must not make these
 		// children fetch the catalogue from opencode.ai.
 		"OPENCODE_API_KEY=",

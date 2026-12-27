@@ -1,28 +1,5 @@
-// Package worktreecli implements the `seek worktree ...` CLI
-// surface (PRD docs/prd/archive/feature-subagent.md §3.8 + §9 v0.6.x
-// dot). Mirrors the structure of internal/checkpointcli /
-// internal/hookscli / internal/skillcli: a Run(args, stdout,
-// stderr) entry point that dispatches verbs to per-subcommand
-// handlers.
-//
-// Subcommands:
-//
-//   - list:  enumerate every seek-managed worktree on disk via
-//     git worktree list --porcelain (sees worktrees from
-//     prior sessions too, not just current process).
-//   - gc:    prune refs/seek/discarded/<ts> rescue-stash refs
-//     past --older-than (default 48h), PLUS the age-based
-//     orphan fallback: unmarked refs/seek/worktrees/<id> pins
-//     past --orphan-after (default 7d) whose branches carry no
-//     unmerged commits. The same routines that run at seek
-//     startup; CLI exposes them for users who want explicit
-//     "I'm cleaning up now".
-//   - help / --help / -h: print usage.
-//
-// The handlers construct a fresh worktree.Manager rooted at
-// os.Getwd() — no session id, no project state to load. This
-// keeps `seek worktree gc` cheap to invoke from a CI cleanup
-// step or a cron job without spinning up the full seek runtime.
+// Package worktreecli implements the `seek worktree ...` CLI surface (PRD
+// docs/prd/archive/feature-subagent.md §3.8 + §9 v0.6.x dot).
 package worktreecli
 
 import (
@@ -95,13 +72,9 @@ func cmdList(args []string, stdout, stderr io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	// A directory that isn't a git working tree has no seek-managed
-	// worktrees by definition, so this verb answers "none" instead of
-	// relaying git's `fatal: not a git repository` (exit 1). Same
-	// posture as startup GC (Manager.InRepo, c_f4qtz3) and the
-	// prefix-cache-minded reason it exists: a listing verb is asked in
-	// brand-new directories all the time, and "empty" is the true
-	// answer there — not an error. `gc` keeps surfacing git's error
+	// A directory that isn't a git working tree has no seek-managed worktrees
+	// by definition, so this verb answers "none" instead of relaying git's
+	// `fatal: not a git repository` (exit 1). `gc` keeps surfacing git's error
 	// because there the caller asked to MUTATE.
 	if !mgr.InRepo(ctx) {
 		fmt.Fprintln(stdout, "no seek-managed worktrees in this project (not a git working tree)")
@@ -126,11 +99,6 @@ func cmdList(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// cmdGC prunes refs/seek/discarded/<ts> refs older than the
-// supplied threshold, then runs the age-based orphan fallback
-// (--orphan-after, default 7d, 0 disables). Mirrors what runs at
-// seek startup — exposing it as a CLI lets users force-prune from
-// a script or shell session without launching the TUI.
 func cmdGC(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("worktree gc", flag.ContinueOnError)
 	fs.SetOutput(stderr)

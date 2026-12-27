@@ -12,17 +12,15 @@ import (
 	"github.com/whyiyhw/seek/internal/childenv"
 )
 
-// stageGit clones opts.Source into staging, optionally promotes
-// opts.Subpath to the staging root, and strips the .git directory.
-// Refs encoded as a URL fragment (`#v1.2.0`, `#main`, `#<sha>`) are
-// honoured. Tag and branch refs use `--depth=1 --branch`, which is
-// cheap; sha refs aren't supported by --branch and would require a
-// full clone — v2 deliberately punts on that (PRD §10 risk row).
+// stageGit clones opts.Source into staging, optionally promotes opts.Subpath
+// to the staging root, and strips the .git directory. Refs encoded as a URL
+// fragment (`#v1.2.0`, `#main`, `#<sha>`) are honoured. Tag and branch refs
+// use `--depth=1 --branch`, which is cheap; sha refs aren't supported by
+// --branch and would require a full clone — v2 deliberately punts on that (PRD
+// §10 risk row).
 //
 // The fetch shells out to the user's git binary so SSH keys / netrc /
-// credential helpers all work out of the box. If git isn't on PATH
-// the caller gets a clear "git not installed" error rather than a
-// vague exec failure.
+// credential helpers all work out of the box.
 func stageGit(opts InstallOptions, staging string) error {
 	if _, err := exec.LookPath("git"); err != nil {
 		return fmt.Errorf("git binary not found on PATH (install git or use a tarball URL instead)")
@@ -114,10 +112,8 @@ func refSuffix(ref string) string {
 	return "#" + ref
 }
 
-// applySubpath rearranges staging so that <staging>/<subpath>/ contents
-// sit at <staging>/, with everything outside the subpath discarded.
-// The implementation is "rename inside, sweep outside" so a partial
-// failure leaves a recognisable mess instead of an empty directory.
+// applySubpath rearranges staging so that <staging>/<subpath>/ contents sit at
+// <staging>/, with everything outside the subpath discarded.
 //
 // sub comes from the model and the links from the repository, so neither may
 // point the renaming and sweeping at the user's own folders.

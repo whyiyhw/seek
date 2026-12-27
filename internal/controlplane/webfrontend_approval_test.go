@@ -1,24 +1,5 @@
 package controlplane
 
-// W5 card c_n37tnr acceptance (feature-web-frontend §3.4 + §13.1):
-// the remote approval card flow pinned at the hub level —
-//
-//	① full flow: fake approval event → SSE card frame → /rpc decide
-//	   → decide callback fires once → receipt frame → card gone from
-//	   approval/list;
-//	② idempotency: repeated decides never re-fire the callback
-//	   (applied=true then false, same recorded decision), unknown id
-//	   and non-y/n/a decisions are -32602;
-//	③ empty state: no approvals → empty list, zero approval frames on
-//	   the conv stream, page ships the badge hidden + hidden-when-empty
-//	   stack (static).
-//
-// Plus the stream translation (SendStream's approval_request /
-// approval_cancel handling) and conv isolation. The child-side wiring
-// (askFn → jsonLine event → stdin decision read-back) is deliberately
-// out of scope — the follow-up card; the contract it will speak is
-// documented in webfrontend_approval.go's header.
-
 import (
 	"encoding/json"
 	"net/http"
@@ -28,8 +9,6 @@ import (
 	"testing"
 )
 
-// newApprovalWeb builds a web frontend with the approval methods
-// registered (the servecli shape) and its httptest server.
 func newApprovalWeb(t *testing.T) (*WebFrontend, *httptest.Server, string) {
 	t.Helper()
 	fe, _, tok := newTestWeb(t)
@@ -64,7 +43,6 @@ func TestWeb_ApprovalFullFlow(t *testing.T) {
 	tap, resp := openSSEFrames(t, srv, tok)
 	defer resp.Body.Close()
 
-	// Fake producer: one bash approval with a command summary.
 	got := make(chan string, 1)
 	id := fe.RequestApproval(conv, ApprovalPayload{
 		Kind: "bash", Summary: "在项目里跑测试",
@@ -214,10 +192,6 @@ func TestWeb_ApprovalDecideValidation(t *testing.T) {
 	}
 }
 
-// TestWeb_ApprovalEmptyState is acceptance ③: with no approvals the
-// list is empty, the conv stream carries zero approval frames, and
-// the page ships the zero-footprint shape (badge hidden by default,
-// stack hidden when empty).
 func TestWeb_ApprovalEmptyState(t *testing.T) {
 	fe, srv, tok := newApprovalWeb(t)
 	env, _ := callApproval(t, srv, tok, "approval/list", `{}`)
@@ -259,11 +233,6 @@ func TestWeb_ApprovalEmptyState(t *testing.T) {
 	}
 }
 
-// TestWeb_ApprovalStreamTranslation pins SendStream's handling of the
-// additive run events: approval_request files a card carrying the live
-// run id (idempotent by req_id — a producer retry files nothing new),
-// approval_cancel withdraws it, and a decide on a cancelled card reads
-// back cancelled with applied=false.
 func TestWeb_ApprovalStreamTranslation(t *testing.T) {
 	fe, srv, tok := newApprovalWeb(t)
 	tap, resp := openSSEFrames(t, srv, tok)
@@ -283,7 +252,6 @@ func TestWeb_ApprovalStreamTranslation(t *testing.T) {
 	wantFrame(t, tap, "approval", `"id":"req-1"`, `"state":"pending"`,
 		`"run":"`+d.Run+`"`, `"command":"npm install"`)
 
-	// Producer retry with the same req_id: one pending card, no dup.
 	fe.SendStream(nil, conv, RunEvent{Type: "approval_request", ReqID: "req-1", Kind: "bash"})
 	if n := countPending(t, srv, tok, `{}`); n != 1 {
 		t.Errorf("after retry, pending = %d, want 1", n)
@@ -331,7 +299,6 @@ func TestWeb_ApprovalParseRunEvent(t *testing.T) {
 	}
 }
 
-// countPending reads approval/list and counts the pending rows.
 func countPending(t *testing.T, srv *httptest.Server, tok, params string) int {
 	t.Helper()
 	env, _ := callApproval(t, srv, tok, "approval/list", params)
@@ -345,7 +312,7 @@ func countPending(t *testing.T, srv *httptest.Server, tok, params string) int {
 }
 
 // TestWeb_PageApprovalAlwaysDenyButton pins the card's fourth button
-// (c_x56oce): it sends "d", uses an icon the sprite defines, and every
+// : it sends "d", uses an icon the sprite defines, and every
 // decision the page can send is one approval/decide accepts.
 func TestWeb_PageApprovalAlwaysDenyButton(t *testing.T) {
 	page := string(webPage)
@@ -375,11 +342,9 @@ func TestWeb_PageApprovalAlwaysDenyButton(t *testing.T) {
 	}
 }
 
-// TestWeb_PageRailHidesOnlySidebarLabels pins the c_x56oce fix: the
-// icon rail (body.side-rail) and the collapse fade hide .lbl only inside
-// #side. A bare .lbl also blanked every setBtn label elsewhere — on a
-// phone (rail by default) the approval card's allow / always-allow /
-// always-deny buttons were bare icons.
+// A bare .lbl also blanked every setBtn label elsewhere — on a phone (rail by
+// default) the approval card's allow / always-allow / always-deny buttons were
+// bare icons.
 func TestWeb_PageRailHidesOnlySidebarLabels(t *testing.T) {
 	page := string(webPage)
 	for _, rule := range []string{

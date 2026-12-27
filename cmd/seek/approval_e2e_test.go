@@ -1,25 +1,5 @@
 package main
 
-// W5 card c_n37tnr child-half acceptance, end to end through the REAL
-// binary: `seek -p … --json --approval-stdin` against a fake
-// OpenAI-compatible backend that asks for one bash call. The test acts
-// as the plane: it watches the child's stdout for the
-// approval_request line, answers with one approval_decision line on
-// the child's stdin, and asserts the child then RUNS the tool and
-// finishes — i.e. the gated action was released by the decision, not
-// by --yolo.
-//
-// Two lanes:
-//
-//	① "y"   → the tool executes, the run completes (exit 0).
-//	② EOF   → no decision arrives; the request is withdrawn
-//	          (approval_cancel) and the tool result is the usual
-//	          ErrDenied text, so the run still terminates cleanly
-//	          (print mode's default posture is preserved).
-//
-// Sandbox-only: httptest backend + a temp SEEK_HOME/HOME, no keys, no
-// network.
-
 import (
 	"bufio"
 	"encoding/json"
@@ -102,7 +82,7 @@ func startApprovalChild(t *testing.T, backendURL, workDir string, extra ...strin
 		"HOME="+workDir,
 		"OPENAI_API_KEY=e2e-key",
 		// Same seam as startACPChild: the startup catalogue gate keys off
-		// the OpenCode CREDENTIAL (c_nfeloo), so an ambient
+		// the OpenCode CREDENTIAL, so an ambient
 		// OPENCODE_API_KEY in the developer's shell must not make these
 		// children fetch the catalogue from opencode.ai.
 		"OPENCODE_API_KEY=",
@@ -207,10 +187,6 @@ func TestApprovalStdinE2E_AllowedRunsTool(t *testing.T) {
 	}
 }
 
-// TestApprovalStdinE2E_EOFDeniesAndWithdraws is lane ②: with no
-// decider (stdin closed), the card is withdrawn and the tool is
-// denied — the run still finishes cleanly, exactly like pre-W5 print
-// mode's posture.
 func TestApprovalStdinE2E_EOFDeniesAndWithdraws(t *testing.T) {
 	workDir := t.TempDir()
 	b := newApprovalBackend(t)

@@ -1,12 +1,3 @@
-// Reconstruction of plan state from a session transcript.
-//
-// Why event-sourcing instead of a session field. PlanState is bounded
-// (≤ N steps × ≤ 200 chars), but the transcript is the single source
-// of truth for everything else in the session — adding a sibling
-// field would invite drift the first time we forget to update both.
-// Replaying is cheap (one linear scan, O(messages)) and lets the
-// session JSONL schema stay frozen at v2.
-//
 // What we look for:
 //
 //  1. The latest `tool` message whose Name == "propose" and whose
@@ -44,35 +35,27 @@ import (
 
 const (
 	approvedMarker = "[plan: approved]"
-	// batchTag is propose's variant tag for an "auto-approve per step"
-	// approval. It is appended AFTER the closing bracket — the marker
-	// itself stays byte-identical so the prefix scan above still finds
-	// the seeding point.
+	// batchTag is appended AFTER the closing bracket — the marker itself stays
+	// byte-identical so the prefix scan above still finds the seeding point.
 	batchTag = "(auto-approve-per-step)"
 )
 
-// batchApproval reports whether an approved propose result carries the
-// auto-approve-per-step tag. This is the transcript's ONLY record of
-// the approval mode: the runtime flag (planBridge.batch, which drives
-// policy.preApproved on plan(start)) is not persisted anywhere, so a
-// prefix-only read silently downgraded every resumed batch plan to
-// per-call y/N and the "plan(start) re-arms the gate" contract the
-// result text teaches the model stopped holding (c_n2k6qi §6.2).
+// This is the transcript's ONLY record of the approval mode: the runtime flag
+// (planBridge.batch, which drives policy.preApproved on plan(start)) is not
+// persisted anywhere, so a prefix-only read silently downgraded every resumed
+// batch plan to per-call y/N and the "plan(start) re-arms the gate" contract
+// the result text teaches the model stopped holding.
 func batchApproval(content string) bool {
 	rest := strings.TrimPrefix(content, approvedMarker)
 	rest = strings.TrimLeft(rest, " \t")
 	return strings.HasPrefix(rest, batchTag)
 }
 
-// toolNameAt resolves the tool name for the tool-role message at
-// index i. Persisted tool messages carry NO `name` field: on the
-// DeepSeek/OpenAI wire the name lives only in the assistant
-// tool_call (keyed by tool_call_id), and Message.Name is omitempty —
-// the agent loop leaves it empty when appending tool results, so the
-// saved JSONL rows have content+tool_call_id only. Matching on
-// m.Name alone therefore missed every real transcript (found by the
-// plan-e2e eval lane: resume always answered "no active plan" while
-// unit fixtures stayed green because they hand-filled Name). When
+// toolNameAt resolves the tool name for the tool-role message at index i.
+// Persisted tool messages carry NO `name` field: on the DeepSeek/OpenAI wire
+// the name lives only in the assistant tool_call (keyed by tool_call_id), and
+// Message.Name is omitempty — the agent loop leaves it empty when appending
+// tool results, so the saved JSONL rows have content+tool_call_id only. When
 // Name is blank we recover it from the matching assistant call.
 func toolNameAt(msgs []deepseek.Message, i int) string {
 	if msgs[i].Name != "" {
@@ -89,16 +72,13 @@ func toolNameAt(msgs []deepseek.Message, i int) string {
 	return ""
 }
 
-// ReconstructFromTranscript scans the given messages and returns the
-// plan state implied by the most recent approval and any subsequent
-// plan tool calls. Returns (nil, -1, false) when no approved plan is
-// present — callers should treat that as "no active plan, do not seed".
+// ReconstructFromTranscript scans the given messages and returns the plan
+// state implied by the most recent approval and any subsequent plan tool
+// calls. Returns (nil, -1, false) when no approved plan is present — callers
+// should treat that as "no active plan, do not seed".
 //
 // The batch flag reports whether the governing approval was the
-// auto-approve-per-step variant. It is part of the return value rather
-// than a separate query so a caller cannot seed the steps and forget
-// the approval mode — the exact half-restore that broke the re-arm
-// contract after `-resume` (c_n2k6qi §6.2).
+// auto-approve-per-step variant.
 func ReconstructFromTranscript(msgs []deepseek.Message) ([]Step, int, bool) {
 	// Pass 1: find the index of the last "[plan: approved]" tool
 	// message (latestApproval).
@@ -108,17 +88,9 @@ func ReconstructFromTranscript(msgs []deepseek.Message) ([]Step, int, bool) {
 	}
 	batch := batchApproval(msgs[approvalIdx].Content)
 
-	// Pass 2: locate the matching propose tool_call to extract the
-	// approved steps. The matching call is in an earlier assistant
-	// message whose ToolCalls contains an entry with ID equal to the
-	// tool result's ToolCallID.
 	approvalCallID := msgs[approvalIdx].ToolCallID
 	stepTexts := extractProposeSteps(msgs[:approvalIdx], approvalCallID)
 	if len(stepTexts) == 0 {
-		// Approval result exists but we couldn't recover the steps —
-		// can't render a meaningful task list without them. Treat as
-		// "no usable plan" so the TUI stays clean rather than
-		// rendering empty rows.
 		return nil, -1, false
 	}
 
@@ -128,10 +100,6 @@ func ReconstructFromTranscript(msgs []deepseek.Message) ([]Step, int, bool) {
 	}
 	currentIdx := -1
 
-	// Pass 3: apply every plan tool call that follows the approval.
-	// We match each plan tool result to its assistant call (same
-	// ToolCallID lookup) to parse {action, index}. The result content
-	// is human-readable — parsing args is more reliable.
 	for i := approvalIdx + 1; i < len(msgs); i++ {
 		m := msgs[i]
 		if m.Role != deepseek.RoleTool || toolNameAt(msgs, i) != toolName {
@@ -187,16 +155,15 @@ func latestApproval(msgs []deepseek.Message) int {
 	return -1
 }
 
-// StateCallIndices returns, in ascending order, the indices of the
-// assistant messages in msgs whose tool calls ReconstructFromTranscript
-// reads: the one carrying the governing approved propose call, and every
-// one carrying a plan call whose result follows that approval. nil when
-// msgs holds no approved plan.
+// StateCallIndices returns, in ascending order, the indices of the assistant
+// messages in msgs whose tool calls ReconstructFromTranscript reads: the one
+// carrying the governing approved propose call, and every one carrying a plan
+// call whose result follows that approval. nil when msgs holds no approved
+// plan.
 //
-// Mid-turn compaction (internal/compact) carries these messages' whole
-// tool batches verbatim past a summary, so the folded plan state — step
-// list, current step, approval mode — survives the history rewrite. The
-// format's owner decides what matters; the compactor only copies.
+// Mid-turn compaction (internal/compact) carries these messages' whole tool
+// batches verbatim past a summary, so the folded plan state — step list,
+// current step, approval mode — survives the history rewrite.
 func StateCallIndices(msgs []deepseek.Message) []int {
 	approvalIdx := latestApproval(msgs)
 	if approvalIdx < 0 {
@@ -238,10 +205,6 @@ func callerAt(msgs []deepseek.Message, r int) int {
 	return -1
 }
 
-// extractProposeSteps walks the assistant messages in msgs looking
-// for a tool_call with ID == callID and Function.Name == "propose";
-// parses its arguments JSON and returns the steps slice. Returns nil
-// on any miss / malformed args.
 func extractProposeSteps(msgs []deepseek.Message, callID string) []string {
 	for _, m := range slices.Backward(msgs) {
 		if m.Role != deepseek.RoleAssistant || len(m.ToolCalls) == 0 {

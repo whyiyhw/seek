@@ -105,7 +105,6 @@ func TestACPAutoCompactAtFor_ClampsToCap(t *testing.T) {
 	if got := capped(deepseek.ModelV41Flash); got != 300_000 {
 		t.Errorf("300k session trigger = %d, want the cap 300000 (configured 350000)", got)
 	}
-	// Configured trigger below the cap stays as configured.
 	b.autoCompactAt = func(string) int { return 100_000 }
 	if got := b.acpAutoCompactAtFor(&acpSession{context: "300k"})(deepseek.ModelV41Flash); got != 100_000 {
 		t.Errorf("configured below cap = %d, want 100000", got)
@@ -128,10 +127,6 @@ func TestACPAutoCompactAtFor_ClampsToCap(t *testing.T) {
 	}
 }
 
-// TestACPBackend_Context_SetEchoPersistLoad: the select rides the shared
-// config channel, echoes the full set, persists in the transcript header,
-// and comes back on session/load; a header written before the field
-// existed loads at the process default (SEEK_ACP_CONTEXT).
 func TestACPBackend_Context_SetEchoPersistLoad(t *testing.T) {
 	rec := newRecordingSSE(t)
 	b := multiBackend(t, rec.srv.URL)
@@ -279,10 +274,6 @@ func usageUpdates(ups []acp.SessionUpdate) []map[string]any {
 	return out
 }
 
-// TestACPBackend_Context_CapsMeterAndCompact: with the session at 300k, the
-// usage_update size is 300000 (not the model's 1M), and an auto-compact
-// trigger configured at 350k fires at 300k — while the request bytes are
-// identical to the uncapped session (the cap is client-side only).
 func TestACPBackend_Context_CapsMeterAndCompact(t *testing.T) {
 	const promptTokens = 310_000
 	var summaries atomic.Int32
@@ -364,10 +355,6 @@ func TestACPBackend_Context_WireBytesUnchanged(t *testing.T) {
 	}
 }
 
-// TestACPBackend_Effort_OpencodeLane: the OpenCode Go lane serves the
-// effort select (its gateway takes reasoning_effort verbatim), the pick
-// reaches the wire as reasoning_effort, "off" drops the key, and the lane's
-// model rows do not carry supportsReasoningEffort:false.
 func TestACPBackend_Effort_OpencodeLane(t *testing.T) {
 	rec := newRecordingSSE(t)
 	b := multiBackend(t, rec.srv.URL)

@@ -1,15 +1,5 @@
 package main
 
-// Card c_u2urne end-to-end through the REAL binary: `seek acp` against
-// the recording fake backend (acp_image_e2e_test.go). A session/prompt
-// carrying a resource_link and an embedded text resource must reach the
-// model as an @-reference and an inlined <context type="file"> block —
-// before the fix both were dropped and the model saw only the prose.
-// initialize must also advertise promptCapabilities.embeddedContext.
-//
-// Sandbox-only: httptest backend + temp SEEK_HOME/HOME, no keys, no
-// network.
-
 import (
 	"encoding/json"
 	"fmt"

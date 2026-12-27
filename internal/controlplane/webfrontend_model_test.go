@@ -1,12 +1,5 @@
 package controlplane
 
-// Card c_sbiect acceptance: the composer's model chip switches THIS
-// conversation's model — `/rpc conv/model` writes Binding.Model (the
-// per-binding override the executor turns into `--model`), the menu
-// method feeds the picker from pricing's curated lane slices, and the
-// write rides /rpc's existing §5.2 gate. The argv half is pinned in
-// executor/model tests below; this file covers the RPC + store contract.
-
 import (
 	"encoding/json"
 	"io"

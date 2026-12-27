@@ -1,14 +1,7 @@
-// Package sessioncli implements the `seek session ...` CLI
-// surface. Dispatched ahead of flag.Parse in cmd/seek by the same
-// pattern as skillcli / memorycli / checkpointcli: session queries
-// need neither API keys nor the agent runtime.
-//
-// One verb today: `export` — render a persisted session's JSONL
-// transcript as human-readable markdown. The rendering itself
-// lives in internal/sessionexport (pure, reusable); this package
-// only resolves which session, and where the bytes go. The serve
-// web panel can later call sessionexport directly for a download
-// button, bypassing this CLI layer entirely.
+// Package sessioncli implements the `seek session ...` CLI surface. Dispatched
+// ahead of flag.Parse in cmd/seek by the same pattern as skillcli / memorycli
+// / checkpointcli: session queries need neither API keys nor the agent
+// runtime.
 package sessioncli
 
 import (
@@ -57,11 +50,8 @@ Flags:
   -o <file>   Write the markdown to this file instead of stdout`)
 }
 
-// cmdExport resolves the target session (positional id, else the
-// most-recently-updated), renders it read-only, and emits the
-// markdown to stdout or the -o file. Loading goes through
-// Store.Load / Store.Latest — both are read-only, so the source
-// .jsonl is untouched (tested).
+// Loading goes through Store.Load / Store.Latest — both are read-only, so the
+// source .jsonl is untouched (tested).
 func cmdExport(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("session export", flag.ContinueOnError)
 	out := fs.String("o", "", "write markdown to this file instead of stdout")
@@ -114,12 +104,11 @@ func cmdExport(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// flagsFirst reorders args so flag tokens (with their values)
-// precede positional arguments, then returns the recombined slice.
-// flag.Parse stops at the first positional, which would otherwise
-// reject the natural order `seek session export <id> -o <file>`;
-// after the reorder both that and `-o <file> <id>` parse. Unknown
-// flags pass through so flag.Parse itself reports them.
+// flagsFirst reorders args so flag tokens (with their values) precede
+// positional arguments, then returns the recombined slice. flag.Parse stops at
+// the first positional, which would otherwise reject the natural order `seek
+// session export <id> -o <file>`; after the reorder both that and `-o <file>
+// <id>` parse.
 func flagsFirst(args []string) []string {
 	var flags, pos []string
 	for i := 0; i < len(args); i++ {

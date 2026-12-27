@@ -1,13 +1,5 @@
 package controlplane
 
-// W1.5 asset-pipeline tests (card c_ph2zax acceptance, §8 "embed" and
-// the card row): the embedded page pinned by hash (edits become
-// conscious — bump the pin in the same commit), the CSP header on /
-// (with hashes consistent with the inline blocks it guards), no
-// external links in the asset, and the gzip transport in all three
-// shapes that matter: compress when asked, identity when not, and SSE
-// NEVER compressed (flush semantics beat wire size on /events).
-
 import (
 	"bytes"
 	"compress/gzip"
@@ -55,10 +47,6 @@ func TestWeb_CSPHeader(t *testing.T) {
 	if !strings.HasPrefix(csp, "default-src 'self'") {
 		t.Errorf("CSP must start at the §5.5 baseline default-src 'self', got %q", csp)
 	}
-	// Hash consistency, both directions: every hash token in the policy
-	// is the hash of an inline block of the page being served, and every
-	// inline block's hash is pinned in the policy. One direction each
-	// way catches a policy derived from anything but the served bytes.
 	toks := map[string]bool{}
 	for _, tok := range strings.Fields(csp) {
 		tok = strings.TrimSuffix(tok, ";") // directives are ';'-separated with no space
@@ -90,14 +78,11 @@ func TestWeb_CSPHeader(t *testing.T) {
 		t.Errorf("single-file page carries inline script/style; CSP %q pins no hashes — both blocks would be blocked", csp)
 	}
 
-	// Independent cross-check (W5 c_ni7mzw): re-derive the block set by
-	// a DIFFERENT route — strip HTML comments, then run UNanchored
-	// regexes — and require every hash to match the policy. The loops
-	// above re-run the production regexes, so a regex that opens a
+	// The loops above re-run the production regexes, so a regex that opens a
 	// phantom block inside a comment ("<style>" named in prose) stays
-	// self-consistent and green while the browser refuses the REAL
-	// block; this second derivation can't be fooled the same way, so it
-	// pins the whole class of extraction drift, not one instance.
+	// self-consistent and green while the browser refuses the REAL block; this
+	// second derivation can't be fooled the same way, so it pins the whole
+	// class of extraction drift, not one instance.
 	htmlCommentRE := regexp.MustCompile(`(?s)<!--.*?-->`)
 	stripped := htmlCommentRE.ReplaceAll(webPage, nil)
 	for _, probe := range []*regexp.Regexp{
@@ -129,10 +114,6 @@ func TestWeb_CSPHeader(t *testing.T) {
 	}
 }
 
-// externalLinkRE matches the load surface the no-external-links rule
-// guards: src=/href= pointing off-origin (absolute or protocol-relative)
-// and CSS @import / url() fetches. Relative fetch('/state') strings are
-// invisible to these shapes by design.
 var externalLinkRE = regexp.MustCompile(`(?i)(?:src|href)\s*=\s*["']\s*(?:https?:)?//|@import|url\(`)
 
 func TestWeb_PageHasNoExternalLinks(t *testing.T) {
@@ -142,12 +123,6 @@ func TestWeb_PageHasNoExternalLinks(t *testing.T) {
 	}
 }
 
-// TestWeb_PageFaviconInline pins c_ugz7n7 / c_25qyta: without a
-// rel="icon" the browser blindly GETs /favicon.ico on every load and
-// the page-review console.txt carries that 404 (three rounds running:
-// 12-06, 12-09, 12-12). The fix is an inline data-URI, NOT a new route
-// — so the assertion is "the page declares its own icon", and the
-// externalLinkRE above stays green because a data: URI is not off-origin.
 func TestWeb_PageFaviconInline(t *testing.T) {
 	m := faviconLinkRE.FindSubmatch(webPage)
 	if m == nil {
@@ -167,11 +142,10 @@ func TestWeb_PageFaviconInline(t *testing.T) {
 // the one declaration this page ships is written in that order.
 var faviconLinkRE = regexp.MustCompile(`<link rel="icon" href="(data:[^"]+)">`)
 
-// rawClient sees the wire as-sent. DisableCompression stops the Go
-// transport from adding its own Accept-Encoding: gzip when the request
-// carries none — and from transparently decoding the answer and
-// stripping Content-Encoding. http.DefaultClient does BOTH behind the
-// caller's back, which is why the "not asked-for" branch of
+// DisableCompression stops the Go transport from adding its own
+// Accept-Encoding: gzip when the request carries none — and from transparently
+// decoding the answer and stripping Content-Encoding. http.DefaultClient does
+// BOTH behind the caller's back, which is why the "not asked-for" branch of
 // TestWeb_GzipPage previously passed vacuously (see its comment).
 var rawClient = &http.Client{Transport: &http.Transport{DisableCompression: true}}
 
@@ -193,10 +167,6 @@ func getRaw(t *testing.T, url, acceptEnc string) *http.Response {
 	return resp
 }
 
-// TestWeb_StaticAsset pins the W5 /static/ route (card c_x2au4t): the
-// markdown renderer rides the same CSP/gzip middleware stack as the
-// page, answers with the embedded bytes verbatim, and the flat-name
-// lookup refuses listings and traversal shapes.
 func TestWeb_StaticAsset(t *testing.T) {
 	fe, _, _ := newTestWeb(t)
 	srv := httptest.NewServer(fe.handler())
@@ -285,12 +255,11 @@ func TestWeb_GzipPage(t *testing.T) {
 	}
 
 	// Not asked-for: with no Accept-Encoding set, rawClient sends none
-	// (DisableCompression suppresses the transport's auto-added "gzip")
-	// and never decodes the answer, so the server's identity path is
-	// what we see. http.DefaultClient here would ask for gzip behind
-	// our back, transparently gunzip, and strip Content-Encoding —
-	// this branch would pass without the server ever being asked not
-	// to compress. Uncompressed is the tripwire for that regression.
+	// (DisableCompression suppresses the transport's auto-added "gzip") and
+	// never decodes the answer, so the server's identity path is what we see.
+	// http.DefaultClient here would ask for gzip behind our back,
+	// transparently gunzip, and strip Content-Encoding — this branch would
+	// pass without the server ever being asked not to compress.
 	resp2 := getRaw(t, srv.URL+"/", "")
 	defer resp2.Body.Close()
 	if resp2.Uncompressed {
@@ -357,42 +326,17 @@ func TestWeb_GzipSkipsSSE(t *testing.T) {
 	}
 }
 
-// ---- merge-semantics structure guard (card c_lxe3lz) ----
-//
-// 2026-11-21, two same-day merge semantic conflicts: af1be012's
-// auto-merge silently swallowed the </section> of
-// <section id="settings"> — form+tray ended up inside the
-// display:none settings pane (0×0, whole document refused focus)
-// while `go test` ran 96 packages all green; only headless
-// acceptance caught it. 5b57c1ba lost a sync import the same day
-// (compile-time — the build gate catches that class). The compiler
-// cannot see HTML: webfrontend.html is one embedded data asset no
-// toolchain parses, while drive/* pre-merges ride textual
-// auto-merge — the more concurrent the cards, the more of these.
-// Four assertion groups move "page silently broken" from
-// headless-acceptance time to go-test time — three merge-swallow
-// shapes, plus css-comment-syntax, the hand-written twin (a `//`
-// comment in <style> takes the next rule with it, c_jkyu7a). Pure
-// test assertions, no production surface (mechanisms.md 口径:
-// test-only code is not a resident mechanism).
-//
-// The good state runs against the embedded webPage; the bad states
-// in the paired Detect* tests are transforms of that same string —
-// no fixture files, so the guard can never rot behind a stale
-// sample that the real page drifted away from.
+// The compiler cannot see HTML: webfrontend.html is one embedded data asset no
+// toolchain parses, while drive/* pre-merges ride textual auto-merge — the
+// more concurrent the cards, the more of these.
 
 // mergeSwallowHint rides every failure line, so a red points at the
 // likely cause first: a textually-clean auto-merge that ate markup.
 const mergeSwallowHint = "疑似合并吞标签，见 pitfalls 自动合并条目（docs/pitfalls/git-merge/，判例 af1be012）"
 
-// tagBalanceREs: the page is inline-HTML style — no self-closing
-// shapes for these four, so open/close COUNTS must pair. Verified
-// scope: all their occurrences live in the markup region; the main
-// <script> block builds DOM via createElement, so today a
-// whole-page count cannot be perturbed by JS string content. If a
-// future edit ever puts tag-shaped strings inside script blocks
-// this guard goes red — that is it doing its job: make the
-// decision consciously.
+// Verified scope: all their occurrences live in the markup region; the main
+// <script> block builds DOM via createElement, so today a whole-page count
+// cannot be perturbed by JS string content.
 var tagBalanceREs = []struct {
 	tag  string
 	open *regexp.Regexp
@@ -439,10 +383,6 @@ func idUniquenessProblems(page []byte) []string {
 	return problems
 }
 
-// keyComponentIDs: the input surface. af1be012's failure shape was
-// exactly these swallowed into a hidden panel — each must appear
-// EXACTLY once (zero = swallowed by a merge; two = a merge kept
-// both sides).
 var keyComponentIDs = []string{"form", "input", "menu", "send"}
 
 // textareaInputRE: <textarea … id="input". The real tag spans a
@@ -479,10 +419,9 @@ var cssLegalDoubleSlash = []*regexp.Regexp{
 // and everything up to the next `{` — as the SELECTOR of the rule that
 // follows; that selector is invalid, so the whole rule is dropped with no
 // error anywhere: go test stays green, every headless suite stays green, and
-// only the rendered page shows the loss. c_jkyu7a's first cut lost
-// `.hk-row { display: flex; gap: 10px }` this way and the audit rows collapsed
-// into one run-on line. A stray `*/` (comment close with no opener) and an
-// unterminated `/*` poison the next rule the same way, so both are flagged.
+// only the rendered page shows the loss. c_jkyu7a's first cut lost `.hk-row {
+// display: flex; gap: 10px }` this way and the audit rows collapsed into one
+// run-on line.
 func cssSlashCommentProblems(page []byte) []string {
 	s := bytes.Index(page, []byte("<style>"))
 	e := bytes.Index(page, []byte("</style>"))
@@ -538,16 +477,12 @@ const cssShadowTokenHint = "var(--seek-shadow) 的值是整段阴影（0 4px 14p
 var cssShadowVarRE = regexp.MustCompile(`var\(\s*--seek-shadow\s*[,)]`)
 
 // cssShadowTokenProblems: --seek-shadow holds a COMPLETE shadow (lengths +
-// colour) and var() substitution splices it verbatim, so
-// `box-shadow: 0 4px 14px var(--seek-shadow)` expands to six tokens where
-// box-shadow takes 2–4 lengths. That is invalid at computed-value time — the
-// declaration falls back to box-shadow: none — and nothing errors: go test
-// and every headless suite stay green, only the rendered overlay loses its
-// shadow (card c_qda7cc: #approvals is a fixed card stack; .apcard shipped
-// this in both themes). The rule pinned here: every use of var(--seek-shadow)
-// must be the ENTIRE value of a box-shadow declaration. Comments and quoted
-// strings are blanked in place first, so prose naming the token neither
-// trips nor hides a real use.
+// colour) and var() substitution splices it verbatim, so `box-shadow: 0 4px
+// 14px var(--seek-shadow)` expands to six tokens where box-shadow takes 2–4
+// lengths. That is invalid at computed-value time — the declaration falls back
+// to box-shadow: none — and nothing errors: go test and every headless suite
+// stay green, only the rendered overlay loses its shadow (card c_qda7cc:
+// #approvals is a fixed card stack; .apcard shipped this in both themes).
 func cssShadowTokenProblems(page []byte) []string {
 	s := bytes.Index(page, []byte("<style>"))
 	e := bytes.Index(page, []byte("</style>"))
@@ -600,11 +535,6 @@ func cssShadowTokenProblems(page []byte) []string {
 	return problems
 }
 
-// TestWeb_StructureGuardDetectsShadowTokenMiscount: the c_qda7cc replica.
-// Writing the lengths of the shadow in FRONT of the whole-shadow token —
-// the shape .apcard shipped with in both themes — must go red naming the
-// declaration, and the legal spellings (the token alone, another token that
-// merely shares the prefix, prose in a comment) must stay green.
 func TestWeb_StructureGuardDetectsShadowTokenMiscount(t *testing.T) {
 	t.Run("lengths + token (the incident shape)", func(t *testing.T) {
 		corrupt := bytes.Replace(webPage, []byte("box-shadow: var(--seek-shadow); }"), []byte("box-shadow: 0 4px 14px var(--seek-shadow); }"), 1)
@@ -649,10 +579,6 @@ func TestWeb_StructureGuardDetectsShadowTokenMiscount(t *testing.T) {
 	}
 }
 
-// TestWeb_PageStructureGuard is the GOOD state: the embedded page
-// as shipped satisfies every group. The paired Detect* tests
-// prove each group goes red on constructed corruption — two states
-// per group, or the green here could be vacuous.
 func TestWeb_PageStructureGuard(t *testing.T) {
 	for _, g := range []struct {
 		name  string
@@ -670,10 +596,6 @@ func TestWeb_PageStructureGuard(t *testing.T) {
 	}
 }
 
-// TestWeb_StructureGuardDetectsSwallowedCloseTag: the af1be012
-// replica. Drop exactly ONE closing tag and the balance group must
-// go red naming the tag — including the incident's own shape (the
-// settings section's close, not just any first occurrence).
 func TestWeb_StructureGuardDetectsSwallowedCloseTag(t *testing.T) {
 	// The incident shape: the </section> belonging to
 	// <section id="settings"> (first close AFTER that open — the
@@ -704,10 +626,6 @@ func TestWeb_StructureGuardDetectsSwallowedCloseTag(t *testing.T) {
 	}
 }
 
-// TestWeb_StructureGuardDetectsDuplicateID: two cards adding an
-// element with the same id is the other silent auto-merge shape.
-// Rename one existing id onto another's value and the uniqueness
-// group must go red naming the duplicated id.
 func TestWeb_StructureGuardDetectsDuplicateID(t *testing.T) {
 	corrupt := bytes.Replace(webPage, []byte(`id="settings"`), []byte(`id="tray"`), 1)
 	if bytes.Equal(corrupt, webPage) {
@@ -728,11 +646,9 @@ func TestWeb_StructureGuardDetectsDuplicateID(t *testing.T) {
 	}
 }
 
-// TestWeb_StructureGuardDetectsMissingKeyComponent: the input
-// surface swallowed, three shapes. Note the first one: a WHOLE
-// paired element vanishing keeps open==close — the balance group
-// stays green — which is exactly why the exactly-once group exists
-// separately.
+// Note the first one: a WHOLE paired element vanishing keeps open==close — the
+// balance group stays green — which is exactly why the exactly-once group
+// exists separately.
 func TestWeb_StructureGuardDetectsMissingKeyComponent(t *testing.T) {
 	t.Run("form block excised", func(t *testing.T) {
 		re := regexp.MustCompile(`(?s)<form id="form">.*?</form>`)
@@ -779,11 +695,6 @@ func TestWeb_StructureGuardDetectsMissingKeyComponent(t *testing.T) {
 	})
 }
 
-// TestWeb_StructureGuardDetectsSlashComment: the c_jkyu7a replica. A `//`
-// line comment written into <style> takes the next rule with it — turn the
-// block comment above .hk-row back into its `//` form and the CSS-syntax
-// group must go red naming .hk-row. The legal homes of `//` (comment, string,
-// url) have to stay green, or the guard could not be lived with.
 func TestWeb_StructureGuardDetectsSlashComment(t *testing.T) {
 	const open, close = "  /* #hk-pause.held 不另加样式", "（本条注释首版就吞掉了 .hk-row）。 */"
 	if !bytes.Contains(webPage, []byte(open)) || !bytes.Contains(webPage, []byte(close)) {

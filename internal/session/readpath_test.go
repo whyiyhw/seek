@@ -1,10 +1,5 @@
 package session
 
-// Read-path tests (W4.2): NewStoreAt, LoadHeader (line 1 only) and
-// ReadMessagesPage (offset/limit windows, append-tail semantics — the
-// §3.3 two-process caveat: no locks, line-level parse, torn tail
-// skipped until whole).
-
 import (
 	"encoding/json"
 	"errors"

@@ -8,10 +8,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// cmdName reflects out the symbolic name of a tea.Cmd's function. We
-// use it to distinguish "tea.Quit" from "any other cmd" without
-// invoking the cmd (invoking tea.Quit returns a quitMsg, which is
-// internal and unexported — we can't compare to it directly).
 func cmdName(c tea.Cmd) string {
 	if c == nil {
 		return "<nil>"
@@ -29,19 +25,9 @@ func isQuit(c tea.Cmd) bool {
 	if c == nil {
 		return false
 	}
-	// tea.Quit is a package-level variable; comparing function
-	// pointers via reflect is the only way to identify it without
-	// invoking the cmd (which would emit a quitMsg back into the
-	// program loop).
 	return reflect.ValueOf(c).Pointer() == reflect.ValueOf(tea.Quit).Pointer()
 }
 
-// TestHelpOverlay_CtrlCQuits pins review finding A2/B4: when the
-// help overlay is open, Ctrl+C must STILL quit the program — the
-// overlay itself advertises Ctrl+C as "Quit seek" in its content.
-// Before the fix, the overlay-dismiss block swallowed every key
-// including Ctrl+C, so a Ctrl+C while help was open only dismissed
-// the overlay and the user had to press Ctrl+C a second time.
 func TestHelpOverlay_CtrlCQuits(t *testing.T) {
 	t.Parallel()
 
@@ -57,18 +43,9 @@ func TestHelpOverlay_CtrlCQuits(t *testing.T) {
 		t.Errorf("Ctrl+C while help overlay open must return tea.Quit, got %s",
 			cmdName(cmd))
 	}
-	// The overlay state can be either way — the contract is about
-	// quit-vs-not-quit. But the live region won't redraw anyway since
-	// we're about to exit, so it doesn't matter visually. Leave it
-	// alone in the assertion.
 	_ = final
 }
 
-// TestHelpOverlay_OtherKeysDismiss is the positive control: every
-// non-Ctrl+C key still dismisses the overlay cleanly. The "any key
-// to dismiss" affordance is the UX feature the original change added
-// (user doesn't have to remember Esc/q); only Ctrl+C is the
-// exception.
 func TestHelpOverlay_OtherKeysDismiss(t *testing.T) {
 	t.Parallel()
 

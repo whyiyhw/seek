@@ -11,16 +11,12 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// dreamRecentSessions is the cap on how many sessions get pulled into
-// the dream prompt. Matches PRD §6 "最近 30 次 session". Anything past
-// this is unlikely to surface fresh cross-project signal — older
-// patterns should already be in M (via /distill).
+// dreamRecentSessions is the cap on how many sessions get pulled into the
+// dream prompt.
 const dreamRecentSessions = 30
 
-// dreamSessionTail is how many trailing messages per session to ship
-// to the thinker. The tail is where session conclusions live ("we
-// decided to use X"). Earlier messages are usually exploratory and
-// mostly noise for L-extraction.
+// dreamSessionTail is how many trailing messages per session to ship to the
+// thinker. The tail is where session conclusions live ("we decided to use X").
 const dreamSessionTail = 10
 
 // dreamReasonerTimeout caps one dream round-trip. Thinking-mode latency on
@@ -29,16 +25,10 @@ const dreamSessionTail = 10
 // headroom for slow networks without hanging indefinitely.
 const dreamReasonerTimeout = 3 * time.Minute
 
-// runDream is the -dream CLI handler. Scans all project memory + recent
-// session tails, runs one reasoning round-trip on the given model,
-// prints candidates to stdout, and (when write=true) appends them to
-// ~/.seek/soul.md's Pending section.
+// runDream is the -dream CLI handler.
 //
-// Default (write=false) is preview-only by design: the user gets to
-// eyeball what would land in L before committing. The PRD doesn't
-// require this — but writing to L silently feels wrong for a feature
-// whose whole point is "model learns about you" with a v1 emphasis on
-// user control.
+// Default (write=false) is preview-only by design: the user gets to eyeball
+// what would land in L before committing.
 func runDream(ctx context.Context, client *deepseek.Client, model string, write bool) error {
 	// 1. Scan projects.
 	projects, err := memory.ListProjects()
@@ -121,10 +111,8 @@ func runDream(ctx context.Context, client *deepseek.Client, model string, write 
 	return nil
 }
 
-// collectRecentSessions pulls the last dreamRecentSessions session
-// summaries from the store, loads each, and trims to the last
-// dreamSessionTail messages. Best-effort: any single-session failure
-// is skipped silently — the thinker can work with whatever survives.
+// Best-effort: any single-session failure is skipped silently — the thinker
+// can work with whatever survives.
 func collectRecentSessions() []memory.DreamSession {
 	store, err := session.NewStore()
 	if err != nil {

@@ -41,11 +41,6 @@ func TestCleanPrediction(t *testing.T) {
 	}
 }
 
-// TestCleanPrediction_GenericDenylist pins the content-based noise
-// filter. The Flash model occasionally pads out a low-confidence
-// guess with generic replies ("好的" / "ok" / "继续") that carry no
-// real user-intent signal — those get dropped to "" so the UI
-// doesn't show a meaningless placeholder.
 func TestCleanPrediction_GenericDenylist(t *testing.T) {
 	cases := []string{
 		// Bare denylist entries
@@ -117,7 +112,6 @@ func TestTailRunes(t *testing.T) {
 	if got := tailRunes("hello", 3); got != "llo" {
 		t.Errorf("ascii tail, got %q", got)
 	}
-	// Rune-aware on CJK
 	if got := tailRunes("一二三四五", 2); got != "四五" {
 		t.Errorf("cjk tail, got %q", got)
 	}
@@ -201,7 +195,6 @@ func TestInjectCalibration_MismatchInjects(t *testing.T) {
 	if !strings.Contains(note.Content, "我用 B") {
 		t.Errorf("note should mention the actual text, got %q", note.Content)
 	}
-	// Last message preserved.
 	if last := out[len(out)-1]; last.Role != deepseek.RoleUser || last.Content != "我用 B" {
 		t.Errorf("trailing user message corrupted: %+v", last)
 	}

@@ -88,10 +88,6 @@ func TestCommitWorktree_NotAGitDir(t *testing.T) {
 	}
 }
 
-// numstatCase drives TestParseNumstat. Input lines use \t literally —
-// they mirror real `git show --numstat` output (verified against git
-// 2.x: binary files render "-\t-\t<path>", renames
-// "<ins>\t<del>\t<old => new>" as ONE line).
 func numstatCase(in string, files, ins, del int) numstatCaseT {
 	return numstatCaseT{in: in, files: files, ins: ins, del: del}
 }
@@ -139,10 +135,6 @@ func TestParseNumstat(t *testing.T) {
 	}
 }
 
-// TestCommitDiffstat_RealGit exercises the full commit→numstat path
-// against a real git repo: a text edit, a binary edit and a rename in
-// one commit. Expected numbers mirror git's own output (probed):
-// "-\t-\tb.bin", "3\t0\tc.txt", "0\t1\ta.txt => renamed.txt".
 func TestCommitDiffstat_RealGit(t *testing.T) {
 	dir := initRepo(t)
 	ctx := context.Background()
@@ -183,7 +175,6 @@ func TestCommitDiffstat_RealGit(t *testing.T) {
 		out, _ := git(ctx, dir, "show", "--numstat", "--format=", sha)
 		t.Fatalf("commitDiffstat = %d files, +%d/-%d; want 3, +3/-1\nnumstat:\n%s", files, ins, del, out)
 	}
-	// No commit (empty SHA) and empty dir short-circuit to zeros.
 	if f, i, d := commitDiffstat(ctx, dir, ""); f != 0 || i != 0 || d != 0 {
 		t.Fatalf("empty SHA should yield zeros, got %d/%d/%d", f, i, d)
 	}
@@ -215,17 +206,11 @@ func TestTokenCost(t *testing.T) {
 	}
 }
 
-// newManagerFleet wires the production Fleet against a stub-Runner
-// subagent.Manager and a real (temp) git repo — no LLM, no network.
-// SEEK_HOME is redirected so the subagent index + worktrees land in
-// the test sandbox.
 func newManagerFleet(t *testing.T, runner subagent.Runner) Fleet {
 	t.Helper()
 	return newManagerFleetWithVerifier(t, runner, nil)
 }
 
-// newManagerFleetWithVerifier is newManagerFleet with the R2 verifier
-// injected (nil = not wired).
 func newManagerFleetWithVerifier(t *testing.T, runner subagent.Runner, ver *verifier.Verifier) Fleet {
 	t.Helper()
 	t.Setenv("SEEK_HOME", t.TempDir())
@@ -376,11 +361,6 @@ func (s *stubJudge) Judge(ctx context.Context, model, bundle string) (verifier.J
 	}, nil
 }
 
-// TestManagerFleet_VerdictWired: v8 柱 R R2 — a done task with
-// DoneWhen gets a verdict built from ITS OWN facts: WorkDir is the
-// task worktree, the diff is the committed deliverable, the scope
-// root is the main repo, and the assertions are the task's done_when.
-// The verdict observes — Status stays "done".
 func TestManagerFleet_VerdictWired(t *testing.T) {
 	j := &stubJudge{}
 	fleet := newManagerFleetWithVerifier(t, func(ctx context.Context, job subagent.RunnerJob) (subagent.RunnerResult, error) {
@@ -404,8 +384,6 @@ func TestManagerFleet_VerdictWired(t *testing.T) {
 		t.Fatalf("overall = %q, want pass (invariants %+v judgeErr %q)",
 			out.Verdict.Overall, out.Verdict.Invariants, out.Verdict.JudgeError)
 	}
-	// The judge saw the task's assertion and the committed diff —
-	// the per-assertion row is grounded in the deliverable.
 	if j.got != 1 || len(out.Verdict.Assertions) != 1 {
 		t.Fatalf("judge calls = %d, rows = %+v", j.got, out.Verdict.Assertions)
 	}

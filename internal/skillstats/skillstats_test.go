@@ -10,10 +10,6 @@ import (
 	"testing"
 )
 
-// readLines reads a stats file line-by-line, returns the JSON
-// objects. Parses each line into a generic map so tests can assert
-// individual fields without coupling to the Entry struct's field
-// names.
 func readLines(t *testing.T, path string) []map[string]any {
 	t.Helper()
 	f, err := os.Open(path)
@@ -95,11 +91,6 @@ func TestAppend_PreservesOrderWithinProcess(t *testing.T) {
 }
 
 func TestAppend_ConcurrentWritesDoNotInterleave(t *testing.T) {
-	// PRD v2 §9 risk row: lines must be atomic per POSIX O_APPEND
-	// when the payload is smaller than PIPE_BUF. We serialise each
-	// entry into a single []byte and Write it once; this test
-	// hammers the writer with N goroutines and checks every line
-	// parses cleanly (proof that no two entries interleaved).
 	path := filepath.Join(t.TempDir(), ".stats.jsonl")
 	w := New(path)
 
@@ -138,10 +129,6 @@ func TestAppend_ConcurrentWritesDoNotInterleave(t *testing.T) {
 }
 
 func TestAppend_EmptyOptionalFieldsAreOmitted(t *testing.T) {
-	// To keep .stats.jsonl scannable, we only emit the fields that
-	// were actually set. A skill invoked outside any project should
-	// not appear as `"project_id":""` in every row — that's just
-	// noise.
 	path := filepath.Join(t.TempDir(), ".stats.jsonl")
 	w := New(path)
 	if err := w.Append(Entry{

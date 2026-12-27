@@ -1,13 +1,5 @@
 package controlplane
 
-// Voice lane billing wiring tests (card c_yc2thl): pricing.ASRCost had
-// zero production callers — the ASR client (S2) was merged, priced, and
-// never billed, while its TTS twin already tallied rows into
-// <serve>/voice-usage.jsonl (speaker.go). These tests pin the symmetric
-// wiring: one ASR call → exactly one row in the SAME ledger, priced at
-// the published per-second rate × the SERVER-reported duration, and the
-// two lanes' rows summing into one cost tally.
-
 import (
 	"context"
 	"encoding/json"
@@ -72,10 +64,6 @@ func fakeASRBackend(t *testing.T, durationMS int64, text string) *httptest.Serve
 	return srv
 }
 
-// newTestVoiceLedger builds the real ASR adapter (pkg/deepseek client →
-// httptest fake backend) over a temp ledger, with a controllable clock so
-// rows are deterministic. The upload path still rides the real web
-// handler, exactly like newTestVoice.
 func newTestVoiceLedger(t *testing.T, asr VoiceASR, ledgerPath string) (*VoiceFrontend, chan Inbound, string) {
 	t.Helper()
 	web, _, tok := newTestWeb(t)
@@ -104,10 +92,6 @@ func newTestVoiceLedger(t *testing.T, asr VoiceASR, ledgerPath string) (*VoiceFr
 	return v, in, srv.URL + "/voice?token=" + tok
 }
 
-// TestVoice_ASRCallBillsOneRow is the card's acceptance ②: ONE ASR call
-// through the real client against a fake backend produces exactly ONE
-// billing row, whose amount is the published rate × the billed seconds
-// (duration_ms 3200 → 4 whole seconds, ceil internal to pricing).
 func TestVoice_ASRCallBillsOneRow(t *testing.T) {
 	srv := fakeASRBackend(t, 3200, "今天天气怎么样")
 	ledger := filepath.Join(t.TempDir(), "voice-usage.jsonl")
@@ -262,10 +246,7 @@ func TestVoice_EmptyTranscriptStillBilled(t *testing.T) {
 	}
 }
 
-// TestVoice_DefaultLedgerUnderServeDir: the production constructor
-// (NewVoice — what servecli wires) resolves its ledger lazily at Run to
-// <SEEK_HOME>/serve/voice-usage.jsonl, the SAME file the speaker writes
-// TTS rows into. SEEK_HOME keeps the test off the real host dir.
+// SEEK_HOME keeps the test off the real host dir.
 func TestVoice_DefaultLedgerUnderServeDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("SEEK_HOME", home)
@@ -303,10 +284,9 @@ func TestVoice_DefaultLedgerUnderServeDir(t *testing.T) {
 	}
 }
 
-// TestAppendVoiceUsageLine_CreatesParentDir pins the pitfall's fix: the
-// helper owns its parent directory. O_APPEND|O_CREATE creates the FILE
-// only, so before the fix the first-ever row on a host (nothing had yet
-// written <serve>/) died ENOENT into a stderr line nobody reads.
+// O_APPEND|O_CREATE creates the FILE only, so before the fix the first-ever
+// row on a host (nothing had yet written <serve>/) died ENOENT into a stderr
+// line nobody reads.
 func TestAppendVoiceUsageLine_CreatesParentDir(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "serve", "nested", voiceUsageFile) // neither dir exists
 	if err := appendVoiceUsageLine(path, voiceUsageLine{

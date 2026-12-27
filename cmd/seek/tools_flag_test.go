@@ -51,11 +51,6 @@ func TestParseToolsFlag(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// applyToolsWhitelist — in-process behaviour (sentinel, filtering,
-// session recording, resume warning).
-// ---------------------------------------------------------------------------
-
 func newWhitelistTestRegistry() *tools.Registry {
 	reg := tools.New()
 	for _, n := range []string{"read", "edit", "write", "bash", "grep", "monitor", "git"} {
@@ -255,12 +250,6 @@ func TestApplyToolsWhitelist_ResumeLegacySessionNoRecord(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// E2E — the compiled binary against an httptest fake backend. These are
-// the v8·T1 acceptance lanes: the tools ARRAY on the wire, byte-stable
-// across startups, exit code 2 on unknown names, empty==absent.
-// ---------------------------------------------------------------------------
-
 var (
 	seekBinOnce sync.Once
 	seekBinDir  string
@@ -268,31 +257,18 @@ var (
 	seekBinErr  error
 )
 
-// TestMain owns the shared E2E binary's lifecycle: the artifact must
-// outlive any single test's t.TempDir() (the first consumer would
-// otherwise clean it up from under the next test), so it lands in its
-// own temp dir removed when the whole test binary exits.
+// The E2E binary must outlive any single test's t.TempDir(), so it lands in
+// its own temp dir.
 func TestMain(m *testing.M) {
-	// On Linux the yolo-lane sandbox confines via a Landlock re-exec
-	// trampoline whose host must be this binary (main() makes the shipped
-	// seek a host; a test binary reaches the same bash tool in-process —
-	// TestSubagentYoloSandbox_ConfinesChildBash). Without the hook
-	// sandbox.Argv fails closed (exit 127), so the "write inside cwd"
-	// leg never ran: ubuntu-only red, macOS seatbelt hides it because it
-	// wraps with sandbox-exec instead of re-exec'ing os.Executable().
+	// On Linux the sandbox re-execs this binary as a Landlock trampoline;
+	// without the hook sandbox.Argv fails closed (exit 127).
 	sandbox.RunTrampolineIfRequested()
-	// The ACP MCP passthrough tests re-enter this binary as a fake MCP
-	// server over stdio (cmd/seek/acp_mcp_test.go: stubMCPMain). Mirrors
-	// internal/controlplane's `-p` stub dispatch: intercept before
-	// m.Run() so the real flag parser never sees the stub argument.
+	// Intercept the stub argument before m.Run() so the real flag parser never
+	// sees it.
 	if len(os.Args) > 1 && os.Args[1] == "-acp-mcp-stub" {
 		stubMCPMain()
 		os.Exit(0)
 	}
-	// The stdout-stream harness guard (c_ybvcj5) needs a child that writes a
-	// known number of lines and exits, without seek's startup cost. Same
-	// re-exec-the-test-binary shape as the MCP stub above — a shebang stub
-	// can't be the exec target on Windows.
 	if len(os.Args) > 1 && os.Args[1] == "-stream-helper" {
 		childStreamHelper()
 		os.Exit(0)
@@ -321,10 +297,8 @@ func buildSeekBin(t *testing.T) string {
 		seekBinDir = dir
 		out := filepath.Join(dir, "seek-e2e")
 		if runtime.GOOS == "windows" {
-			// CreateProcess only executes files carrying a known
-			// extension (.exe); an extensionless path fails as
-			// "executable file not found in %PATH%" even though go
-			// build wrote the file (2026-11-18 nightly).
+			// Windows CreateProcess only executes files with a known
+			// extension.
 			out += ".exe"
 		}
 		cmd := exec.Command("go", "build", "-o", out, ".")
@@ -341,10 +315,6 @@ func buildSeekBin(t *testing.T) string {
 	return seekBinPath
 }
 
-// e2eBackend is an httptest stand-in for an OpenAI-compatible chat
-// backend. It records every raw request body (bytes, not just parsed
-// fields — byte-identity across startups is the assertion) and replies
-// with a canned single-turn SSE stream.
 type e2eBackend struct {
 	srv *httptest.Server
 	mu  sync.Mutex
@@ -413,10 +383,6 @@ func toolNamesFromBody(t *testing.T, body []byte) []string {
 	return names
 }
 
-// runSeekE2E runs the compiled binary in print mode against the fake
-// backend under a hermetic env (SEEK_HOME + HOME + cwd all inside the
-// same temp dir → no MCP config, no skills, no project-md, no git).
-// extra args ride after the fixed ones.
 func runSeekE2E(t *testing.T, backendURL, workDir string, extra ...string) (stdout, stderr string, exitCode int) {
 	t.Helper()
 	bin := buildSeekBin(t)
@@ -439,10 +405,9 @@ func runSeekE2E(t *testing.T, backendURL, workDir string, extra ...string) (stdo
 		"SEEK_HOME="+workDir,
 		"HOME="+workDir,
 		"OPENAI_API_KEY=e2e-key",
-		// Same seam as startACPChild: the startup catalogue gate keys off
-		// the OpenCode CREDENTIAL (c_nfeloo), so an ambient
-		// OPENCODE_API_KEY in the developer's shell must not make these
-		// children fetch the catalogue from opencode.ai.
+		// The startup catalogue gate keys off the OpenCode credential, so an
+		// ambient OPENCODE_API_KEY must not make these children fetch from
+		// opencode.ai.
 		"OPENCODE_API_KEY=",
 		"SEEK_NO_WEBFETCH=1",
 		"SEEK_NO_WEBSEARCH=1",
@@ -462,10 +427,6 @@ func runSeekE2E(t *testing.T, backendURL, workDir string, extra ...string) (stdo
 	return outBuf.String(), errBuf.String(), code
 }
 
-// Acceptance ①: `-tools read,edit,write,bash,grep` → the tools array
-// sent to the backend is EXACTLY those five, and two separate
-// startups produce byte-identical first requests (the whitelist is
-// frozen at startup, so the prefix — and the cache key — is stable).
 func TestToolsFlagE2E_WhitelistFiveToolsDeterministic(t *testing.T) {
 	workDir := t.TempDir()
 	const flagVal = "read,edit,write,bash,grep"
@@ -544,10 +505,6 @@ func TestToolsFlagE2E_EmptyEqualsAbsent(t *testing.T) {
 	}
 }
 
-// Acceptance ① of the zero-tool sentinel: `-tools none` empties the
-// registry, so the model request body carries NO tools field at all —
-// not an empty array, absent. Asserted on raw bytes (the same shape the
-// prefix cache and the second-tier adapters see).
 func TestToolsFlagE2E_NoneSendsNoToolsField(t *testing.T) {
 	workDir := t.TempDir()
 
@@ -642,10 +599,9 @@ func runSeekSaveE2E(t *testing.T, backendURL, workDir string, extra ...string) (
 		"SEEK_HOME="+workDir,
 		"HOME="+workDir,
 		"OPENAI_API_KEY=e2e-key",
-		// Same seam as startACPChild: the startup catalogue gate keys off
-		// the OpenCode CREDENTIAL (c_nfeloo), so an ambient
-		// OPENCODE_API_KEY in the developer's shell must not make these
-		// children fetch the catalogue from opencode.ai.
+		// The startup catalogue gate keys off the OpenCode credential, so an
+		// ambient OPENCODE_API_KEY must not make these children fetch from
+		// opencode.ai.
 		"OPENCODE_API_KEY=",
 		"SEEK_NO_WEBFETCH=1",
 		"SEEK_NO_WEBSEARCH=1",

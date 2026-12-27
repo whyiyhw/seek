@@ -1,14 +1,5 @@
-// Package buildinfo is the build-identity accessor every non-TUI
-// surface can share (card c_ni7mzw: the web page's About row needs the
-// same string the banner shows).
-//
-// It exists because the identity used to live INSIDE internal/tui
-// (banner.go's VersionString/formatVersion) — fine while the banner was
-// its only consumer, wrong the moment an RPC method or a serve-status
-// payload needs it: importing the render stack to print a git hash
-// couples every such surface to lipgloss. tui now DELEGATES here, so
-// there is exactly one formatting rule (and banner_test keeps testing
-// it through the thin tui wrapper).
+// Package buildinfo is the build-identity accessor shared by every surface, so
+// non-TUI code need not import internal/tui.
 package buildinfo
 
 import (
@@ -18,13 +9,8 @@ import (
 )
 
 // Version returns the build identity for the running binary as a single
-// human-readable string, from runtime/debug.BuildInfo (module version,
-// short git hash, `+` dirty marker).
-//
-//	"v0.1.0 · abc1234"   — clean release
-//	"dev · abc1234+"     — local build, uncommitted changes
-//	"dev"                — local build, no VCS info
-//	"unknown"            — buildinfo unavailable (extremely rare)
+// human-readable string, from runtime/debug.BuildInfo (module version, short
+// git hash, `+` dirty marker).
 func Version() string {
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
@@ -38,10 +24,7 @@ func Version() string {
 // the real build environment.
 func Format(info *debug.BuildInfo) string {
 	version := info.Main.Version
-	// "(devel)" is go-build's marker for a tag-less build. Pseudo-
-	// versions like "v0.0.0-YYYYMMDDHHMMSS-<hash>" mean the same
-	// thing — collapse both to "dev" so the line stays readable;
-	// the short hash from vcs.revision carries the actual identity.
+	// "(devel)" and v0.0.0-… pseudo-versions both mean an untagged build.
 	switch {
 	case version == "" || version == "(devel)":
 		version = "dev"

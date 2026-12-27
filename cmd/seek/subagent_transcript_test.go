@@ -12,17 +12,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// TestWriteSubagentTranscript_LandsAtDocumentedPath pins the
-// G1 fix: the production Runner persists the subagent's
-// transcript JSONL to SessionDir/transcript.jsonl per PRD
-// feature-subagent.md §3.3. Without this, `seek -resume <sub-
-// sid>`, the future /agents detail view, and feature-inspect-
-// rpc all have nothing to read.
-//
-// The test exercises the extracted writeSubagentTranscript
-// helper rather than the full Runner closure (which requires
-// DeepSeek client + per-platform subprocess machinery to
-// stand up). Helper extraction was deliberate FOR THIS TEST.
 func TestWriteSubagentTranscript_LandsAtDocumentedPath(t *testing.T) {
 	dir := t.TempDir()
 	policy, err := permission.New(dir, permission.PrefYolo)
@@ -58,7 +47,6 @@ func TestWriteSubagentTranscript_LandsAtDocumentedPath(t *testing.T) {
 	}
 
 	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	// 1 header + 3 messages.
 	if len(lines) != 4 {
 		t.Fatalf("expected 4 JSONL lines (header + 3 messages), got %d: %q", len(lines), data)
 	}
@@ -100,11 +88,6 @@ func TestWriteSubagentTranscript_LandsAtDocumentedPath(t *testing.T) {
 	}
 }
 
-// TestWriteSubagentTranscript_FailureNonFatal covers the
-// best-effort contract: a write error (SessionDir not
-// writable) must NOT propagate; the caller's RunnerResult is
-// still constructed normally. Helper has no return value, so
-// "didn't panic + didn't propagate" IS the test.
 func TestWriteSubagentTranscript_FailureNonFatal(t *testing.T) {
 	policy, err := permission.New(t.TempDir(), permission.PrefYolo)
 	if err != nil {

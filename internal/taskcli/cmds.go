@@ -18,15 +18,8 @@ import (
 	"github.com/whyiyhw/seek/internal/taskproc"
 )
 
-// splitPositionals separates the positional arguments from the flags so
-// a flag may appear on EITHER side of the id (`seek attach t-1 --timeout
-// 30s` is what people type; `flag.Parse` stops at the first positional and
-// would silently ignore everything after it — a follow that never times
-// out looks like a hang, not a usage error).
-//
-// valueFlags names the flags that consume the NEXT argv element, so a
-// value like "30s" isn't mistaken for a positional. `--flag=value` and
-// `-no-follow` (boolean) need no special casing beyond that.
+// splitPositionals lets flags follow the id: flag.Parse stops at the first
+// positional and would silently ignore the rest.
 func splitPositionals(args []string, valueFlags map[string]bool) (flags, pos []string) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -51,10 +44,9 @@ func splitPositionals(args []string, valueFlags map[string]bool) (flags, pos []s
 	return flags, pos
 }
 
-// cmdPS lists every recorded task. The default view is ALL of them (the
-// question "what is running" is answered by the STATUS column, and
-// hiding finished tasks makes a just-killed task look like it vanished);
-// --running narrows it.
+// The default view is ALL of them (the question "what is running" is answered
+// by the STATUS column, and hiding finished tasks makes a just-killed task
+// look like it vanished); --running narrows it.
 func cmdPS(e *Env, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("ps", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -94,11 +86,10 @@ func cmdPS(e *Env, args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// cmdAttach prints the task's output and follows it until the task
-// reaches a terminal state. Two exits are deliberate and non-error: the
-// task finishing (normal) and --timeout expiring (the caller asked to
-// stop watching; the task keeps running — same contract as the monitor
-// tool's wait, where observation never kills).
+// Two exits are deliberate and non-error: the task finishing (normal) and
+// --timeout expiring (the caller asked to stop watching; the task keeps
+// running — same contract as the monitor tool's wait, where observation never
+// kills).
 func cmdAttach(e *Env, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("attach", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -199,10 +190,9 @@ func cmdRun(e *Env, args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// cmdExec is the wrapper: the process the task's lifetime belongs to.
-// It records its own pid (so `ps`/`kill` have a target even if the
-// spawner died first), runs the child with output appended to the log,
-// and records the exit fact. Its argv after "--" is the child argv.
+// cmdExec records its own pid (so `ps`/`kill` have a target even if the spawner
+// died first), runs the child with output appended to the log, and records the
+// exit fact.
 func cmdExec(e *Env, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("task exec", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -264,11 +254,8 @@ func cmdExec(e *Env, args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// taskChildEnv is the environment the TASK command runs under: fully
-// scrubbed, with nothing appended. The wrapper was handed
-// SEEK_HOME=<home> only so it could find this registry; handing that on
-// would let a nested `seek` write sessions into a home the user never
-// named (docs/prd/archive/feature-task-lifetime.md §1.2, second segment).
+// SEEK_HOME must not reach the task: a nested `seek` would write sessions into
+// a home the user never named.
 func taskChildEnv() []string { return childenv.Sanitized() }
 
 // terminalLine renders a finished task's summary for attach/kill.

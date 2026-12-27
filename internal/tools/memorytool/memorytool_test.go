@@ -36,10 +36,7 @@ func TestRecall_HitReturnsEntryAndBumpsRecall(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
-	// Ensure the monotonic clock advances at least one tick before the
-	// Recall call below; on fast machines (esp. CI containers with
-	// coarse time resolution) Add's time.Now() and Recall's time.Now()
-	// can land in the same nanosecond, making LastRecalledAt == CreatedAt.
+	// Coarse CI clocks can give Add and Recall the same timestamp.
 	time.Sleep(time.Millisecond)
 
 	tool := NewRecall(p)

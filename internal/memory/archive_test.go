@@ -125,7 +125,6 @@ func TestRunGC_ArchivesAfterSustainedStale(t *testing.T) {
 		t.Errorf("expected Archived=1, got %+v", report)
 	}
 
-	// Active set: gone from Get / Index / Entries.
 	if _, ok := p.Get("old-news"); ok {
 		t.Errorf("archived entry should be removed from active map")
 	}
@@ -136,7 +135,6 @@ func TestRunGC_ArchivesAfterSustainedStale(t *testing.T) {
 		t.Errorf("archived entry should be absent from Entries: %+v", p.Entries())
 	}
 
-	// archived.jsonl: contains exactly the entry we archived.
 	archived, err := p.LoadArchived()
 	if err != nil {
 		t.Fatalf("LoadArchived: %v", err)

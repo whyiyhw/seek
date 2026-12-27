@@ -73,7 +73,6 @@ func TestSeedAndExecute_StartComplete(t *testing.T) {
 		}
 	}
 
-	// Start step 1.
 	res, err := tool.Execute(context.Background(), mustRaw(t, "start", 1))
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -86,7 +85,6 @@ func TestSeedAndExecute_StartComplete(t *testing.T) {
 		t.Fatalf("after start: %+v", last)
 	}
 
-	// Complete step 1.
 	res, err = tool.Execute(context.Background(), mustRaw(t, "complete", 1))
 	if err != nil {
 		t.Fatalf("complete: %v", err)
@@ -275,12 +273,6 @@ func TestNilSink_NoCrash(t *testing.T) {
 	tool.Clear()
 }
 
-// TestConcurrentExecute exercises the mutex under -race. Multiple
-// goroutines hammer Execute + Snapshot concurrently; the only
-// invariant we assert is "no panic, final state internally
-// consistent" — the model's contract is "single Prompt thread", but
-// this catches the race-detector class of bug from accidental shared
-// mutation.
 func TestConcurrentExecute(t *testing.T) {
 	t.Parallel()
 	tool := New(nil)
@@ -343,10 +335,6 @@ func TestName(t *testing.T) {
 	}
 }
 
-// TestAbandonInProgress_ResetsTheRunningStep pins the cancel-time reset
-// (c_ypfwjz): a step the cancelled turn was running goes back to pending,
-// the active marker clears, and a settled plan reports changed=false so
-// the ACP lane owes the client no frame.
 func TestAbandonInProgress_ResetsTheRunningStep(t *testing.T) {
 	t.Parallel()
 	tool := New(nil)

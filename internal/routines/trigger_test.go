@@ -12,12 +12,8 @@ import (
 	"time"
 )
 
-// writeTrigger drops a JSON trigger file under triggersDir +
-// rewinds its mtime to be older than triggerMtimeQuiet
-// RELATIVE TO `now` so the quiescence check passes when
-// processTriggers is called with that same `now`. Tests using
-// a fixture clock (newTickFixture) must pass f.now here;
-// passing time.Now() works for tests not using a fixture.
+// The mtime is rewound relative to `now`, so callers with a fixture clock must
+// pass that same clock.
 func writeTrigger(t *testing.T, triggersDir string, now time.Time, trig Trigger) string {
 	t.Helper()
 	if err := os.MkdirAll(triggersDir, 0o755); err != nil {
@@ -85,11 +81,9 @@ func TestProcessTriggers_HappyPath(t *testing.T) {
 	if calls != 1 {
 		t.Errorf("SubprocessFn calls = %d, want 1", calls)
 	}
-	// Trigger file consumed.
 	if _, err := os.Stat(path); err == nil {
 		t.Error("trigger file should be deleted after dispatch")
 	}
-	// Run record exists.
 	entries, _ := os.ReadDir(runsDir)
 	if len(entries) == 0 {
 		t.Error("no run record written under runsDir")
@@ -157,8 +151,6 @@ func TestProcessTriggers_MalformedQuarantined(t *testing.T) {
 	}
 }
 
-// TestProcessTriggers_MissingRequiredFields: trigger_id or
-// prompt empty → quarantined with the missing-fields reason.
 func TestProcessTriggers_MissingRequiredFields(t *testing.T) {
 	root := t.TempDir()
 	triggersDir := filepath.Join(root, "triggers")
@@ -178,10 +170,6 @@ func TestProcessTriggers_MissingRequiredFields(t *testing.T) {
 	}
 }
 
-// TestProcessTriggers_FreshFileSkipped: a file with mtime
-// inside the quiescence window is skipped this tick; remains
-// in the inbox for next tick. Defends against half-written
-// files per PRD §8.
 func TestProcessTriggers_FreshFileSkipped(t *testing.T) {
 	root := t.TempDir()
 	triggersDir := filepath.Join(root, "triggers")
@@ -210,7 +198,6 @@ func TestProcessTriggers_FreshFileSkipped(t *testing.T) {
 	if fired {
 		t.Error("SubprocessFn fired on too-fresh file")
 	}
-	// File preserved for next tick.
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("fresh file should be preserved for next tick: %v", err)
 	}
@@ -231,10 +218,6 @@ func TestProcessTriggers_MissingDirIsNotError(t *testing.T) {
 	}
 }
 
-// TestProcessTriggers_IgnoresNonJSON: a .txt or no-extension
-// file in the inbox is silently ignored — external producers
-// might drop README.txt etc next to the .json files, that
-// shouldn't crash tick.
 func TestProcessTriggers_IgnoresNonJSON(t *testing.T) {
 	root := t.TempDir()
 	triggersDir := filepath.Join(root, "triggers")
@@ -251,7 +234,6 @@ func TestProcessTriggers_IgnoresNonJSON(t *testing.T) {
 	if n != 0 {
 		t.Errorf("dispatched = %d, want 0", n)
 	}
-	// Non-JSON files NOT touched.
 	for _, name := range []string{"README.txt", "notes", "config.yaml"} {
 		if _, err := os.Stat(filepath.Join(triggersDir, name)); err != nil {
 			t.Errorf("non-JSON file %s was unexpectedly removed: %v", name, err)
@@ -285,7 +267,6 @@ func TestTick_TriggerDispatchedAlongsideJobs(t *testing.T) {
 	if res.TriggersDispatched != 1 {
 		t.Errorf("TriggersDispatched = %d, want 1", res.TriggersDispatched)
 	}
-	// Trigger file consumed; job advanced.
 	if _, err := os.Stat(filepath.Join(f.dir, "triggers", "trig1.json")); err == nil {
 		t.Error("trigger file not consumed")
 	}
@@ -295,11 +276,4 @@ func TestTick_TriggerDispatchedAlongsideJobs(t *testing.T) {
 	}
 }
 
-// ----- helpers -----
-
-// We need exec.Cmd for the test stub typings; tick_test.go's
-// shellStub returns a SubprocessFn that returns *exec.Cmd, so
-// we just need the import here.
-//
-// (Importing in main file is fine; trigger.go already imports.)
 var _ = strings.Contains // keep strings import if test mutates

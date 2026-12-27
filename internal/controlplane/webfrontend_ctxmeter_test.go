@@ -1,25 +1,5 @@
 package controlplane
 
-// W5 ContextMeter tests (card c_oyp2qf acceptance): the top-bar meter's
-// inputs ride the W1.4 usage family, so the wire layer pins here over the
-// real path (stub seek → executor → SSE), same harness split as the W2.3
-// meter (webfrontend_usagebar_test.go):
-//
-//   - acceptance ③ (model/lane display agrees with the backend): the
-//     SAME model family on its two lane ids — deepseek-flash (direct
-//     API) vs deepseek-v4.1-flash (OpenCode Go gateway) — must arrive
-//     with the lane label modelcap.LaneOf determines and the window
-//     budget.Limit resolves. The page renders these fields verbatim, so
-//     wire == backend determination by construction, and this test is
-//     the proof the wire carries them.
-//   - acceptance ①'s page half: the meter's wiring is pinned by string
-//     contract over the embed (TestWeb_PageCtxMeter), the established
-//     pattern for vanilla-JS page pieces.
-//
-// Acceptance ② (kill-the-SSE drill: light yellow → banner → green on
-// resume) is a live-browser behaviour — sandbox E2E:
-// scripts/web-ctxmeter-manual.sh + web-ctxmeter-headless.mjs.
-
 import (
 	"encoding/json"
 	"strings"
@@ -72,13 +52,8 @@ func TestWeb_UsageCarriesLaneAndWindow(t *testing.T) {
 				t.Errorf("usage frame carried no lane label: %s", ufr.data)
 			}
 
-			// Wait out the run's close-out before returning (c_2vst75):
-			// the usage frame rides mid-run; the per-message goroutine
-			// still owes the D-C3 session writeback (store.Put into this
-			// test's first TempDir) plus this reply. Without the wait
-			// that write raced t.TempDir's RemoveAll ("directory not
-			// empty" under load) — the close-out is handlePrompt's last
-			// act, so observing it orders the writeback before cleanup.
+			// Wait for the run's close-out before returning: the pending
+			// session writeback otherwise races t.TempDir's RemoveAll.
 			wantFrame(t, tap, "", `"conv":"web:default"`, `"session_id":"SWL"`)
 		})
 	}
@@ -101,12 +76,6 @@ func TestWeb_UsageCarriesLaneTwoLanesDiffer(t *testing.T) {
 	}
 }
 
-// TestWeb_PageCtxMeter pins the page contract (string contract over the
-// embed, the markdown/usagebar precedent): the meter listens to the named
-// usage event, consumes the server-determined lane/window fields, derives
-// occupancy from the LAST turn (not the cumulative sum), and grades colour
-// at budget's thresholds; the connection light + banner + manual reconnect
-// are all present and wired.
 func TestWeb_PageCtxMeter(t *testing.T) {
 	page := string(webPage)
 	for _, need := range []string{

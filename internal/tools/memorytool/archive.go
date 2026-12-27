@@ -10,8 +10,6 @@ import (
 	"github.com/whyiyhw/seek/internal/tools"
 )
 
-// ----- memory_archive -----
-
 var archiveSchema = []byte(`{
   "type": "object",
   "properties": {
@@ -24,7 +22,6 @@ var archiveSchema = []byte(`{
 
 const archiveDescription = "Move a project-memory entry to the archive: it leaves the active M-index (no longer injected) but keeps its content in archived.jsonl, readable via `seek memory list --archived`. Use this to curate without waiting for the decay-score GC — the entry is wrong, or a newer one superseded it. Archived entries are not returned by memory_recall."
 
-// Archive is the memory_archive tool.
 type Archive struct {
 	project *memory.Project
 }

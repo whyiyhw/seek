@@ -4,27 +4,8 @@ import "slices"
 
 import "strings"
 
-// subcmdPurposePrefix tags a pickerPurpose for the generic "/<cmd>
-// <verb>" verb picker; the canonical command name follows (e.g.
-// "subcmd:/memory"). applyModelChoice reads the suffix to rebuild the
-// completed input. Kept distinct from the bespoke "skill-verb" purpose
-// so the two flows don't collide.
 const subcmdPurposePrefix = "subcmd:"
 
-// updateCommandMenu recomputes the slash-command dropdown state from
-// the current input value. Called after every textarea-bound key.
-//
-// State machine:
-//
-//	"/"             → command menu (filters as you type)
-//	"/model "       → model picker (typing "/model<space>" hands off
-//	                  to the model dropdown; the user no longer needs
-//	                  to commit with Enter just to see what's available)
-//	anything else   → both closed
-//
-// The handoff at "/model " keeps the screen from going visually
-// empty in the half-second between "/" menu (closes on first space)
-// and an Enter that opens the model picker explicitly.
 func (m *Model) updateCommandMenu() {
 	v := strings.TrimRight(m.input.Value(), "\n")
 
@@ -109,13 +90,8 @@ func (m *Model) updateCommandMenu() {
 		}
 		return
 
-	// `/skill use <partial>` — second-level picker for loaded skill
-	// names. Check this BEFORE the `/skill ` branch below: prefix
-	// "/skill use " also matches "/skill " naively, and we want the
-	// name picker to win once the user has committed to the `use`
-	// verb. We close the picker once the user types a space after the
-	// name (i.e. they're moving on to the inline task), so candidates
-	// don't keep showing up under unrelated text.
+	// Must be checked before the `/skill ` branch, whose prefix also matches
+	// "/skill use ".
 	case strings.HasPrefix(v, "/skill use ") || v == "/skill use ":
 		tail := strings.TrimPrefix(v, "/skill use ")
 		if strings.Contains(tail, " ") {
@@ -159,12 +135,6 @@ func (m *Model) updateCommandMenu() {
 		m.pickerPurpose = "skill-name"
 		return
 
-	// `/skill <verb-partial>` — first-level picker for sub-verbs.
-	// Triggered by the space after `/skill`; closes once the user has
-	// typed past the verb (any second space). The handoff into the
-	// name picker for `use` happens on the next updateCommandMenu
-	// cycle: applyModelChoice replaces the textarea contents with
-	// "/skill use " which then matches the branch above.
 	case strings.HasPrefix(v, "/skill ") || v == "/skill ":
 		tail := strings.TrimPrefix(v, "/skill ")
 		if strings.Contains(tail, " ") {
@@ -200,12 +170,9 @@ func (m *Model) updateCommandMenu() {
 		return
 	}
 
-	// Branch 1b: generic "/<cmd> <verb-partial>" verb picker for any
-	// command that declares subcommands (e.g. /memory, /hooks). Comes
-	// AFTER the bespoke branches above so /skill etc. keep their custom
+	// Comes AFTER the bespoke branches above so /skill etc. keep their custom
 	// flow; data-driven off command.subcommands so a new CLI-mirror verb
-	// command needs no new branch here. Closes once the user types past
-	// the verb (a second space) — same lifecycle as skill-verb.
+	// command needs no new branch here.
 	if name, tail, hasSpace := splitCommandArg(v); hasSpace {
 		if c, ok := commandWithSubcommands(name); ok {
 			m.commandMenuOpen = false
@@ -281,10 +248,8 @@ func splitCommandArg(v string) (name, tail string, hasSpace bool) {
 	return before, after, true
 }
 
-// commandWithSubcommands returns the command whose canonical name or
-// alias equals name AND that declares subcommands. The subcommands
-// guard is what keeps verb-less commands — and the bespoke /skill,
-// /model, /effort, … — out of the generic verb picker.
+// The subcommands guard is what keeps verb-less commands — and the bespoke
+// /skill, /model, /effort, … — out of the generic verb picker.
 func commandWithSubcommands(name string) (command, bool) {
 	for _, c := range allCommands() {
 		if len(c.subcommands) == 0 {
@@ -309,16 +274,8 @@ func (m *Model) closeSubcommandPicker() {
 	}
 }
 
-// longestCommonCandidatePrefix returns the longest string that is a
-// prefix of every CANONICAL name (`c.names[0]`) in cmds. Used by Tab
-// completion to fill multi-candidate input to the unambiguous prefix
-// (readline/bash semantics): `/ski` with candidates [/skill, /skills]
-// returns `/skill`; the user sees visible progress and the picker
-// stays open for further disambiguation.
-//
-// Returns "" if cmds is empty or no shared prefix exists (different
-// first character). Compares bytes — all slash commands are ASCII,
-// so codepoint boundaries aren't a concern.
+// Compares bytes — all slash commands are ASCII, so codepoint boundaries
+// aren't a concern.
 func longestCommonCandidatePrefix(cmds []command) string {
 	if len(cmds) == 0 {
 		return ""

@@ -52,12 +52,6 @@ func TestNewSubSid_FormatAndUniqueness(t *testing.T) {
 		t.Errorf("different timestamps produced identical IDs: %q", a)
 	}
 
-	// Same-timestamp uniqueness rests on the 64-bit (16 hex) random
-	// suffix. Over 1000 draws the birthday probability of *some*
-	// collision is 1000²/(2·2⁶⁴) ≈ 2.7e-14 — asserting zero collisions
-	// is safe; a degenerate RNG (constant / all-zero suffix) still fails
-	// immediately. (The 24-bit predecessor needed a relaxed ≥990 assert
-	// here — see docs/pitfalls.md "birthday-paradox flake trap".)
 	const draws = 1000
 	seen := make(map[string]bool, draws)
 	for range draws {

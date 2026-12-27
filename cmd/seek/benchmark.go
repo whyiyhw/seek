@@ -1,14 +1,4 @@
-// Package main contains the seek CLI entrypoint. This file implements the
-// --benchmark flag: a self-hosting benchmark that runs seek against its own
-// codebase and reports cache hit ratio and timing metrics.
-//
-// Design (PRD §v1.0):
-//   - "自举 benchmark — 让 seek 自己读、改、运行自己的仓库，验证缓存命中率 ≥ 60%"
-//
-// The benchmark reuses the same agent loop as runPrint/runJSON, consuming
-// the event stream to record per-turn Usage (cache hit/miss) and tool
-// invocation counts. After the agent finishes, it computes aggregate metrics
-// and writes a structured JSON report.
+// Package main contains the seek CLI entrypoint.
 package main
 
 import (
@@ -25,10 +15,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/agent"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
-
-// ---------------------------------------------------------------------------
-// Benchmark task definitions
-// ---------------------------------------------------------------------------
 
 // benchmarkTask describes one predefined benchmark task.
 type benchmarkTask struct {
@@ -96,13 +82,6 @@ type turnSnapshot struct {
 // ---------------------------------------------------------------------------
 
 // runBenchmark executes a benchmark task and writes the JSON report.
-//
-// It follows the same pattern as runPrint/runJSON: build an agent, call
-// Prompt, consume the event stream to collect metrics, then produce a report.
-//
-// The function is designed to be called from run() when --benchmark is set.
-// It owns its own context (with a generous timeout) so a stuck benchmark
-// doesn't hang forever.
 func runBenchmark(ctx context.Context, taskName, outputPath string,
 	ag *agent.Agent, tracker *cache.Tracker,
 	model string, activeSession *session.Session, store *session.Store,
@@ -180,14 +159,12 @@ func runBenchmark(ctx context.Context, taskName, outputPath string,
 		}
 	}
 
-	// --- Thresholds ---
 	thresholds := benchmarkThresholds{
 		CacheHitRatioMin: 0.60,
 	}
 	cachePass := finalUsage.HitRatio() >= thresholds.CacheHitRatioMin
 	thresholdsMet := cachePass
 
-	// --- Build report ---
 	report := benchmarkReport{
 		Task:               task.Name,
 		Description:        task.Description,
@@ -211,7 +188,6 @@ func runBenchmark(ctx context.Context, taskName, outputPath string,
 		report.Status = "fail"
 	}
 
-	// --- Always print human-readable summary to stderr ---
 	fmt.Fprintf(os.Stderr, "\n--- benchmark: %s ---\n", task.Name)
 	fmt.Fprintf(os.Stderr, "status:          %s\n", report.Status)
 	fmt.Fprintf(os.Stderr, "turns:           %d\n", turns)
@@ -226,7 +202,6 @@ func runBenchmark(ctx context.Context, taskName, outputPath string,
 	fmt.Fprintf(os.Stderr, "tool calls:      %d\n", toolCalls)
 	fmt.Fprintf(os.Stderr, "thresholds met:  %v\n", thresholdsMet)
 
-	// --- Write JSON report ---
 	enc := json.NewEncoder(os.Stdout)
 	if outputPath != "" {
 		f, err := os.Create(outputPath)

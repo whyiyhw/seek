@@ -32,8 +32,6 @@ func writeStats(t *testing.T, entries []skillstats.Entry) {
 	}
 }
 
-// ---------- list ----------
-
 func TestSkillCmd_List_EmptyHomeReportsNoSkills(t *testing.T) {
 	withSeekHome(t)
 	// We're not running from a real seek project, but loadAll uses
@@ -128,8 +126,6 @@ func TestSkillCmd_List_JSON(t *testing.T) {
 		t.Errorf("expected at least the builtins, got empty array")
 	}
 }
-
-// ---------- status ----------
 
 func TestSkillCmd_Status_UserInstall(t *testing.T) {
 	withSeekHome(t)
@@ -231,8 +227,6 @@ func TestSkillCmd_Status_JSON(t *testing.T) {
 		t.Errorf("report.name = %v", report["name"])
 	}
 }
-
-// ---------- stats ----------
 
 func TestSkillCmd_Stats_EmptyHome(t *testing.T) {
 	withSeekHome(t)
@@ -361,10 +355,6 @@ func normalizeTableSpaces(s string) string {
 	return sb.String()
 }
 
-// seedFunnelStats writes a realistic mixed file: one real call row,
-// staged funnel rows across the layers, and a pre-三期 produce row
-// (provider set, stage empty) that must still surface rather than
-// vanish from the report.
 func seedFunnelStats(t *testing.T) {
 	t.Helper()
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -393,7 +383,6 @@ func TestSkillCmd_Stats_DistillFunnelReport(t *testing.T) {
 	}
 	// tabwriter pads cells; compare on whitespace-normalised lines.
 	norm := normalizeTableSpaces(stdout)
-	// Call rows are NOT funnel events.
 	if strings.Contains(norm, "go-test-runner") {
 		t.Errorf("call row leaked into the funnel report:\n%s", stdout)
 	}
@@ -479,8 +468,6 @@ func TestAggregateFunnel_SinceFiltersOldRows(t *testing.T) {
 		t.Errorf("fresh row missing: %+v", funnel)
 	}
 }
-
-// ---------- stats --idle (feature-memory-skill-bridge §6 / M-B4) ----------
 
 // chdirTemp moves CWD to a tempdir for the duration of one test so
 // loadAll()'s ProjectDir probe doesn't pick up the dev tree.

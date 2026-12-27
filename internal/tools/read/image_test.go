@@ -161,7 +161,6 @@ func TestReadImage_CancelledDuringFit(t *testing.T) {
 	}
 }
 
-// A nil sink in WithImageSink clears an outer one (the subagent case).
 func TestWithImageSink_NilClears(t *testing.T) {
 	ctx, _ := collect(context.Background(), "")
 	if tools.ImageSinkFrom(tools.WithImageSink(ctx, nil)) != nil {
@@ -190,13 +189,6 @@ func TestReadImage_ConcurrentSinks(t *testing.T) {
 	wg.Wait()
 }
 
-// read-vision changes no parameter schema byte (the tools prefix of every
-// request): the hash was the pre-feature schemaBytes (main efbfb9a4).
-// Updated once, intentionally, when offset gained `maximum` (2026-12-19
-// schema-maxima sweep — the tools prefix changes once, then re-pins).
-// Updated again 2026-12-19 with the read-respect-limit fix: limit's
-// description now says an explicit limit is always honored (was
-// "returned whole regardless of limit").
 func TestReadImage_SchemaBytesUnchanged(t *testing.T) {
 	sum := sha256.Sum256(schemaBytes)
 	if got := hex.EncodeToString(sum[:]); got != "17611d804fc038d824939fc4ccc8b2ff359fae8050cfd3c2029324f5f007aee4" {

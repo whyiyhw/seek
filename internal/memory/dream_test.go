@@ -135,7 +135,6 @@ func TestDreamer_EndToEnd(t *testing.T) {
 		t.Errorf("expected filter to keep only the ≥2-source candidate, got %+v", got)
 	}
 
-	// System prompt should be the dream framing, not /distill's.
 	if !strings.Contains(fake.lastReq.Messages[0].Content, "dream mode") {
 		t.Errorf("system prompt should be DreamSystemPrompt, got %q", fake.lastReq.Messages[0].Content)
 	}
@@ -184,7 +183,6 @@ func TestFormatLCandidatesMarkdown_StableAcrossRuns(t *testing.T) {
 	if !strings.Contains(first, "tabs over spaces") {
 		t.Errorf("trait missing from output: %q", first)
 	}
-	// Sources sorted + deduped → "proj-a, proj-m, proj-z".
 	if !strings.Contains(first, "proj-a, proj-m, proj-z") {
 		t.Errorf("sources not sorted/deduped: %q", first)
 	}
@@ -198,7 +196,6 @@ func TestFormatLCandidatesMarkdown_EmptyReturnsEmpty(t *testing.T) {
 
 func TestListProjects_SkipsManifestlessDirs(t *testing.T) {
 	cwd, home := withMemoryEnv(t)
-	// Create a legit project.
 	p, err := LoadOrCreate(cwd)
 	if err != nil {
 		t.Fatalf("LoadOrCreate: %v", err)

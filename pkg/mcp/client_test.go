@@ -71,9 +71,7 @@ func runFakeServer(t *testing.T, r io.Reader, w io.Writer, done chan<- struct{})
 // newPipedPair returns a Client connected to a fake server via in-process pipes.
 func newPipedPair(t *testing.T) (*Client, chan struct{}) {
 	t.Helper()
-	// client writes to serverIn; server reads from serverIn.
 	serverInR, serverInW := io.Pipe()
-	// server writes to serverOut; client reads from serverOut.
 	serverOutR, serverOutW := io.Pipe()
 
 	done := make(chan struct{})
@@ -190,8 +188,6 @@ func TestClient_TextContent_Empty(t *testing.T) {
 		t.Errorf("TextContent on empty = %q, want empty", got)
 	}
 }
-
-// ---------- failure-path tests ----------
 
 // newErrorServer creates a client whose fake server returns an RPC error
 // for every tools/call request and a normal response for everything else.

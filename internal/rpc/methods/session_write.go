@@ -1,11 +1,7 @@
 package methods
 
-// session/rename + session/archive — the W5 c_rqcuaa write pair. Both
-// mutate ONLY the serve-owned presentation state (internal/sessmeta:
-// ~/.seek/serve/sessions-meta.json + its audit JSONL); the session
-// JSONL the child seek process owns is never touched (the §13.1
-// transcript-ownership pin). Existence is checked against the real
-// store so a stale UI row can't mint overrides for ghosts.
+// session/rename and session/archive write only serve-owned state
+// (internal/sessmeta), never the session JSONL the child process owns.
 
 import (
 	"context"
@@ -17,10 +13,7 @@ import (
 	"github.com/whyiyhw/seek/internal/session"
 )
 
-// validateTitle applies the sidebar's one-line title shape to a
-// user-supplied rename: first line only (multi-line pastes flatten,
-// same as the derived first-user-message label), trimmed, 1..80
-// runes. Explicit -32602 beats silent truncation for a typed value.
+// Explicit -32602 beats silent truncation for a typed value.
 func validateTitle(title string) (string, error) {
 	if i := strings.IndexByte(title, '\n'); i >= 0 {
 		title = title[:i]
@@ -38,13 +31,8 @@ func validateTitle(title string) (string, error) {
 	return title, nil
 }
 
-// session/rename — params {sid, title}. Setting the title to a
-// first-line-empty value after trim is invalid; an explicit "" is
-// reserved for withdrawing the override… except the wire keeps that
-// unreachable on purpose: the UI never sends it and a "" would read
-// as a mistake, not intent. Concurrency: sessmeta serialises
-// read-modify-write under one mutex, last rename per sid wins, no
-// torn merges (c_rqcuaa acceptance ①).
+// Concurrency: sessmeta serialises read-modify-write under one mutex; last
+// rename per sid wins.
 
 type sessionRenameParams struct {
 	SID   string `json:"sid"`
@@ -86,12 +74,10 @@ func (s *Sessions) rename(ctx context.Context, params json.RawMessage) (any, err
 	return sessionRenameResult{SID: p.SID, Title: e.Title}, nil
 }
 
-// session/archive — params {sid, archived?} (absent = true; the
-// method's own name is the default intent). Idempotent by
-// construction: the second archive of an already-archived session
-// writes nothing, logs nothing, and answers changed=false
-// (c_rqcuaa acceptance ①). Unarchive is archived:false. The list
-// filter lives in session/list's include_archived.
+// session/archive — params {sid, archived?} (absent = true; the method's own
+// name is the default intent). Idempotent by construction: the second archive
+// of an already-archived session writes nothing, logs nothing, and answers
+// changed=false (c_rqcuaa acceptance ①). Unarchive is archived:false.
 
 type sessionArchiveParams struct {
 	SID      string `json:"sid"`

@@ -1,11 +1,5 @@
 package acp
 
-// Terminal channel wire tests (card c_jvz5cu ①): the capability gate
-// (including the _meta kill switch) and the five request wrappers over a
-// REAL Server + pipe-backed client. The lane wiring itself
-// (acpTerminals / release ordering) is tested in cmd/seek's
-// acp_terminal_test.go.
-
 import (
 	"context"
 	"encoding/json"
@@ -14,10 +8,6 @@ import (
 	"time"
 )
 
-// TestClientCapabilities_SupportsTerminal pins the gate table. Advertising
-// `terminal` is the client's promise that terminal/create has a handler;
-// the _meta switch is the escape hatch for a client that declares the
-// schema boolean for compatibility but wants no terminals driven.
 func TestClientCapabilities_SupportsTerminal(t *testing.T) {
 	cases := []struct {
 		name string

@@ -1,22 +1,5 @@
-// Package skill is seek's runtime registry for Markdown-with-frontmatter
-// skill files. Skills are read-only instructions injected into the
-// agent's context on-demand via the `Skill` tool (PRD v0 §4.6, v2 §4).
-//
-// What this package owns:
-//   - Parsing: pull recognised frontmatter fields out of a SKILL.md /
-//     skill.md header, keep the rest as Body.
-//   - Loading: scan the on-disk skill directories plus embedded
-//     built-ins, recognise both single .md files (v0) and directory
-//     packages (v2 — <dir>/SKILL.md), merge with priority (project >
-//     user > builtin).
-//   - A Set type with the lookups the agent loop needs.
-//
-// What it explicitly does NOT own:
-//   - Deciding when to invoke a skill — that's the model's job. We only
-//     surface the manifest in the system prompt.
-//   - Anything network/MCP-shaped — Skill ≠ MCP (PRD §4.6 preface).
-//   - Installation / uninstallation / update — those live in
-//     internal/skillmgr (v2). The loader only reads on-disk state.
+// Package skill is seek's runtime registry for Markdown-with-frontmatter skill
+// files.
 package skill
 
 import (
@@ -55,12 +38,6 @@ func (t Type) String() string {
 
 // Skill is one parsed skill — either a single .md file or a directory
 // package's SKILL.md.
-//
-// v0 shipped with just Name/Description/Body/Source. v2 (PRD §4.1)
-// appends optional metadata fields recognised from the SKILL.md
-// frontmatter plus an InstallSource sidecar — all append-only so
-// pre-v2 call-sites that only touch the first four fields keep
-// compiling.
 type Skill struct {
 	Name        string // kebab-case unique identifier
 	Description string // "when to use this" — goes into the system-prompt manifest (may be multi-line)
@@ -83,11 +60,8 @@ type Skill struct {
 }
 
 // InstallSource records how a skill landed on disk so `seek skill update`
-// knows where to fetch from. Written by `seek skill install`, read by
-// the loader, never edited by skill authors.
-//
-// The JSON layout is flat (PRD v2 §4.2): seek-private metadata, no
-// reason for nesting.
+// knows where to fetch from. Written by `seek skill install`, read by the
+// loader, never edited by skill authors.
 type InstallSource struct {
 	SchemaVersion  int    `json:"schema_version"`
 	InstalledAt    string `json:"installed_at"`              // RFC3339
@@ -104,10 +78,9 @@ type InstallSource struct {
 // the name as a tool argument and want a single canonical form.
 var nameRE = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
-// recognisedFields is the set of frontmatter keys that get their own
-// typed Skill field. Anything outside this set lands in Skill.Extra so
-// future Anthropic Agent Skills spec additions don't break older seek
-// builds (PRD v2 §3 design objective #2 "zero format invention").
+// Anything outside this set lands in Skill.Extra so future Anthropic Agent
+// Skills spec additions don't break older seek builds (PRD v2 §3 design
+// objective #2 "zero format invention").
 var recognisedFields = map[string]struct{}{
 	"name":          {},
 	"description":   {},
@@ -118,8 +91,8 @@ var recognisedFields = map[string]struct{}{
 	"allowed-tools": {},
 }
 
-// Parse reads a single skill file's bytes and returns the Skill. The
-// expected layout is:
+// Parse reads a single skill file's bytes and returns the Skill. The expected
+// layout is:
 //
 //	---
 //	name: kebab-case-name
@@ -127,12 +100,6 @@ var recognisedFields = map[string]struct{}{
 //	---
 //
 //	<markdown body>
-//
-// Frontmatter is parsed by internal/frontmatter — the shared
-// Markdown+frontmatter dialect extracted verbatim from this package —
-// so SKILL.md and agents/<name>.md (feature-orchestration.md D10)
-// accept the exact same value shapes. Error strings keep the
-// "skill <source>: ..." prefix that has always wrapped them.
 func Parse(data []byte, source string) (*Skill, error) {
 	fields, lists, body, err := frontmatter.Split(data)
 	if err != nil {
@@ -193,10 +160,9 @@ type Set struct {
 // NewSet returns an empty Set.
 func NewSet() *Set { return &Set{byName: map[string]*Skill{}} }
 
-// Add inserts s into the set if no skill with that name is already
-// present. Returns true if the skill was added, false if it was shadowed
-// by an earlier (higher-priority) entry. Shadowed entries' Source
-// paths are remembered so `status` can show them.
+// Add inserts s into the set if no skill with that name is already present.
+// Returns true if the skill was added, false if it was shadowed by an earlier
+// (higher-priority) entry.
 func (s *Set) Add(sk *Skill) bool {
 	if sk == nil || sk.Name == "" {
 		return false
@@ -234,12 +200,11 @@ func (s *Set) List() []*Skill {
 // Len returns the number of skills in the set.
 func (s *Set) Len() int { return len(s.order) }
 
-// Manifest renders the system-prompt section that tells the model
-// which skills exist. PRD §4.6.3 is explicit: only name + description,
-// never body — bodies are pulled on-demand via the Skill tool.
+// PRD §4.6.3 is explicit: only name + description, never body — bodies are
+// pulled on-demand via the Skill tool.
 //
-// Returns "" when the set is empty so cmd/seek can decide whether to
-// append the section at all.
+// Returns "" when the set is empty so cmd/seek can decide whether to append
+// the section at all.
 func (s *Set) Manifest() string {
 	if s == nil || s.Len() == 0 {
 		return ""
@@ -257,11 +222,8 @@ func (s *Set) Manifest() string {
 	return b.String()
 }
 
-// UsePrompt is the user-turn text that asks the model to run skill name,
-// optionally on task — the ONE rendering of "/skill use" shared by the
-// TUI verb and the ACP lane's advertised skill commands, so both surfaces
-// put byte-identical text in front of the model (it then calls the Skill
-// tool by name; the manifest already told it how).
+// UsePrompt is shared by the TUI and ACP so both put byte-identical text in
+// front of the model.
 func UsePrompt(name, task string) string {
 	if task == "" {
 		return fmt.Sprintf("Please use the %q skill.", name)

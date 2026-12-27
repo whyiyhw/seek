@@ -9,24 +9,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// Tests in this file exercise the streaming pipeline end-to-end with
-// the fakeAgent test harness. They cover paths that the unit-level
-// tests in update_test.go can't reach without a real agent — Prompt
-// → MessageDelta → MessageEnd → TurnEnd ordering, queued-text
-// auto-submit at stream end, mid-stream guards on /clear and friends.
-//
-// The bugs found in the v0.3.x review that THIS file would have caught
-// before code-review:
-//   - cmdNew runs mid-stream (E5 in the review) — see
-//     TestCmdNew_RefusesMidStream
-//   - persistSession reads Agent.Messages() concurrently with the
-//     agent goroutine appending (A3) — exposed under -race by
-//     TestStreaming_PersistDoesNotRaceAgentAppend
-
-// TestSubmit_CallsAgentPromptWithText pins the most basic streaming
-// contract: m.submit(text) goes through AgentClient.Prompt with the
-// user's verbatim text. Was implicit before this test — the existing
-// suite never asserted on what the agent received.
 func TestSubmit_CallsAgentPromptWithText(t *testing.T) {
 	t.Parallel()
 
@@ -47,15 +29,6 @@ func TestSubmit_CallsAgentPromptWithText(t *testing.T) {
 	}
 }
 
-// TestStreaming_HappyPathSequence drives a complete turn through
-// applyAgentEvent and pins the state-transition contract:
-//
-//	MessageStart → buffers cleared
-//	MessageDelta (content) → m.curContent grows
-//	MessageEnd → commit scrollback, buffers reset
-//	TurnEnd → m.turns++
-//
-// Each step's invariant is asserted on the post-event Model.
 func TestStreaming_HappyPathSequence(t *testing.T) {
 	t.Parallel()
 
@@ -69,14 +42,12 @@ func TestStreaming_HappyPathSequence(t *testing.T) {
 		t.Errorf("MessageStart must clear curContent, got %q", m.curContent)
 	}
 
-	// Two deltas accumulate.
 	m.applyAgentEvent(agent.MessageDelta{Delta: "hello "})
 	m.applyAgentEvent(agent.MessageDelta{Delta: "world"})
 	if m.curContent != "hello world" {
 		t.Errorf("curContent after two deltas = %q, want %q", m.curContent, "hello world")
 	}
 
-	// MessageEnd commits + resets.
 	cmds := m.applyAgentEvent(agent.MessageEnd{
 		Message: deepseek.Message{Role: deepseek.RoleAssistant, Content: "hello world"},
 	})
@@ -95,16 +66,11 @@ func TestStreaming_HappyPathSequence(t *testing.T) {
 	}
 }
 
-// TestStreaming_ToolCallOnlyTurnSuppressesSeekBlock pins the
-// "no `▸ seek` block on tool-only turns" contract at the applyAgentEvent
-// level. Sibling of TestApplyAgentEvent_PureToolCallTurnSkipsCommit but
-// driven via the fakeAgent test harness, making the intent obvious.
 func TestStreaming_ToolCallOnlyTurnSuppressesSeekBlock(t *testing.T) {
 	t.Parallel()
 
 	m := testModel().BuildPtr()
 
-	// Reasoning-only delta, no content delta.
 	m.applyAgentEvent(agent.MessageDelta{Delta: "thinking…", Reasoning: true})
 
 	cmds := m.applyAgentEvent(agent.MessageEnd{
@@ -120,11 +86,6 @@ func TestStreaming_ToolCallOnlyTurnSuppressesSeekBlock(t *testing.T) {
 	}
 }
 
-// TestCmdNew_RefusesMidStream is the regression test for the streaming-
-// gate bug (review finding E5). Without the guard, /clear during an
-// in-flight turn orphans the stream and leaves m.streaming=true while
-// the new session is installed. This test asserts the guard fires —
-// no session swap, no agent swap, no counter reset — when streaming.
 func TestCmdNew_RefusesMidStream(t *testing.T) {
 	t.Parallel()
 
@@ -155,11 +116,6 @@ func TestCmdNew_RefusesMidStream(t *testing.T) {
 	}
 }
 
-// TestApplyAgentEvent_ToolExecCommitsResultLine drives ToolExecStart
-// + ToolExecEnd via the harness. Pins the contract that ToolExecEnd
-// emits a single committed `↳ name(args) → N bytes` scrollback line
-// — which is what makes the replay path correct (replay walks RoleTool
-// messages and renders them identically via the SAME function).
 func TestApplyAgentEvent_ToolExecCommitsResultLine(t *testing.T) {
 	t.Parallel()
 

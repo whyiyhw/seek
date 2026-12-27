@@ -1,20 +1,8 @@
 package agent
 
-// Compact-overflow rescue tests (card c_idisqf; docs/pitfalls.md §
-// "Grep tool with broad pattern can deadlock").
-//
-// The deadlock shape these tests reproduce: /compact's Summarise call
-// sends the FULL history plus the summariser prompt. Once that history
-// overflows the model's context window the API rejects the rescue call
-// itself with the same 400 every other prompt gets — the one request
-// that was supposed to shrink the session cannot fit, so the session is
-// unrecoverable in-app.
-//
-// rescueBackend below is an independent oracle: it re-implements the
-// bytes→tokens heuristic locally (deliberately NOT calling the
-// production estimator) so a bug in the shared estimator cannot make
-// these tests lie to themselves. Fixtures are sized well away from
-// decision boundaries so ±10% estimator drift cannot flip a verdict.
+// docs/pitfalls.md § "Grep tool with broad pattern can deadlock". The fake
+// backend re-implements the token estimate on purpose, so an estimator bug
+// cannot hide itself.
 
 import (
 	"bytes"
@@ -69,15 +57,6 @@ type rescueCall struct {
 	tokens   int
 }
 
-// rescueBackend fakes the DeepSeek chat endpoint with a hard context
-// budget. A request whose (density-adjusted) token estimate exceeds
-// limit gets the same 400 the real API returns for an over-limit
-// prompt — the rejection that used to make /compact unrecoverable.
-// density > 1 simulates a tokenizer denser than our estimator (the
-// estimator-underestimates case that forces the reactive retry).
-// The backend also refuses orphaned tool results, exactly as the real
-// API does — a rescue that trims history into an invalid shape must
-// fail here rather than ship.
 type rescueBackend struct {
 	mu       sync.Mutex
 	limit    int
@@ -179,11 +158,6 @@ func checkToolPairing(msgs []deepseek.Message) string {
 	return ""
 }
 
-// overflowHistory builds G exchanges of [user ask, assistant grep
-// tool_call, grep-style tool result of toolBytes ASCII bytes], plus a
-// final user turn. With G=100, toolBytes=6KiB the estimate lands around
-// ~160K tokens — comfortably above budget.Default's 128K so the fixture
-// is unambiguously in the deadlock regime.
 func overflowHistory(exchanges, toolBytes int) []deepseek.Message {
 	pad := strings.Repeat("x", toolBytes)
 	var msgs []deepseek.Message
@@ -222,11 +196,6 @@ func newRescueAgent(t *testing.T, url string) *Agent {
 	return ag
 }
 
-// TestSummarise_OverflowRescue_Completes is THE reproduction: a history
-// that overflows the window must still produce a summary. Before the
-// rescue path this fails with the API's "maximum context length" 400 —
-// the deadlock: the request whose job was to shrink the session is the
-// one that cannot fit.
 func TestSummarise_OverflowRescue_Completes(t *testing.T) {
 	t.Parallel()
 	hist := overflowHistory(100, 6<<10)
@@ -289,12 +258,6 @@ func TestSummarise_OverflowRescue_Completes(t *testing.T) {
 	}
 }
 
-// TestSummarise_OverflowReactiveRetry covers the estimator-drift case:
-// the backend's tokenizer is 1.3× denser than the estimator, so the
-// pre-flight check believes the request fits while the API disagrees.
-// The reactive one-shot retry at half budget must still land the
-// summary — without it, any estimator underestimate reinstates the
-// deadlock.
 func TestSummarise_OverflowReactiveRetry(t *testing.T) {
 	t.Parallel()
 	// ~111K estimated: under the 124K pre-flight budget (128K − 4K
@@ -339,11 +302,6 @@ func TestSummarise_OverflowReactiveRetry(t *testing.T) {
 	}
 }
 
-// TestSummarise_NormalPath_BytesUnchanged is the prefix-cache guard:
-// when the history fits, the request bytes must be EXACTLY the
-// pre-rescue shape — system prompt, history verbatim, summariser prompt
-// appended. No markers, no reordering, no trimming. This must hold
-// before AND after the rescue landed.
 func TestSummarise_NormalPath_BytesUnchanged(t *testing.T) {
 	t.Parallel()
 	hist := overflowHistory(3, 200) // tiny conversation, nowhere near any budget
@@ -377,10 +335,6 @@ func TestSummarise_NormalPath_BytesUnchanged(t *testing.T) {
 	}
 }
 
-// TestSummarise_NormalPath_NearLimit_Untrimmed guards against premature
-// rescue: at ~70% of the pre-flight budget the request must still go
-// out untrimmed (estimator conservatism must not quietly degrade every
-// large-but-fitting compact).
 func TestSummarise_NormalPath_NearLimit_Untrimmed(t *testing.T) {
 	t.Parallel()
 	// ~80K estimated ≈ 64% of the 124K pre-flight budget.
@@ -413,11 +367,6 @@ func TestSummarise_NormalPath_NearLimit_Untrimmed(t *testing.T) {
 	}
 }
 
-// TestSummarise_RescueStage1_TruncatesGiantBody: a single oversized
-// paste (600KB) overflows on its own; stage 1 caps the body in place
-// instead of dropping the exchange — content shrinks, message count
-// does not, so no information about conversation SHAPE is lost and no
-// tool pairing can break.
 func TestSummarise_RescueStage1_TruncatesGiantBody(t *testing.T) {
 	t.Parallel()
 	paste := strings.Repeat("p", 600<<10)
@@ -456,11 +405,6 @@ func TestSummarise_RescueStage1_TruncatesGiantBody(t *testing.T) {
 	}
 }
 
-// TestSummarise_RescueMultiToolBatchKeepsPairing: cutting history whose
-// exchanges carry MULTI-tool batches must never strand a tool result
-// without its assistant parent — the backend enforces the same pairing
-// rule the real API does, so an invalid cut fails here rather than at
-// the user's next 400.
 func TestSummarise_RescueMultiToolBatchKeepsPairing(t *testing.T) {
 	t.Parallel()
 	var hist []deepseek.Message
@@ -535,8 +479,6 @@ func TestSummarise_CancelledCtx_ReturnsPromptly(t *testing.T) {
 	}
 }
 
-// --- second-tier (llm.Provider) path ---
-
 // rescueProvider fakes a second-tier provider with the same oracle
 // budget: over-limit requests get a stream whose only event is an
 // ErrorEvent carrying the provider-flavoured overflow message.
@@ -596,10 +538,6 @@ func (p *rescueProvider) last(t *testing.T) llm.ChatRequest {
 	return p.reqs[len(p.reqs)-1]
 }
 
-// TestSummariseLLM_OverflowReactiveRetry: the second-tier lane shares
-// the deadlock shape (full history through ChatStream) and the rescue —
-// pre-flight passes at 1.0×, the dense backend rejects, the reactive
-// retry lands it.
 func TestSummariseLLM_OverflowReactiveRetry(t *testing.T) {
 	t.Parallel()
 	// ~111K estimated: pre-flight (124K budget) passes, 1.3× rejects.
@@ -679,8 +617,6 @@ func TestSummariseLLM_NormalPath_BytesUnchanged(t *testing.T) {
 		}
 	}
 }
-
-// --- unit tests for the rescue primitives ---
 
 // TestTrimForRescue_Fits_ReturnsIdenticalSlice: a fitting request must
 // come back as the SAME slice (no copy, no byte change) with stats

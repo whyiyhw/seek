@@ -12,11 +12,6 @@ import (
 	"github.com/whyiyhw/seek/internal/verifier"
 )
 
-// TestPersistAutopilotReport_LandsUnderSeekHome: the runAutopilot
-// wiring writes exactly one valid JSONL row per call to
-// SEEK_HOME/autopilot/reports.jsonl (v8 §9.5③3, acceptance ① at the
-// cmd layer — the unit-level row shape is pinned in
-// internal/autopilot/persist_test.go).
 func TestPersistAutopilotReport_LandsUnderSeekHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("SEEK_HOME", home)

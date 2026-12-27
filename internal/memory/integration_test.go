@@ -10,17 +10,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// TestE2E_HookInjectsFreshlyAddedMEntry walks the user-facing
-// distill-accept loop end-to-end against the actual public API:
-//
-//  1. New project, empty M.
-//  2. Add an entry (simulates a /distill 'y' accept).
-//  3. Reload the project from disk (simulates next session start).
-//  4. Run PrePromptHook through the Hook struct.
-//  5. Verify the new entry's name + tagline appear in the Prepend.
-//
-// This is the load-bearing scenario for v1 memory: "things I tell seek
-// in this project come back next time".
 func TestE2E_HookInjectsFreshlyAddedMEntry(t *testing.T) {
 	cwd, _ := withMemoryEnv(t)
 
@@ -97,7 +86,6 @@ func TestE2E_CrossProjectIsolation(t *testing.T) {
 		t.Fatalf("Add B: %v", err)
 	}
 
-	// Hook for project A only.
 	hookA := &Hook{Project: pa}
 	outA, _ := hookA.OnPrePrompt(context.Background(), hooks.PrePromptIn{})
 	combinedA := joinPrepend(outA.Prepend)
@@ -120,10 +108,6 @@ func TestE2E_CrossProjectIsolation(t *testing.T) {
 	}
 }
 
-// TestE2E_UserEditedSoulPicksUpOnReload covers PRD §8 acceptance #8:
-// users can hand-edit ~/.seek/soul.md (it's their data) and the next
-// session reflects their edits. No tool path mutates Stable, so this
-// flow is reading-only on our side.
 func TestE2E_UserEditedSoulPicksUpOnReload(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("SEEK_HOME", home)
@@ -172,10 +156,6 @@ updated_at: 2026-05-22T13:15:00Z
 	}
 }
 
-// TestE2E_DistillToInjectionRoundTrip wires the actual public surface
-// from /distill accept (Project.Add) all the way through to next
-// session's PrePromptHook output. Most surgical of the integration
-// tests — catches wiring errors that per-component tests would miss.
 func TestE2E_DistillToInjectionRoundTrip(t *testing.T) {
 	cwd, _ := withMemoryEnv(t)
 
@@ -211,15 +191,7 @@ func TestE2E_DistillToInjectionRoundTrip(t *testing.T) {
 	}
 }
 
-// TestE2E_LplusMIndexFitsTokenBudget is a soft check on PRD §8
-// acceptance #6: "L stable + M index total < 4k tokens at PRD §4's
-// documented capacity (200 entries × ~60-char lines, L ≤ 500 tokens)".
-//
-// We don't have a tokeniser in-process. PRD §4 uses bytes/4 as the
-// token approximation for mixed English/code, which matches DeepSeek's
-// observed behaviour closely enough for budget gating. Fixture sizing
-// mirrors the PRD's documented ceiling — 200 entries with ~40-char
-// taglines (the "name: tagline" line averages ~55 chars).
+// No tokeniser in-process, so bytes/4 approximates tokens.
 func TestE2E_LplusMIndexFitsTokenBudget(t *testing.T) {
 	cwd, _ := withMemoryEnv(t)
 	p, _ := LoadOrCreate(cwd)

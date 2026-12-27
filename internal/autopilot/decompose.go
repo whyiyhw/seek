@@ -9,20 +9,15 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// DecomposeClient is the subset of *deepseek.Client the decomposer
-// needs — the same narrowing as verifier.JudgeClient. *deepseek.Client
-// satisfies it directly; the cron lane's subscription provider
-// satisfies it through cmd/seek's llmChatClient adapter (c_kdblc4: an
-// unattended run must ride a flat-rate lane, and the DeepSeek API key
-// is metered).
+// DecomposeClient is the subset of *deepseek.Client the decomposer needs; the
+// cron lane adapts a flat-rate subscription provider to it.
 type DecomposeClient interface {
 	Chat(ctx context.Context, req *deepseek.ChatRequest) (*deepseek.ChatResponse, error)
 }
 
 // DeepSeekDecomposer is the production Decomposer: one chat call asks the
 // model to split a goal into ≤max independent, worktree-isolatable tasks,
-// returned as a JSON array. It is the ONLY model freedom in an autopilot
-// run's control flow (PRD §4 D1); everything after is deterministic Go.
+// returned as a JSON array.
 type DeepSeekDecomposer struct {
 	client DecomposeClient
 	model  string
@@ -70,10 +65,8 @@ Rules:
   or split the task until you can.`, max)
 }
 
-// parseTasks extracts a JSON task array from the model's reply, tolerating
-// surrounding prose or ```json fences (models add them despite instruction).
-// It clamps to max and assigns deterministic IDs; tasks with an empty
-// prompt are dropped.
+// parseTasks extracts the JSON task array despite surrounding prose or fences,
+// clamps to max and drops empty prompts.
 func parseTasks(content string, max int) ([]Task, error) {
 	start := strings.IndexByte(content, '[')
 	end := strings.LastIndexByte(content, ']')
@@ -99,12 +92,6 @@ func parseTasks(content string, max int) ([]Task, error) {
 		if title == "" {
 			title = firstLine(prompt)
 		}
-		// done_when: trimmed, empties dropped, capped — the verifier
-		// judges exactly these strings. A model that omits them
-		// produces a task whose verdict will land on doubt (nothing
-		// checkable), which is the honest outcome, not a parse error.
-		// Omitted stays nil (empty-but-non-nil would read as "came
-		// back empty after trimming" — a different fact).
 		var dw []string
 		for _, d := range r.DoneWhen {
 			if d = strings.TrimSpace(d); d != "" {

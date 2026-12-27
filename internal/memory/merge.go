@@ -7,12 +7,6 @@ import (
 	"unicode"
 )
 
-// mergeSimilarityThreshold is the Jaccard word-overlap ratio above which
-// two trait texts are considered "the same" for merging purposes. 0.55 means
-// 55% of distinct words overlap after normalization — catches rephrasings
-// like "prefers explicit error handling over panic" vs "prefers explicit
-// error handling" (4/6 = 0.67) while keeping genuinely distinct traits
-// separate like "low evidence trait" vs "high evidence trait" (2/4 = 0.5).
 const mergeSimilarityThreshold = 0.55
 
 // maxPendingTokens is a generous cap on the Pending section after merge.
@@ -20,13 +14,8 @@ const mergeSimilarityThreshold = 0.55
 // prevents unbounded disk growth after many dream passes.
 const maxPendingTokens = 2000
 
-// MergeIntoL merges incoming dream candidates into the existing Pending
-// markdown section. Similar traits (Levenshtein ratio ≥ mergeSimilarityThreshold)
-// are consolidated: sources are combined, evidence is extended, and the
-// existing trait text is preserved (safe for manual edits).
-//
-// Returns the merged Pending markdown, truncated to maxPendingTokens at
-// bullet boundaries if necessary.
+// Similar traits are consolidated, keeping the existing text (safe for manual
+// edits); the result is truncated at bullet boundaries to maxPendingTokens.
 func MergeIntoL(existingMarkdown string, incoming []LCandidate) string {
 	if len(incoming) == 0 {
 		return existingMarkdown
@@ -34,7 +23,6 @@ func MergeIntoL(existingMarkdown string, incoming []LCandidate) string {
 
 	existing := parseLMarkdown(existingMarkdown)
 
-	// Merge incoming into existing, one by one.
 	for _, inc := range incoming {
 		matched := false
 		for i := range existing {
@@ -57,7 +45,6 @@ func MergeIntoL(existingMarkdown string, incoming []LCandidate) string {
 	// Sort deterministically: most-sourced first, then longest trait,
 	// then alphabetical.
 	sort.SliceStable(existing, func(i, j int) bool {
-		// More sources = higher priority
 		if len(existing[i].Sources) != len(existing[j].Sources) {
 			return len(existing[i].Sources) > len(existing[j].Sources)
 		}
@@ -79,16 +66,8 @@ func MergeIntoL(existingMarkdown string, incoming []LCandidate) string {
 	return rendered
 }
 
-// parseLMarkdown reverses FormatLCandidatesMarkdown. It handles the strict
-// format produced by that function — it is NOT a general markdown parser.
-//
-// Expected format per candidate:
-//
-//   - **trait text**
-//   - 来源 / why: evidence
-//   - sources: proj-a, proj-b
-//
-// The 来源 / why and sources lines are optional.
+// Parses only the format FormatLCandidatesMarkdown produces, not general
+// markdown.
 func parseLMarkdown(s string) []LCandidate {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -250,16 +229,8 @@ func levenshtein(a, b string) int {
 	return prev[n]
 }
 
-// traitSimilarity returns the similarity between two trait texts.
-//
-// For multi-word traits (both sides ≥2 words after splitting on spaces),
-// it uses Jaccard word-overlap ratio — catches rephrasings while keeping
-// genuinely distinct traits separate.
-//
-// For single-word or CJK text (which doesn't use spaces between words),
-// it falls back to character-level Levenshtein ratio: CJK characters
-// carry semantic weight individually, so character edit distance better
-// captures similarity (e.g. "中文偏好" vs "中文习惯" share 2/4 chars).
+// CJK has no spaces, so single-word and CJK text fall back to character-level
+// Levenshtein instead of word Jaccard.
 func traitSimilarity(a, b string) float64 {
 	na, nb := normalizeTrait(a), normalizeTrait(b)
 	wordsA := words(na)

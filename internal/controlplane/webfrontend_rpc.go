@@ -1,20 +1,12 @@
 package controlplane
 
-// POST /rpc — the asset plane's JSON-RPC 2.0 endpoint (W4.1,
-// feature-web-frontend §2.5/§3.3 absorbing inspect-rpc §3.2/§3.5).
-// Single call per POST: batch bodies are -32600 (batching is not an
-// asset-plane need). JSON-RPC-level failures — parse, envelope,
-// unknown method, params, app errors — answer HTTP 200 with the error
-// envelope, the JSON-RPC convention: the call failed, not the
-// transport. Transport failures (auth, method, size) keep the web
-// frontend's status-code + JSON-body convention shared with /msg.
+// JSON-RPC-level failures — parse, envelope, unknown method, params, app
+// errors — answer HTTP 200 with the error envelope, the JSON-RPC convention:
+// the call failed, not the transport. Transport failures (auth, method, size)
+// keep the web frontend's status-code + JSON-body convention shared with /msg.
 //
-// The registry is built once in NewWeb and only Dispatched by handlers
-// — the §3.2 phase contract. NewWeb itself registers nothing (a bare
-// frontend answers -32601 for everything); the asset-plane method sets
-// (W4.2 session, W4.3 memory/project/stats, W4.6 hooks) hang off at
-// servecli assembly via each family's RegisterAll — pre-Run, with lazy
-// store resolution where a constructor would touch the filesystem.
+// The registry is built once in NewWeb and only Dispatched by handlers — the
+// §3.2 phase contract.
 
 import (
 	"encoding/json"
@@ -29,24 +21,16 @@ import (
 // 4 MiB lines serve a different regime (whole prompts).
 const rpcBodyLimit = 1 << 20
 
-// handleRPC serves POST /rpc behind the same token gate as every
-// stateful route (asset plane and chat share one origin/auth, §3.3).
-//
-// The CSRF bar (§5.2) applies here exactly as on /msg: /rpc was a
-// read-only data plane when this route shipped, so it only ever needed
-// the token. approval/decide (c_n37tnr) is the FIRST state-mutating
-// method on it — the browser's y/N/a answer moves execution permission
-// — and "cookie alone drives nothing" must hold for the route that
-// carries the decision, not just for the chat route. settings/set
-// (c_rek5gq) is the second: it rewrites ~/.seek/config.json, so a
-// cookie-driven write must clear the same bar. Applying the bar
-// to the whole route (rather than to a per-method write set) is
-// deliberate: a method-write classification is a second registry of
-// truth that rots the first time someone adds a method and forgets to
-// list it. Browsers attach Origin to every POST, and the page's own
-// fetch is same-origin, so the browser face is unaffected; query/Bearer
-// callers (scripts, curl) bear the token itself and skip the bar, as
-// they do on /msg.
+// The CSRF bar applies here exactly as on /msg: /rpc was a read-only data
+// plane when this route shipped, so it only ever needed the token.
+// approval/decide is the FIRST state-mutating method on it — the browser's
+// y/N/a answer moves execution permission — and "cookie alone drives nothing"
+// must hold for the route that carries the decision, not just for the chat
+// route. settings/set is the second: it rewrites ~/.seek/config.json, so a
+// cookie-driven write must clear the same bar. Applying the bar to the whole
+// route (rather than to a per-method write set) is deliberate: a method-write
+// classification is a second registry of truth that rots the first time
+// someone adds a method and forgets to list it.
 func (f *WebFrontend) handleRPC(w http.ResponseWriter, r *http.Request) {
 	switch f.authKind(r) {
 	case credNone:

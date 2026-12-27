@@ -1,20 +1,5 @@
 package main
 
-// c_a4k65o — read-vision images on ACP tool cards, through the REAL
-// binary: `seek acp` against a fake chat backend that answers the first
-// request with read calls on PNG files and every later one with text.
-//
-//	① vision lane (DeepSeek, deepseek-flash), two reads in ONE batch → each
-//	  toolCallId gets its own image content item, decoded bytes == the
-//	  stored asset, after (never before) the call's closing update.
-//	② session/load in a fresh process rebuilds the same items from the
-//	  transcript; with the assets deleted the load still succeeds, images
-//	  skipped with a stderr note.
-//	③ non-vision model / read.view_images=false → no image item anywhere.
-//
-// Sandbox-only: httptest backend + temp SEEK_HOME/HOME, no keys, no
-// network.
-
 import (
 	"bytes"
 	"encoding/base64"
@@ -34,7 +19,6 @@ import (
 	"time"
 )
 
-// writeSolidPNG writes a solid w×h PNG and returns its bytes.
 func writeSolidPNG(t *testing.T, path string, c color.NRGBA) []byte {
 	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
@@ -77,7 +61,6 @@ func readBatchBackend(t *testing.T, paths ...string) *httptest.Server {
 	return srv
 }
 
-// visionLaneEnv pins the child to the DeepSeek lane on a vision model.
 func visionLaneEnv(url string) []string {
 	return []string{"SEEK_ACP_PROVIDER=deepseek", "SEEK_ACP_MODEL=deepseek-flash",
 		"DEEPSEEK_API_KEY=e2e-key", "DEEPSEEK_BASE_URL=" + url, "GLM_API_KEY="}

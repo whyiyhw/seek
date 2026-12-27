@@ -217,15 +217,13 @@ func render() string {
 	}
 }
 
-// displayReadsPinned is the exact set of Action.Display reads inside the
-// permission package. Action.Display is documented as render-only data
-// that Check never gates on, but the two gate helpers DO read the
-// identity fields: prefGate rejects a memory_remember / skill_install /
-// mcp action whose Display name is empty (a malformed-action guard) and
-// every denial message names the action from Display. That is the only
-// sanctioned use — a NEW field read here (e.g. branching on Diff or
-// MemoryTagline) fails until someone decides whether it is gating data
-// (belongs on Action) or stays render-only.
+// Action.Display is documented as render-only data that Check never gates on,
+// but the two gate helpers DO read the identity fields: prefGate rejects a
+// memory_remember / skill_install / mcp action whose Display name is empty (a
+// malformed-action guard) and every denial message names the action from
+// Display. That is the only sanctioned use — a NEW field read here (e.g.
+// branching on Diff or MemoryTagline) fails until someone decides whether it
+// is gating data (belongs on Action) or stays render-only.
 var displayReadsPinned = []string{
 	"planAnalyzeGate.MCPServer",
 	"planAnalyzeGate.MCPTool",

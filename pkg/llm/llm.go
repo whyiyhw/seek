@@ -1,12 +1,7 @@
-// Package llm defines the generic streaming interface for second-tier
-// LLM providers (Anthropic, OpenAI, Gemini). DeepSeek is a first-class
-// citizen with its own richer pkg/deepseek package and does NOT
-// implement this interface — see PRD §4.1 for the rationale.
-//
-// pkg/agent routes between *deepseek.Client (first-class) and
-// llm.Provider (second-tier) using a type switch. DeepSeek-specific
-// features (cache stats, reasoner) are never exposed through this
-// interface so the abstraction does not dilute them.
+// Package llm defines the generic streaming interface for second-tier LLM
+// providers (Anthropic, OpenAI, Gemini). DeepSeek is a first-class citizen
+// with its own richer pkg/deepseek package and does NOT implement this
+// interface — see PRD §4.1 for the rationale.
 package llm
 
 import (
@@ -38,44 +33,17 @@ type ChatRequest struct {
 	Tools     []ToolDef
 	MaxTokens int // completion token cap; 0 = provider default
 
-	// Temperature, when non-nil, is the sampling temperature for this
-	// request. nil (the default) sends NO temperature key — a request
-	// without it must stay byte-identical to its pre-knob shape, so the
-	// prefix cache keeps hitting. A pointer rather than a float because
-	// explicit 0 and "absent" are different wire states (0 is the
-	// determinism knob the judge lane pins).
-	//
-	// Range validation is the caller's (cmd/seek accepts 0..2); each
-	// adapter forwards the number verbatim, so a lane with a narrower
-	// range (Anthropic: 0..1) answers with its own 400 rather than a
-	// silently clamped value.
+	// Temperature nil sends no key (prefix cache); an explicit 0 is a distinct
+	// wire value. Adapters forward it verbatim; range checks are the caller's.
 	Temperature *float64
 
-	// ReasoningEffort, when non-empty, is the reasoning effort level for
-	// this request ("low" | "high" | "max" on the OpenCode Go gateway;
-	// "off" is the caller's word for "no override" and arrives here as
-	// ""). Empty omits the key, keeping every request that does not set
-	// it byte-identical to its pre-knob shape (prefix-cache contract).
-	//
-	// Only the OpenAI-compatible adapter forwards it, and only when the
-	// client was built with ReasoningEffort enabled — the OpenCode Go
-	// lane's wires (deepseek-v4.1-flash, glm-5.3, …) all publish
-	// `capabilities.reasoning.effort` and the gateway accepts
-	// `reasoning_effort` verbatim (probed 2026-12-20: off/low/medium/
-	// high/max all answer 200 with reasoning_content on the pool models).
-	// The first-class DeepSeek lane does not use this field: it has its
-	// own ChatRequest.ReasoningEffort and Thinking toggle, and
-	// pkg/deepseek must not learn about pkg/llm.
+	// ReasoningEffort is the effort level; empty omits the key (prefix cache).
+	// Only the OpenAI-compatible adapter forwards it, when enabled on the
+	// client.
 	ReasoningEffort string
 
-	// SessionID, when non-empty, identifies the conversation this
-	// request belongs to. The openai client sends it as an
-	// x-opencode-session header — the OpenCode Go lane's client
-	// contract (stable per-session value for routing optimisation and
-	// prompt-cache affinity; missing it plus a generic User-Agent
-	// degrades Go-plan requests to per-token billing). Providers
-	// without such a contract (anthropic / gemini, and the first-class
-	// deepseek client) ignore the field.
+	// SessionID identifies the conversation; the openai client sends it as
+	// x-opencode-session, without which OpenCode Go can bill per token.
 	SessionID string
 }
 
@@ -86,19 +54,14 @@ type Message struct {
 	Role      string     // "system" | "user" | "assistant" | "tool"
 	Content   string     // plain-text content (may be empty for tool-only turns)
 	ToolCalls []ToolCall // set on assistant messages with function calls
-	// Images are the user message's image attachments, already
-	// materialised as data: URLs (the caller resolves asset references
-	// at send time, exactly as the DeepSeek path does). Each adapter
-	// re-encodes them into its own wire shape; a message with no Images
-	// keeps the plain-string `content` it always had. Legal on user
-	// messages only — providers 400 on images anywhere else.
+	// Images are the user message's image attachments, already materialised as
+	// data: URLs (the caller resolves asset references at send time, exactly
+	// as the DeepSeek path does). Legal on user messages only — providers 400
+	// on images anywhere else.
 	Images []Image
-	// Files are the user message's document attachments (PDF), the
-	// sibling of Images: already materialised as data: URLs, one per
-	// document, re-encoded by each adapter into its own wire shape. A
-	// message with no Files (and no Images) keeps the plain-string
-	// `content` it always had — the prefix-cache contract. Legal on user
-	// messages only, same constraint as Images.
+	// Files are PDF attachments already materialised as data: URLs; user
+	// messages only, and a message without attachments keeps plain-string
+	// `content` (prefix cache).
 	Files []File
 	// ToolCallID and ToolName are set on role="tool" result messages.
 	ToolCallID string
@@ -113,39 +76,20 @@ type Image struct {
 }
 
 // File is one document attachment in its sendable form: a data: URL
-// ("data:application/pdf;base64,…") carrying the document's true media
-// type. Filename is the original name (it rides the wire where the
-// format has a slot) and is display-only elsewhere.
+// ("data:application/pdf;base64,…") carrying the document's true media type.
 type File struct {
 	Filename string
 	URL      string
 }
 
-// The document media types the second-tier wire formats accept, per
-// each lane's official docs (checked 2026-11-19):
-//
-//   - OpenAI Chat Completions: the `file` content part takes
-//     PDF only — "for other file types, read the file in your
-//     application and send its text" (developers.openai.com/api/docs/
-//     guides/file-inputs).
-//   - Anthropic Messages: the `document` block's base64 source accepts
-//     media_type application/pdf only (platform.claude.com/docs/en/
-//     build-with-claude/pdf-support).
-//   - Gemini generateContent: document understanding reads
-//     inline/application/pdf (aistudio.google.com/docs/document-
-//     processing).
-//
-// application/pdf is the intersection, hence the whole set. Word/PPT
-// ride ONLY on the DeepSeek lane (its Files API parses them
-// server-side); on second-tier lanes they degrade to the in-band note.
+// application/pdf is the only document type OpenAI, Anthropic and Gemini all
+// accept.
 var fileMediaTypes = map[string]bool{
 	"application/pdf": true,
 }
 
-// SendableFileMediaType reports whether media type is one the
-// second-tier transports can encode. The submit-time document router
-// (internal/fileroute) asks this before attaching, so a .docx never
-// gains an "attached" marker it can't ride on.
+// SendableFileMediaType reports whether the second-tier transports can encode
+// mediaType.
 func SendableFileMediaType(mediaType string) bool {
 	return fileMediaTypes[mediaType]
 }
@@ -192,15 +136,8 @@ type TextDelta struct{ Delta string }
 
 func (TextDelta) llmEvent() {}
 
-// ReasoningDelta carries an incremental piece of the assistant's
-// chain-of-thought — the second-tier twin of pkg/deepseek's
-// EventReasoningDelta. Without it a thinking model behind a compatible
-// gateway streamed its CoT into the void: no reasoning region in the
-// TUI / ACP, and a reasoning-only turn misread as "zero deltas".
-//
-// It is an EVENT, not a request field: Message has no reasoning slot,
-// so no adapter ever sends reasoning back and text-only request bytes
-// are unchanged.
+// ReasoningDelta is an incremental piece of chain-of-thought; reasoning is
+// never sent back.
 type ReasoningDelta struct{ Delta string }
 
 func (ReasoningDelta) llmEvent() {}
@@ -216,15 +153,9 @@ type ToolCallDone struct {
 
 func (ToolCallDone) llmEvent() {}
 
-// TurnDone signals the end of one assistant turn. FinishReason is a
-// normalised string: "stop", "tool_calls", "length", or "error".
-//
-// CachedInputTokens is the portion of InputTokens the provider served
-// from its server-side prompt cache, when the wire format reports it
-// (OpenAI-compatible prompt_tokens_details.cached_tokens; filled by the
-// GLM lane). Providers without cache reporting leave it 0, meaning
-// "no cache information" — the agent prices the full input at the miss
-// rate, which is the conservative (never under-billing) reading.
+// TurnDone ends one assistant turn; FinishReason is normalised.
+// CachedInputTokens 0 means no cache information, so input is priced at the
+// miss rate.
 type TurnDone struct {
 	FinishReason      string
 	InputTokens       int

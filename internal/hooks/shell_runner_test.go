@@ -92,8 +92,6 @@ func newRunnerForTest(t *testing.T, cfg hooksconfig.Config, fe *fakeExec) (*Shel
 	return r, audit
 }
 
-// ---- pre_tool ----
-
 func TestPreToolUse_DenyOnNonzero(t *testing.T) {
 	cfg := hooksconfig.Config{
 		PreTool: []hooksconfig.Hook{
@@ -277,13 +275,8 @@ func TestEnvVars_MissingFieldsAreEmptyNotUnset(t *testing.T) {
 		t.Fatal("no calls")
 	}
 	last := calls[len(calls)-1]
-	// Per PRD §3.3, SEEK_TOOL_NAME is filled for pre_tool / post_tool
-	// only — for session_start it should NOT be in env (omission, not
-	// empty string). The umbrella PRD says "缺失字段为空字符串而非 unset"
-	// for the OVERALL contract; we read that as "fields documented for
-	// this event are always set", not "every var is set for every
-	// event". Confirm SEEK_EVENT carries the event name; SEEK_VERSION
-	// is set; absence of SEEK_TOOL_NAME on a session event is fine.
+	// SEEK_TOOL_NAME is set for pre_tool / post_tool only: omitted, not empty,
+	// elsewhere.
 	if last.Env["SEEK_EVENT"] != "session_start" {
 		t.Errorf("SEEK_EVENT: %q", last.Env["SEEK_EVENT"])
 	}
@@ -316,8 +309,6 @@ func TestPreToolUse_EmptyArgsStillSetsEnv(t *testing.T) {
 	}
 }
 
-// ---- post_tool ----
-
 func TestPostToolUse_DoesNotInfluenceFlow(t *testing.T) {
 	cfg := hooksconfig.Config{
 		PostTool: []hooksconfig.Hook{
@@ -338,10 +329,6 @@ func TestPostToolUse_DoesNotInfluenceFlow(t *testing.T) {
 	if len(fe.Calls()) != 1 {
 		t.Fatalf("hook should have run, calls=%d", len(fe.Calls()))
 	}
-	// Crucial: the hook's stdout MUST NOT leak anywhere visible to the
-	// prompt. We can't fully test the absence of an output, but we
-	// can assert that the runner does not own any state that captures
-	// it. The audit log holds it (we expect that).
 }
 
 func TestPostToolUse_TruncatesLongResult(t *testing.T) {
@@ -368,8 +355,6 @@ func TestPostToolUse_TruncatesLongResult(t *testing.T) {
 	}
 }
 
-// ---- skip reason ----
-
 func TestSkippedHookDoesNotRun(t *testing.T) {
 	cfg := hooksconfig.Config{
 		PreTool: []hooksconfig.Hook{
@@ -390,8 +375,6 @@ func TestSkippedHookDoesNotRun(t *testing.T) {
 		t.Errorf("skipped hook should not exec; calls=%d", len(fe.Calls()))
 	}
 }
-
-// ---- ctx cancellation ----
 
 func TestPreToolUse_ContextCancellation(t *testing.T) {
 	cfg := hooksconfig.Config{
@@ -417,8 +400,6 @@ func TestPreToolUse_ContextCancellation(t *testing.T) {
 		t.Errorf("ctx cancellation didn't kick in; took %s", dur)
 	}
 }
-
-// ---- audit log integration ----
 
 func TestPreToolUse_AuditEntryWritten(t *testing.T) {
 	cfg := hooksconfig.Config{
@@ -463,8 +444,6 @@ func TestPreToolUse_AuditEntryWritten(t *testing.T) {
 	}
 }
 
-// ---- concurrent safety ----
-
 func TestConcurrentPreToolUse(t *testing.T) {
 	cfg := hooksconfig.Config{
 		PreTool: []hooksconfig.Hook{
@@ -492,8 +471,6 @@ func TestConcurrentPreToolUse(t *testing.T) {
 		t.Errorf("concurrent allows produced denies: %d", deniedCount.Load())
 	}
 }
-
-// ---- exec error ----
 
 func TestPreToolUse_ExecFailureTreatedAsDeny(t *testing.T) {
 	cfg := hooksconfig.Config{

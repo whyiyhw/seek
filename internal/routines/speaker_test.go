@@ -1,12 +1,5 @@
 package routines
 
-// SpeakerDispatcher sibling tests (feature-deepseek-app-api §4.3 V1a):
-// terminal events of cron jobs AND triggers reach the optional speech
-// sink with the same (event, title, body) payload webhooks get, firing
-// INDEPENDENT of Job.Notify (the §D4 orthogonality, extended to the
-// third sibling). nil sibling changes nothing — the rest of the suite
-// runs that path with every Tick.
-
 import (
 	"context"
 	"os/exec"

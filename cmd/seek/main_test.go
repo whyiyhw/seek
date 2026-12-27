@@ -23,15 +23,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/mcp"
 )
 
-// detectGlamourStyle has three decision axes:
-//  1. flag override ("dark"/"light" → return immediately)
-//  2. SEEK_STYLE env var when flag is "auto"
-//  3. terminal default (HasDarkBackground) when neither applies
-//
-// Axes 1 and 2 are pure logic and fully testable.
-// Axis 3 depends on the real terminal — we verify it returns
-// either "dark" or "light" without panicking.
-
 func TestDetectGlamourStyle_FlagOverride(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -107,15 +98,8 @@ func TestDetectGlamourStyle_Fallback(t *testing.T) {
 	}
 }
 
-// TestDetectGlamourStyle_NonTTYStdinSkipsQuery pins the CONIN$ hang
-// fix: with a piped stdin (no tty), detection must short-circuit to
-// "dark" WITHOUT issuing the OSC 11 query. Pre-fix, lipgloss v2's
-// Windows path opened CONIN$, switched it to raw mode, and blocked in
-// ReadConsole forever waiting for a reply no non-interactive console
-// sends (the 2s CancelReader timeout did not fire on every console
-// host) — a full `go test ./...` hung 10m at TestDetectGlamourStyle_
-// Fallback exactly here. The pipe swap makes the non-tty condition
-// true on every platform, so the test is a portable regression trap.
+// Piped stdin must short-circuit to "dark" without the OSC 11 query: on some
+// Windows consoles the reply never comes and ReadConsole blocks forever.
 func TestDetectGlamourStyle_NonTTYStdinSkipsQuery(t *testing.T) {
 	const envKey = "SEEK_STYLE"
 	prevEnv := os.Getenv(envKey)
@@ -203,10 +187,6 @@ func TestBuildProvider_GLM(t *testing.T) {
 	})
 
 	t.Run("config base_url beats --base-url on the wire", func(t *testing.T) {
-		// The regression this card exists for: a Coding Plan key must be
-		// able to live at /api/coding/paas/v4 via config alone. Assert on
-		// the path the HTTP layer actually POSTs to — a precedence bug
-		// here silently bills the recharge balance again.
 		t.Setenv("GLM_API_KEY", "k")
 		t.Setenv("GLM_BASE_URL", "") // isolate from the developer's shell
 		home := t.TempDir()
@@ -241,13 +221,8 @@ func TestBuildProvider_GLM(t *testing.T) {
 	})
 }
 
-// TestGLMEndpoint_Precedence pins the three-layer endpoint resolution —
-// providers.glm.base_url / GLM_BASE_URL > --base-url > pay-as-you-go
-// default — and that the default itself did NOT move. Keeping the
-// default on paas/v4 is deliberate: the majority of keys are pay-as-you-
-// go, so flipping it would break them in the opposite direction. The
-// endpoint strings are contract: /api/paas/v4 bills the recharge
-// balance, /api/coding/paas/v4 bills the Coding Plan.
+// The endpoint strings are contract: /api/paas/v4 bills the recharge balance,
+// /api/coding/paas/v4 bills the Coding Plan.
 func TestGLMEndpoint_Precedence(t *testing.T) {
 	t.Setenv("GLM_BASE_URL", "")
 	const (
@@ -282,10 +257,6 @@ func TestGLMEndpoint_Precedence(t *testing.T) {
 	}
 }
 
-// TestBuildSubagentRoutes_GLMEndpoint guards the SECOND construction site
-// for the GLM lane: subagent routes used to hardcode glmBaseURL, so a
-// Coding Plan parent would still spawn recharge-balance-billed children.
-// config base_url must reach the child's POST target too.
 func TestBuildSubagentRoutes_GLMEndpoint(t *testing.T) {
 	t.Setenv("GLM_API_KEY", "k")
 	t.Setenv("GLM_BASE_URL", "")
@@ -321,19 +292,11 @@ func TestBuildSubagentRoutes_GLMEndpoint(t *testing.T) {
 	}
 }
 
-// buildProvider("opencode", ...) wiring, mirroring the GLM paradigm:
-// label, lane default model (id confirmed against the gateway's public
-// GET /v1/models on 2026-11-18), key resolution via
-// OPENCODE_API_KEY → providers.opencode, and the --base-url override.
 func TestBuildProvider_OpenCode(t *testing.T) {
 	t.Setenv("SEEK_HOME", t.TempDir())
 
-	// The endpoint is contract, like glmBaseURL: /go/openai/v1 is the
-	// base_url the gateway's own GET /v1/models advertises for every
-	// chat model, and the /go prefix is what scopes a request to the Go
-	// plan. The doc's /inference/openai/v1/... and the older
-	// /inference/go/v1/... aliases also route — pinning keeps a future
-	// edit from silently drifting onto one of them.
+	// The /go prefix scopes a request to the Go plan; other path aliases also
+	// route, so the exact base URL is pinned.
 	t.Run("default endpoint is the documented Go base", func(t *testing.T) {
 		const want = "https://opencode.ai/inference/go/openai/v1/chat/completions"
 		if opencodeBaseURL != want {
@@ -402,11 +365,6 @@ func TestBuildProvider_OpenCode(t *testing.T) {
 	})
 }
 
-// opencodeEndpoint mirrors glmEndpoint's precedence: OPENCODE_BASE_URL /
-// providers.opencode.base_url > --base-url > compiled default. The config
-// and env layers used to be ignored on this lane (only the flag was read),
-// so a proxy/mirror fronting the Go gateway applied to the parent session
-// but not to subagent routes.
 func TestOpenCodeEndpoint_Precedence(t *testing.T) {
 	t.Setenv("OPENCODE_BASE_URL", "")
 	const (
@@ -432,10 +390,6 @@ func TestOpenCodeEndpoint_Precedence(t *testing.T) {
 	}
 }
 
-// TestBuildSubagentRoutes_OpenCodeEndpoint guards the second construction
-// site for the OpenCode lane, same shape as the GLM guard above: the route
-// used to hardcode opencodeBaseURL, so a providers.opencode.base_url
-// override would govern the parent session but not explore/plan children.
 func TestBuildSubagentRoutes_OpenCodeEndpoint(t *testing.T) {
 	t.Setenv("OPENCODE_API_KEY", "k")
 	t.Setenv("OPENCODE_BASE_URL", "")
@@ -471,10 +425,6 @@ func TestBuildSubagentRoutes_OpenCodeEndpoint(t *testing.T) {
 	}
 }
 
-// TestLaneHasCredential pins the presence gate shared by the ACP dropdown
-// and the subagent routing table: a browser login counts for the opencode
-// lane (a lane that appears in the dropdown must not fail on the first
-// prompt), but must not leak credentials to any other lane.
 func TestLaneHasCredential(t *testing.T) {
 	t.Setenv("SEEK_HOME", t.TempDir())
 	t.Setenv("OPENCODE_API_KEY", "")
@@ -519,10 +469,8 @@ func TestBuildSubagentRoutes_OpenCodeOAuth(t *testing.T) {
 	}
 }
 
-// TestBuildProvider_OpenCodeOAuth pins the credential fallback: with no
-// static key but a stored browser login, buildProvider returns a client
-// instead of the "no credentials" error; a login without a workspace is
-// rejected (the gateway would 403 every request).
+// A login without a workspace must be rejected: the gateway would 403 every
+// request.
 func TestBuildProvider_OpenCodeOAuth(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("SEEK_HOME", home)
@@ -562,12 +510,6 @@ func TestBuildProvider_OpenCodeOAuth(t *testing.T) {
 	}
 }
 
-// TestACPMenu_OpenCodeCatalogue guards the ACP half of the Go lane's
-// menu: the session/new dropdown must offer every row of
-// pricing.OpenCodeGoModels (the same slice the TUI /model picker renders)
-// and keep currentValue pointing at the startup model. A curated list
-// that drifts from the catalogue would let one surface offer a model the
-// other can't select.
 func TestACPMenu_OpenCodeCatalogue(t *testing.T) {
 	for _, env := range []string{
 		"DEEPSEEK_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
@@ -621,11 +563,6 @@ func TestACPMenu_OpenCodeCatalogue(t *testing.T) {
 	}
 }
 
-// TestOpenDesignEndpoint_Precedence mirrors the OpenCode guard for the
-// second subscription lane: OPENDESIGN_BASE_URL / providers.opendesign
-// .base_url > --base-url > compiled default. Same shape was missed once
-// on opencode (children hardcoded the endpoint), so the new lane gets the
-// test at the same time it gets the resolver.
 func TestOpenDesignEndpoint_Precedence(t *testing.T) {
 	t.Setenv("OPENDESIGN_BASE_URL", "")
 	const (
@@ -651,10 +588,6 @@ func TestOpenDesignEndpoint_Precedence(t *testing.T) {
 	}
 }
 
-// TestBuildProvider_OpenDesign pins the lane's construction: label,
-// default model, and the "no key" error naming the env var + where to
-// mint one. A lane that builds but sends the wrong default model is the
-// failure class this catches.
 func TestBuildProvider_OpenDesign(t *testing.T) {
 	t.Setenv("SEEK_HOME", t.TempDir())
 	for _, env := range []string{
@@ -689,11 +622,8 @@ func TestBuildProvider_OpenDesign(t *testing.T) {
 	}
 }
 
-// TestACPMenu_OpenDesignCatalogue is the OpenDesign half of the Go-lane
-// dropdown guard: every row of pricing.OpenDesignModels must appear with
-// the "opendesign:" value prefix and an "(OpenDesign)" label. The label
-// matters — the ids are largely the SAME strings the Go lane offers, so a
-// shared suffix would make two dropdown rows indistinguishable.
+// The "(OpenDesign)" label matters: the ids are largely the same strings the
+// Go lane offers.
 func TestACPMenu_OpenDesignCatalogue(t *testing.T) {
 	for _, env := range []string{
 		"DEEPSEEK_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
@@ -796,12 +726,6 @@ func TestInitOpenCatalog_UsesFreshCache(t *testing.T) {
 	}
 }
 
-// cronAutoTickEnabled has two independent off-switches: --no-cron-tick
-// (explicit opt-out) and the ACP headless lane (always off — its processes
-// are short-lived spawns where a detached tick goroutine is a half-fired
-// cron job risk, PRD feature-paseo-provider.md §2.3). The default case
-// (interactive TUI, no flag) MUST stay on: startup auto-tick is what makes
-// routines fire "when seek IS open" without an OS scheduler.
 func TestCronAutoTickEnabled(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -824,16 +748,6 @@ func TestCronAutoTickEnabled(t *testing.T) {
 	}
 }
 
-// mcpSectionFromBridges is the MCP-D3 wiring boundary: bridges from
-// LoadServers plus the parsed mcp.json go in, the sysprompt MCPSection
-// bytes come out. The copy bytes themselves are locked by
-// internal/tools/mcptool's own suite; what's proven here is the three
-// seams that suite cannot see — (1) an mcp.json "hint" reaches the
-// section and beats the built-in semble copy, (2) an explicit
-// "mcp_prompt": false yields an empty section (tools register before
-// this call, so only the guidance disappears — the A2 eval arm), and
-// (3) server blocks are byte-stable regardless of bridge order while
-// each server's tools keep bridge registration order.
 func TestMCPSectionFromBridges(t *testing.T) {
 	bridges := func() []*mcptool.Bridge {
 		return []*mcptool.Bridge{
@@ -955,10 +869,6 @@ func TestHelpRequested(t *testing.T) {
 	}
 }
 
-// TestPrintUsage_ListsCommands guards the discovery surface `seek -h`:
-// a flags-only listing (flag.PrintDefaults alone) is what made the verb
-// surface — serve included — look like the whole CLI. Commands must
-// print, before the flag half.
 func TestPrintUsage_ListsCommands(t *testing.T) {
 	var buf bytes.Buffer
 	printUsage(&buf)

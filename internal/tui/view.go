@@ -20,37 +20,12 @@ import (
 	"github.com/whyiyhw/seek/pkg/agent"
 )
 
-// View renders the LIVE region only. Under inline mode, the terminal
-// owns scrollback — committed conversation lines (user prompts, tool
-// output, completed assistant messages) live there via tea.Println.
-// The live region holds only volatile state and floats naturally at
-// the end of the output stream.
+// View renders the LIVE region only.
 //
-// Layout (idle):
-//
-//	> input
-//	status: …
-//
-// Layout (active stream / popup):
-//
-//	[active tools, one line each with a spinner]
-//	[streaming assistant text]
-//	[streaming reasoning, when Ctrl+R]
-//	[popup: approval / menu / picker, if any]
-//	── separator ─────────────────
-//	> input
-//	status: …
-//
-// The status bar is the LAST row of the live region — the terminal-
-// bottom anchor. The input sits directly above it; at idle there are
-// NO blank rows between content and input (the popup zone occupies
-// rows only while a popup is open).
-//
-// CRITICAL: do NOT pad sb with trailing newlines to push the input to
-// the absolute terminal floor. That was the M3-era drift class
-// (`scrollbackLines` counter + `strings.Repeat("\n", pad)`). The
-// renderer's cursor-up + EraseScreenBelow handles frame-to-frame
-// height changes natively; let the live region sit where it sits.
+// CRITICAL: do NOT pad sb with trailing newlines to push the input to the
+// absolute terminal floor. The renderer's cursor-up + EraseScreenBelow handles
+// frame-to-frame height changes natively; let the live region sit where it
+// sits.
 func (m Model) View() tea.View {
 	if !m.ready {
 		// Pre-WindowSizeMsg: minimal hint so the user doesn't see a
@@ -60,18 +35,9 @@ func (m Model) View() tea.View {
 
 	var sb strings.Builder
 
-	// Welcome banner (wordmark + cwd) — shown only on a session that
-	// hasn't received a user submission yet. Gated on promptHistory
-	// rather than m.turns because m.turns increments at TurnEnd, NOT
-	// at submit time — so a turns-only gate left the banner pinned in
-	// the live region from submit → TurnEnd. During that window
-	// tea.Println'd user/assistant lines landed in scrollback ABOVE
-	// the stuck banner, splitting the conversation across a 11-row
-	// banner divider. Worse, when TurnEnd finally fired the banner
-	// vanished in a single 11-row layout shrink — bubbletea's
-	// cursor-up + EraseScreenBelow over-erased and wiped real
-	// scrollback content. Gating on promptHistory makes the banner
-	// disappear on the FIRST Enter, before any streaming redraws.
+	// Gate on promptHistory, not m.turns (which increments at TurnEnd):
+	// otherwise the banner splits the conversation and its late removal
+	// over-erases scrollback.
 	if m.turns == 0 && len(m.promptHistory) == 0 {
 		// Narrow-terminal fallback: skip the pixel banner if the
 		// terminal is too small to render it without wrapping.
@@ -105,40 +71,19 @@ func (m Model) View() tea.View {
 		sb.WriteString("\n")
 	}
 
-	// Plan task list: rendered as a fixed block at the top of the live
-	// region whenever a plan has been approved (PlanSteps non-empty).
-	// Survives across turns, so the user always sees their plan and
-	// which step is in progress. Cleared on PlanProposalCancelled or
-	// /plan off (see applyAgentEvent).
 	if len(m.opts.PlanSteps) > 0 {
 		sb.WriteString(renderPlanTaskList(m.opts.PlanSteps, m.opts.PlanCurrentIdx))
 	}
 
-	// "thinking…" placeholder for the gap between submit and the
-	// first user-visible byte. There are two such gaps in a typical
-	// turn:
-	//   1. Submit → first content delta (network + TTFT on the
-	//      server). On a large cached prompt this can still be 2-5s.
-	//   2. Last content delta → ToolExecStart, when the model is
-	//      streaming tool_call argument deltas (these don't surface
-	//      as TUI events — the assistant is still working but the
-	//      live region looks frozen).
-	// Without this line the user has no signal that the agent is
-	// alive during those windows.
+	// Covers the two silent gaps: before the first token, and while the model
+	// streams tool_call arguments, which raise no TUI event.
 	if m.streaming &&
 		m.curContent == "" && m.curReasoning == "" && len(m.activeTools) == 0 {
 		fmt.Fprintf(&sb, "%s %s\n", m.spinner.View(), styleMuted.Render(m.streamingLabel()))
 	}
 
-	// Active tool status — collapsed to a SINGLE live line listing every
-	// still-running tool (spinner + label + live elapsed each, " · "
-	// separated) plus "✓ N done" / "! N failed" counters, so the tool
-	// zone stays one row no matter how many tools the turn dispatches.
-	// Finished tools are NOT listed here — their authoritative record is
-	// the `↳ name(args) → N bytes` line committed to scrollback at
-	// ToolExecEnd; the live line only answers "what's running now +
-	// how many finished". Constant height keeps the input from
-	// twitching as tools complete within a turn.
+	// Constant height keeps the input from twitching as tools complete within
+	// a turn.
 	if len(m.activeTools) > 0 {
 		var parts []string
 		for _, t := range m.activeTools {
@@ -204,25 +149,16 @@ func (m Model) View() tea.View {
 		fmt.Fprintf(&sb, "%s\n%s\n", styleAssistantLabel.Render("▸ seek"), body)
 	}
 
-	// Streaming reasoning.
 	if m.curReasoning != "" {
 		if m.showReasoning {
-			// Shown reasoning streams BEFORE content, so no chunk
-			// commit can bound it yet (the guard runs on content
-			// deltas). Render only the TAIL — a thinking stream taller
-			// than the terminal is unreadable anyway and would trip the
-			// inline-renderer freeze. The full reasoning still lands
-			// once, in the MessageEnd scrollback commit.
+			// Shown reasoning streams BEFORE content, so no chunk commit can
+			// bound it yet (the guard runs on content deltas). Render only the
+			// TAIL — a thinking stream taller than the terminal is unreadable
+			// anyway and would trip the inline-renderer freeze.
 			sb.WriteString(styleReasoning.Render(reasoningBlock(
 				foldReasoningTail(m.curReasoning, m.width, m.reasoningTailRows()))))
 			sb.WriteString("\n")
 		} else {
-			// Hidden-reasoning placeholder. Spinner + elapsed makes the
-			// "still working" state visible — a static line reads as
-			// frozen, and reasoning can be the longest silent gap in a
-			// turn (10-90s on /distill). Same pattern as the
-			// thinking… line above and the
-			// active-tool slots.
 			label := "reasoning…"
 			if !m.streamStartTime.IsZero() {
 				if el := formatToolElapsed(time.Since(m.streamStartTime)); el != "" {
@@ -233,12 +169,6 @@ func (m Model) View() tea.View {
 		}
 	}
 
-	// Bottom block — transient UI + separator + input + status bar.
-	// Popup-style UI (queue hint / setup banner / approval / menu /
-	// picker) renders INSIDE bottomBuf above the separator so it
-	// visually anchors to the input region. The status bar is the
-	// LAST row — the terminal-bottom anchor — with the input sitting
-	// directly above it and no blank rows in between.
 	var bottomBuf strings.Builder
 
 	// Queue / steer hint — only meaningful mid-stream.
@@ -249,7 +179,6 @@ func (m Model) View() tea.View {
 		}
 	}
 
-	// Setup key-entry banner.
 	if m.setupKeyEntry {
 		bottomBuf.WriteString(styleMuted.Render(fmt.Sprintf(
 			"✎ paste API key for %s — Enter to save, Esc to cancel",
@@ -257,22 +186,6 @@ func (m Model) View() tea.View {
 		bottomBuf.WriteString("\n")
 	}
 
-	// Decision UIs (approval / ask_user / distill review / help
-	// overlay): variable height, user-blocking. They render in their
-	// own space; the input shifts to accommodate them, which is
-	// acceptable because the user has to attend to them before
-	// continuing.
-	//
-	// Filter popups (slash menu, model picker, path picker): render
-	// ONLY while open, directly above the separator. At idle nothing
-	// is emitted — the input sits at the end of the live region, i.e.
-	// the terminal bottom. Opening a popup grows the live region and
-	// pushes the input down by menuMaxRows+1 rows; that shift is the
-	// same "content grew" behaviour as streaming output and is fine —
-	// the user is interacting with the popup. (The previous design
-	// reserved the rows even when idle to keep the input byte-stable;
-	// that is what produced the blank rows above the input that made
-	// it look like it was floating mid-screen.)
 	switch {
 	case m.pendingApproval != nil:
 		bottomBuf.WriteString(m.renderApprovalPrompt())
@@ -311,14 +224,8 @@ func (m Model) View() tea.View {
 	bottomBuf.WriteString(m.renderInput())
 	bottomBuf.WriteString("\n")
 
-	// Status bar as the LAST row — the terminal-bottom anchor. The
-	// input sits directly above it (with any suggestion hint between),
-	// so the bottom block reads as input + status with no dead space.
-	// (An earlier attempt moved the status ABOVE the input so the
-	// input would be the last row; that left the status floating
-	// mid-screen — inline mode has no fixed top, so "above the input"
-	// is not "at the top". The input does not need to be the last
-	// row; it needs no blank rows around it.)
+	// The status bar must be the last row; inline mode has no fixed top, so
+	// moving it above the input leaves it floating mid-screen.
 	bottomBuf.WriteString(m.renderStatusBar())
 
 	sb.WriteString(bottomBuf.String())
@@ -336,21 +243,18 @@ func (m Model) relayout() Model {
 		m.md = newMarkdownRenderer(m.width, m.opts.GlamourStyle)
 		m.mdWidth = m.width
 	}
-	// Long-reply chunk threshold: the assistant live block must stay
-	// under the terminal height MINUS the rest of the live region —
-	// tool status (1), reasoning placeholder (1), bottom block
-	// (separator + input + status, ~6) and a 2-row safety margin. If
-	// the TOTAL live region exceeds the terminal, the inline renderer's
-	// cursor-up breaks AND the overflow rows (tool status, reasoning
-	// placeholder, segment label) get pushed into the terminal
-	// scrollback, where they interleave with committed segments and
-	// read as format corruption. See shouldChunkCommit /
-	// docs/pitfalls.md "Long streaming replies freeze the screen".
+	// Long-reply chunk threshold: the assistant live block must stay under the
+	// terminal height MINUS the rest of the live region — tool status (1),
+	// reasoning placeholder (1), bottom block (separator + input + status, ~6)
+	// and a 2-row safety margin. If the TOTAL live region exceeds the
+	// terminal, the inline renderer's cursor-up breaks AND the overflow rows
+	// (tool status, reasoning placeholder, segment label) get pushed into the
+	// terminal scrollback, where they interleave with committed segments and
+	// read as format corruption.
 	//
-	// The floor is 4, not a "sane minimum" like 12: a floor above
-	// height-10 on short terminals (height ≤ 22 — vertical splits)
-	// re-enables the overflow the threshold exists to prevent.
-	// Chunking every few rows on a tiny terminal beats a frozen screen.
+	// The floor is 4, not a "sane minimum" like 12: a floor above height-10 on
+	// short terminals (height ≤ 22 — vertical splits) re-enables the overflow
+	// the threshold exists to prevent.
 	base := max(m.height-10, 4)
 	m.chunkThreshold = base
 	m.ready = true
@@ -407,11 +311,6 @@ func (m Model) renderStatusBar() string {
 	})
 }
 
-// subagentsActiveCount nil-safe wraps Manager.ActiveCount so the
-// view-side caller (a hot render path) doesn't have to guard each
-// time. nil Manager → 0, suppressing the badge. Lives next to the
-// status-bar producer rather than as a Manager method because
-// nil-safety is a TUI concern, not a Manager API concern.
 func subagentsActiveCount(m *subagent.Manager) int {
 	if m == nil {
 		return 0
@@ -419,10 +318,8 @@ func subagentsActiveCount(m *subagent.Manager) int {
 	return m.ActiveCount()
 }
 
-// subagentsDoneCount nil-safe wraps len(PendingNotices) — the count
-// of background completions whose notice hasn't been ingested yet.
-// PEEK semantics by contract (the Notifier owns the drain); the only
-// cost is the noticeMu lock, held briefly by the enqueue/drain sides.
+// PEEK semantics by contract (the Notifier owns the drain); the only cost is
+// the noticeMu lock, held briefly by the enqueue/drain sides.
 func subagentsDoneCount(m *subagent.Manager) int {
 	if m == nil {
 		return 0
@@ -430,17 +327,7 @@ func subagentsDoneCount(m *subagent.Manager) int {
 	return len(m.PendingNotices())
 }
 
-// cronsRegisteredCount opens the routines Store and counts
-// registered jobs. Per-render filesystem I/O — but the
-// render path fires on Bubble Tea events (input, ticks,
-// agent stream), NOT at 60fps, so the cost is bounded. Any
-// I/O error (read-only ~/.seek, jobs.jsonl corrupt) silently
-// returns 0 so the badge disappears rather than the TUI
-// rendering a confused error in the status bar.
-//
-// Lives at the TUI layer (not as a routines.Manager method)
-// for the same reason as subagentsActiveCount: error tolerance
-// is a TUI concern, not a Store API concern.
+// Any I/O error returns 0 so the badge disappears.
 func cronsRegisteredCount() int {
 	store, err := routines.OpenStore()
 	if err != nil {
@@ -453,15 +340,10 @@ func cronsRegisteredCount() int {
 	return len(jobs)
 }
 
-// renderQueueHint returns a one-line indicator for queued / steering
-// state during a stream. Returns "" when there's nothing to show. The
-// hint sits above the textarea so the user can see "what's already
-// queued for after this turn" vs "what I'm currently typing".
-//
-// Priority: pendingSteerText (transitive — only set while cancelStream
-// is propagating) > queuedText. Both states are mutually exclusive
-// during steady-state but the steer path briefly holds both before
-// streamEndMsg clears queuedText, so the precedence matters.
+// Priority: pendingSteerText (transitive — only set while cancelStream is
+// propagating) > queuedText. Both states are mutually exclusive during
+// steady-state but the steer path briefly holds both before streamEndMsg
+// clears queuedText, so the precedence matters.
 func (m Model) renderQueueHint() string {
 	switch {
 	case m.pendingSteerText != "":
@@ -471,10 +353,6 @@ func (m Model) renderQueueHint() string {
 		preview := truncateOneLine(m.queuedText, 60)
 		return styleMuted.Render(i18n.T("view.queue.queued")) + styleMuted.Render(preview)
 	case m.injectedPreview != "":
-		// The agent accepted a boundary injection and has not committed
-		// it yet. Rendered below the queue/steer states because those
-		// describe text the user is still holding; this one is already
-		// in the agent's hands.
 		preview := truncateOneLine(m.injectedPreview, 60)
 		return styleMuted.Render(i18n.T("view.queue.injected")) + styleMuted.Render(preview)
 	}
@@ -499,18 +377,6 @@ func (m Model) streamingLabel() string {
 	return i18n.T("view.thinking_ms", s/60, s%60)
 }
 
-// renderPlanTaskList renders the fixed-position task list shown above
-// the active-tools / streaming region whenever a plan is active. Each
-// step gets a marker reflecting its status:
-//
-//	✓  completed (muted)
-//	▸  in_progress (accent)
-//	·  pending (muted)
-//	—  skipped (muted with "(skipped)" tail)
-//
-// The list trails a single blank line so it visually separates from
-// the streaming content underneath. Wrapping is left to the terminal;
-// step text is capped at 200 chars upstream by the propose tool.
 func renderPlanTaskList(steps []agent.PlanStep, currentIdx int) string {
 	if len(steps) == 0 {
 		return ""
@@ -546,21 +412,12 @@ func formatTokensK(n int) string {
 }
 
 // menuMaxRows is the fixed-height popup contract: every filter-driven
-// menu/picker renders exactly this many item rows regardless of how
-// many candidates match. Without this, filtering would shrink the
-// popup as the user types and grow it as they backspace — which under
-// inline mode visibly shifts the input up and down on every keystroke.
-// Holding row count constant pins the input position while the user
-// narrows their selection. The rows exist only while the popup is
-// open — idle View() emits nothing for them (see the bottom block in
-// View).
+// menu/picker renders exactly this many item rows regardless of how many
+// candidates match. Without this, filtering would shrink the popup as the user
+// types and grow it as they backspace — which under inline mode visibly shifts
+// the input up and down on every keystroke.
 const menuMaxRows = 8
 
-// menuWindow returns the visible [start, end) slice of items for a
-// fixed-height popup with `total` candidates and the cursor at
-// `selected`. When total <= menuMaxRows, the entire list is in view.
-// Otherwise the window of size menuMaxRows follows selected so the
-// cursor stays centred-ish (and never scrolls past either end).
 func menuWindow(total, selected int) (start, end int) {
 	if total <= menuMaxRows {
 		return 0, total
@@ -583,11 +440,8 @@ func padMenuRows(sb *strings.Builder, emitted int) {
 	}
 }
 
-// renderCommittedUser renders the user's prompt for scrollback. Called
-// before tea.Println.
-// renderPathPicker draws the @-completion dropdown. Fixed-height
-// rendering (menuMaxRows + footer) keeps the input from shifting as
-// the user narrows the filter.
+// Fixed-height rendering (menuMaxRows + footer) keeps the input from shifting
+// as the user narrows the filter.
 func (m Model) renderPathPicker() string {
 	var sb strings.Builder
 	if len(m.pathPicker.filtered) == 0 {
@@ -618,10 +472,6 @@ func (m Model) renderPathPicker() string {
 	return sb.String()
 }
 
-// renderHighlightedPath renders a single @-completion list item with the
-// matching portion of the path highlighted. token is the text after "@".
-// Matches follow filterPaths: basename-prefix first (tier 1), then full-path
-// substring (tier 2). The matching characters get an accent colour.
 func (m Model) renderHighlightedPath(path string, selected bool) string {
 	token := m.pathPicker.token
 	if token == "" {
@@ -667,17 +517,6 @@ func (m Model) renderHighlightedPath(path string, selected bool) string {
 	return itemStyle.Render(prefix+before) + styleMatchHighlight.Render(matched) + itemStyle.Render(after)
 }
 
-// renderUserQuestion draws the inline picker shown while ask_user is
-// waiting for a choice. Two modes:
-//
-//	single-select: ▸ marks the cursor. Enter on cursor accepts.
-//	multi-select:  [x] / [ ] left of each row. Space toggles, Enter
-//	               confirms the toggled set.
-//
-// The auto-appended "Other / type your own" row sits at index
-// len(options); when the user picks it, pendingQuestionFreeText
-// flips true and the textarea collects their reply until the next
-// Enter.
 func (m Model) renderUserQuestion() string {
 	if m.pendingQuestion == nil {
 		return ""
@@ -688,10 +527,6 @@ func (m Model) renderUserQuestion() string {
 	sb.WriteString(styleApprovalHeader.Render("? " + q.Question))
 	sb.WriteString("\n")
 
-	// Free-text capture mode: picker collapses to a single line
-	// echoing the user's typing. The textarea above the picker
-	// renders the live input; this line just reminds the user
-	// what mode they're in.
 	if m.pendingQuestionFreeText {
 		sb.WriteString(styleMuted.Render("  ✎ typing your own answer — Enter to submit · Esc to go back to choices"))
 		sb.WriteString("\n")
@@ -724,16 +559,6 @@ func (m Model) renderUserQuestion() string {
 	sb.WriteString(styleMuted.Render(hint))
 	sb.WriteString("\n")
 
-	// v2 preview rendering: when the cursor is on an option that
-	// has a Preview string, append the preview block. Layout
-	// depends on terminal width:
-	//   - >= 100 cols: render side-by-side via lipgloss
-	//     JoinHorizontal (picker on the left, preview on the right)
-	//   - < 100 cols: append inline as an indented block under
-	//     the picker.
-	// Cursor over the auto-appended "Other" row has no preview
-	// (free-text mode), so we only render when the cursor is on a
-	// real option.
 	if m.pendingQuestionCursor < len(q.Options) {
 		opt := q.Options[m.pendingQuestionCursor]
 		if opt.Preview != "" {
@@ -762,20 +587,13 @@ const (
 	previewSidePanelMinCols = 100 // wide-terminal threshold
 )
 
-// stylePreviewBox draws the preview content with a thin border so
-// it reads as a distinct panel from the picker. Colours come from
-// the muted palette already used elsewhere in the TUI so it
-// doesn't compete visually with the active cursor.
 var stylePreviewBox = lipgloss.NewStyle().
 	Border(lipgloss.NormalBorder()).
 	BorderForeground(colourMuted).
 	Padding(0, 1)
 
-// truncatePreview caps a preview string to at most maxLines lines
-// and maxCols runes per line. If either bound trips, appends an
-// explicit "[truncated]" marker so the user knows there's more
-// content the option author wrote. Trailing whitespace on
-// truncated lines is preserved (might be part of ASCII art).
+// truncatePreview caps a preview string to at most maxLines lines and maxCols
+// runes per line.
 func truncatePreview(s string, maxLines, maxCols int) string {
 	if s == "" {
 		return s
@@ -834,25 +652,6 @@ func formatQuestionRow(_ int, label, description string, cursor, multi, selected
 	return styleMenuItem.Render(row)
 }
 
-// renderBatchStack (v2) draws the multi-question stack: answered
-// questions show dim with their chosen label / free-text, the
-// currently-active question shows the full picker (delegating to
-// renderUserQuestion via the borrowed pendingQuestion pointer),
-// and pending questions show as dim placeholders.
-//
-// Layout in narrow / wide terminals:
-//   - Narrow (< 100 cols): everything stacks vertically; preview
-//     for the active option renders inline as an indented block
-//     under the picker.
-//   - Wide  (>= 100 cols): planned for phase 2b — same vertical
-//     stack, but preview moves to a right-hand side panel. The
-//     side-panel branch is not yet wired (PRD §3.3 follow-up).
-//
-// Single-question batches degenerate to the v1 single-picker UX
-// since the "answered" and "pending" lists are both empty and the
-// active branch renders renderUserQuestion. Useful: callers
-// always get the same code path whether they sent 1 or 4
-// questions.
 func (m Model) renderBatchStack() string {
 	if m.pendingBatch == nil {
 		return ""
@@ -880,11 +679,6 @@ func (m Model) renderBatchStack() string {
 		sb.WriteString("\n")
 	}
 
-	// Currently-active question: borrow the v1 single-picker
-	// renderer. handleBatchKey already installed pendingQuestion
-	// to point at this question's data; renderUserQuestion reads
-	// pendingQuestion + the shared per-question state and draws
-	// the picker exactly like the v1 path.
 	if m.pendingBatchIdx < total {
 		q := questions[m.pendingBatchIdx]
 		if total > 1 {
@@ -892,11 +686,8 @@ func (m Model) renderBatchStack() string {
 			sb.WriteString(styleAssistantLabel.Render("▸ " + topic))
 			sb.WriteString("\n")
 		}
-		// renderUserQuestion needs pendingQuestion to be set; the
-		// handleBatchKey path sets it but the view runs out of
-		// band, so set a transient one here for rendering only.
-		// (Direct field write — Model is a value type so this
-		// doesn't mutate the actual Model state used by Update.)
+		// Set a transient pendingQuestion for rendering only; Model is a value
+		// type, so this doesn't mutate Update's state.
 		mview := m
 		mview.pendingQuestion = &askuser.Request{Question: q}
 		sb.WriteString(mview.renderUserQuestion())
@@ -923,10 +714,6 @@ func batchTopicLabel(q askuser.Question, n int) string {
 	return fmt.Sprintf("Question %d", n)
 }
 
-// summariseAnswer renders a one-line summary of an Answer for the
-// "already answered" section of the batch stack. Multi-select
-// answers concatenate option labels with commas; free-text shows
-// truncated with quotes; cancelled answers show as "(cancelled)".
 func summariseAnswer(q askuser.Question, ans askuser.Answer) string {
 	if ans.Cancelled {
 		return "(cancelled)"
@@ -971,22 +758,13 @@ func (m Model) renderHelpOverlay() string {
 	if !m.helpOverlayOpen || m.helpContent == "" {
 		return ""
 	}
-	// Wrap the help block in a NormalBorder + padding so it reads as
-	// a panel rather than blending into scrollback. We deliberately do
-	// NOT compute a centered floating panel against m.height (the M7
-	// design did, and it required scrollbackLines accounting that
-	// caused the M3-era drift bugs — see docs/pitfalls.md). The lighter
-	// "just a border" treatment gives the visual cue without re-
-	// introducing layout-by-magic-number.
+	// Don't compute a centered panel against m.height: the needed scrollback
+	// accounting caused drift bugs (docs/pitfalls.md).
 	var sb strings.Builder
 	sb.WriteString(m.helpContent)
 	sb.WriteString("\n")
 	sb.WriteString(styleMuted.Render("Press Esc or q to close help"))
 
-	// Constrain the panel width so it doesn't span the whole terminal
-	// on wide screens — readability tops out around 100 cols. Border
-	// adds 2 cols, padding adds 2 more, so cap the inner content at
-	// min(m.width-6, 100).
 	maxW := max(min(m.width-6, 100), 20)
 	return lipgloss.NewStyle().
 		Border(lipgloss.NormalBorder()).
@@ -1020,11 +798,8 @@ func (m Model) renderApprovalPrompt() string {
 			subject = fmt.Sprintf("save memory %q", req.Action.Display.MemoryName)
 		}
 	case permission.KindSkillInstall:
-		// Three load-bearing pieces of info: which skill, from where,
-		// to where. The source is what the model deduced from the
-		// user's request — surfacing it gives the user the chance to
-		// catch hallucinated URLs ("I asked for X, why is it pulling
-		// from Y?") before files land on disk.
+		// The source is what the model deduced, so show it: the user can catch
+		// a hallucinated URL before files land.
 		subject = fmt.Sprintf("install skill %q from %s to %s",
 			req.Action.Display.SkillName,
 			truncateOneLine(req.Action.Display.SkillSource, 80),
@@ -1038,10 +813,7 @@ func (m Model) renderApprovalPrompt() string {
 
 	var sb strings.Builder
 	sb.WriteString(styleApprovalHeader.Render("⚠ approve " + subject + "?"))
-	// Diff stats ride on the header line so the user knows the SIZE of
-	// what they're approving before reading a single hunk — and, when
-	// the window below truncates, knows it truncated. ASCII "-" (not
-	// U+2212) keeps the line free of ambiguous-width glyphs.
+	// ASCII "-" (not U+2212) keeps the line free of ambiguous-width glyphs.
 	if d := req.Action.Display.Diff; d != "" {
 		st := diffStats(d)
 		stats := fmt.Sprintf("  %d hunks · +%d -%d", st.hunks, st.adds, st.dels)
@@ -1097,10 +869,6 @@ func diffStats(udiff string) diffStat {
 	return st
 }
 
-// clampDiffOffset bounds a scroll offset to the diff's valid range so
-// the window never runs past the last line. Lives beside renderDiff
-// (same window math) but is called from the key handler — the renderer
-// itself stays a pure formatter of pre-clamped state.
 func clampDiffOffset(offset int, udiff string) int {
 	if udiff == "" {
 		return 0
@@ -1110,17 +878,12 @@ func clampDiffOffset(offset int, udiff string) int {
 	return min(max(offset, 0), maxOff)
 }
 
-// renderDiff colourises a unified diff for inline display in the TUI.
-// Lines starting with '+' are green, '-' are red, '@' are cyan, others
-// muted.
-//
-// Diffs taller than maxDiffLines render as a scrollable window: two
-// marker rows (position above / below + the j/k hint) bracket
-// maxDiffLines-2 content rows, so the block's height is CONSTANT at
-// every scroll position — the input box below must not twitch as the
-// user scrolls (same fixed-height discipline as menuMaxRows). offset
-// is the first visible diff line, pre-clamped by clampDiffOffset in
-// the key handler.
+// Diffs taller than maxDiffLines render as a scrollable window: two marker
+// rows (position above / below + the j/k hint) bracket maxDiffLines-2 content
+// rows, so the block's height is CONSTANT at every scroll position — the input
+// box below must not twitch as the user scrolls (same fixed-height discipline
+// as menuMaxRows). offset is the first visible diff line, pre-clamped by
+// clampDiffOffset in the key handler.
 func renderDiff(udiff string, offset int) string {
 	lines := strings.Split(strings.TrimRight(udiff, "\n"), "\n")
 	total := len(lines)
@@ -1167,14 +930,9 @@ func renderDiff(udiff string, offset int) string {
 	return sb.String()
 }
 
-// renderCommandMenu renders the slash-command dropdown. Selected row
-// is highlighted with a ▸ marker and an accent colour; others get a
-// neutral two-space indent so the visual rhythm matches.
-//
-// Fixed-height rendering (menuMaxRows item rows + 1 footer) keeps the
-// input position pinned as the user types and the filtered list
-// shrinks; without this, every keystroke would resize the popup and
-// shift the input up or down.
+// Fixed-height rendering (menuMaxRows item rows + 1 footer) keeps the input
+// position pinned as the user types and the filtered list shrinks; without
+// this, every keystroke would resize the popup and shift the input up or down.
 func (m Model) renderCommandMenu() string {
 	var sb strings.Builder
 	if len(m.commandMenuFiltered) == 0 {
@@ -1200,12 +958,8 @@ func (m Model) renderCommandMenu() string {
 	return sb.String()
 }
 
-// renderModelPicker renders the /model dropdown. Same visual shape as
-// the slash-command menu — same indent, same ▸ marker, same footer
-// hint — so users don't need to learn a second affordance.
-// isCurrentPickerItem returns true when id matches the currently-active
-// value for the open picker. This lets the picker annotate the preselected
-// row with "(current)" — works for model / effort pickers.
+// isCurrentPickerItem returns true when id matches the currently-active value
+// for the open picker.
 func (m Model) isCurrentPickerItem(id string) bool {
 	switch m.pickerPurpose {
 	case "effort":
@@ -1230,11 +984,8 @@ func (m Model) renderModelPicker() string {
 		for i := start; i < end; i++ {
 			mc := m.modelPickerFiltered[i]
 			marker := "  "
-			// The (current) suffix rides in the free-form description
-			// column, NOT on the id: %-32s pads but never truncates, so
-			// a 28-char id + " (current)" would break the id column's
-			// alignment (and, on a long id, push the row past terminal
-			// width — the wrap-ghost failure class again).
+			// The (current) suffix goes in the description, not the id: %-32s
+			// never truncates, so a long id would overflow and wrap.
 			desc := mc.description
 			if m.isCurrentPickerItem(mc.id) {
 				desc = desc + " (current)"
@@ -1254,10 +1005,6 @@ func (m Model) renderModelPicker() string {
 	return sb.String()
 }
 
-// highlightRefs finds @-prefixed file references in text and wraps each
-// with the accent highlight style so they visually pop against the base
-// user-message colour. Uses a regex matching @ followed by word, dot, slash,
-// hyphen, or underscore characters (common file path patterns).
 func highlightRefs(text string) string {
 	re := regexp.MustCompile(`(@[\w.\-/]+)`)
 	parts := re.Split(text, -1)
@@ -1275,19 +1022,6 @@ func highlightRefs(text string) string {
 	return styled.String()
 }
 
-// renderSuggestedReplyHint returns the muted "↳ tab: ..." line shown
-// below the input box when a v4 柱 D side-channel prediction is
-// available AND the input box is empty. Returns "" otherwise — the
-// caller suppresses the surrounding newline. PRD docs/prd/
-// feature-suggested-reply.md §4.4.
-//
-// Gate (in order):
-//  1. suggestedReply non-empty
-//  2. suggestedReplyValid true (not invalidated by Esc / typing)
-//  3. input box empty (don't render OVER a user-typed prompt)
-//  4. not streaming + not in modal entry mode — the placeholder is a
-//     suggestion for "what to send next", which is meaningless during
-//     review-branch / setup-key wizards.
 func (m Model) renderSuggestedReplyHint() string {
 	if m.suggestedReply == "" || !m.suggestedReplyValid {
 		return ""
@@ -1311,13 +1045,8 @@ func (m Model) renderInput() string {
 	})
 }
 
-// renderUserBlock renders a completed user prompt for scrollback. Shared
-// by the live submit() path (update_agent.go) and renderReplayHistory
-// (replay.go) — the previous fork (renderCommittedUser + formatReplayUser)
-// drifted in width handling and was the kind of divergence Option A of
-// the v0.3.x review was meant to retire. width == 0 (replay pre-tea,
-// terminal size unknown) skips lipgloss wrapping and lets the terminal
-// wrap natively; live always passes m.width > 0.
+// width == 0 (replay before the program starts) skips wrapping and lets the
+// terminal wrap.
 func renderUserBlock(text string, width int) string {
 	label := styleUserLabel.Render("▌ you")
 	body := dimMarkers(highlightRefs(text))
@@ -1349,15 +1078,9 @@ func dimMarkers(s string) string {
 	return strings.Join(lines, "\n")
 }
 
-// reasoningBlock formats the model's reasoning as a visually distinct
-// aside: a "▸ reasoning" header above a left-gutter (│) block. The
-// gutter — not colour — is what sets the model's private reasoning
-// apart from the assistant prose around it, matching styles.go's
-// "differentiation comes from layout, not chroma". Callers wrap the
-// whole string in styleReasoning (italic + dim), so this stays a pure,
-// deterministic formatter — safe for renderAssistantBlock's byte-
-// identical live/replay contract. Shared by the streaming live region
-// and the committed scrollback block so both render identically.
+// Callers wrap the whole string in styleReasoning (italic + dim), so this
+// stays a pure, deterministic formatter — safe for renderAssistantBlock's
+// byte-identical live/replay contract.
 func reasoningBlock(reasoning string) string {
 	return "▸ reasoning\n" + indent(reasoning, "│ ")
 }
@@ -1379,10 +1102,8 @@ func (m Model) reasoningTailRows() int {
 	return n
 }
 
-// foldReasoningTail bounds shown streaming reasoning to its last
-// maxRows wrapped rows, prefixing a fold marker when it truncates.
-// Wrapping matches shouldChunkCommit's row estimate (wrap at width-2)
-// so the estimate follows the actual render shape.
+// Wrapping matches shouldChunkCommit's row estimate (wrap at width-2) so the
+// estimate follows the actual render shape.
 func foldReasoningTail(reasoning string, width, maxRows int) string {
 	wrapped := wrap(reasoning, width-2)
 	lines := strings.Split(wrapped, "\n")
@@ -1395,27 +1116,17 @@ func foldReasoningTail(reasoning string, width, maxRows int) string {
 	return "… (earlier reasoning folded)\n" + strings.Join(lines[len(lines)-keep:], "\n")
 }
 
-// renderAssistantBlock renders a completed assistant message for
-// scrollback. Returns "" when content is empty so callers can drop
-// the no-op tea.Println — pure tool-call turns (reasoning + tool_calls,
-// no narrative) MUST NOT emit a `▸ seek` block (the `↳ tool(...)` lines
-// already convey what happened).
+// Returns "" when content is empty so callers can drop the no-op tea.Println —
+// pure tool-call turns (reasoning + tool_calls, no narrative) MUST NOT emit a
+// `▸ seek` block (the `↳ tool(...)` lines already convey what happened).
 //
-// Markdown rendering happens INSIDE the function (via md) so live and
-// replay get byte-identical output for the same (content, reasoning,
-// width, md, showReasoning) inputs. Previous design had callers pre-
-// render Markdown, which is exactly where the replay path forgot to
-// — the kind of divergence Option A was meant to retire. Pass md == nil
-// to skip rendering and emit raw content (used by tests; production
-// callers always have a renderer ready).
+// Markdown rendering happens INSIDE the function (via md) so live and replay
+// get byte-identical output for the same (content, reasoning, width, md,
+// showReasoning) inputs.
 func renderAssistantBlock(content, reasoning string, showReasoning bool, width int, md *glamour.TermRenderer) string {
 	return renderAssistantBlockLabel(content, reasoning, showReasoning, width, md, "▸ seek")
 }
 
-// renderAssistantBlockLabel is the label-parameterised form of
-// renderAssistantBlock. Long replies are chunk-committed with a
-// "▸ seek (续)" continuation label (see commitChunk); the plain
-// renderer keeps "▸ seek" for single-block messages and replay.
 func renderAssistantBlockLabel(content, reasoning string, showReasoning bool, width int, md *glamour.TermRenderer, label string) string {
 	if content == "" {
 		return ""
@@ -1436,15 +1147,9 @@ func renderAssistantBlockLabel(content, reasoning string, showReasoning bool, wi
 	return out
 }
 
-// renderToolResultLine renders one committed tool invocation for
-// scrollback. Replaces the old renderCommittedToolOk / Err pair so live
-// and replay share a single code path. err != nil → error rendering
-// (red header, error body inline, no diff section); err == nil → ok
-// rendering (muted header, optional ```diff body coloured per-line).
-//
-// d == 0 suppresses the duration tail (replay has no recorded
-// duration; formatCommittedDuration already drops sub-100ms operations
-// anyway). completionTokens == 0 suppresses the token tail.
+// d == 0 suppresses the duration tail (replay has no recorded duration;
+// formatCommittedDuration already drops sub-100ms operations anyway).
+// completionTokens == 0 suppresses the token tail.
 func renderToolResultLine(name, args, result string, err error, d time.Duration, completionTokens int) string {
 	if err != nil {
 		var head string
@@ -1467,10 +1172,6 @@ func renderToolResultLine(name, args, result string, err error, d time.Duration,
 		head = styleToolLine.Render(fmt.Sprintf("  ↳ %s(%s) → %d bytes%s%s",
 			name, args, len(result), durationTail(d), tokenTail))
 	}
-	// If the result carries a ```diff fenced section (today: only emitted
-	// by the edit tool), surface the diff coloured under the summary line
-	// so the human can verify the change without leaving the TUI. Other
-	// tools' results have no fence and stay one-line.
 	body := extractDiffSection(result)
 	if body == "" {
 		return head
@@ -1483,10 +1184,6 @@ func renderToolResultLine(name, args, result string, err error, d time.Duration,
 // import graph for one string comparison.
 const skillToolName = "Skill"
 
-// formatActiveToolLabel builds the in-flight label + colour for an active
-// tool call. Skill calls get the dedicated "✦ skill: <name>" form so the
-// user sees the *which-skill* signal directly; everything else stays on
-// the canonical "name(args) …" amber line.
 func formatActiveToolLabel(name, args string) (string, lipgloss.Style) {
 	if name == skillToolName {
 		return fmt.Sprintf("✦ skill: %s …", parseSkillName(args)), styleToolSkill
@@ -1494,11 +1191,7 @@ func formatActiveToolLabel(name, args string) (string, lipgloss.Style) {
 	return fmt.Sprintf("%s(%s) …", name, args), styleToolLine
 }
 
-// parseSkillName extracts the "name" field from the Skill tool's args
-// JSON. The schema only has one required field (PRD v0 §4.6.3), so the
-// parse is intentionally minimal — and tolerant: if args was truncated
-// past the closing brace by truncateOneLine, falls back to "?" rather
-// than failing the render.
+// Tolerates args truncated by truncateOneLine: falls back to "?".
 func parseSkillName(args string) string {
 	var v struct {
 		Name string `json:"name"`
@@ -1509,15 +1202,6 @@ func parseSkillName(args string) string {
 	return "?"
 }
 
-// extractDiffSection returns the body of the first ```diff ... ``` fence
-// found in s, with the fence delimiters themselves stripped. Returns ""
-// when no fence is present.
-//
-// This is intentionally narrow: it pulls only the diff portion, dropping
-// anything that came before (e.g. the edit tool's "edited /path: N
-// replacements" header — which the TUI already shows in its own summary
-// line). What's left is raw unified-diff text ready for line-by-line
-// colouring.
 func extractDiffSection(s string) string {
 	const open = "```diff\n"
 	_, after, ok := strings.Cut(s, open)
@@ -1531,10 +1215,6 @@ func extractDiffSection(s string) string {
 	return body
 }
 
-// colorizeDiffBody renders a block of de-fenced unified-diff text. Caller
-// must have already stripped the ```diff / ``` delimiters (see
-// extractDiffSection). Per-line colours match colorizeDiffBlocks so the
-// success and failure paths look the same.
 func colorizeDiffBody(s string) string {
 	var out strings.Builder
 	lines := strings.Split(s, "\n")
@@ -1558,19 +1238,11 @@ func colorizeDiffBody(s string) string {
 	return out.String()
 }
 
-// colorizeDiffBlocks scans s for ```diff ... ``` fenced code blocks and
-// renders the lines inside with per-line colour: `+` green (styleDiffAdd),
-// `-` red (styleToolError), and structural lines (fence, `---`/`+++` file
-// headers, `@@` hunks, context) muted. Everything OUTSIDE any fence is
-// wrapped in defaultStyle.
-//
-// This is a TUI-display-only transformation. The tool's own result string
-// — what the LLM sees — stays plain text; colours are added at scrollback-
-// commit time and never travel back through the API. That separation is
-// the load-bearing property: the model gets clean bytes, the human gets
-// visual differentiation.
-//
-// Inputs without any ```diff fence take a fast path (single Render call).
+// This is a TUI-display-only transformation. The tool's own result string —
+// what the LLM sees — stays plain text; colours are added at scrollback-commit
+// time and never travel back through the API. That separation is the
+// load-bearing property: the model gets clean bytes, the human gets visual
+// differentiation.
 func colorizeDiffBlocks(s string, defaultStyle lipgloss.Style) string {
 	if !strings.Contains(s, "```diff") {
 		return defaultStyle.Render(s)
@@ -1676,18 +1348,10 @@ func wrap(s string, width int) string {
 	return lipgloss.NewStyle().Width(width).Render(s)
 }
 
-// ---- Markdown rendering ----------------------------------------------
-//
-// glamour v2 (charm.land module path) since 2026-08 — the last v1-era
-// dependency retired; the module graph no longer carries termenv /
-// reflow / lipgloss v1. v2 removed WithAutoStyle: the empty-style
-// fallback below pins "dark" explicitly, which is both v2's default
-// and detectGlamourStyle's non-tty fallback, so the two stay aligned.
+// The empty-style fallback pins "dark": glamour v2 has no WithAutoStyle.
 
-// newMarkdownRenderer builds a glamour renderer at the given width.
-// style is "dark" / "light" / "" (dark fallback). The host pre-detects
-// the style BEFORE the program starts (cmd/seek does this) to avoid the
-// OSC 11 query leaking into the textarea — see PRD §4.9 and
+// The host pre-detects the style BEFORE the program starts (cmd/seek does
+// this) to avoid the OSC 11 query leaking into the textarea — see PRD §4.9 and
 // docs/pitfalls.md.
 func newMarkdownRenderer(width int, style string) *glamour.TermRenderer {
 	if width < 20 {

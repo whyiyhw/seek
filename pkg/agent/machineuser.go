@@ -1,9 +1,7 @@
 package agent
 
-// Machine-written user messages (card c_eegyfs). The recognizer lives in
-// the leaf internal/machineuser so storage-side readers (internal/session)
-// can use it without importing pkg/agent; these names are kept so writers
-// and readers that already speak agent.* are unchanged.
+// The recognizer lives in internal/machineuser so internal/session can use it
+// without importing pkg/agent.
 
 import (
 	"github.com/whyiyhw/seek/internal/machineuser"

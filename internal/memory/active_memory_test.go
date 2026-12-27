@@ -1,11 +1,5 @@
 package memory
 
-// active_memory_test.go locks the "injection is effective use"
-// lifecycle (docs/prd/archive/feature-active-memory.md §1.1–1.2, first slice,
-// card c_ff4pcp): a continuously-injected entry must survive the
-// Day-21 stale cliff, while recall-only decay semantics for everything
-// else stay untouched.
-
 import (
 	"context"
 	"fmt"
@@ -103,10 +97,6 @@ func TestScore_AnchorsOnLastInjectedAt(t *testing.T) {
 	}
 }
 
-// TestHook_OnPrePrompt_InjectionCountsAsUse is the end-to-end seam:
-// the snapshot injection itself must refresh LastInjectedAt for the
-// entries that actually made it into the prompt, and must NOT touch
-// stale entries (they were never injected).
 func TestHook_OnPrePrompt_InjectionCountsAsUse(t *testing.T) {
 	cwd, _ := withMemoryEnv(t)
 	p, _ := LoadOrCreate(cwd)
@@ -142,19 +132,8 @@ func TestHook_OnPrePrompt_InjectionCountsAsUse(t *testing.T) {
 	}
 }
 
-// TestLifecycle_InjectedEntrySurvivesDay21 replays the PRD §1.2
-// scenario with the fix in place: an entry whose tagline is injected
-// every session must NOT hit the Day-21 stale cliff or vanish from the
-// index, while a stale sibling (never injected — Index() skips it)
-// stays stale: freshness never resurrects what the prompt never sees.
-//
-// Note there is deliberately NO "never-injected non-stale sibling"
-// case here: under the fast path the snapshot injects every non-stale
-// entry, so such an entry WOULD be injected and refreshed — that is
-// the card's decision, not a leak. The non-injection escape hatches
-// (born-stale, budget-squeeze, project-abandoned) are covered by this
-// test, TestHook_OnPrePrompt_TruncatedEntriesNotTouched, and
-// TestLifecycle_FreshnessExpiresWhenInjectionStops respectively.
+// No never-injected non-stale sibling here: the fast path injects every
+// non-stale entry.
 func TestLifecycle_InjectedEntrySurvivesDay21(t *testing.T) {
 	cwd, _ := withMemoryEnv(t)
 	p, _ := LoadOrCreate(cwd)
@@ -165,10 +144,7 @@ func TestLifecycle_InjectedEntrySurvivesDay21(t *testing.T) {
 		Name: "injected-every-day", Tagline: "daily preference", Content: "x",
 		CreatedAt: old, UpdatedAt: old, LastRecalledAt: old,
 	})
-	// Born 90d before day0 AND already stale: its score never climbs
-	// back over the threshold, so GC keeps it stale and the snapshot
-	// never injects it. (A Day0-anchored stale entry would be
-	// legitimately unmarked by the very first RunGC — score ≈ 1.0.)
+	// Born 90d before day0 and already stale, so GC never unmarks it.
 	plantEntry(t, p, Entry{
 		Name: "born-stale", Tagline: "already cold", Content: "x",
 		CreatedAt: old.Add(-90 * day), UpdatedAt: old.Add(-90 * day),
@@ -222,13 +198,6 @@ func TestLifecycle_InjectedEntrySurvivesDay21(t *testing.T) {
 	}
 }
 
-// TestHook_OnPrePrompt_TruncatedEntriesNotTouched locks the accounting
-// set: only entries that actually made it into the injected bytes get
-// refreshed. When the token budget forces truncation, squeezed-out
-// entries keep a zero LastInjectedAt — they stop being refreshed and
-// decay on the original anchors. This is the self-limiting half of
-// "injection is use": without it, freshness would be a permanent
-// exemption and GC would never retire anything.
 func TestHook_OnPrePrompt_TruncatedEntriesNotTouched(t *testing.T) {
 	cwd, _ := withMemoryEnv(t)
 	p, _ := LoadOrCreate(cwd)
@@ -284,11 +253,6 @@ func TestHook_OnPrePrompt_TruncatedEntriesNotTouched(t *testing.T) {
 	}
 }
 
-// TestLifecycle_FreshnessExpiresWhenInjectionStops proves the
-// freshness signal is not a permanent exemption: once sessions stop
-// (no more snapshot injections), the entry decays on its remaining
-// anchors, goes stale, and eventually archives — the GC escape hatch
-// stays open for dead projects.
 func TestLifecycle_FreshnessExpiresWhenInjectionStops(t *testing.T) {
 	cwd, _ := withMemoryEnv(t)
 	p, _ := LoadOrCreate(cwd)
@@ -312,10 +276,6 @@ func TestLifecycle_FreshnessExpiresWhenInjectionStops(t *testing.T) {
 		}
 	}
 
-	// Project abandoned: no more sessions, GC keeps firing (other
-	// projects' dream scans / manual `seek memory gc` could do this).
-	// Day 31..131 with no injection — entry must go stale around
-	// lastActive+21d and archive after 60d of continuous staleness.
 	var archived bool
 	for d := 31; d <= 131 && !archived; d++ {
 		now := day0.Add(time.Duration(d) * day)

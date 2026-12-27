@@ -1,23 +1,5 @@
 package controlplane
 
-// W2.3 status-meter tests (card c_npafpi acceptance; feature-web-
-// frontend §3.1 item 3 / §9 W2.3): the page's token/$ meter consumes
-// the W1.4 usage family — every turn_end accumulates (tokens plus the
-// SERVER-priced $), the reply close-out pins the session id short.
-// Acceptance line: 桩 seek 多 turn e2e 断言数值正确累积.
-//
-// Two layers, the established split for page cards (markdown renderer
-// c_iha3fr, sessions browser c_hinacy — the page is vanilla JS with no
-// node chain, §4.2, so its behaviour is pinned by string contract):
-//
-//   - the NUMBERS the meter accumulates from are pinned here over the
-//     real wire (the webfrontend_stream_test.go harness, new
-//     web_multi_turn stub): two turn_end lines → two usage frames in
-//     turn order under ONE run id, summed totals exactly 2200/350/1900
-//     plus $1+$2 — a last-event-wins or per-turn-reset wire fails the
-//     arithmetic;
-//   - the meter's page wiring is pinned by TestWeb_PageUsageMeter.
-
 import (
 	"encoding/json"
 	"strings"
@@ -106,10 +88,8 @@ func TestWeb_MultiTurnUsageAccumulates(t *testing.T) {
 		t.Errorf("meter $ total = %v, want the sum of both turns' costs (%v + %v)", total, u1.CostUSD, u2.CostUSD)
 	}
 
-	// Each frame's $ is the server-side card for its own turn — the
-	// page adds cost_usd verbatim and never re-prices (§2.5); either
-	// tier accepted (a boundary crossed between emit and check would
-	// otherwise flake once a day, same posture as the W1.4 e2e).
+	// Either price tier is accepted: a tier boundary crossed between emit and
+	// check would otherwise flake.
 	for i, u := range []webUsageEvent{u1, u2} {
 		usage := deepseek.Usage{
 			PromptTokens:          u.Prompt,
@@ -125,12 +105,6 @@ func TestWeb_MultiTurnUsageAccumulates(t *testing.T) {
 	}
 }
 
-// TestWeb_PageUsageMeter pins the W2.3 page contract the way every page
-// piece is pinned (string contract over the embed): the meter listens
-// to the NAMED usage event (onmessage never sees named frames — losing
-// the listener strands the meter silently), consumes the server-priced
-// cost_usd and the full token breakdown, and shows the session id short
-// from the reply close-out.
 func TestWeb_PageUsageMeter(t *testing.T) {
 	page := string(webPage)
 	for _, need := range []string{

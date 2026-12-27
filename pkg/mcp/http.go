@@ -2,25 +2,13 @@ package mcp
 
 // Streamable HTTP transport (MCP spec 2025-03-26 / 2025-06-18 "Streamable
 // HTTP"): every client→server message is one POST of a JSON-RPC body; the
-// server answers a REQUEST with either a single application/json body or
-// a text/event-stream whose events carry the response (possibly preceded
-// by server notifications/requests), and answers a NOTIFICATION with 202.
+// server answers a REQUEST with either a single application/json body or a
+// text/event-stream whose events carry the response (possibly preceded by
+// server notifications/requests), and answers a NOTIFICATION with 202.
 //
-// Scope is the client half seek needs to call tools — initialize,
-// tools/list, tools/call:
-//
-//   - Mcp-Session-Id: captured from any response, echoed on every later
-//     request, and DELETEd on Close (stateless servers — Paseo's agent
-//     endpoint is one — never mint one, so the header is simply absent).
-//   - MCP-Protocol-Version: sent on every request after initialize with
-//     the version the server negotiated.
-//   - The optional server→client GET stream and SSE resumption
-//     (Last-Event-ID) are NOT implemented: tool calls never depend on
-//     them, and a server must keep working without them.
-//
-// Header VALUES are credentials (Paseo's is a bearer token) — no error
-// or log line built here ever contains one, and redirects are refused so
-// a 30x cannot carry them to another origin.
+// Header VALUES are credentials (Paseo's is a bearer token) — no error or log
+// line built here ever contains one, and redirects are refused so a 30x cannot
+// carry them to another origin.
 
 import (
 	"bufio"
@@ -38,12 +26,9 @@ import (
 	"time"
 )
 
-// HTTPProtocolVersion is what an HTTP client asks for at initialize.
-// Streamable HTTP itself first appears in 2025-03-26, so the stdio
-// client's 2024-11-05 would be a lie on this transport; 2025-06-18 is the
-// revision that makes the MCP-Protocol-Version header mandatory, which
-// this transport sends. The server may answer with an older version —
-// whatever it answers is what the header carries afterwards.
+// HTTPProtocolVersion is requested at initialize: the first revision to make
+// the MCP-Protocol-Version header mandatory. A server may answer with an older
+// one.
 const HTTPProtocolVersion = "2025-06-18"
 
 // Transport defaults. Exported so callers can reason about worst-case
@@ -496,10 +481,9 @@ func matchID(raw json.RawMessage, id int64) bool {
 
 var errLineTooLong = errors.New("line too long")
 
-// readLine returns one SSE line without its LF / CRLF terminator,
-// refusing lines longer than max. (The SSE grammar also allows a bare CR;
-// no MCP server SDK emits one, so it is not split on.) A stream that ends
-// mid-line yields io.EOF — a truncated event is never dispatched.
+// readLine returns one SSE line without its LF / CRLF terminator, refusing
+// lines longer than max. A stream that ends mid-line yields io.EOF — a
+// truncated event is never dispatched.
 func readLine(br *bufio.Reader, max int64) (string, error) {
 	var buf []byte
 	for {

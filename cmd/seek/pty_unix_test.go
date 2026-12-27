@@ -2,18 +2,9 @@
 
 package main
 
-// pty_unix_test.go opens a real pseudo-terminal for the one test that
-// needs a TTY: the TUI lane's tool set (card c_agq2v4). seek picks the
-// TUI when stdin is a terminal (cmd/seek/main.go: stdinIsPiped), so a
-// piped child can never prove the TUI still mounts ask_user/propose — the
-// mount decision would resolve "headless" and the test would pass
-// vacuously. Handing the child a pty is the only honest fixture.
-//
-// Deliberately dependency-free (stdlib + x/sys/unix, no creack/pty): the
-// repo keeps its module list short, and the openpty dialects CI's two
-// POSIX targets need are these two.
-//
-// Windows has no pty in this sense; pty_windows_test.go skips the test.
+// The TUI lane is chosen only when stdin is a terminal, so a piped child would
+// pass vacuously; hence a real pty, built on x/sys/unix to avoid a new
+// dependency.
 
 import (
 	"bytes"
@@ -38,10 +29,9 @@ type ptyChild struct {
 	done   chan error
 }
 
-// startUnderPTY runs cmd with a pty as its controlling terminal: stdin,
-// stdout and stderr all point at the slave, and the child gets its own
-// session (Setsid + Setctty) so os.Stdin.Stat() reports a character
-// device — which is exactly what seek's TUI decision keys on.
+// The child gets its own session with the pty slave as controlling terminal,
+// so os.Stdin.Stat() reports a character device, which seek's TUI decision
+// keys on.
 func startUnderPTY(cmd *exec.Cmd) (*ptyChild, error) {
 	master, slave, err := openPTY()
 	if err != nil {
@@ -131,11 +121,6 @@ func (c *ptyChild) typeText(text string) {
 	_, _ = c.master.Write([]byte("\r"))
 }
 
-// TestAskToolsMount_TUILaneHasBoth is the TUI half of acceptance ①: the
-// interactive lane renders the picker, so both tools stay mounted and the
-// prompt keeps its ask_user description. Driven through a real pty, so
-// the lane decision genuinely resolves "TUI" instead of defaulting to
-// headless.
 func TestAskToolsMount_TUILaneHasBoth(t *testing.T) {
 	if testing.Short() {
 		t.Skip("spawns a TUI child on a pty")
@@ -160,11 +145,8 @@ func TestAskToolsMount_TUILaneHasBoth(t *testing.T) {
 	}
 	defer c.close()
 
-	// The input placeholder means the model is ready; type a prompt so a
-	// request actually reaches the backend. ONE wait over all placeholder
-	// variants: an idle bubbletea repaints only on input, so a first wait
-	// that misses would consume the (single) paint frame and starve the
-	// second.
+	// One wait over all placeholder variants: an idle bubbletea repaints only
+	// on input, so a missed first wait would consume the only paint frame.
 	if !c.waitForAny(40*time.Second,
 		"Ask seek anything", // turn 0, default posture
 		"type your prompt",  // cache/off-peak banners

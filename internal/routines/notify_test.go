@@ -19,7 +19,6 @@ func TestShouldNotify(t *testing.T) {
 		status string
 		want   bool
 	}{
-		// always → notify on all terminal statuses
 		{NotifyAlways, StatusCompleted, true},
 		{NotifyAlways, StatusFailed, true},
 		{NotifyAlways, StatusKilled, true},
@@ -157,10 +156,6 @@ func TestTick_NotifierRespectsOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Subprocess that succeeds for "happy", fails for "sad".
-	// Distinguish via the cmd.Dir or job.Prompt — simpler to
-	// branch on job name accessible via stack capture. Easiest:
-	// build a custom SubprocessFn that introspects job.Name.
 	custom := SubprocessFn(func(ctx context.Context, job Job, runID string) (*exec.Cmd, error) {
 		if job.Name == "happy" {
 			return exec.CommandContext(ctx, "/bin/sh", "-c", "exit 0"), nil
@@ -200,10 +195,6 @@ func TestTick_NotifierRespectsOnFailure(t *testing.T) {
 	}
 }
 
-// TestTick_NotifierFailureDoesNotAbortRun: if the notifier
-// returns an error (osascript / notify-send missing), the cron
-// run still completes successfully and Store.MarkRun fires
-// normally. Per PRD §3.8 "user loses popup, not data".
 func TestTick_NotifierFailureDoesNotAbortRun(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("/bin/sh tick stub not available on Windows")
@@ -228,10 +219,6 @@ func TestTick_NotifierFailureDoesNotAbortRun(t *testing.T) {
 	}
 }
 
-// TestTick_DefaultNotifierIsSetPerPlatform: DefaultNotifier is
-// never nil — every platform has either a real adapter or the
-// noopNotifier fallback. Catches a future build-tag refactor
-// that accidentally leaves a platform without a default.
 func TestTick_DefaultNotifierIsSetPerPlatform(t *testing.T) {
 	if DefaultNotifier == nil {
 		t.Errorf("DefaultNotifier is nil on %s/%s; per-platform build-tag wiring missing",

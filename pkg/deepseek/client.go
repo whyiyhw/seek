@@ -1,11 +1,9 @@
 // Package deepseek is the first-class DeepSeek API client for seek.
 //
 // It intentionally does NOT implement the generic pkg/llm.Provider interface:
-// DeepSeek-specific features (prefix-cache metadata, the reasoner's
-// separate code path) lose information when squeezed through a
-// lowest-common-denominator abstraction. Callers that want optimisation type-
-// assert *deepseek.Client; callers that just want chat use the unified
-// pkg/llm.Provider for Anthropic/OpenAI/Gemini.
+// DeepSeek-specific features (prefix-cache metadata, the reasoner's separate
+// code path) lose information when squeezed through a
+// lowest-common-denominator abstraction.
 package deepseek
 
 import (
@@ -49,11 +47,8 @@ func WithAPIKey(k string) Option { return func(c *Client) { c.apiKey = k } }
 // WithBaseURL returns an Option that overrides the default API base URL.
 func WithBaseURL(u string) Option { return func(c *Client) { c.baseURL = u } }
 
-// WithHTTPClient returns an Option that replaces the client's
-// *http.Client. Same seam internal/upgrade and the second-tier adapters
-// use: tests inject a short handshake timeout, production never passes
-// one. A caller supplying its own client owns its transport settings —
-// including TLSHandshakeTimeout.
+// WithHTTPClient replaces the client's *http.Client; the caller then owns its
+// transport settings, including TLSHandshakeTimeout.
 func WithHTTPClient(hc *http.Client) Option { return func(c *Client) { c.http = hc } }
 
 // WithRetryPolicy replaces the streaming retry ladder. Tests use it to pin
@@ -61,12 +56,8 @@ func WithHTTPClient(hc *http.Client) Option { return func(c *Client) { c.http = 
 // never passes one — retry.Default is the whole point of pkg/retry.
 func WithRetryPolicy(p retry.Policy) Option { return func(c *Client) { c.streamPolicy = p } }
 
-// handshakeTimeout is the TLS-handshake budget for the first-tier lane,
-// identical to pkg/llm/provider/openai's (the two lanes must not disagree
-// about what counts as "the endpoint is down"). The stdlib default is 10s
-// — a general-purpose web number that a proxied streaming POST outgrows
-// the moment the tunnel is cold or the gateway stalls. See that constant
-// for the full argument and the card trail (c_3j2ovf / c_koutux).
+// TLS handshake budget, kept equal to pkg/llm/provider/openai's: the stdlib
+// 10s is too short for a cold tunnel or a stalled gateway.
 const handshakeTimeout = 20 * time.Second
 
 // transport is the process-wide http.Transport for this package, cloned
@@ -78,10 +69,8 @@ var transport = sync.OnceValue(func() *http.Transport {
 	return t
 })
 
-// New returns a Client with the given functional options.
-// Defaults: baseURL = DefaultBaseURL (DeepSeek production), HTTP timeout = 5 minutes,
-// TLS handshake budget = 20s (see handshakeTimeout).
-// At minimum, WithAPIKey or DEEPSEEK_API_KEY must be set before making requests.
+// New returns a Client; WithAPIKey or DEEPSEEK_API_KEY must be set before
+// making requests.
 func New(opts ...Option) *Client {
 	c := &Client{
 		baseURL:      DefaultBaseURL,

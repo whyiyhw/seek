@@ -1,55 +1,5 @@
-// Package guards turns repo-wide conventions that used to live only in
-// prose into mechanically checkable predicates.
-//
-// Each guard answers one question about the CURRENT tree and returns a
-// list of violations (nil == clean). The tests in this package run them
-// against the real repository (must be clean) and against synthesised
-// fixture trees that manufacture exactly one violation (must be caught) —
-// so a guard that silently stops detecting anything fails loudly.
-//
-// The four guards, and the prose rule each replaces:
-//
-//   - KernelEdges: the kernel must not import non-kernel packages
-//     (scripts/kernel-packages.txt admission rule, docs/prd/v8.md §3).
-//     scripts/kernel-deps.sh reports this advisory-only (exit code stays
-//     0 by design), so nothing ever went red when an edge appeared. The
-//     accepted inversions are pinned by the CALLER (see kernelEdgesPinned
-//     in guards_test.go), so both a NEW edge and a STALE pin fail.
-//
-//   - SchemaShapeViolations: every Tool.Schema() must return a
-//     package-level constant or a struct field — never a call or literal.
-//     Rebuilding the bytes per call breaks DeepSeek's prefix cache
-//     (PRD §4.8.1); the per-tool idempotency tests only cover tools that
-//     already exist, this covers the one being added.
-//
-//   - HomeIsolationCheck: a test that reaches a home-rooted
-//     internal/paths helper must pin SEEK_HOME, or it writes into the
-//     real ~/.seek (docs/pitfalls/testing/ "A test that builds a project
-//     asset store writes into the real ~/.seek unless SEEK_HOME is set").
-//
-//   - ToolNames: every tool a built-in typed agent lists must still be
-//     declared somewhere (the check lives in toolnames_test.go, which owns
-//     the agenttypes import). Template.Filter intersects whitelists with
-//     the live registry SILENTLY, so retiring a listed tool narrowed
-//     explore/plan without a sound (docs/pitfalls/typed-agents-orchestration/
-//     "Retiring a tool silently narrows the built-in agent whitelists").
-//
-// contracts.go adds five architecture-contract guards with the same
-// shape (2026-12-19 audit of prose rules that had no mechanical check):
-//
-//   - DeepSeekImports: pkg/deepseek must not import pkg/llm (only CI's
-//     layer-lint grepped for it) and stays stdlib-only + pkg/retry.
-//   - UserTreeWrites: only skillmgr/skillstats may mutate under
-//     ~/.seek/skills/ and only agentsmgr under ~/.seek/agents/.
-//   - DisplayReads: pins the Action.Display fields the permission gates
-//     actually read (the rest is render-only).
-//   - CapabilityDeclViolations: per-model capability authorities live in
-//     internal/modelcap, never in a provider package.
-//   - SchemaMaximaViolations: every tool-schema integer property carries
-//     `maximum` and every array `maxItems`.
-//
-// Deliberately no panic/exit: guards return violations so a test can
-// print the full, actionable list instead of dying on the first one.
+// Package guards turns repo-wide conventions that used to live only in prose
+// into mechanically checkable predicates.
 package guards
 
 import (
@@ -65,7 +15,6 @@ import (
 	"strings"
 )
 
-// ModulePath reads the `module` line out of <root>/go.mod.
 func ModulePath(root string) (string, error) {
 	b, err := os.ReadFile(filepath.Join(root, "go.mod"))
 	if err != nil {
@@ -104,20 +53,18 @@ func ReadKernelPackages(path string) ([]string, error) {
 	return out, nil
 }
 
-// KernelEdges returns every in-module "kernel -> non-kernel" import edge
-// as "from -> to" (module-relative, one entry per pair, sorted).
+// KernelEdges returns every in-module "kernel -> non-kernel" import edge as
+// "from -> to" (module-relative, one entry per pair, sorted).
 //
-// targets are "goos/goarch" pairs (e.g. "linux/amd64"): the guard scans the
-// release matrix rather than the host, for two reasons. (a) It parses
-// production files directly instead of asking `go list`, so there is no
-// toolchain spawn and this runs inside `go test` cheaply. (b) `go list` and
-// scripts/kernel-deps.sh only ever see the host's GOOS/GOARCH, so an edge
-// declared in a `_windows.go` or `_amd64.go` file is invisible from a
-// darwin/arm64 checkout — every target whose files the toolchain would
-// compile has to be scanned, or the gate silently covers half the tree.
+// (a) It parses production files directly instead of asking `go list`, so
+// there is no toolchain spawn and this runs inside `go test` cheaply. (b) `go
+// list` and scripts/kernel-deps.sh only ever see the host's GOOS/GOARCH, so an
+// edge declared in a `_windows.go` or `_amd64.go` file is invisible from a
+// darwin/arm64 checkout — every target whose files the toolchain would compile
+// has to be scanned, or the gate silently covers half the tree.
 //
-// _test.go imports are excluded on purpose: kernel tests borrowing
-// non-kernel helpers is explicitly out of scope in kernel-deps.sh.
+// _test.go imports are excluded on purpose: kernel tests borrowing non-kernel
+// helpers is explicitly out of scope in kernel-deps.sh.
 func KernelEdges(root, mod string, kernels, targets []string) ([]string, error) {
 	kernelSet := make(map[string]bool, len(kernels))
 	for _, k := range kernels {
@@ -208,10 +155,6 @@ func walkGoFiles(root string, dirs []string, testFiles bool, fn func(path string
 	return nil
 }
 
-// schemaMethods walks dirs and reports each declared `Schema()` method via
-// fn (nil fn = count only). Shared so the shape guard and the
-// "did it scan anything" counter can never disagree about which methods
-// exist.
 func schemaMethods(root string, dirs []string, fn func(f *ast.File, decl *ast.FuncDecl, fset *token.FileSet)) (int, error) {
 	n := 0
 	err := walkGoFiles(root, dirs, false, func(_ string, f *ast.File, fset *token.FileSet) {
@@ -229,18 +172,8 @@ func schemaMethods(root string, dirs []string, fn func(f *ast.File, decl *ast.Fu
 	return n, err
 }
 
-// SchemaShapeViolations reports Tool.Schema() implementations whose body
-// is anything other than a single `return <package-level value | struct
-// field>`.
-//
 // The prefix-cache contract (internal/tools doc, PRD §4.8.1) needs byte
-// stability across turns. A Schema() that calls a builder or returns a
-// literal recomputes the bytes at each call site's mercy and is the shape
-// that historically drifted; returning a package-level value makes
-// stability a property of the declaration, not of discipline.
-//
-// _test.go files are skipped so fixture stubs that legitimately inline a
-// one-line schema do not trip the guard.
+// stability across turns.
 func SchemaShapeViolations(root string, dirs []string) ([]string, error) {
 	var out []string
 	_, err := schemaMethods(root, dirs, func(_ *ast.File, fn *ast.FuncDecl, fset *token.FileSet) {
@@ -274,10 +207,8 @@ func SchemaShapeViolations(root string, dirs []string) ([]string, error) {
 	return out, nil
 }
 
-// CountSchemaMethods returns how many `func (recv) Schema()` declarations
-// live under the given directories (test files excluded). Tests use it to
-// prove the schema guard inspects a non-empty set — "no violations" is
-// meaningless if nothing was scanned.
+// Tests use it to prove the schema guard inspects a non-empty set — "no
+// violations" is meaningless if nothing was scanned.
 func CountSchemaMethods(root string, dirs []string) (int, error) {
 	return schemaMethods(root, dirs, nil)
 }
@@ -319,28 +250,16 @@ var homeHelpers = map[string]bool{
 type HomeIsolationReport struct {
 	// Violations are the leaking test functions, "pkg: TestName — why".
 	Violations []string
-	// Reaching is how many test functions in the module reach a home-rooted
-	// helper; Isolated how many of those also pin SEEK_HOME. Both exist so a
-	// caller can prove the check is not vacuously green — a broken matcher
-	// reports zero violations over zero inspected tests, which looks exactly
-	// like a clean tree.
+	// Both exist so a caller can prove the check is not vacuously green — a
+	// broken matcher reports zero violations over zero inspected tests, which
+	// looks exactly like a clean tree.
 	Reaching, Isolated int
 }
 
-// HomeIsolationCheck reports test/benchmark/fuzz functions that reach a
-// home-rooted paths helper without also pinning SEEK_HOME somewhere on the
-// same call path.
-//
 // The scope is deliberately per-package: helper functions in THIS package's
 // test files are followed transitively (a shared fixture like newTestWeb or
 // withSeekHome is exactly how the original leak travelled — the helper's
 // hidden requirement does not appear in the failing test's body).
-// Cross-package helpers are out of reach for a static check; the
-// per-package rule still covers the recurrence the pitfall documents.
-//
-// internal/paths is exempt: it DEFINES Home(), and its tests must exercise
-// the no-override default. Its tests are still counted in Reaching/Isolated
-// — they are the densest population of home-reaching call sites.
 func HomeIsolationCheck(root, mod string) (HomeIsolationReport, error) {
 	var rep HomeIsolationReport
 	dirs, err := testDirs(root)
@@ -550,7 +469,6 @@ func mentionsSeekHome(args []ast.Expr) bool {
 				return true
 			}
 		case *ast.Ident:
-			// paths.envHome / a local const named envHome.
 			if v.Name == "envHome" {
 				return true
 			}
@@ -594,27 +512,19 @@ func sortedTestFuncs(funcs map[string]*testFunc) []string {
 	return names
 }
 
-// ToolNameReport is one ToolNames scan.
 type ToolNameReport struct {
 	// Names maps each statically known tool name to the "file:line" of
 	// the Name() method declaring it.
 	Names map[string]string
-	// Dynamic lists "file:line" of Name() methods whose result is not a
-	// string literal or a same-package string const/var (the MCP bridge
-	// returns a per-server field). Callers pin this set, so a new
-	// unresolvable shape fails loudly instead of silently shrinking Names.
+	// Callers pin this set, so a new unresolvable shape fails loudly instead
+	// of silently shrinking Names.
 	Dynamic []string
 }
 
-// ToolNames collects the tool names declared under dirs by scanning every
-// production `func (recv) Name() <T> { return X }`, X being a string
-// literal or a package-level string const/var of the same package.
-//
-// Build constraints are deliberately ignored (every file is parsed), so a
-// tool compiled only under some tag, or registered only when config
-// enables it (web_search), still counts as existing — those are
-// legitimately conditional and Filter's silent intersection is right for
-// them. What this catches is a name no code declares at all.
+// Build constraints are deliberately ignored (every file is parsed), so a tool
+// compiled only under some tag, or registered only when config enables it
+// (web_search), still counts as existing — those are legitimately conditional
+// and Filter's silent intersection is right for them.
 func ToolNames(root string, dirs []string) (ToolNameReport, error) {
 	rep := ToolNameReport{Names: map[string]string{}}
 	consts := map[string]map[string]string{} // pkg dir -> ident -> value
@@ -685,12 +595,8 @@ func stringLit(e ast.Expr) (string, bool) {
 	return s, err == nil
 }
 
-// CallSites lists every production call of a method or function named
-// name under root/dirs as "<slash path>:<enclosing func>", sorted. A call
-// outside any function (a package-level var initialiser) reports "-".
-// Selector calls (x.name(...)) and plain calls (name(...)) both count —
-// the guards that use this pin WHERE something may be invoked, and a
-// receiver's type is beside the point for that.
+// CallSites lists every production call of a method or function named name
+// under root/dirs as "<slash path>:<enclosing func>", sorted.
 func CallSites(root string, dirs []string, name string) ([]string, error) {
 	var sites []string
 	err := walkGoFiles(root, dirs, false, func(path string, f *ast.File, _ *token.FileSet) {

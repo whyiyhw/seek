@@ -25,7 +25,7 @@ func TestMain(m *testing.M) {
 }
 
 // testEnv builds an Env backed by a temp SEEK_HOME with a fake process
-// table and a fake clock. Every write goes to the sandbox (c_rzsvk5).
+// table and a fake clock. Every write goes to the sandbox.
 type testEnv struct {
 	*Env
 	t        *testing.T
@@ -97,8 +97,6 @@ func (te *testEnv) writeLog(id, body string) {
 		te.t.Fatal(err)
 	}
 }
-
-// ---------- ps ----------
 
 func TestPS_Table(t *testing.T) {
 	code := func(c int) *int { return &c }
@@ -199,8 +197,6 @@ func TestPS_EmptyAndRunningFilter(t *testing.T) {
 		t.Errorf("--running listed a finished task:\n%s", out)
 	}
 }
-
-// ---------- attach ----------
 
 // TestAttach_FollowsUntilExit: the normal path — print what exists, then
 // keep following as the log grows, and stop when the task records its
@@ -319,8 +315,6 @@ func TestAttach_RequiresID(t *testing.T) {
 	}
 }
 
-// ---------- kill ----------
-
 func TestKill_GRACE_ESCALATION(t *testing.T) {
 	te := newTestEnv(t)
 	te.probes[401] = taskproc.ProbeAlive
@@ -400,8 +394,6 @@ func TestKill_UnknownTask(t *testing.T) {
 	}
 }
 
-// ---------- exec (the wrapper) ----------
-
 // TestExec_RecordsPIDAndExit: the wrapper's two facts are what make an
 // orphaned task observable, so assert them directly.
 func TestExec_RecordsPIDAndExit(t *testing.T) {
@@ -428,11 +420,6 @@ func TestExec_RecordsPIDAndExit(t *testing.T) {
 	}
 }
 
-// TestExec_TaskEnvIsScrubbedOfSeekHome: the wrapper needs SEEK_HOME to
-// find the registry, but the TASK must not inherit it — a nested `seek`
-// would otherwise write sessions into a home the user never named
-// (docs/prd/archive/feature-task-lifetime.md §1.2). This is the real-exec path
-// (no Exec stub), so it verifies the actual child environment.
 func TestExec_TaskEnvIsScrubbedOfSeekHome(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses /usr/bin/env and a POSIX child argv")
@@ -469,8 +456,6 @@ func TestExec_RequiresIDAndArgv(t *testing.T) {
 		t.Fatal("want an error without a child argv")
 	}
 }
-
-// ---------- run ----------
 
 func TestRun_SpawnsAndPrintsHandle(t *testing.T) {
 	te := newTestEnv(t)
@@ -514,8 +499,6 @@ func TestRun_RequiresCommand(t *testing.T) {
 		t.Fatal("want an error with no command")
 	}
 }
-
-// ---------- dispatch ----------
 
 func TestRun_HelpAndUnknownVerb(t *testing.T) {
 	te := newTestEnv(t)

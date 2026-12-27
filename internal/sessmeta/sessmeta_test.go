@@ -1,10 +1,5 @@
 package sessmeta
 
-// Store tests (W5 c_rqcuaa acceptance ①, sandbox: t.TempDir only):
-// round-trip, concurrency (both same-sid last-writer-wins and
-// different-sid all-survive), archive idempotency, and the
-// BindingStore corruption posture. Run with -race in CI.
-
 import (
 	"encoding/json"
 	"os"

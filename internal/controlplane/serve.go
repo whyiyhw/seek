@@ -1,19 +1,5 @@
 package controlplane
 
-// M6a serve lifecycle: the supervisor that keeps N frontends' Run
-// loops fanning into ONE inbound channel and owns the shutdown
-// choreography. Design + decisions: docs/prd/feature-remote-control-
-// plane.md §5 M6, D-C1 (fan-in), D-C4 (queueing posture); ops contract
-// (drain budgets, exit codes, unit files): docs/serve/README.md.
-//
-// NOTE: like executor.go, this file deliberately does not import the
-// M1a type layer (Frontend / Inbound on drive/c_xcy7ff, in review).
-// ServeSource is generic and MINIMAL on purpose: once M1a merges,
-// controlplane.Frontend satisfies ServeSource[Inbound] structurally
-// (Name + Run(ctx, chan<- Inbound) error) and Serve[Inbound] compiles
-// against it unchanged — no adapter, no rework. Send stays out of the
-// lifecycle's business: replies are the M2 router's concern.
-
 import (
 	"context"
 	"errors"
@@ -24,32 +10,20 @@ import (
 	"time"
 )
 
-// ServeSource is the slice of the Frontend port the serve lifecycle
-// needs: a stable name and a blocking receive loop that pushes
-// normalised messages. Run must return promptly once ctx is cancelled
-// (the larkws Start(ctx) shape, PRD §6 verified ③); a Run that wedges
-// past the drain budget forfeits graceful exit for its messages.
+// Run must return promptly once ctx is cancelled (the larkws Start(ctx) shape,
+// PRD §6 verified ③); a Run that wedges past the drain budget forfeits
+// graceful exit for its messages.
 type ServeSource[M any] interface {
-	// Name is the channel identifier used in logs and as the ConvID
-	// prefix. Non-empty and unique among the sources of one Serve call
-	// — Serve rejects duplicates, because two frontends sharing a
-	// ConvID prefix IS crosstalk.
+	// Non-empty and unique among the sources of one Serve call — Serve rejects
+	// duplicates, because two frontends sharing a ConvID prefix IS crosstalk.
 	Name() string
 
-	// Run blocks receiving for the channel and pushes each normalised
-	// event into in. It owns transport + reconnects; returning a
-	// non-nil error while the serve context is still live marks the
-	// frontend down.
+	// Run owns transport + reconnects; returning a non-nil error while the
+	// serve context is still live marks the frontend down.
 	Run(ctx context.Context, in chan<- M) error
 }
 
-// The M1a Frontend port satisfies ServeSource[Inbound] STRUCTURALLY —
-// Name + Run(ctx, chan<- Inbound) error, no adapter. This assertion is
-// the load-bearing seam of the whole design: it lets Serve drive real
-// frontends while staying generic, so the lifecycle never learns about
-// Send and the router never learns about drain budgets. If a future
-// Frontend change breaks it, the compiler stops the build here rather
-// than at the serve CLI.
+// Compile-time check that Frontend satisfies ServeSource[Inbound].
 var _ ServeSource[Inbound] = Frontend(nil)
 
 // ServeConfig tunes Serve. Zero fields fill from the defaults below;
@@ -63,11 +37,8 @@ type ServeConfig struct {
 	// trigger until in-flight work is declared dropped. Covers both
 	// late frontend sends and queued-message processing.
 	DrainWait time.Duration
-	// HandlerGrace bounds each wait for handler goroutines: first to
-	// finish their work after the queue is provably drained, then —
-	// after their ctx is cancelled at the deadline — to observe the
-	// cancellation. Worst-case shutdown ≈ DrainWait + 2×HandlerGrace;
-	// supervisor unit timeouts must exceed that sum (docs/serve/).
+	// Worst-case shutdown ≈ DrainWait + 2×HandlerGrace; supervisor unit
+	// timeouts must exceed that sum (docs/serve/).
 	HandlerGrace time.Duration
 }
 
@@ -105,13 +76,6 @@ var (
 	ErrNoFrontends     = errors.New("controlplane: serve: no usable frontends")
 )
 
-// Serve runs the plane's ingress: every source's Run pushes into one
-// shared buffered channel; each received message is handed to handle
-// in its own goroutine (the executor's global cap, not Serve, bounds
-// real concurrency — D-C4). Serve blocks until the serve context is
-// cancelled (a main that maps SIGINT/SIGTERM onto cancel), all
-// frontends stop on their own errors, or every frontend has returned.
-//
 // Shutdown choreography:
 //
 //  1. stop ingress — cancel the frontend context; Runs still get their
@@ -124,16 +88,15 @@ var (
 //     grace expires their ctx is cancelled and they get one more
 //     HandlerGrace to observe it.
 //
-// Handlers MUST respect their ctx: Serve cannot kill goroutines, so a
-// handler ignoring cancellation makes the worst-case shutdown
-// DrainWait + 2×HandlerGrace, after which Serve returns anyway and the
-// wedged goroutine leaks (contract violation; the process exits and
-// the supervisor restarts it).
+// Handlers MUST respect their ctx: Serve cannot kill goroutines, so a handler
+// ignoring cancellation makes the worst-case shutdown DrainWait +
+// 2×HandlerGrace, after which Serve returns anyway and the wedged goroutine
+// leaks (contract violation; the process exits and the supervisor restarts
+// it).
 //
-// Return: nil on a fully drained shutdown; ErrDrainIncomplete when
-// work was dropped; ErrFrontendsDown when every frontend died on its
-// own error while serving; ErrNoFrontends (or wrapped) for config
-// mistakes. Both failure kinds can be joined; ExitCode untangles them.
+// Return: nil on a fully drained shutdown; ErrDrainIncomplete when work was
+// dropped; ErrFrontendsDown when every frontend died on its own error while
+// serving; ErrNoFrontends (or wrapped) for config mistakes.
 func Serve[M any](ctx context.Context, sources []ServeSource[M], handle func(context.Context, M), cfg ServeConfig) error {
 	if len(sources) == 0 {
 		return ErrNoFrontends
@@ -287,10 +250,9 @@ func withCause(cause *atomic.Pointer[error], e error) error {
 	return e
 }
 
-// ExitCode maps a Serve error onto the process exit code. Deterministic
-// and total: nil → 0; ErrDrainIncomplete (even joined) → 1, work was
-// dropped; ErrFrontendsDown / ErrNoFrontends → 2, frontend layer;
-// anything else → 1. Supervisor units key off these (docs/serve/).
+// Deterministic and total: nil → 0; ErrDrainIncomplete (even joined) → 1, work
+// was dropped; ErrFrontendsDown / ErrNoFrontends → 2, frontend layer; anything
+// else → 1. Supervisor units key off these (docs/serve/).
 func ExitCode(err error) int {
 	switch {
 	case err == nil:

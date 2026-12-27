@@ -1,8 +1,6 @@
-// readonly.go — classify bash commands as "side-effect-free" so a narrow
-// set of inspectors (go vet, go list, which, …) runs without asking, in
-// every mode: headless, plan-analyze, everything.
-//
-// Design constraints.
+// readonly.go — classify bash commands as "side-effect-free" so a narrow set
+// of inspectors (go vet, go list, which, …) runs without asking, in every
+// mode: headless, plan-analyze, everything.
 //
 //   - Conservative. False positives (allowing a write-capable command)
 //     are far worse than false negatives (asking about a safe one). When
@@ -25,10 +23,6 @@
 //     (globs, variables, escapes, braces) is refused, since the result
 //     could be a flag. Chaining, redirection and substitution are refused
 //     anywhere, even inside quotes.
-//
-//   - No env extension. SEEK_PLAN_READONLY_BASH was proposed in the
-//     design but deferred: env-driven extension is an obvious place to put
-//     a foot-gun and can be added later if a real need surfaces.
 
 package bash
 

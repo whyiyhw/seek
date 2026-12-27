@@ -16,40 +16,20 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// managerFleet is the production Fleet (柱 G reuse): each task gets a
-// fresh git worktree, then runs as a subagent confined to it. The
-// worktree is KEPT (not auto-cleaned, unlike the `agent` tool) — its
-// local commit is the deliverable the user reviews in the morning.
-//
-// SAFETY (no-remote guard): the autopilot subagent's bash is wrapped with
-// a deny check (IsRemoteMutating) at wiring time in cmd/seek, so an
-// unattended --yolo run cannot `git push` / open a PR / hit `gh api`. The
-// Fleet only ever commits LOCALLY (below) — the morning review + merge is
-// the human gate, per PRD feature-autopilot.md §4 D2.
+// The worktree is kept: its local commit is the deliverable. The subagent's
+// bash is guarded against remote mutations in cmd/seek, so an unattended run
+// cannot push.
 type managerFleet struct {
 	mgr   *subagent.Manager
 	wtMgr *worktree.Manager
 	typ   subagent.Type
-	// model is the lane the subagents run on (SpawnArgs leaves
-	// Provider/Model empty, so each child inherits the parent
-	// session's model). Used to price the rolled-up token buckets;
-	// empty → CostUSD reports 0 (cost we can't attribute is reported
-	// as zero, never guessed).
 	model string
-	// ver judges each completed task against its DoneWhen (v8 柱 R
-	// R2). Nil = verification not wired (tests, or the caller opted
-	// out) — Outcome.Verdict stays nil and the report says so by
-	// omission.
+	// ver nil means no verification.
 	ver *verifier.Verifier
 }
 
-// NewFleet builds the production Fleet. A nil wtMgr (non-git project)
-// makes every task fail fast with a clear message rather than running
-// un-isolated. model is the parent session's model id (what the
-// subagents actually run on); pass "" only to explicitly opt out of
-// per-outcome cost accounting. ver (nil = skip verification) is the
-// independent verifier run after each completed task — on-demand per
-// task completion, not a resident loop.
+// A nil wtMgr (non-git project) makes every task fail rather than run
+// un-isolated.
 func NewFleet(mgr *subagent.Manager, wtMgr *worktree.Manager, model string, ver *verifier.Verifier) Fleet {
 	return &managerFleet{mgr: mgr, wtMgr: wtMgr, typ: subagent.TypeGeneralPurpose, model: model, ver: ver}
 }
@@ -65,11 +45,8 @@ func (f *managerFleet) Run(ctx context.Context, t Task) Outcome {
 	if err != nil {
 		return Outcome{Task: t, Status: "failed", Summary: "worktree create: " + err.Error()}
 	}
-	// Pre-task main-tree snapshot for the scope check (v8 柱 R R2):
-	// the verifier compares the main tree against this baseline to
-	// catch worktree-isolation bypasses — the shape of the historical
-	// "subagent edited the MAIN tree" bug, which green tests never
-	// surfaced (docs/pitfalls.md, fix c21167d).
+	// Main-tree baseline for the scope check, to catch subagents that edited
+	// outside their worktree.
 	baseline := verifier.MainTreeSnapshot(ctx, f.wtMgr.Root())
 	res := f.mgr.Spawn(ctx, subagent.SpawnArgs{
 		Description:  t.Title,
@@ -87,20 +64,13 @@ func (f *managerFleet) Run(ctx context.Context, t Task) Outcome {
 	// failure path, so a failed task honestly reports 0/0.
 	out.Tokens = res.Tokens.Prompt + res.Tokens.Completion
 	out.CostUSD = tokenCost(f.model, res.Tokens)
-	// Deterministically commit whatever the subagent produced, LOCALLY,
-	// inside the worktree — so the user wakes to a reviewable commit, not
-	// a dirty tree (the model may or may not commit on its own). The
-	// no-remote guard above keeps this from ever leaving the machine.
-	// Only on success; a failed task's partial edits are left uncommitted
-	// for inspection.
+	// Commit successful work locally so there is a reviewable commit; a failed
+	// task's edits stay uncommitted for inspection.
 	if status == "done" {
 		out.Commit = commitWorktree(ctx, wt.Path, t.Title)
 		out.Files, out.Insertions, out.Deletions = commitDiffstat(ctx, wt.Path, out.Commit)
-		// Independent verification (v8 柱 R R2): fresh-context judge
-		// over the done_when assertions + diff + tests. Observational
-		// for the run — a fail verdict does NOT flip Status; the
-		// morning review reads both. Judge/infra failures land as
-		// doubt inside the verdict, never as a missing verdict.
+		// Verification is observational: a fail verdict does not change
+		// Status.
 		if f.ver != nil {
 			out.Verdict = f.ver.Verify(ctx, verifier.Request{
 				TaskTitle:     t.Title,
@@ -116,10 +86,7 @@ func (f *managerFleet) Run(ctx context.Context, t Task) Outcome {
 	return out
 }
 
-// detectTestCmds derives the deterministic test commands for a
-// deliverable dir: "go test ./..." when it carries a go.mod. No model
-// freedom here — the verifier must run the SAME suite the repo
-// defines, not one the worker suggested.
+// The verifier runs the repo's own test suite, never one the worker suggested.
 func detectTestCmds(dir string) []string {
 	if dir == "" {
 		return nil
@@ -130,20 +97,12 @@ func detectTestCmds(dir string) []string {
 	return nil
 }
 
-// tokenCost prices one subagent's rolled-up token buckets at model.
-// Empty model (lane not wired) → 0: Outcome.CostUSD documents that an
-// unattributable cost is reported as zero, never guessed. The tier is
-// sampled at outcome time — per-turn tier accounting lives in the
-// parent Tracker; this is the report-side approximation on the
-// aggregate buckets.
 func tokenCost(model string, t subagent.Tokens) float64 {
 	if model == "" {
 		return 0
 	}
-	// Prompt is the API's prompt_tokens total, which DeepSeek defines
-	// as hit + miss; recover the miss bucket so hits price at the
-	// ~10× cheaper rate. Clamp defensively: a Result carrying more
-	// hits than prompt must not price a negative miss.
+	// DeepSeek's prompt_tokens is hit + miss; clamp so the miss bucket is
+	// never negative.
 	miss := t.Prompt - t.CacheHit
 	if miss < 0 {
 		miss = 0
@@ -170,12 +129,9 @@ func commitDiffstat(ctx context.Context, dir, sha string) (files, insertions, de
 }
 
 // parseNumstat tallies `git show --numstat` output. Each line is
-// "<ins>\t<del>\t<path>"; binary files render as "-\t-\t<path>" (a
-// touched file, no line deltas) and renames as
-// "<ins>\t<del>\t<old => new>" (one file, one line, counted once —
-// verified against git 2.x output). Lines that don't split into three
-// tab-separated fields (or carry non-numeric counts) are skipped, never
-// a panic: numstat is evidence, not a parser contract.
+// "<ins>\t<del>\t<path>"; binary files render as "-\t-\t<path>" (a touched
+// file, no line deltas) and renames as "<ins>\t<del>\t<old => new>" (one file,
+// one line, counted once — verified against git 2.x output).
 func parseNumstat(out string) (files, insertions, deletions int) {
 	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimRight(line, "\r")
@@ -203,10 +159,8 @@ func numOrZero(s string) int {
 	return n
 }
 
-// commitWorktree stages and commits everything in dir with msg, returning
-// the short SHA. Empty string if there was nothing to commit or git
-// errored — autopilot treats commit as best-effort polish on top of the
-// already-isolated worktree, never a hard failure.
+// commitWorktree commits everything in dir and returns the short SHA, or "" if
+// there was nothing to commit or git failed.
 func commitWorktree(ctx context.Context, dir, msg string) string {
 	if dir == "" {
 		return ""

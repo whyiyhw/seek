@@ -1,19 +1,14 @@
-// Package uitracecli implements `seek ui-trace ...` — the read side of
-// the local user-interaction trace (internal/uitrace).
-//
-// Follows the skillcli / memorycli / hookscli pattern: stdout+stderr
-// are injected so the TUI could later render the same report inline,
-// and a missing file is a UX state ("no interactions recorded yet"),
-// not a programmer error.
+// Package uitracecli implements `seek ui-trace ...` — the read side of the
+// local user-interaction trace (internal/uitrace).
 //
 //	seek ui-trace                  — folded summary of the whole file
 //	seek ui-trace --rows           — the raw rows, newest first
 //	seek ui-trace --since 7d       — restrict either view to a window
 //	seek ui-trace --json           — machine-readable output
 //
-// Why a CLI at all rather than "just jq the file": the definitions of
-// the ratios (intervened / delivered / withdrawn) must live in exactly
-// one place, or two reports computed from the same rows will disagree.
+// Why a CLI at all rather than "just jq the file": the definitions of the
+// ratios (intervened / delivered / withdrawn) must live in exactly one place,
+// or two reports computed from the same rows will disagree.
 // internal/uitrace.Fold is that place; this command is its printer.
 package uitracecli
 
@@ -105,12 +100,8 @@ func printSummary(w io.Writer, path string, s uitrace.Summary) {
 	fmt.Fprintln(w)
 
 	if n := s.ByEvent[uitrace.EventCompact]; n > 0 {
-		// The token total is the pre-compact context sizes summed — the
-		// number a "is auto-compact firing too early?" pass looks at.
-		// The duration total is the wait it cost; printing the mean
-		// alongside keeps "one 60s stall" distinguishable from "ten
-		// fast compactions" (a sum alone can't tell them apart). No
-		// early return here: the goal/guidance lines below must still print.
+		// No early return here: the goal/guidance lines below must still
+		// print.
 		if total := s.DurMSByEvent[uitrace.EventCompact]; total > 0 {
 			fmt.Fprintf(w, "compactions %d  (%d prompt tokens rewritten, %dms total / %dms mean)\n",
 				n, s.TokensByEvent[uitrace.EventCompact], total, total/int64(n))

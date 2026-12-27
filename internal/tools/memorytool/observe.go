@@ -9,8 +9,6 @@ import (
 	"github.com/whyiyhw/seek/internal/tools"
 )
 
-// ----- memory_observe -----
-
 var observeSchema = []byte(`{
   "type": "object",
   "properties": {

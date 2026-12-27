@@ -24,7 +24,6 @@ func TestStore_ContentAddressedAndDedup(t *testing.T) {
 	if name1 != name2 {
 		t.Fatalf("identical content must dedup: %q vs %q", name1, name2)
 	}
-	// Different content → different asset.
 	name3, err := Store(dir, "shot.png", []byte("world"))
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +38,6 @@ func TestStore_ContentAddressedAndDedup(t *testing.T) {
 	if len(ents) != 2 {
 		t.Fatalf("want 2 stored files, got %d", len(ents))
 	}
-	// No .tmp leftovers.
 	for _, e := range ents {
 		if strings.HasSuffix(e.Name(), ".tmp") {
 			t.Fatalf("tmp leftover: %s", e.Name())
@@ -133,10 +131,6 @@ func TestStoreDoc(t *testing.T) {
 	}
 }
 
-// TestLoadDoc: the load sibling of StoreDoc — raw bytes back (no data
-// URL), the same asset-name traversal guard as Path, and the doc size
-// cap enforced on read (a corrupted/oversized asset must degrade at
-// load, not mid-request).
 func TestLoadDoc(t *testing.T) {
 	dir := t.TempDir()
 	name, err := StoreDoc(dir, "report.pdf", []byte("%PDF-1.4 body"))

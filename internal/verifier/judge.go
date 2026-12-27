@@ -1,9 +1,7 @@
-// judge.go — the judge session. The Judge interface is the seam:
-// production uses DeepSeekJudge (one fresh-context chat call), tests
-// inject fakes. The judge receives ONLY the evidence bundle — never
-// the worker transcript, never the task prompt's framing beyond the
-// assertions themselves — so "the worker said it worked" has no path
-// into the judgment.
+// judge.go — the judge session. The judge receives ONLY the evidence bundle —
+// never the worker transcript, never the task prompt's framing beyond the
+// assertions themselves — so "the worker said it worked" has no path into the
+// judgment.
 package verifier
 
 import (
@@ -15,13 +13,9 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// JudgeClient is the subset of *deepseek.Client the judge needs.
-// Narrowed so tests can record or fail the call without a real
-// backend (and so this package never grows a second provider path).
-// The interactive lane passes the first-class DeepSeek client; the
-// cron-fired autopilot lane passes cmd/seek's llmChatClient adapter
-// over its subscription provider (c_kdblc4 — an unattended run must
-// not bill a metered key).
+// JudgeClient is the subset of *deepseek.Client the judge needs. Narrowed so
+// tests can record or fail the call without a real backend (and so this
+// package never grows a second provider path).
 type JudgeClient interface {
 	Chat(ctx context.Context, req *deepseek.ChatRequest) (*deepseek.ChatResponse, error)
 }
@@ -51,11 +45,8 @@ type JudgedAssertion struct {
 	Note     string   `json:"note"`
 }
 
-// DeepSeekJudge is the production judge: a SINGLE chat call with the
-// compile-time system prompt (prompt.go) and the bundle as the user
-// message. Fresh context by construction — the messages array starts
-// and ends with this exchange; nothing from any prior session is in
-// it.
+// Fresh context by construction — the messages array starts and ends with this
+// exchange; nothing from any prior session is in it.
 type DeepSeekJudge struct {
 	Client JudgeClient
 }

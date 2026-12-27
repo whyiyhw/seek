@@ -4,12 +4,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// KeyMap is the resolved (action → key) and (key → action) tables.
-// Construct via NewDefault() or LoadFromFile(); never mutate after
-// construction (Resolve is called from the TUI key-dispatch hot path).
-//
-// The two maps are kept in sync at build time so Resolve is a single
-// hashmap lookup and Snapshot is an O(actions) walk.
+// Never mutate after construction: Resolve runs on the TUI key-dispatch hot
+// path.
 type KeyMap struct {
 	byAction map[Action]string
 	byKey    map[string]Action
@@ -35,10 +31,8 @@ func NewDefault() *KeyMap {
 	return km
 }
 
-// Resolve returns the Action bound to msg's canonical key string, or
-// ActionNone if no action is bound. The canonical form is bubbletea's
-// own KeyMsg.String() (e.g. "ctrl+c", "alt+enter", "shift+tab", "?")
-// — same string the user writes in keybindings.toml.
+// The key form is bubbletea's KeyMsg.String(), the same string written in
+// keybindings.toml.
 func (km *KeyMap) Resolve(msg tea.KeyPressMsg) Action {
 	if km == nil {
 		return ActionNone

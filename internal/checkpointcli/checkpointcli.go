@@ -1,21 +1,5 @@
-// Package checkpointcli implements the `seek checkpoint ...`,
-// `seek undo`, and `seek redo` CLI surfaces (PRD docs/prd/
-// feature-checkpoint.md §4.1). Shared between cmd/seek (direct
-// invocation) and internal/tui (slash-command dispatch) by the
-// same pattern as skillcli / memorycli.
-//
-// Subcommands operate on a single session's checkpoint state.
-// Resolution order for the session id:
-//
-//  1. --session <id> explicit flag
-//  2. -continue / most-recently-updated session (the same default
-//     `seek` itself uses)
-//
-// We deliberately do NOT touch the live session that may be open
-// in another seek process. The user is on their own there: if they
-// run `seek checkpoint restore` while a TUI is mid-prompt, the TUI
-// will see the working tree change but no internal state coupling
-// breaks (the TUI consults disk on next read).
+// Package checkpointcli implements `seek checkpoint ...`, `seek undo` and
+// `seek redo`, shared by cmd/seek and the TUI.
 package checkpointcli
 
 import (
@@ -86,8 +70,6 @@ See also:
   seek undo / seek redo  File-level undo/redo (per-write granularity)`)
 }
 
-// ----- shared helpers -----
-
 // resolveSession applies the --session flag's resolution policy and
 // returns (loaded session, manager). The manager has nil Sink — CLI
 // callers see warnings as plain stderr writes done by the caller.
@@ -142,8 +124,6 @@ func parseBefore(s string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("could not parse --before=%q (try YYYY-MM-DD or RFC3339)", s)
 }
 
-// ----- list -----
-
 func cmdList(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("checkpoint list", flag.ContinueOnError)
 	sess := fs.String("session", "", "session id (default: most-recently-updated)")
@@ -195,8 +175,6 @@ func truncate(s string, n int) string {
 	}
 	return s[:n-1] + "…"
 }
-
-// ----- restore -----
 
 func cmdRestore(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("checkpoint restore", flag.ContinueOnError)
@@ -253,8 +231,6 @@ func parseTurnArg(s string) (int, error) {
 	return n, nil
 }
 
-// ----- prune -----
-
 func cmdPrune(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("checkpoint prune", flag.ContinueOnError)
 	sess := fs.String("session", "", "session id")
@@ -277,8 +253,6 @@ func cmdPrune(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintf(stdout, "pruned %d checkpoint(s) before %s\n", n, t.Format(time.RFC3339))
 	return nil
 }
-
-// ----- undo -----
 
 func cmdUndo(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("undo", flag.ContinueOnError)
@@ -314,8 +288,6 @@ func cmdUndo(args []string, stdout, stderr io.Writer) error {
 	}
 	return nil
 }
-
-// ----- redo -----
 
 func cmdRedo(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("redo", flag.ContinueOnError)

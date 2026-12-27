@@ -11,11 +11,7 @@ import (
 
 // DeepSeekJudge is the production Judge: one CHEAP chat call (default a
 // small/fast model) reads the goal condition + the latest turn's work and
-// returns a JSON verdict. It's the only model freedom in the goal loop's
-// control flow; everything else is deterministic Go. Mirrors autopilot's
-// DeepSeekDecomposer (separate client.Chat call, robust JSON parse) — and
-// crucially is its OWN call, never folded into the main conversation, so
-// it can't perturb the worker's prefix cache.
+// returns a JSON verdict.
 type DeepSeekJudge struct {
 	client *deepseek.Client
 	model  string

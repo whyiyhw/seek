@@ -1,12 +1,5 @@
 package agent
 
-// Mid-turn compaction (midturn.go, docs/design/midturn-compact.md). The
-// fake backend tells the summariser apart from main requests (DeepSeek's
-// Summarise is non-streaming; a second-tier lane streams it, so its prompt
-// text decides there), scripts each main request, and
-// the test lane answers CompactCommit with the real compact.InPlaceMidTurn
-// — so the layout asserted is the one a lane really builds.
-
 import (
 	"context"
 	"encoding/json"
@@ -201,10 +194,6 @@ type mtRun struct {
 	archives []string
 }
 
-// runMT drives one Prompt with a lane that answers CompactCommit the way
-// cmd/seek's ACP lane does (compact.InPlaceMidTurn, Ack by archive != nil).
-// onCommit, when non-nil, runs before the lane compacts (a test's hook to
-// cancel the turn mid-handshake).
 func runMT(t *testing.T, ctx context.Context, ag *Agent, prompt string, onCommit func()) mtRun {
 	t.Helper()
 	t.Setenv("SEEK_SESSIONS_DIR", t.TempDir())
@@ -413,8 +402,6 @@ func TestMidTurn_SummariseTimeout(t *testing.T) {
 	}
 }
 
-// Acceptance 4 (agent side): a cancel during the summary leaves the
-// agent's history exactly as it was.
 func TestMidTurn_CancelDuringSummaryLeavesHistory(t *testing.T) {
 	b := newMTBackend(t, mtStep{tool: "c1", prompt: 6000}, mtStep{text: "done", prompt: 10})
 	b.sumBlock = make(chan struct{})
@@ -431,11 +418,8 @@ func TestMidTurn_CancelDuringSummaryLeavesHistory(t *testing.T) {
 	}
 }
 
-// A cancel that lands while the lane is inside the commit must NOT release
-// the round early: the lane is resetting the agent's history right then,
-// and a loop that ran on would race it (and report "failed" for a
-// compaction that happened). The round waits for the Ack, which the lane
-// always sends, and the outcome is reported as it really was.
+// The lane may be resetting history during the commit, so a cancel must not
+// release the round before the Ack.
 func TestMidTurn_CancelDuringCommitWaitsForAck(t *testing.T) {
 	b := newMTBackend(t, mtStep{tool: "c1", prompt: 6000}, mtStep{text: "done", prompt: 10})
 	ag := newMTAgent(t, b, mtOpts{system: "sys", at: 5000})

@@ -10,13 +10,8 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// planbridge_test.go — the resume half of the c_n2k6qi §6.2 batch gap.
-//
-// reconstruct now reports the approval mode it read from the transcript
-// marker suffix; these tests pin the consumer: RestoreApprovalMode must
-// put the mode back on the bridge BEFORE planTool.Restore, so the single
-// StepChanged path re-arms preApproved when a step is still in flight —
-// the "plan(start) re-arms the gate" contract propose teaches the model.
+// RestoreApprovalMode must run before planTool.Restore, so StepChanged re-arms
+// preApproved when a step is still in flight.
 
 // planBridgeFixture wires a bridge the way cmd/seek does on resume:
 // PrefAsk + PlanExecute (post-approval), a real plan tool, and an agent
@@ -49,10 +44,6 @@ func planBridgeFixture(t *testing.T) (*planBridge, *permission.Policy, *plantool
 	return bridge, pol, tool
 }
 
-// TestRestoreApprovalMode_ReArmsPreApproved is the end-to-end resume
-// assertion (acceptance ①): a transcript whose governing approval was
-// the auto-approve-per-step variant, with a step still in progress,
-// must leave policy.preApproved armed after the resume sequence.
 func TestRestoreApprovalMode_ReArmsPreApproved(t *testing.T) {
 	var msgs []deepseek.Message
 	msgs = append(msgs, resumeProposePair("c1", []string{"a", "b"}, true)...)
@@ -125,10 +116,8 @@ func mustJSON(t *testing.T, v any) json.RawMessage {
 	return b
 }
 
-// resumeProposePair / resumePlanPair mirror the persisted transcript
-// shape: tool rows carry no `name` (Message.Name is omitempty), the
-// tool name lives in the assistant tool_call — the exact shape that
-// once made resume answer "no active plan".
+// Mirrors the persisted shape: tool rows carry no name (Message.Name is
+// omitempty); the tool name lives in the assistant tool_call.
 func resumeProposePair(callID string, steps []string, batch bool) []deepseek.Message {
 	args, _ := json.Marshal(struct {
 		Problem string   `json:"problem"`

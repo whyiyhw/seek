@@ -1,22 +1,5 @@
-// git.go — git-backed checkpoint layer.
-//
-// Layered shape:
-//
-//   - MaybeCreateGit() is the single entry point invoked from
-//     permission.Policy.Check. It owns the "one per turn" gate, the
-//     git-availability check, and the actual git stash-create +
-//     update-ref + jsonl-index dance.
-//
-//   - listGitCheckpoints + restoreGit + pruneGit back the CLI and
-//     TUI surfaces. They live here because they're tightly coupled
-//     to the on-disk layout MaybeCreateGit writes; splitting them
-//     out into a separate file would mean two files share a private
-//     index format.
-//
-// Wire-format invariant: jsonl line schema is the contract. The CLI
-// re-emits it; future parsers (TUI list, cross-session browser in
-// v4) read it. New optional fields go AT THE END; never reorder
-// existing keys.
+// Git-backed checkpoint layer. The jsonl line schema is a contract: add new
+// fields at the end, never reorder.
 
 package checkpoint
 
@@ -37,10 +20,7 @@ import (
 	"github.com/whyiyhw/seek/internal/permission"
 )
 
-// gitRunner is the indirection that lets tests substitute a fake
-// `git` binary. Production uses runGitReal. The signature mirrors
-// (cwd, args...) → (stdout, stderr, err) so tests can assert on
-// the exact invocation.
+// gitRunner lets tests substitute a fake git.
 type gitRunner func(ctx context.Context, cwd string, args ...string) (stdout, stderr string, err error)
 
 func runGitReal(ctx context.Context, cwd string, args ...string) (string, string, error) {
@@ -52,12 +32,8 @@ func runGitReal(ctx context.Context, cwd string, args ...string) (string, string
 	return stdout.String(), stderr.String(), err
 }
 
-// GitCheckpoint is one line of <session-dir>/checkpoints.jsonl —
-// also the JSON shape returned by `seek checkpoint list --json`.
-//
-// Wire format. Field renames / removals would silently break the
-// CLI consumer + future cross-session UI. Add new fields at the END
-// with omitempty.
+// GitCheckpoint is one line of checkpoints.jsonl and the JSON of `seek
+// checkpoint list --json`. Wire format: add fields at the end with omitempty.
 type GitCheckpoint struct {
 	Turn       int       `json:"turn"`
 	TS         time.Time `json:"ts"`
@@ -69,21 +45,9 @@ type GitCheckpoint struct {
 	SessionID  string    `json:"session_id,omitempty"`
 }
 
-// MaybeCreateGit is the permission-side hook. Called inside
-// permission.Policy.Check for every destructive action. Behaviour:
-//
-//   - If the manager is disabled (nil, no session id, no project
-//     path) → no-op.
-//   - If the action isn't destructive → no-op.
-//   - If a checkpoint has already been written this turn → no-op
-//     (the "one per turn" guarantee).
-//   - If we're not in a git working tree → log once + no-op.
-//   - Otherwise: write the checkpoint, bump turnIdx, flip
-//     turnArmed off.
-//
-// Errors during the write are logged + non-fatal. Returning an
-// error to permission.Check would cascade as a permission DENIAL
-// to the LLM, which is the wrong UX for a silent safety net.
+// MaybeCreateGit is called by permission.Check and writes at most one
+// checkpoint per turn. Errors are only logged: returning one would reach the
+// model as a permission denial.
 func (m *Manager) MaybeCreateGit(ctx context.Context, action permission.Action) {
 	if m == nil || m.sessionID == "" || m.projectAbs == "" {
 		return
@@ -97,10 +61,8 @@ func (m *Manager) MaybeCreateGit(ctx context.Context, action permission.Action) 
 		m.mu.Unlock()
 		return
 	}
-	// Check git availability under the same lock so two parallel
-	// destructive actions in the same turn (in theory possible if
-	// future tools run concurrently) still only produce one
-	// checkpoint.
+	// Checked under the same lock so concurrent destructive actions produce
+	// only one checkpoint.
 	if !m.gitChecked {
 		m.gitAvailable = m.detectGitLocked(ctx)
 		m.gitChecked = true
@@ -135,11 +97,8 @@ func (m *Manager) MaybeCreateGit(ctx context.Context, action permission.Action) 
 	m.emit(CheckpointEvent{Kind: "git", Turn: turn, Label: label})
 }
 
-// detectGitLocked checks whether the current cwd is inside a git
-// working tree AND the `git` binary actually runs. Called once per
-// Manager lifetime under m.mu. Returns false on any error (no git,
-// bare repo, permission failure) — all those collapse to the same
-// "disable git checkpoint" behaviour from the user's perspective.
+// detectGitLocked reports whether cwd is in a git work tree; any error
+// disables git checkpoints.
 func (m *Manager) detectGitLocked(ctx context.Context) bool {
 	run := m.runGit
 	if run == nil {
@@ -160,10 +119,6 @@ func (m *Manager) writeGitCheckpoint(ctx context.Context, turn int, label string
 		run = runGitReal
 	}
 
-	// Snapshot HEAD + branch BEFORE creating the stash so the index
-	// line reflects the working tree the user came from. `git stash
-	// create` does not alter HEAD but we want both pieces of state
-	// recorded in case the user has a detached-HEAD checkout.
 	headBefore, _, herr := run(ctx, m.cwd, "rev-parse", "HEAD")
 	if herr != nil {
 		headBefore = ""
@@ -176,16 +131,9 @@ func (m *Manager) writeGitCheckpoint(ctx context.Context, turn int, label string
 		branch = strings.TrimSpace(branchOut)
 	}
 
-	// `git stash create` writes the snapshot commit to the object
-	// database WITHOUT mutating the stash list / reflog. The
-	// resulting SHA goes straight under refs/seek/.
-	//
-	// We deliberately do NOT pass `-u` / `--include-untracked` —
-	// per PRD §3.1 we respect .gitignore (so node_modules / build
-	// artefacts don't bloat the checkpoint) and let the user add
-	// fresh files via `git add` if they want them in the snapshot.
-	// Past experience: --include-untracked on large repos can take
-	// 10+ seconds and silently fail without a useful error.
+	// `stash create` leaves the stash list untouched. No --include-untracked,
+	// deliberately: it respects .gitignore and can take 10+ seconds and fail
+	// silently on large repos.
 	stashOut, stashErr, err := run(ctx, m.cwd, "stash", "create", fmt.Sprintf("seek checkpoint turn %d: %s", turn, label))
 	if err != nil {
 		return fmt.Errorf("git stash create: %w: %s", err, strings.TrimSpace(stashErr))
@@ -218,10 +166,8 @@ func (m *Manager) writeGitCheckpoint(ctx context.Context, turn int, label string
 	return nil
 }
 
-// appendGitIndex appends one JSON line to <session-dir>/checkpoints.jsonl.
-// Atomic per line: an open-append-write-close failure leaves the file
-// either intact-from-before or with a complete extra line; never a
-// partial line that would break later parsers.
+// appendGitIndex appends one JSON line to checkpoints.jsonl, never a partial
+// one.
 func (m *Manager) appendGitIndex(entry GitCheckpoint) error {
 	path, err := m.gitIndexPath()
 	if err != nil {
@@ -246,13 +192,8 @@ func (m *Manager) appendGitIndex(entry GitCheckpoint) error {
 	return nil
 }
 
-// ListGitCheckpoints reads <session-dir>/checkpoints.jsonl and
-// returns the entries in turn order. Missing file → empty slice +
-// nil error (no checkpoints yet is a normal state).
-//
-// Malformed lines are SKIPPED with a Sink.Warn rather than failing
-// the whole list — corruption in the safety net should not lock the
-// user out of inspecting the rest.
+// ListGitCheckpoints returns entries in turn order; a missing file is empty
+// and malformed lines are skipped with a warning.
 func (m *Manager) ListGitCheckpoints() ([]GitCheckpoint, error) {
 	if m == nil {
 		return nil, nil
@@ -307,10 +248,8 @@ type RestoreResult struct {
 	DryRun        bool
 }
 
-// RestoreGit resets the working tree + index to the named git
-// checkpoint. HEAD is NOT moved — the user's commit history stays
-// intact. Returns an error if no checkpoint exists, the working
-// tree is dirty (without --force), or git fails.
+// RestoreGit resets the working tree and index to a checkpoint without moving
+// HEAD; a dirty tree needs --force.
 func (m *Manager) RestoreGit(ctx context.Context, opts RestoreOptions) (RestoreResult, error) {
 	if m == nil {
 		return RestoreResult{}, fmt.Errorf("checkpoint: manager nil")
@@ -385,10 +324,8 @@ func diffFiles(ctx context.Context, run gitRunner, cwd, commit string) []string 
 	return files
 }
 
-// PruneGit deletes git checkpoint refs older than `before` (and
-// rewrites the index to match). Used by `seek checkpoint prune`.
-// A zero `before` deletes nothing — callers must explicitly pass a
-// time to avoid "oh I ran prune accidentally" disasters.
+// PruneGit deletes checkpoint refs older than before; a zero time deletes
+// nothing.
 func (m *Manager) PruneGit(ctx context.Context, before time.Time) (int, error) {
 	if m == nil || before.IsZero() {
 		return 0, nil
@@ -452,10 +389,6 @@ func isDestructive(a permission.Action) bool {
 	case permission.KindWrite, permission.KindEdit:
 		return true
 	case permission.KindBash:
-		// Read-only bash (go vet, go list, etc.) is whitelisted by
-		// the bash tool itself via Action.ReadOnly. We honour that
-		// flag here so a turn of pure `go vet` doesn't burn a
-		// checkpoint slot.
 		return !a.ReadOnly
 	}
 	return false

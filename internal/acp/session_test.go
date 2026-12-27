@@ -69,12 +69,6 @@ func keepCwd(t *testing.T) string {
 	return old
 }
 
-// TestAnchorSession_NewSessionCwdEffective is the D-1 acceptance test
-// (feature-paseo-provider.md §2.2): after initialize + session/new
-// with cwd=<tmpdir>, a read tool constructed on the session policy —
-// exactly how cmd/seek's registry wires it — resolves a RELATIVE path
-// into that directory. Before the handshake the same read must miss
-// (the file only exists in the session dir), proving the flip.
 func TestAnchorSession_NewSessionCwdEffective(t *testing.T) {
 	// Resolve symlinks so os.Getwd() after chdir equals the expected
 	// string verbatim (on macOS t.TempDir lives under /var → /private/var).
@@ -82,11 +76,8 @@ func TestAnchorSession_NewSessionCwdEffective(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// keepCwd AFTER t.TempDir: cleanups run LIFO, so the chdir-back must
-	// register later than TempDir's RemoveAll to run FIRST — the test
-	// ends with the process cwd inside sessionDir, and Windows refuses
-	// to delete a directory still held as a process cwd (unlinkat
-	// EBUSY); Unix tolerates deleting it out from under the cwd.
+	// keepCwd after t.TempDir: cleanups run LIFO, and Windows cannot delete a
+	// directory still held as the process cwd.
 	oldCwd := keepCwd(t)
 	const fname, body = "d1-probe.txt", "session-cwd-probe"
 	if err := os.WriteFile(filepath.Join(sessionDir, fname), []byte(body), 0o644); err != nil {
@@ -130,11 +121,9 @@ func TestAnchorSession_NewSessionCwdEffective(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Project name = directory base, returned as the sessionId.
 	if want := filepath.Base(sessionDir); res.SessionID != want {
 		t.Fatalf("sessionId = %q, want project name %q", res.SessionID, want)
 	}
-	// ProjectID = paths.ProjectID(abs(cwd)).
 	abs := sessionDir // already absolute + symlink-resolved
 	if b.anchor.ProjectID != paths.ProjectID(abs) {
 		t.Fatalf("ProjectID = %q, want %q", b.anchor.ProjectID, paths.ProjectID(abs))
@@ -218,11 +207,6 @@ func TestAnchorSession_BadCwdFailsLoud(t *testing.T) {
 	}
 }
 
-// TestResolveAnchor_ValidatesWithoutAnchoring pins the record-only half
-// (ACP·P1-2): a second session's cwd is validated at session/new time
-// but must NOT chdir the process or re-anchor the policy — that would
-// yank the cwd out from under the installed session's running turn.
-// Anchoring happens at that session's first turn (activate).
 func TestResolveAnchor_ValidatesWithoutAnchoring(t *testing.T) {
 	oldCwd := keepCwd(t)
 	pol, err := permission.New(oldCwd, permission.PrefDeny)

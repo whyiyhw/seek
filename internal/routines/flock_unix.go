@@ -8,12 +8,6 @@ import (
 	"syscall"
 )
 
-// tryFlockNB attempts a non-blocking exclusive flock on f.
-// Returns (true, nil) on success, (false, nil) when another
-// process holds it (EWOULDBLOCK), or (false, err) for any other
-// error. syscall.Flock is the canonical advisory-lock primitive
-// on Linux/BSD/macOS; the LOCK_NB flag is the difference between
-// "block forever" (default) and "fail fast" (what we want).
 func tryFlockNB(f *os.File) (bool, error) {
 	err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	if err == nil {

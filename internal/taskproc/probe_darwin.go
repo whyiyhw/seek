@@ -16,11 +16,8 @@ const (
 	stateSIdl  = 1
 )
 
-// ProbePID answers the liveness question on macOS via sysctl
-// kern.proc.pid. On darwin there is no /proc; kill(pid, 0) can tell
-// alive-vs-gone but NOT zombie (a zombie still exists and accepts no
-// signals), which is exactly the state `seek ps` has to report honestly
-// — hence the sysctl read.
+// Reads sysctl kern.proc.pid because kill(pid, 0) cannot tell a zombie from a
+// live process, and darwin has no /proc.
 func ProbePID(pid int) Probe {
 	if pid <= 0 {
 		return ProbeGone

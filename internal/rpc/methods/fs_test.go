@@ -1,16 +1,5 @@
 package methods
 
-// fs/list tests (card c_heffj3 acceptance ①): the table drives the
-// whole contract over one temp-dir fixture — default path = first
-// browsable root, ~ expansion, the -32602 family (missing / file /
-// outside-roots, including ../ escape and symlink-pointing-out, which
-// must never reach os.ReadDir), hidden filtering, limit truncation,
-// name-sorted stable order, parent converging to "" at the root.
-//
-// The home seam (Fs.home) pins ~ and the implicit HOME root to the
-// fixture dir, so the suite is cross-platform (no real UserHomeDir)
-// and hermetic (no real HOME touched).
-
 import (
 	"context"
 	"encoding/json"
@@ -24,10 +13,8 @@ import (
 	"github.com/whyiyhw/seek/internal/rpc"
 )
 
-// newFsEnv builds the fixture: rootA (sub-tree + files + hidden
-// entries + symlink-out) registered into a fresh registry, all paths
-// compared symlink-RESOLVED (t.TempDir on macOS lives under /var →
-// /private/var, so lexical comparisons would flake).
+// Paths are compared symlink-resolved: t.TempDir on macOS lives under /var →
+// /private/var.
 type fsEnv struct {
 	reg  *rpc.Registry
 	root string // resolved rootA

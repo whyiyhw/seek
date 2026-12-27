@@ -12,13 +12,8 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// A cleared registry is the `-tools=none` surface: non-nil (so the agent
-// still treats tools as configured) but empty. The DeepSeek request must
-// then carry NO `tools` key at all — `Tools` is `omitempty`, and an empty
-// slice is as absent as nil. Asserting on the raw body is the only honest
-// check: a decoder would read "no tools array" and "empty tools array"
-// identically, while the wire bytes are what the model (and the prefix
-// cache) actually sees.
+// Assert on the raw body: a decoder cannot tell an absent `tools` key from an
+// empty array.
 func TestAgent_ClearedRegistrySendsNoToolsField(t *testing.T) {
 	t.Parallel()
 	var body []byte

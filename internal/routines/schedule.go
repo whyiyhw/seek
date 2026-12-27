@@ -1,26 +1,4 @@
 // Package routines implements v5 柱 H — time-axis orchestration.
-// Cron jobs (registered via `seek cron create`, including one-shot
-// `--max-runs 1` jobs) and external triggers (CI webhooks via file
-// bridge) share the same Store + tick engine + per-platform OS
-// notification adapter.
-//
-// See docs/prd/archive/feature-routines.md for the full design — in
-// particular §3 (data model + signatures) and §5 (integration
-// with subagent / session / permission).
-//
-// Supported schedule syntax:
-//
-//   - @every <Go duration>  e.g. @every 5m, @every 24h, @every 2h30m
-//   - @hourly / @daily / @midnight / @weekly aliases
-//   - 5-field cron expression  e.g. */15 * * * *, 0 9 * * 1-5
-//   - Store: jobs.jsonl persistence with atomic rewrite (write-
-//     tmp-rename, same dance as session.Save).
-//   - tick engine: scan jobs.jsonl + triggers/, fork-and-record
-//     per due job. Zero daemon (PRD v5.md §2.5).
-//
-// The package depends ONLY on stdlib + internal/paths. Cron-tool
-// surface lives in sibling packages: internal/routinescli (CLI)
-// and internal/tui (status bar badge).
 package routines
 
 import (
@@ -31,13 +9,8 @@ import (
 	"time"
 )
 
-// MinSchedule is the floor for @every <duration>. Anything
-// shorter would let the OS scheduler (1-minute cadence) miss
-// fires regardless, AND it would let a malformed @every 1ns
-// burn CPU in a tight tick loop (feature-routines.md §8 risk).
-// One minute is also the smallest interval common OS schedulers
-// (cron / launchd StartInterval / systemd-timer OnUnitActiveSec)
-// support reliably.
+// MinSchedule: OS schedulers fire at most once a minute, and a tiny @every
+// would burn CPU in the tick loop.
 const MinSchedule = 1 * time.Minute
 
 // Schedule is the parsed form of a schedule expression.
@@ -56,10 +29,7 @@ type Schedule struct {
 	Cron *CronExpr
 }
 
-// CronExpr is a parsed 5-field cron expression. Each field is a bitmask
-// of allowed values -- a bit set at position N means that N is a valid
-// value for the field (e.g. Minute bit 0 = midnight minute 00 is allowed).
-// All-zero fields do not occur (parse requires at least one value per field).
+// Each field is a bitmask: bit N set means value N is allowed.
 type CronExpr struct {
 	Minute     uint64 // bits 0-59
 	Hour       uint64 // bits 0-23
@@ -83,12 +53,6 @@ var (
 	}
 )
 
-// parseCronExpr parses a 5-field cron expression ("minute hour
-// day-of-month month day-of-week") into a CronExpr. Each field
-// supports: * (any), */N (every N), N-M (range), N-M/S (range
-// with step), or comma-separated lists of the above. Month and
-// weekday fields accept 3-letter English abbreviations (jan, mon,
-// etc.).
 func parseCronExpr(raw string) (*CronExpr, error) {
 	fields := strings.Fields(raw)
 	if len(fields) != 5 {
@@ -125,10 +89,6 @@ func parseCronExpr(raw string) (*CronExpr, error) {
 	}, nil
 }
 
-// parseCronField parses a single cron field string (e.g. "*/15",
-// "1-5", "1,3,5", "jan-dec", "mon-fri") into a bitmask. min/max
-// define the valid range. names is an optional lookup for 3-letter
-// abbreviations (non-nil for month and weekday fields).
 func parseCronField(field string, min, max int, names map[string]int) (uint64, error) {
 	parts := strings.Split(field, ",")
 	var mask uint64
@@ -247,7 +207,6 @@ func cronStep(min, max, step int) uint64 {
 	return mask
 }
 
-// parseCronRange parses a "N-M" range expression.
 func parseCronRange(s string, min, max int) (uint64, error) {
 	parts := strings.SplitN(s, "-", 2)
 	if len(parts) != 2 {
@@ -290,33 +249,13 @@ func applyStep(mask uint64, step int) uint64 {
 	return result
 }
 
-// ParseSchedule decodes a schedule expression to its in-memory
-// form. Returned errors are user-facing — they include a hint at
-// the valid syntax so CLI users + the model can self-correct.
-//
-// Supported forms:
-//
-//	@every <Go duration>  e.g. @every 5m, @every 24h, @every 2h30m
-//	@hourly               ≡ @every 1h
-//	@daily / @midnight    ≡ @every 24h
-//	@weekly               ≡ @every 168h
-//	5-field cron          e.g. */15 * * * *, 0 9 * * 1-5
-//
-// The 5-field cron expression follows the standard POSIX layout:
-//
-//	minute hour day-of-month month day-of-week
-//
-// Each field supports * (any), */N (every N), N-M (range),
-// N-M/S (range with step), comma-separated lists, and (for month
-// and weekday) 3-letter English abbreviations (jan/feb/... and
-// sun/mon/...).
+// Errors are user-facing and include a syntax hint.
 func ParseSchedule(raw string) (Schedule, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return Schedule{}, errors.New("routines: empty schedule; try `@every 5m` / `@hourly` / `@daily` / `@weekly` or a 5-field cron expression")
 	}
 
-	// Fixed-interval aliases.
 	if d, ok := aliasInterval(trimmed); ok {
 		if d < MinSchedule {
 			return Schedule{}, fmt.Errorf("routines: schedule %q resolves to %v; minimum is %v", trimmed, d, MinSchedule)
@@ -365,16 +304,8 @@ func aliasInterval(s string) (time.Duration, bool) {
 	return 0, false
 }
 
-// Next returns the next fire time strictly after `after`. For
-// @every-class schedules this is simply after + Every. For
-// cron schedules it finds the next time all five fields match.
-// The strictly-after semantics matter when callers loop forward
-// after a fire: passing the just-fired moment in and getting
-// the next slot back, never the same one again.
-//
-// An uninitialised Schedule (Every <= 0, Cron == nil) returns
-// the zero time; callers shouldn't reach Next on an unparsed
-// Schedule but the guard avoids panicking on misuse.
+// Strictly after `after`, so a just-fired slot is never returned again; an
+// unparsed Schedule returns the zero time.
 func (s Schedule) Next(after time.Time) time.Time {
 	if s.Cron != nil {
 		return s.Cron.Next(after)
@@ -390,11 +321,8 @@ func (s Schedule) Next(after time.Time) time.Time {
 // after JSON load".
 func (s Schedule) IsZero() bool { return s.Every <= 0 && s.Cron == nil && s.Raw == "" }
 
-// Next returns the next time strictly after `after` when all
-// five fields of this expression match. Uses a minute-by-minute
-// forward scan capped at ~4 years (safety bound — a valid
-// expression will match far sooner). Returns zero time on nil
-// receiver (defensive guard).
+// Scans minute by minute, capped at about 4 years; returns the zero time on a
+// nil receiver.
 func (c *CronExpr) Next(after time.Time) time.Time {
 	if c == nil {
 		return time.Time{}

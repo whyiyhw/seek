@@ -1,10 +1,9 @@
 package main
 
-// Tests for cmd/seek's document-resolver wiring (feature-deepseek-app-api
-// F4). The interesting failure lives in the seam, not in pkg/deepseek: a
-// nil *deepseek.Client stored into the deepseek.FileUploader interface is
-// a NON-nil interface holding a nil pointer, so the resolver's own
-// "no upload path" guard would not fire and an upload call would panic.
+// The interesting failure lives in the seam, not in pkg/deepseek: a nil
+// *deepseek.Client stored into the deepseek.FileUploader interface is a
+// NON-nil interface holding a nil pointer, so the resolver's own "no upload
+// path" guard would not fire and an upload call would panic.
 
 import (
 	"context"
@@ -45,10 +44,6 @@ func TestFileResolver_NilClientDegradesNotPanics(t *testing.T) {
 	}
 }
 
-// TestFileAssetsLoader_RoundTrip: the FileLoader half is a real read of
-// the project asset store (assets.LoadDoc) — store a document with the
-// submit-time writer, then load it back through the loader the resolver
-// is built with.
 func TestFileAssetsLoader_RoundTrip(t *testing.T) {
 	t.Setenv("SEEK_HOME", t.TempDir())
 	project := t.TempDir()

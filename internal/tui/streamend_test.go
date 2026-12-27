@@ -5,23 +5,9 @@ import (
 	"testing"
 )
 
-// Tests in this file pin the textarea-hijack guards in handleStreamEnd
-// (the v0.3.x review's sweep finding 2). Without these guards, Esc
-// during a stream while the user is in setup-key-entry or
-// review-branch-entry mode would shove the previous chat prompt into
-// the API-key / branch-name field — silent data leak.
-//
-// The guard at update_agent.go:71 ANDs `!m.setupKeyEntry &&
-// !m.reviewBranchEntry`. Each subtest below removes one of those
-// flags and checks the textarea STAYS empty.
+// Without the guards, Esc during a stream in setup-key or branch entry puts
+// the previous chat prompt into the API-key or branch field.
 
-// TestHandleStreamEnd_DoesNotHijackSetupKeyEntry pins:
-// User opens /setup, picks a provider, lands in key-entry mode. A
-// previous stream's streamEndMsg fires (or they Esc-cancel a still-
-// running one). The textarea is empty (they haven't typed the key
-// yet) and promptHistory has one prior entry. The restore branch
-// MUST NOT fire — typing a chat prompt and pressing Enter would
-// save it as an API key.
 func TestHandleStreamEnd_DoesNotHijackSetupKeyEntry(t *testing.T) {
 	t.Parallel()
 
@@ -46,10 +32,6 @@ func TestHandleStreamEnd_DoesNotHijackSetupKeyEntry(t *testing.T) {
 	}
 }
 
-// TestHandleStreamEnd_DoesNotHijackBranchEntry is the mirror for
-// reviewBranchEntry mode. User picks "Type a branch name…" in the
-// /review picker, lands here. Stream cancel must not stuff the
-// previous chat prompt into the branch-name field.
 func TestHandleStreamEnd_DoesNotHijackBranchEntry(t *testing.T) {
 	t.Parallel()
 
@@ -72,13 +54,6 @@ func TestHandleStreamEnd_DoesNotHijackBranchEntry(t *testing.T) {
 	}
 }
 
-// TestHandleStreamEnd_RestoresWhenNotInModal is the positive control:
-// the restore-prior-prompt behaviour is REAL and useful when the user
-// is genuinely back at the chat textarea (no modal). Esc cancel →
-// previous prompt lands back in the input so they can edit and re-send.
-// Without this control, the hijack guards above could be over-eager
-// (defaulting to "never restore") and silently regress the UX
-// affordance.
 func TestHandleStreamEnd_RestoresWhenNotInModal(t *testing.T) {
 	t.Parallel()
 
@@ -98,10 +73,6 @@ func TestHandleStreamEnd_RestoresWhenNotInModal(t *testing.T) {
 	}
 }
 
-// TestHandleStreamEnd_NoRestoreOnNaturalCompletion checks the other
-// half of the restore predicate: natural stream end (no userCanceled)
-// must NOT restore the prior prompt. The user didn't ask to cancel;
-// repopulating the textarea would surprise them mid-typing.
 func TestHandleStreamEnd_NoRestoreOnNaturalCompletion(t *testing.T) {
 	t.Parallel()
 
@@ -120,10 +91,6 @@ func TestHandleStreamEnd_NoRestoreOnNaturalCompletion(t *testing.T) {
 	}
 }
 
-// TestHandleStreamEnd_ClearsStreamingFlags is the structural
-// invariant test: after streamEndMsg, all stream-related flags
-// must be clean. Otherwise a subsequent /clear sees m.streaming=true
-// and (correctly) refuses to run.
 func TestHandleStreamEnd_ClearsStreamingFlags(t *testing.T) {
 	t.Parallel()
 
@@ -147,18 +114,8 @@ func TestHandleStreamEnd_ClearsStreamingFlags(t *testing.T) {
 	}
 }
 
-// --- Paste-fold marker resolution in modal Enter paths ----------------
-
-// TestEnter_ResolvesPasteMarkerInBranchEntry pins the sweep finding:
-// paste-fold marker must be substituted with the real pasted content
-// before reviewBranchEntry's Enter reads m.input.Value(). The original
-// fix lives in update_key.go's reviewBranchEntry Enter handler — these
-// tests pin that it actually runs and substitutes correctly.
-//
-// Pasting a multi-line URL while typing a branch name produces the
-// marker text "📋 pasted N lines — press Enter to send" in the
-// textarea. Without the substitution, Enter would submit that marker
-// as the literal branch name.
+// The paste-fold marker must be substituted before reviewBranchEntry's Enter
+// reads the input, or the marker is submitted as the branch name.
 func TestEnter_ResolvesPasteMarkerInBranchEntry(t *testing.T) {
 	t.Parallel()
 

@@ -1,12 +1,5 @@
 package subagent
 
-// Follower tests (W3.2): the incremental tail-follow over a hand-made
-// subagents.jsonl — end-anchor (no history replay), appended-event
-// pushes with folded rows, the missing-then-created index, partial
-// trailing lines, non-panel kinds, truncation re-fold, and the fold
-// rules that must hold incrementally (duplicate started, orphan
-// terminal).
-
 import (
 	"os"
 	"path/filepath"
@@ -59,10 +52,6 @@ const (
 	doneBG      = `{"event":"completed","sub_sid":"bg-1","ts":"2026-01-02T09:40:00Z","tokens":{"prompt":50,"completion":10,"cache_hit":0}}`
 )
 
-// TestFollower_AnchorAtEnd: NewFollower anchors at the file's current
-// end — pre-existing events never replay (the panel's snapshot comes
-// from ListProject); appended events push exactly once, with the
-// folded row carrying the terminal fields.
 func TestFollower_AnchorAtEnd(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "subagents.jsonl")
 	writeIndex(t, path, startedSync, doneSync)

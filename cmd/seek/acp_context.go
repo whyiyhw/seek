@@ -1,40 +1,8 @@
 package main
 
-// acp_context.go — the context-length select on the ACP lane.
-//
-// DeepSeek V4.1 Flash's 1M window is not free: quality and cost are best
-// at High effort with the working context capped near 300K (the 1214
-// finding). The TUI never had a knob for it; on ACP this file adds one:
-// a `configOptions` select (id "context", category "context") that caps
-// THIS session's effective context window. Paseo's plugin ACP adapter
-// serves any non-model / non-thought_level / non-mode select as a
-// composer control (settings), so this option shows up next to the
-// thinking picker.
-//
-// What a cap changes:
-//   - the auto-compact trigger (turn-end maybeAutoCompact + mid-turn
-//     MidTurnCompact) is clamped to the cap: min(configured, cap). A
-//     session whose auto-compact is disabled stays uncompacted — the
-//     meter still reports against the cap;
-//   - the usage_update meter (size / percent / severity) is measured
-//     against the effective window = min(budget.Limit(model), cap).
-//
-// What it never changes: the request itself. DeepSeek's API has no
-// context-length parameter, so the cap is a client-side budget — messages,
-// system prompt, tool schemas and params stay byte-identical to the
-// uncapped session (prefix cache intact).
-//
-// Values are presets (ACP's select is an enumeration):
-//
-//	default — the model's own window (budget.Limit)
-//	300k    — 300 000 tokens (the High + 300K optimum)
-//
-// Per session, persisted in the transcript header as context_budget (the
-// select id; additive like Effort, schema stays 3). "" on disk is a
-// transcript written before the select existed: it loads at the process
-// default (SEEK_ACP_CONTEXT, else "default") — the same rule Effort
-// follows. "default" is written explicitly so "the user picked the model
-// window" survives a process whose env default is 300k.
+// Context-length select: a client-side cap on the auto-compact trigger and
+// usage meter only. DeepSeek has no such parameter, so request bytes must
+// match the uncapped session (prefix cache).
 
 import (
 	"fmt"
@@ -45,7 +13,6 @@ import (
 	"github.com/whyiyhw/seek/internal/budget"
 )
 
-// acpContextConfigID is the configId of the context-length select.
 const acpContextConfigID = "context"
 
 // acpContextEnvVar sets the ACP lane's starting context budget for every
@@ -218,9 +185,7 @@ func (b *acpBackend) currentSession() *acpSession {
 	return nil
 }
 
-// setContext applies a context-length pick to st (between turns — the
-// transport rejects set_config_option while any prompt is in flight). The
-// installed session's mid-turn compaction is re-armed with the new cap; a
+// The installed session's mid-turn compaction is re-armed with the new cap; a
 // backgrounded session's cap is armed by activate at its next turn.
 func (b *acpBackend) setContext(st *acpSession, installed bool, value string) (acp.SetConfigOptionResult, error) {
 	if _, ok := acpContextFromValue(value); !ok {

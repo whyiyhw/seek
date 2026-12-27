@@ -7,11 +7,6 @@ import (
 	"time"
 )
 
-// fakeFrontend is the M1 stand-in for a real channel adapter: it
-// pushes canned Inbounds through Run and records Sends. The M2/M3
-// plane-core tests reuse this shape — a fake that satisfies the port
-// with zero SDK is itself evidence the port is frontend-agnostic
-// (PRD §6). The compile-time assertion below pins the contract.
 type fakeFrontend struct {
 	name     string
 	inbounds []Inbound // pushed by Run, in order
@@ -60,10 +55,6 @@ func (f *fakeFrontend) sends() []Reply {
 	return append([]Reply(nil), f.sent...)
 }
 
-// TestFrontend_PortContract exercises the port the way the plane will:
-// Run fans inbounds into the shared channel, the plane answers via
-// Send, the fake records it. No SDK anywhere — frontend-agnosticism
-// made executable.
 func TestFrontend_PortContract(t *testing.T) {
 	fe := &fakeFrontend{name: "fake", inbounds: []Inbound{
 		{Conv: NewConvID("fake", "c1"), Text: "hello", DirectAt: true, EventID: "e1"},

@@ -1,23 +1,5 @@
 package controlplane
 
-// W5 card c_n37tnr, child-half acceptance (feature-web-frontend.md
-// §13.1's c_n37tnr row): the approval round-trip from the browser's
-// click all the way into the subprocess's stdin, plus the two cleanup
-// paths. Four things are pinned here:
-//
-//	① argv: an ExecRequest with Approval set spawns the child with
-//	   --approval-stdin; without it the child's argv keeps its exact
-//	   pre-W5 shape (fake/feishu paths unchanged).
-//	② delivery: the decision the router receives is written to the
-//	   child's stdin as one JSON line keyed by req_id — the stub echoes
-//	   it back, so "the subprocess really got it" is asserted from the
-//	   child's own output, not from the plane's bookkeeping.
-//	③ ordering: the delivery handle is registered BEFORE the request is
-//	   emitted (a card must never be visible without a live sink).
-//	④ cleanup: an attempt that ends with a card still pending withdraws
-//	   it (router Cancel), and the end-to-end web test proves the browser
-//	   sees the `cancelled` frame and loses the prompt.
-
 import (
 	"context"
 	"encoding/json"
@@ -67,10 +49,6 @@ func (r *recordingRouter) decide(t *testing.T, reqID, decision string) {
 	d(decision)
 }
 
-// TestExecutor_ApprovalStdinRoundTrip is acceptance ①②③: the child's
-// argv grows the flag, the request is routed before it is emitted, and
-// a decision reaches the child's stdin keyed by req_id — proved by the
-// stub echoing the line it read.
 func TestExecutor_ApprovalStdinRoundTrip(t *testing.T) {
 	ex, dir := newStubExecutor(t, nil)
 	t.Setenv("CP_STUB_MODE", "approval_roundtrip")
@@ -181,10 +159,6 @@ func TestExecutor_NoApprovalKeepsArgv(t *testing.T) {
 	}
 }
 
-// TestExecutor_ApprovalDecisionAfterExitIsDropped: a decision that
-// arrives after the attempt settled must not panic or block — the pipe
-// is closed and the writer turns into a no-op (the browser clicking a
-// card whose run just died is a normal race, not an error).
 func TestExecutor_ApprovalDecisionAfterExitIsDropped(t *testing.T) {
 	ex, _ := newStubExecutor(t, nil)
 	t.Setenv("CP_STUB_MODE", "approval_leftover")

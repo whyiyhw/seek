@@ -1,13 +1,5 @@
 package agent
 
-// compact_reinject_test.go — acceptance ③ of card c_e4th3j: end-to-end
-// against a fake backend. A /compact resets the agent onto the bootstrap
-// pair, and the very next turn's request must carry BOTH the system
-// prompt (Reset re-prepends it) and the deterministic rule block on the
-// bootstrap ack — while the system-prompt prefix bytes stay identical to
-// the pre-compaction request, which is what keeps the prefix cache
-// segment reusable across the reset.
-
 import (
 	"bytes"
 	"context"
@@ -50,8 +42,6 @@ func newReinjectBackend(t *testing.T) *reinjectBackend {
 	return b
 }
 
-// requests returns each recorded request's messages, decoded from the raw
-// body; and the raw JSON of each request's FIRST message.
 func (b *reinjectBackend) requests(t *testing.T) (msgs [][]deepseek.Message, firstRaw []json.RawMessage) {
 	t.Helper()
 	b.mu.Lock()
@@ -122,7 +112,6 @@ func TestCompact_NextTurnCarriesSystemPromptAndRuleBlock(t *testing.T) {
 		t.Fatalf("ForkSnapshot: %v", err)
 	}
 
-	// The compacted history in memory: system + bootstrap pair.
 	inMemory := ag.Messages()
 	if len(inMemory) != 3 {
 		t.Fatalf("compacted history = %d messages, want [system, bootstrap pair]", len(inMemory))
@@ -158,11 +147,8 @@ func TestCompact_NextTurnCarriesSystemPromptAndRuleBlock(t *testing.T) {
 		t.Fatalf("post-compaction request carries no rule block: %+v", after)
 	}
 
-	// Prefix stability: the system-prompt segment is byte-identical across
-	// the reset — its content is unchanged, so the encoded message object
-	// must be too. A block that had touched the system prompt, or anything
-	// that made the encoder emit different bytes for it, would break the
-	// prefix cache from the first request after every compaction.
+	// The system-prompt message must stay byte-identical across the reset, or
+	// every compaction breaks the prefix cache.
 	if len(firstRaw) != 2 || firstRaw[0] == nil || firstRaw[1] == nil {
 		t.Fatalf("missing first-message snapshots: %d", len(firstRaw))
 	}
@@ -172,10 +158,8 @@ func TestCompact_NextTurnCarriesSystemPromptAndRuleBlock(t *testing.T) {
 	}
 }
 
-// The rule block restates workflowReminder, which is the same instruction
-// in the steady state. Two copies of one rule drift silently — this guard
-// is the reason the pair can be two strings rather than one: a reword of
-// either fails here, in the package that owns the original.
+// Guards against the rule block and workflowReminder, two copies of one rule,
+// drifting apart.
 func TestReinjectBlock_RestatesWorkflowReminder(t *testing.T) {
 	line := strings.TrimSpace(workflowReminder)
 	if !strings.Contains(compact.ReinjectBlock, line) {

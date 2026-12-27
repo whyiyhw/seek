@@ -1,8 +1,6 @@
 // Package imgfit makes an image file fit to be shown to a vision model:
-// magic-byte sniffing, a header-only size gate, a deterministic box
-// downscale and re-encoding under a byte cap (docs/prd/feature-read-vision.md
-// §7). Stdlib only, pure functions — the read tool decides when to call it,
-// pkg/agent decides whether the result is attached.
+// magic-byte sniffing, a header-only size gate, a deterministic box downscale
+// and re-encoding under a byte cap (docs/prd/feature-read-vision.md §7).
 //
 // Every limit is applied here, at write time, before an image can enter
 // history: an image that does not fit never reaches the transcript, so no
@@ -98,15 +96,9 @@ func WebPSize(b []byte) (w, h int, ok bool) {
 	return 0, 0, false
 }
 
-// Fit validates data and returns it in a form a vision model can take.
-// PNG/JPEG that already fit pass through byte-for-byte (after a full
-// decode proves them sound — a corrupt image in history would fail
-// every later request); larger ones are box-downscaled and re-encoded
-// (PNG stays PNG unless that exceeds MaxBytes, then JPEG q=85; JPEG
-// re-encodes at q=90). GIF keeps its first frame, as PNG. WebP cannot
-// be decoded with the stdlib: it passes through when its RIFF header is
-// sound and it is under MaxBytes, else it is refused. Same input, same
-// bytes out.
+// Fit returns data in a form a vision model accepts: PNG/JPEG that fit pass
+// byte-for-byte after a full decode (a corrupt image in history would fail
+// every later request). Same input, same bytes out.
 func Fit(ctx context.Context, data []byte, lim Limits) (Image, error) {
 	if int64(len(data)) > lim.MaxFileBytes {
 		return Image{}, refuse("image file over %d MiB", lim.MaxFileBytes>>20)
@@ -196,10 +188,6 @@ func scaled(w, h, edge int) (int, int) {
 	return max(1, (w*edge+h/2)/h), edge
 }
 
-// boxDownscale averages every source pixel into the destination pixel
-// whose box covers it (area average over integer box bounds), in
-// premultiplied 16-bit space. The stdlib has no scaler; this one is
-// O(source pixels) and deterministic. ctx is checked every 64 rows.
 func boxDownscale(ctx context.Context, src image.Image, dw, dh int) (image.Image, error) {
 	b := src.Bounds()
 	sw, sh := b.Dx(), b.Dy()

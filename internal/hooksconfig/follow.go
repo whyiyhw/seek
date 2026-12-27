@@ -1,18 +1,8 @@
 package hooksconfig
 
-// Incremental tail-follow of the global audit JSONL (W5 c_xz2bey, the
-// web /events `hooks` topic's source — inspect-rpc §6 #6/#7 closed).
-// The writers are seek child processes in OTHER processes, so the
-// follow is stat+read polling at the caller's cadence — the same shape
-// as internal/subagent's Follower, minus the fold: an audit row IS the
-// wire format (§3.6), so a push is the file line verbatim, never a
-// re-shaped envelope.
-//
-// Corrupt-line rule mirrors ReadAuditLog's: a complete line that fails
-// to unmarshal into AuditEntry is consumed but never pushed (skipping
-// without consuming would re-scan it on every poll forever). A trailing
-// partial line stays for the next poll — the writer's append completes
-// it.
+// Writers are other processes, so this polls. A corrupt complete line is
+// consumed but not pushed (else it is rescanned forever); a trailing partial
+// line waits for the next poll.
 
 import (
 	"bufio"
@@ -29,12 +19,8 @@ type AuditFollower struct {
 	offset int64
 }
 
-// NewAuditFollower anchors at path's current END: the first Poll
-// surfaces only lines appended after this call. History comes from
-// hooks/audit/tail (W4.6) — subscribe first, then fetch the snapshot,
-// and pushes patch it; lines already in the file never replay. A
-// missing file anchors at 0: its later creation is the first followable
-// append (NewAuditLog creates it empty, so still no history replay).
+// NewAuditFollower anchors at path's current end, so existing lines never
+// replay; a missing file anchors at 0.
 func NewAuditFollower(path string) *AuditFollower {
 	fo := &AuditFollower{path: path}
 	if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() {
@@ -43,15 +29,8 @@ func NewAuditFollower(path string) *AuditFollower {
 	return fo
 }
 
-// Poll reads the complete lines appended since the last call and
-// returns them verbatim (newline stripped), oldest first, corrupt ones
-// skipped-and-consumed. Best-effort by design: a missing file, a
-// transient open/stat failure yields no lines and consumes nothing —
-// the next Poll re-reads from the same offset, so liveness never loses
-// data. A file that shrank (rewritten — never expected of an
-// append-only log) re-anchors at 0; the re-read re-pushes whatever the
-// new file holds, and clients dedupe (the audit row has no unique id
-// beyond its own bytes).
+// Poll returns new complete lines. An open/stat failure consumes nothing; a
+// shrunk file is re-read from 0 and clients dedupe.
 func (fo *AuditFollower) Poll() []string {
 	f, err := os.Open(fo.path)
 	if err != nil {

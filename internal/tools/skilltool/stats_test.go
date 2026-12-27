@@ -114,7 +114,6 @@ func TestStats_NilStatsOrEnvDisablesRecording(t *testing.T) {
 	// the nil guard.
 	set := newSet(t, &skill.Skill{Name: "alpha", Description: "a", Body: "x", Source: "y"})
 
-	// Pure-old path.
 	tool := New(set)
 	if _, err := tool.Execute(context.Background(), json.RawMessage(`{"name":"alpha"}`)); err != nil {
 		t.Fatal(err)

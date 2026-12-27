@@ -1,8 +1,4 @@
-// Package listdir implements the `list_dir` tool. It closes the gap
-// where the LLM previously tried `read` on a directory (errors out) and
-// then fell back to `bash ls` (gated by --yolo, refused). With list_dir
-// the model has a first-class way to inspect directory contents
-// without bash.
+// Package listdir implements the `list_dir` tool.
 package listdir
 
 import (
@@ -99,26 +95,15 @@ func (t Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 	if truncated {
 		out.WriteString(fmt.Sprintf("\n… truncated after %d entries — re-call with a narrower path\n", maxEntries))
 	}
-	// A default-depth listing stops at the top level, so a recursive
-	// question ("how many .go files under X", "which is smallest") is
-	// NOT answered — and nothing in the output says the rest of the
-	// tree is one cheap re-call away, so the model's visible recovery
-	// path is `bash find | wc`. Name the dedicated recovery in-band,
-	// same idiom as the truncation notice above (eval bash-overreach
-	// red-green alternation, 2026-11; description already promises
-	// "one call answers count-questions about a tree" — only true when
-	// depth covers the tree, so the default-depth output owes the model
-	// that pointer).
+	// Default depth does not answer recursive count or size questions; say so
+	// in-band, or the model falls back to `bash find | wc`.
 	if a.Depth == 1 && rootDirs > 0 {
 		out.WriteString(fmt.Sprintf("\n… %d subdirectories not expanded at depth=1 — re-call with depth=2 (max 3) to list their entries and sizes\n", rootDirs))
 	}
 	return out.String(), nil
 }
 
-// walk recursively lists entries up to the requested depth. It writes
-// indent-prefixed lines so the model can read the structure at a
-// glance. We stop early once the global entry cap is hit. Returns the
-// number of DIRECTORY entries it listed at this level (feeds the
+// Returns the number of DIRECTORY entries it listed at this level (feeds the
 // default-depth expansion hint in Execute).
 func walk(dir, indent string, depthLeft int, showHidden bool, out *strings.Builder, count *int, truncated *bool) (int, error) {
 	if depthLeft <= 0 || *truncated {

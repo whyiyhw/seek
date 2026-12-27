@@ -14,11 +14,7 @@ import (
 	"github.com/whyiyhw/seek/pkg/retry"
 )
 
-// fakeSSE serves a canned SSE stream so we can exercise the parser without a
-// real DeepSeek key. The payload mimics the wire format DeepSeek emits.
-// fastStreamPolicy is retry.Default with millisecond waits: the attempt
-// CEILING is production's, the wall clock is not. Tests that deliberately
-// exhaust the ladder would otherwise spend seconds asleep.
+// Production's attempt ceiling with millisecond waits.
 func fastStreamPolicy() retry.Policy {
 	p := retry.Default
 	p.Base = time.Millisecond
@@ -140,11 +136,6 @@ func TestChatStream_ReasoningDelta(t *testing.T) {
 
 func TestStripReasoningContent(t *testing.T) {
 	t.Parallel()
-	// V4 thinking-mode contract (api-docs.deepseek.com/guides/thinking_mode):
-	//  - assistant w/o tool_calls → reasoning_content can be stripped
-	//  - assistant w/  tool_calls → reasoning_content MUST be preserved
-	//    (replaying without it returns 400 from the API)
-	//  - user / tool / system → reasoning_content N/A, no behaviour change
 	in := []Message{
 		{Role: RoleUser, Content: "q"},
 		{Role: RoleAssistant, Content: "a", ReasoningContent: "because..."},
@@ -156,7 +147,6 @@ func TestStripReasoningContent(t *testing.T) {
 	}
 	out := StripReasoningContent(in)
 
-	// [1] assistant w/o tool_calls: stripped
 	if out[1].ReasoningContent != "" {
 		t.Errorf("[1] assistant w/o tool_calls: ReasoningContent should be stripped, got %q", out[1].ReasoningContent)
 	}
@@ -164,7 +154,6 @@ func TestStripReasoningContent(t *testing.T) {
 	if out[2].ReasoningContent != "planning a tool call" {
 		t.Errorf("[2] assistant w/ tool_calls: ReasoningContent MUST be preserved per V4 API contract, got %q", out[2].ReasoningContent)
 	}
-	// [4] another assistant w/o tool_calls: stripped
 	if out[4].ReasoningContent != "" {
 		t.Errorf("[4] final assistant w/o tool_calls: ReasoningContent should be stripped, got %q", out[4].ReasoningContent)
 	}
@@ -181,11 +170,8 @@ func TestShouldEnableThinking(t *testing.T) {
 		model string
 		want  bool
 	}{
-		// V4.1 ships with thinking as the server default; seek sends
-		// the flag explicitly rather than leaning on that undocumented
-		// default (pitfall: suggested-reply once burned its whole
-		// max_tokens budget on reasoning because of exactly that
-		// default).
+		// seek sends the thinking flag explicitly rather than relying on the
+		// undocumented server default.
 		{ModelV41Flash, true},
 		// Retired ids (server-routed to V4.1 Flash) and custom names
 		// are plain unknowns — the field is omitted.
@@ -258,10 +244,6 @@ func TestChat_MissingKey(t *testing.T) {
 	}
 }
 
-// TestChat_RetryOn500 verifies the non-streaming Chat path retries a
-// transient 5xx once and recovers — the same policy ChatStream has, now
-// shared via retryCall. Without retry the first 500 would surface as a
-// hard failure (this is the path Summarise uses).
 func TestChat_RetryOn500(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
@@ -371,11 +353,6 @@ func drainStream(t *testing.T, ch <-chan StreamEvent) (text, finish string) {
 	return text, finish
 }
 
-// TestChatStream_RetryOn500 verifies that an HTTP 500 from DeepSeek is
-// transparently retried once. This is the canonical case the retry was
-// added for — an `internal_error: Internal Server Error` from the
-// initial request would otherwise bubble up as a hard failure to the
-// agent layer and force the user to manually re-send.
 func TestChatStream_RetryOn500(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
@@ -412,12 +389,6 @@ func TestChatStream_RetryOn500(t *testing.T) {
 	}
 }
 
-// TestChatStream_RetryOnEmptyBody covers the second retry trigger: the
-// HTTP response is 200 but the SSE body closes without producing any
-// delta. This is what happens when DeepSeek's upstream closes the
-// connection mid-thinking — the stream is technically clean, but the
-// caller would otherwise see an empty assistant turn (which then trips
-// the agent's empty-response guard).
 func TestChatStream_RetryOnEmptyBody(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
@@ -454,11 +425,6 @@ func TestChatStream_RetryOnEmptyBody(t *testing.T) {
 	}
 }
 
-// TestChatStream_RetryBudgetCapped pins the "ladder, not infinite"
-// invariant. If the upstream is genuinely down, surface the error rather
-// than burning tokens (and the user's time) on an infinite loop. The
-// ceiling is retry.Default's attempt count (card c_46gjsq raised it from
-// two, because one gateway hiccup used to be fatal).
 func TestChatStream_RetryBudgetCapped(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
@@ -488,12 +454,6 @@ func TestChatStream_RetryBudgetCapped(t *testing.T) {
 	}
 }
 
-// TestChatStream_TransportEOFAnnotated pins the real-world case that
-// motivated the annotation: the connection is closed before any response
-// (upstream EOF, proxy kill, network blip). The transport error walks the
-// ladder; when every attempt dies the surfaced error must say how many
-// were made, so "this retried and still failed" is visible instead of
-// looking like a naive single-shot failure.
 func TestChatStream_TransportEOFAnnotated(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
@@ -532,12 +492,6 @@ func TestChatStream_TransportEOFAnnotated(t *testing.T) {
 	}
 }
 
-// TestChatStream_SharedBudgetAcrossPhases is the regression test for the
-// nested-budget bug: the SSE read phase used to get its OWN one-retry
-// budget inside the open phase's, so the real wire ceiling was attempts²
-// while the "(after N attempts)" annotation counted one phase. Here
-// attempt 1 dies before a status line (open, Fast) and every later attempt
-// returns a clean empty body (read, Empty). One pool: 2 POSTs.
 func TestChatStream_SharedBudgetAcrossPhases(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
@@ -603,17 +557,6 @@ func TestChatStream_EmptyBodyCapped(t *testing.T) {
 	}
 }
 
-// TestChatStream_NoRetryAfterEmit is the load-bearing safety property:
-// once any delta has reached the caller, the partial state is committed
-// to whatever rendered it (TUI viewport, session history, accumulating
-// tool_call args). A retry at this point would duplicate or contradict
-// content the user has already seen.
-//
-// The fixture emits a valid delta first, then a malformed JSON chunk.
-// With retry, the test would observe two emits of "ok"; without, it
-// observes one emit plus a decode_error finish reason — matching the
-// pre-retry behaviour relied on by agent_test.go:TestAgent_DecodeError
-// MidStream_DropsTurn.
 func TestChatStream_NoRetryAfterEmit(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
@@ -652,10 +595,6 @@ func TestChatStream_NoRetryAfterEmit(t *testing.T) {
 	}
 }
 
-// TestChatStream_4xxNoRetry: 4xx codes are configuration / auth / quota
-// errors, not transients. Retrying just delays the inevitable. Pin
-// behaviour so a future change to retry policy doesn't accidentally
-// widen the trigger.
 func TestChatStream_4xxNoRetry(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32

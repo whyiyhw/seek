@@ -35,11 +35,6 @@ func TestCreate_HappyPath_UserDir(t *testing.T) {
 }
 
 func TestCreate_GeneratesLoadableSkill(t *testing.T) {
-	// PRD v2 §7 #13: a freshly scaffolded skill must parse cleanly
-	// through the loader on the first try. Regression catch for the
-	// frontmatter template — if it ever loses `name` or `description`
-	// the loader rejects it, and the create flow shouldn't ship a
-	// product the loader refuses.
 	userDir := t.TempDir()
 	_, err := Create(CreateOptions{
 		Name:        "loadable",
@@ -94,7 +89,6 @@ func TestCreate_RefusesExistingTarget(t *testing.T) {
 	if !strings.Contains(err.Error(), "exists") && !strings.Contains(err.Error(), "already") {
 		t.Errorf("err = %v, want exists/already", err)
 	}
-	// Marker file untouched.
 	data, _ := os.ReadFile(marker)
 	if string(data) != "original" {
 		t.Errorf("create overwrote existing dir; marker content=%q", data)
@@ -186,26 +180,13 @@ func TestCreate_ProjectMode(t *testing.T) {
 }
 
 func TestCreate_PartialFailureRollsBack(t *testing.T) {
-	// If any of the per-file writes fails, the partially-written
-	// target dir must be removed so a retry isn't blocked by
-	// "already exists". Simulate by making the parent read-only
-	// AFTER the target mkdir succeeds — references/.gitkeep
-	// would then fail and trigger the rollback.
-	//
-	// On macOS/Linux: parent rwxr-xr-x → target writable → first
-	// file write (SKILL.md) ok. Then we chmod target to read-only
-	// before references mkdir. Skip on systems where chmod is a
-	// no-op (Windows; not in test matrix today but cheap to guard).
+	// Skipped on Windows, where chmod is a no-op.
 	userDir := t.TempDir()
 	if os.Getuid() == 0 {
 		t.Skip("running as root — permission-bit tricks won't trigger")
 	}
-	// Can't easily inject between SKILL.md and references mkdir via
-	// public API; the rollback path is exercised by the existing
-	// "RefusesExistingTarget" test which proves we don't clobber.
-	// This test stays as documentation: full rollback unit-testing
-	// would need a writer-injection seam we deliberately haven't
-	// added (extra surface for marginal value).
+	// The rollback path itself is not tested: there is no writer-injection
+	// seam.
 	_, err := Create(CreateOptions{
 		Name:        "smoke",
 		Description: "x",

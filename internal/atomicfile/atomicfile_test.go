@@ -39,11 +39,6 @@ func assertParses(t *testing.T, path string) {
 	}
 }
 
-// watch reads path in a loop until stop closes and reports how many
-// snapshots failed to parse. Every published version must parse — a
-// fixed shared temp fails this within milliseconds (shorter writer
-// over longer leaves the longer one's tail behind). On Windows the
-// tight read loop also contends with every rename — the retry path.
 func watch(path string, stop <-chan struct{}) <-chan int {
 	out := make(chan int, 1)
 	go func() {

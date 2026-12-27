@@ -1,23 +1,15 @@
 package controlplane
 
-// Static-asset pipeline for the web frontend (W1.5, card c_ph2zax,
-// feature-web-frontend §4.2/§4.3/§5.5): the Content-Security-Policy
-// header and the runtime gzip handler. The page stays ONE embedded
-// file (webfrontend.html — the §4.3 rule: split into static/ only when
-// it bloats), which is why the policy is NOT the bare
-// `default-src 'self'` of §5.5's wording: a single-file page carries
-// its script and CSS inline, and 'self' alone blocks both. The
-// standard reconciliation is hash pinning — script-src/style-src carry
-// the sha256 of each inline block, derived once at startup from the
-// SAME embedded bytes that get served. Anything that is not the
-// shipped script (injected markup, eval, a page hand-edited inside a
-// repacked binary) fails closed — the same defense §5.5's "no inline
-// script/eval" was after, without a build chain or a second file.
-//
-// gzip is §4.2's answer to "no esbuild minify": the wire size of the
-// page comes down at RUNTIME (stdlib compress/gzip), so the build
-// chain stays empty. Both live here, ahead of the static/ split, so
-// the split inherits them without rewiring.
+// The page stays ONE embedded file (webfrontend.html — the §4.3 rule: split
+// into static/ only when it bloats), which is why the policy is NOT the bare
+// `default-src 'self'` of §5.5's wording: a single-file page carries its
+// script and CSS inline, and 'self' alone blocks both. The standard
+// reconciliation is hash pinning — script-src/style-src carry the sha256 of
+// each inline block, derived once at startup from the SAME embedded bytes that
+// get served. Anything that is not the shipped script (injected markup, eval,
+// a page hand-edited inside a repacked binary) fails closed — the same defense
+// §5.5's "no inline script/eval" was after, without a build chain or a second
+// file.
 
 import (
 	"compress/gzip"
@@ -29,8 +21,6 @@ import (
 	"strings"
 	"sync"
 )
-
-// ---- static/ assets (W5, card c_x2au4t) ----
 
 // webStatic holds the page's non-inline asset family. The markdown
 // renderer (static/markdown.js) is the FIRST resident — the static/
@@ -68,60 +58,37 @@ func (f *WebFrontend) handleStatic(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
-// ---- Content-Security-Policy ----
-
 var (
 	cspOnce sync.Once
 	cspVal  string
 )
 
-// One inline element per match; group 1 is the content BETWEEN the
-// tags, verbatim — CSP3 hashes the exact element content, no trimming
-// (a leading newline is part of it). Attributed tags (<script
-// type=...>) match too; the hash still covers content only.
+// One inline element per match; group 1 is the content BETWEEN the tags,
+// verbatim — CSP3 hashes the exact element content, no trimming (a leading
+// newline is part of it).
 //
-// Opening tags are LINE-ANCHORED. The page's tags all sit at column 0,
-// while prose that NAMES a tag ("<style>") in an HTML comment sits
-// mid-line — the anchor is what keeps a comment mention from opening a
-// phantom block. An unanchored styleBlockRE did exactly that (W5
-// c_ni7mzw): a comment above the real <style> said "解析到 <style> 时",
-// the match ran from that mention across </script> to the real
-// </style>, and the browser — which hashes the REAL block — refused
-// the stylesheet under the mismatched policy: every CSS var
-// unresolved, whole page unstyled. Go-side tests stayed green because
-// they re-derived expectations from the same broken regex; the pin
-// against this class is the strip-comments cross-check in
-// TestWeb_CSPHeader. Keep the column-0 convention in the HTML, or
-// widen the anchor consciously.
+// Opening tags are LINE-ANCHORED. An unanchored styleBlockRE did exactly that
+// (W5 c_ni7mzw): a comment above the real <style> said "解析到 <style> 时",
+// the match ran from that mention across </script> to the real </style>, and
+// the browser — which hashes the REAL block — refused the stylesheet under the
+// mismatched policy: every CSS var unresolved, whole page unstyled. Keep the
+// column-0 convention in the HTML, or widen the anchor consciously.
 //
-// Closing tags stay UNanchored on purpose: `<script src=…></script>`
-// closes on its own opening line, and an anchored `^</script>` would
-// make the lazy group swallow everything up to the NEXT line-initial
-// close tag (one phantom mega-block). Inside a real block an inline
-// `</script>`/`</style>` terminates it for the HTML parser too, so the
-// unanchored close matches browser semantics exactly.
+// Closing tags stay UNanchored on purpose: `<script src=…></script>` closes on
+// its own opening line, and an anchored `^</script>` would make the lazy group
+// swallow everything up to the NEXT line-initial close tag (one phantom
+// mega-block).
 var (
 	scriptBlockRE = regexp.MustCompile(`(?sm)^<script\b[^>]*>(.*?)</script>`)
 	styleBlockRE  = regexp.MustCompile(`(?sm)^<style\b[^>]*>(.*?)</style>`)
 )
 
-// webCSP derives the Content-Security-Policy from the embedded page,
-// once per process. Editing webfrontend.html cannot desync the policy
-// — the hashes re-derive from the same embed — so W2-page cards don't
-// maintain CSP by hand. Scope stays at the §5.5 baseline: default-src
-// 'self' (fetch/EventSource same-origin only) plus the two hash
-// directives the single-file shape needs. When the static/ split
-// lands, the blocks vanish and this collapses to default-src 'self'
-// on its own.
-//
-// img-src 'self' data: is the ONE widening (W5 attachment previews,
-// c_56yrcj): a pasted/dropped image is previewed from a FileReader
-// data: URL before it is uploaded, and `default-src 'self'` would block
-// that. data: is the narrower of the two candidates — blob: would let
-// page script mint arbitrary same-origin documents; a data: URL cannot
-// execute, it can only be an image the page itself read from the user's
-// file. Serving staged attachments back over HTTP was rejected: it would
-// add a file-read route for a preview we already hold in memory.
+// img-src 'self' data: is the ONE widening (W5 attachment previews, c_56yrcj):
+// a pasted/dropped image is previewed from a FileReader data: URL before it is
+// uploaded, and `default-src 'self'` would block that. data: is the narrower
+// of the two candidates — blob: would let page script mint arbitrary
+// same-origin documents; a data: URL cannot execute, it can only be an image
+// the page itself read from the user's file.
 func webCSP() string {
 	cspOnce.Do(func() {
 		p := "default-src 'self'"
@@ -141,10 +108,9 @@ func cspHashTokens(re *regexp.Regexp) []string {
 	var toks []string
 	for _, m := range re.FindAllSubmatchIndex(webPage, -1) {
 		content := webPage[m[2]:m[3]]
-		// Empty/whitespace content = an external <script src=…></script>
-		// shape (W5's /static/ assets) — CSP hashes pin INLINE content,
-		// an empty block needs no permission, and the src fetch rides
-		// 'self'. Hashing "" would pin a meaningless token.
+		// Empty/whitespace content = an external <script src=…></script> shape
+		// (W5's /static/ assets) — CSP hashes pin INLINE content, an empty
+		// block needs no permission, and the src fetch rides 'self'.
 		if len(strings.TrimSpace(string(content))) == 0 {
 			continue
 		}
@@ -154,18 +120,14 @@ func cspHashTokens(re *regexp.Regexp) []string {
 	return toks
 }
 
-// withCSP stamps the policy on every response — uniform and cheap,
-// and a future static/ split (extra same-origin assets) is covered
-// without touching route code. It is set BEFORE the handler runs so
-// WriteHeader picks it up on every path, error bodies included.
+// withCSP is set BEFORE the handler runs so WriteHeader picks it up on every path,
+// error bodies included.
 func withCSP(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", webCSP())
 		h.ServeHTTP(w, r)
 	})
 }
-
-// ---- gzip transport ----
 
 // gzipCompressible: the content types worth compressing.
 // text/event-stream is deliberately ABSENT: gzip buffers, and /events
@@ -180,10 +142,9 @@ var gzipCompressible = map[string]bool{
 	"application/json":       true,
 }
 
-// withGzip compresses textual responses for clients that ask
-// (Accept-Encoding: gzip). Single-user loopback audience: no writer
-// pool, no minimum-size buffer — a few bytes of gzip overhead on tiny
-// JSON bodies is noise next to keeping the wrapper flush-transparent.
+// Single-user loopback audience: no writer pool, no minimum-size buffer — a
+// few bytes of gzip overhead on tiny JSON bodies is noise next to keeping the
+// wrapper flush-transparent.
 func withGzip(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !acceptsGzip(r) || r.Method == http.MethodHead {
@@ -208,13 +169,11 @@ func acceptsGzip(r *http.Request) bool {
 }
 
 // gzipResponseWriter decides compression at header-write time: the
-// Content-Type is unknown until the handler sets it, so the first
-// WriteHeader (or implicit first Write) is the decision point. Until
-// then everything records; after, bytes stream either through a
-// gzip.Writer or byte-for-byte through the raw writer. The Flusher
-// interface must stay satisfied either way — /events asserts it
-// through this wrapper (http.ResponseWriter embedding alone would
-// hide it and every SSE response would 500).
+// Content-Type is unknown until the handler sets it, so the first WriteHeader
+// (or implicit first Write) is the decision point. The Flusher interface must
+// stay satisfied either way — /events asserts it through this wrapper
+// (http.ResponseWriter embedding alone would hide it and every SSE response
+// would 500).
 type gzipResponseWriter struct {
 	http.ResponseWriter
 	gz      *gzip.Writer // non-nil from the moment compression engaged

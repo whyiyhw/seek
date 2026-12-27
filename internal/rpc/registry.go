@@ -1,12 +1,9 @@
 package rpc
 
-// Transport-agnostic method registry + JSON-RPC 2.0 envelope types +
-// error model: feature-inspect-rpc §3.2/§3.5, absorbed by feature-web-
-// frontend P3 (its §3.3). This file is the single authority for
-// data-plane methods — hosted by the serve process POST /rpc
-// (internal/controlplane/webfrontend_rpc.go). The stdio Server keeps
-// its own frozen 3-method switch in server.go forever: the IDE line
-// was closed 2026-11-16 (ACP covers IDE drive; see the status header
+// This file is the single authority for data-plane methods — hosted by the
+// serve process POST /rpc (internal/controlplane/webfrontend_rpc.go). The
+// stdio Server keeps its own frozen 3-method switch in server.go forever: the
+// IDE line was closed 2026-11-16 (ACP covers IDE drive; see the status header
 // of docs/prd/archive/feature-inspect-rpc.md) — stdio never adopts this
 // registry and never grows its method set.
 
@@ -44,10 +41,8 @@ const (
 	CodeSubagentNotFound = -32006
 )
 
-// Error is the JSON-RPC error object. Method implementations return
-// *Error for coded failures; hosts report any other error as
-// CodeInternalError. Data is optional structured diagnostics (§3.5) —
-// paths, suggestions — for developer views, not the default panel.
+// Error is the JSON-RPC error object. Method implementations return *Error for
+// coded failures; hosts report any other error as CodeInternalError.
 type Error struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
@@ -56,7 +51,6 @@ type Error struct {
 
 func (e *Error) Error() string { return fmt.Sprintf("json-rpc %d: %s", e.Code, e.Message) }
 
-// Errorf builds a coded *Error.
 func Errorf(code int, format string, args ...any) *Error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
 }
@@ -72,11 +66,10 @@ func Errorf(code int, format string, args ...any) *Error {
 // the approval methods did.
 type Method func(ctx context.Context, params json.RawMessage) (any, error)
 
-// Registry holds the method dispatch table (inspect-rpc §3.2 shape).
-// Construct once at server start, Register during construction,
-// Dispatch after: safe for concurrent reads once the Register phase
-// ends — deliberately unguarded, matching the PRD contract. Register
-// after the first Dispatch is a wiring bug.
+// Construct once at server start, Register during construction, Dispatch
+// after: safe for concurrent reads once the Register phase ends — deliberately
+// unguarded, matching the PRD contract. Register after the first Dispatch is a
+// wiring bug.
 type Registry struct {
 	methods map[string]Method
 }

@@ -1,15 +1,5 @@
 package controlplane
 
-// Settings-panel tests (W5 card c_ni7mzw): the serve-side snapshot the
-// page's ⚙ panel renders, plus the about block's token short display.
-// These pin the read contract — what the method returns, that it never
-// leaks the token, and that a frontend with no snapshot says so instead
-// of inventing values. The WRITE half (settings/set, c_rek5gq) is
-// tested where it lives: internal/servecli/settings_write_test.go
-// (whitelist, validation, unknown-key preservation) plus the two
-// transport tests at the bottom of this file (injection contract and
-// route-level 403).
-
 import (
 	"encoding/json"
 	"errors"
@@ -154,11 +144,6 @@ func TestWeb_SettingsBadParams(t *testing.T) {
 	}
 }
 
-// settings/set (c_rek5gq): the method is transport + injection — a
-// frontend with no writer must say so rather than half-succeed, the
-// writer must get the params object verbatim, and a *rpc.Error from the
-// writer must survive Dispatch with its code (the page renders -32602
-// reasons; a generic -32603 would lose them).
 func TestWeb_SettingsSet(t *testing.T) {
 	fe, _, _ := newTestWeb(t)
 	fe.RegisterSettingsMethods(fe.RPCRegistry())
@@ -211,7 +196,7 @@ func TestWeb_SettingsSet(t *testing.T) {
 	}
 }
 
-// settings/models (c_o4v4h7) is the page's ONE source of model ids: the
+// settings/models is the page's ONE source of model ids: the
 // reply is whatever the injected catalog says, and a bare frontend says
 // so rather than rendering an empty dropdown that looks like "no model".
 func TestWeb_SettingsModels(t *testing.T) {
@@ -276,7 +261,7 @@ func (r *recordingCatalog) LaneCatalog() []LaneCatalog {
 
 // settings/get with a projector reads the PROJECTOR's answer, not the
 // startup snapshot: that is what makes "write then read back" work
-// (c_o4v4h7). A projector error answers -32603 instead of a stale card.
+// . A projector error answers -32603 instead of a stale card.
 func TestWeb_SettingsProjector(t *testing.T) {
 	fe, _, _ := newTestWeb(t)
 	fe.RegisterSettingsMethods(fe.RPCRegistry())

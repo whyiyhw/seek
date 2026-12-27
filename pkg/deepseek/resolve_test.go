@@ -96,10 +96,6 @@ func TestResolveFiles_LiveIDPassesThrough(t *testing.T) {
 	}
 }
 
-// TestResolveFiles_LazyUpload: an Asset-only part (submit-time upload
-// failed, or a hand-built transcript) uploads from the asset library at
-// send time, with the asset name as filename (extension drives the
-// server's format sniffing) and the recorded purpose.
 func TestResolveFiles_LazyUpload(t *testing.T) {
 	t.Parallel()
 	up := &fakeUploader{obj: &FileObject{ID: "file-api-lazy", PageCount: 3, ExpiresAt: 5000}}
@@ -146,10 +142,6 @@ func TestResolveFiles_LazyUpload(t *testing.T) {
 	}
 }
 
-// TestResolveFiles_ExpiredReupload: an id past its recorded expiry is
-// re-uploaded from the asset, and the resolver's transport cache keeps
-// the NEXT resolve from paying a second parse — the repeat-billing
-// guard that makes the copy-not-mutate contract affordable.
 func TestResolveFiles_ExpiredReupload(t *testing.T) {
 	t.Parallel()
 	up := &fakeUploader{obj: &FileObject{ID: "file-api-fresh", ExpiresAt: 9000}}
@@ -248,10 +240,6 @@ func TestResolveFiles_UploadFailureDegrades(t *testing.T) {
 	}
 }
 
-// TestResolveFiles_ContextCanceled: cancellation surfaces as an in-band
-// note (never a panic or a hung turn), and the uploader sees the
-// cancelled ctx. AGENTS.md "Testing": ctx-aware functions get a
-// ctx.Done case.
 func TestResolveFiles_ContextCanceled(t *testing.T) {
 	t.Parallel()
 	up := &fakeUploader{}
@@ -345,10 +333,6 @@ func TestResolveFiles_CacheScopedByPurpose(t *testing.T) {
 	}
 }
 
-// TestResolveFiles_EmptyUploadID: a malformed 200 (no id) degrades like
-// any other upload failure and must NOT poison the cache — the next
-// resolve has to try again rather than serving an empty id (which would
-// hard-fail the wire marshal).
 func TestResolveFiles_EmptyUploadID(t *testing.T) {
 	t.Parallel()
 	up := &fakeUploader{obj: &FileObject{}}
@@ -414,10 +398,7 @@ func TestResolveFiles_InputImmutability(t *testing.T) {
 	}
 }
 
-// TestResolveFiles_Concurrent is the -race exercise: several turns
-// resolving the same expired part at once must not corrupt the cache
-// (duplicate uploads are acceptable — a transport cache is not a
-// single-flight lock; correctness is).
+// Duplicate uploads are acceptable: the cache is not a single-flight lock.
 func TestResolveFiles_Concurrent(t *testing.T) {
 	up := &fakeUploader{block: func() { time.Sleep(time.Millisecond) }}
 	r := NewFileResolver(func(string) ([]byte, error) { return []byte("%PDF"), nil }, up)
@@ -438,11 +419,6 @@ func TestResolveFiles_Concurrent(t *testing.T) {
 	wg.Wait()
 }
 
-// TestResolveFiles_FullPathHTTP walks the whole F4 path against an
-// httptest fake: an expired part's asset is re-uploaded through the
-// real *Client (POST /files), and the resulting ChatRequest body
-// carries the NEW file_id — with the multipart purpose-first contract
-// intact (a re-upload is still an upload).
 func TestResolveFiles_FullPathHTTP(t *testing.T) {
 	t.Parallel()
 	var uploads int32
@@ -517,11 +493,6 @@ func TestWithoutFiles(t *testing.T) {
 	}
 }
 
-// TestResolveFileData: the second-tier send station materialises every
-// Asset-only file part into a data: URL on the request copy (media
-// type from the asset extension), leaves already-materialised parts
-// alone, and never mutates the input — the byte-carrier sibling of
-// ResolveFiles' file_id materialisation.
 func TestResolveFileData(t *testing.T) {
 	in := []Message{
 		{Role: RoleUser, Content: "hi"},
@@ -561,10 +532,6 @@ func TestResolveFileData(t *testing.T) {
 	}
 }
 
-// TestResolveFileData_FailuresDegradeInBand: a part with no asset, a
-// nil loader, and a load error each degrade to the "[file: " note
-// family instead of aborting — same never-error posture as
-// ResolveImages / ResolveFiles.
 func TestResolveFileData_FailuresDegradeInBand(t *testing.T) {
 	boom := func(string) ([]byte, error) { return nil, errors.New("asset gone") }
 	out := ResolveFileData([]Message{{Role: RoleUser, Content: "read", Files: []FilePart{
@@ -588,10 +555,6 @@ func TestResolveFileData_FailuresDegradeInBand(t *testing.T) {
 	}
 }
 
-// TestFileMediaType pins the extension map: the five document
-// extensions filerefs detects, octet-stream for everything else. A
-// local map, not mime.TypeByExtension, so the answer can't drift with
-// the host OS.
 func TestFileMediaType(t *testing.T) {
 	cases := map[string]string{
 		"x.pdf":      "application/pdf",

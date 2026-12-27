@@ -99,11 +99,9 @@ clear-screen = "ctrl+x"
 	if !strings.Contains(warn.String(), "unknown action") || !strings.Contains(warn.String(), "submmit") {
 		t.Errorf("warning should flag unknown action submmit, got %q", warn.String())
 	}
-	// The typo row was dropped, default for submit preserved
 	if km.KeyFor(ActionSubmit) != "enter" {
 		t.Errorf("after unknown-action drop, submit should stay default; got %q", km.KeyFor(ActionSubmit))
 	}
-	// The valid row applied
 	if km.KeyFor(ActionClearScreen) != "ctrl+x" {
 		t.Errorf("valid override clear-screen=ctrl+x not applied; got %q", km.KeyFor(ActionClearScreen))
 	}
@@ -158,7 +156,6 @@ clear-screen = "ctrl+x"
 	if act := km.Resolve(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl}); act != ActionClearScreen {
 		t.Errorf("ctrl+x should resolve to clear-screen, got %q", act)
 	}
-	// Old default no longer triggers clear-screen (cleared from byKey)
 	if act := km.Resolve(tea.KeyPressMsg{Code: 'l', Mod: tea.ModCtrl}); act == ActionClearScreen {
 		t.Errorf("old default ctrl+l should no longer trigger clear-screen after rebind")
 	}

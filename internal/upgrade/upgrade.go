@@ -1,16 +1,5 @@
-// Package upgrade pulls newer release binaries from GitHub and
-// replaces the running executable in-place. Stdlib-only, cross-
-// platform (POSIX rename on Unix, rename-then-replace on Windows).
-//
-// Public entry point:
-//
-//	upgrade.Run(ctx, upgrade.Options{
-//	    Owner: "whyiyhw", Repo: "seek",
-//	    Current: tui.VersionString(),
-//	    Stdout: os.Stdout,
-//	})
-//
-// See cmd/seek/main.go for the wired-up CLI flag.
+// Package upgrade pulls newer release binaries from GitHub and replaces the
+// running executable in-place.
 package upgrade
 
 import (
@@ -43,16 +32,13 @@ type Options struct {
 	// AllowDev is false (then Run refuses to clobber a dev build).
 	Current string
 
-	// AllowDev, when true, lets the upgrade proceed even from a dev
-	// build. Defaults to false because devs commonly run a local
-	// build that's NEWER than the latest release; clobbering it would
-	// be a footgun.
+	// Defaults to false because devs commonly run a local build that's NEWER
+	// than the latest release; clobbering it would be a footgun.
 	AllowDev bool
 
-	// HTTPClient is used for both API + download requests. Defaults
-	// to a client with a 60s overall timeout and 30s response-header
-	// timeout — enough for slow connections, short enough that a
-	// hung mirror doesn't lock the CLI.
+	// Defaults to a client with a 60s overall timeout and 30s response-header
+	// timeout — enough for slow connections, short enough that a hung mirror
+	// doesn't lock the CLI.
 	HTTPClient *http.Client
 
 	// APIBase overrides https://api.github.com (used by tests).
@@ -175,11 +161,8 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	}, nil
 }
 
-// Check is a non-mutating version of Run: returns the newer release
-// metadata or (nil, nil) if already up-to-date. Suitable for startup
-// "new version available" nudges. Uses Options.HTTPClient if provided,
-// which lets callers set tight timeouts when this runs in the
-// foreground at startup.
+// Check is a non-mutating version of Run: returns the newer release metadata
+// or (nil, nil) if already up-to-date.
 func Check(ctx context.Context, opt Options) (*ghRelease, error) {
 	opt = withDefaults(opt)
 	rel, err := fetchLatestRelease(ctx, opt.HTTPClient, opt.APIBase, opt.Owner, opt.Repo, opt.Token)
@@ -339,10 +322,8 @@ func extractToTemp(archivePath, assetName, binName, dir string) (string, error) 
 	return tmpName, nil
 }
 
-// httpGet does a GET (with User-Agent and optional Bearer auth headers
-// set via setGitHubRequestHeaders) and returns the body. Caller closes
-// it. Non-2xx maps to an error containing the status text — most useful
-// for "404 asset moved".
+// httpGet does a GET (with User-Agent and optional Bearer auth headers set via
+// setGitHubRequestHeaders) and returns the body. Caller closes it.
 func httpGet(ctx context.Context, client *http.Client, url, token string) (io.ReadCloser, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {

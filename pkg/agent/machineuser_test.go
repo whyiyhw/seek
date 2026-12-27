@@ -77,7 +77,6 @@ func TestMachineUserKind_HumanWordsStayHuman(t *testing.T) {
 			}
 		}
 	}
-	// Only user-role messages are candidates.
 	for _, role := range []string{deepseek.RoleAssistant, deepseek.RoleTool, deepseek.RoleSystem} {
 		if IsMachineUserMessage(deepseek.Message{Role: role, Content: autoContinueText}) {
 			t.Errorf("role %s classified as a machine user message", role)
@@ -136,10 +135,6 @@ func (c *capturingProvider) ChatStream(_ context.Context, req llm.ChatRequest) (
 	return ch, nil
 }
 
-// A resumed session written before c_eegyfs carries the machine's bare
-// "continue". It resumes without error, is re-sent byte-identical (old
-// messages are never edited), and reads as the human's — the documented
-// limitation, since nothing in its bytes says otherwise.
 func TestResume_OldStyleContinueStaysHuman(t *testing.T) {
 	t.Parallel()
 	old := []deepseek.Message{

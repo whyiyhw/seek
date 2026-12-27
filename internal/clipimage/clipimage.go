@@ -1,10 +1,5 @@
-// Package clipimage grabs an image off the OS clipboard to a temp file,
-// for the TUI image-paste feature (feature-image-paste.md, M-imgpaste).
-// It does no model work — it just produces a PNG path; the caller inserts
-// an `@<path>` reference that the vision input router picks up on submit
-// and sends natively to the multimodal lane (feature-vision; the OCR-era
-// pipeline is gone). Grabbing is PLUGGABLE (env SEEK_CLIPBOARD_IMAGE_CMD)
-// with platform defaults.
+// Package clipimage grabs the clipboard image into a temp PNG; the grabber is
+// pluggable via SEEK_CLIPBOARD_IMAGE_CMD.
 package clipimage
 
 import (
@@ -34,21 +29,15 @@ var (
 	ErrNoGrabber = errors.New("clipimage: no clipboard-image grabber (set SEEK_CLIPBOARD_IMAGE_CMD)")
 )
 
-// Options configures a grab. Command overrides the platform default
-// (env SEEK_CLIPBOARD_IMAGE_CMD); the output PNG path is appended to it as the
-// LAST argument, and the command must write the clipboard image there. (The
-// built-in Windows default is the one exception — it receives the path in
-// windowsOutEnv, because argv there is re-parsed as PowerShell code.) CacheDir
-// is where the temp PNG lands (default os.TempDir).
+// Options configures a grab: the output path is appended to Command as its
+// last argument; CacheDir defaults to os.TempDir.
 type Options struct {
 	Command  []string
 	CacheDir string
 }
 
-// defaultGrabCommand returns the platform default grabber — argv plus, when
-// non-empty, the env var the output path must travel in instead of riding on
-// argv (see windowsOutEnv). Nil argv when no default is known (→ ErrNoGrabber).
-// A package var so tests can stub it.
+// defaultGrabCommand returns the platform argv and, when non-empty, the env
+// var that carries the output path; nil argv means no grabber.
 var defaultGrabCommand = func() ([]string, string) {
 	return defaultGrabCommandFor(runtime.GOOS)
 }
@@ -71,25 +60,17 @@ func defaultGrabCommandFor(goos string) (argv []string, outEnv string) {
 				`elif command -v xclip >/dev/null 2>&1; then xclip -selection clipboard -t image/png -o > "$1" 2>/dev/null; fi`,
 			"sh"}, ""
 	case "windows":
-		// Windows PowerShell (ships with Windows, `powershell` is on PATH)
-		// reading the clipboard bitmap through WinForms and saving it as PNG.
-		// -STA is required by the clipboard API (the default since PS 3.0,
-		// passed explicitly anyway). The output path travels in windowsOutEnv,
-		// NOT on argv: everything after `-Command` is re-parsed as command
-		// TEXT, so a path with a space or an apostrophe (C:\Users\John
-		// Smith\…, C:\Users\O'Brien\…) splits or breaks the call. Verified on
-		// a real Windows box — see docs/pitfalls.md "PowerShell `-Command`:
-		// everything after it is command TEXT".
+		// The path travels in windowsOutEnv, not argv: everything after
+		// `-Command` is re-parsed as command text. -STA is required by the
+		// clipboard API. See docs/pitfalls.md.
 		return []string{"powershell", "-NoProfile", "-NonInteractive", "-STA", "-Command", windowsGrabScript}, windowsOutEnv
 	default:
 		return nil, ""
 	}
 }
 
-// windowsOutEnv carries the output PNG path into the Windows default grabber.
-// It avoids argv: `powershell -Command` joins trailing argv into the command
-// text (Go's argv quoting is consumed by PowerShell's own parser before the
-// join), so a space splits the path and `'` / `;` / `$` make it code.
+// windowsOutEnv carries the output path, since `powershell -Command` would
+// parse spaces or quotes in argv as code.
 const windowsOutEnv = "SEEK_CLIPIMAGE_OUT"
 
 const darwinGrabScript = `on run argv
@@ -107,11 +88,8 @@ const darwinGrabScript = `on run argv
 	close access fp
 end run`
 
-// windowsGrabScript is the Windows default's `-Command` body. The output path
-// arrives in windowsOutEnv — it cannot ride on argv (see that const). No image
-// (or any failure) → exit 1 and no file → ErrNoImage → the TUI falls back to
-// text paste. Measured ~0.35s warm on Windows PowerShell 5.1, inside the TUI's
-// 3s grab budget (internal/tui/paste.go).
+// windowsGrabScript exits 1 with no file when there is no image, so the TUI
+// falls back to text paste.
 const windowsGrabScript = `$out = $env:` + windowsOutEnv + `; ` +
 	`Add-Type -AssemblyName System.Windows.Forms; ` +
 	`Add-Type -AssemblyName System.Drawing; ` +
@@ -119,13 +97,8 @@ const windowsGrabScript = `$out = $env:` + windowsOutEnv + `; ` +
 	`if ($null -eq $img) { exit 1 }; ` +
 	`$img.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)`
 
-// Grab writes the clipboard image to a fresh temp PNG under CacheDir and
-// returns its path. Runs the grabber (Options.Command or the platform
-// default) with the output path appended as the last arg — or, when the
-// default asks for it (outEnv, the Windows case), in that environment
-// variable instead. A non-zero exit or an empty/absent output file →
-// ErrNoImage; no grabber → ErrNoGrabber. Honours ctx (the grabber is killed
-// on cancel/timeout).
+// Grab writes the clipboard image to a temp PNG and returns its path;
+// ErrNoImage or ErrNoGrabber on failure. Honours ctx.
 func Grab(ctx context.Context, opt Options) (string, error) {
 	cmdline, outEnv := opt.Command, ""
 	if len(cmdline) == 0 {

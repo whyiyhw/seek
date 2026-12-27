@@ -18,13 +18,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/llm"
 )
 
-// termination_test.go pins the turn-termination contract (c_vfgeam):
-// which event shapes end a prompt, in what order, and with what
-// classification inputs — the invariants the ACP stopReason layer
-// consumes (AgentEnd.Finish for the length/refusal mapping, the
-// advisory-ErrorEvent-before-AgentEnd shape for drain-then-classify,
-// panic containment for observability of the internal_error path).
-
 // sseServer serves one canned SSE body for every request.
 func sseServer(t *testing.T, lines ...string) *httptest.Server {
 	t.Helper()
@@ -37,12 +30,8 @@ func sseServer(t *testing.T, lines ...string) *httptest.Server {
 	return srv
 }
 
-// TestPrompt_LengthTruncationIsAdvisory: finish_reason=length emits the
-// truncation NOTICE as an ErrorEvent but the turn still completes —
-// TurnEnd and AgentEnd follow, and AgentEnd.Finish carries "length" as
-// the typed classification input. This ordering (notice … AgentEnd,
-// close after AgentEnd) is what the ACP backend's drain logic relies on
-// to tell the advisory notice from a fatal error.
+// The ACP drain logic relies on this order (notice, TurnEnd, AgentEnd, close)
+// to tell an advisory notice from a fatal error.
 func TestPrompt_LengthTruncationIsAdvisory(t *testing.T) {
 	srv := sseServer(t,
 		`data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"partial answ"}}]}`,
@@ -112,14 +101,8 @@ func TestPrompt_AgentEndFinishCarriesSecondTierVocabulary(t *testing.T) {
 	}
 }
 
-// TestPrompt_PlaceholderTurnCarriesEmptyFinish: the per-turn classification
-// (card c_jxwsfz) — a turn whose only content is the in-band placeholder
-// marker reports FinishEmptyResponse on TurnEnd while AgentEnd.Finish keeps
-// the upstream vocabulary ("stop"), so the ACP stopReason mapping and the
-// hooks' PostTurn contract are untouched. MaxTurns is 2 so the placeholder's
-// self-heal continuation can actually run: with MaxTurns=1 the loop would be
-// cut by the bound before the second call (Finish would be max_turns, and
-// rightly so — the model never answered).
+// MaxTurns is 2 so the self-heal continuation can run; with 1 the bound would
+// cut it and Finish would be max_turns.
 func TestPrompt_PlaceholderTurnCarriesEmptyFinish(t *testing.T) {
 	placeholderSSE := strings.Join([]string{
 		// reasoning streamed, then the response ends with no content: the
@@ -188,12 +171,6 @@ func (p *panickingTool) Execute(_ context.Context, _ json.RawMessage) (string, e
 	panic("tool exploded")
 }
 
-// TestPrompt_ToolPanicContained: a panicking tool must degrade to a
-// failed tool call, not kill the process (tools run on dispatch
-// goroutines of their own, so the prompt goroutine's recover never
-// sees it). The model receives the error as the tool result, the loop
-// continues, and the prompt still terminates with an AgentEnd — the
-// precondition for the ACP layer to classify anything at all.
 func TestPrompt_ToolPanicContained(t *testing.T) {
 	// Turn 1 requests the panicking tool; turn 2 answers after the
 	// failed tool result comes back.
@@ -269,11 +246,6 @@ func (panickingProvider) ChatStream(context.Context, llm.ChatRequest) (<-chan ll
 }
 func (panickingProvider) Name() string { return "panic" }
 
-// TestPrompt_MainLoopPanicRecovered: a panic above the tool layer (the
-// streaming/assembly path runs on the prompt goroutine itself) used to
-// take the whole process down — an unattended ACP client's silent
-// death. Recovered, it is a first-class ErrorEvent the ACP layer
-// classifies as internal_error with the stack in the detail.
 func TestPrompt_MainLoopPanicRecovered(t *testing.T) {
 	ag, err := New(Config{Provider: panickingProvider{}, Model: "glm-5.3"})
 	if err != nil {
@@ -296,8 +268,6 @@ func TestPrompt_MainLoopPanicRecovered(t *testing.T) {
 		t.Fatal("a recovered panic is fatal — AgentEnd must not follow")
 	}
 }
-
-// --- round-level safety bounds (Config.MaxTotalTokens / MaxWallClock) -----
 
 // roundStopLog is the handful of events these tests assert on.
 type roundStopLog struct {
@@ -343,12 +313,6 @@ func budgetTextTurnSSE(text string, prompt, completion int) string {
 		`data: [DONE]`+"\n\n", text, prompt, completion, total)
 }
 
-// TestPrompt_TokenBudgetStopsAtTurnBoundary: after a tool round pushes the
-// round's cumulative usage to Config.MaxTotalTokens, the loop stops before
-// paying for another model call. The stop is PLANNED — no ErrorEvent, the
-// settled turns keep their TurnEnd, the history is a legal continuation
-// (assistant tool_calls paired with tool results), and both AgentEnd.Finish
-// and the Stop hook report FinishTokenBudget.
 func TestPrompt_TokenBudgetStopsAtTurnBoundary(t *testing.T) {
 	srv := newScriptServer(t,
 		budgetToolTurnSSE("c1", 10, 5),  // 15 — under the 40 budget
@@ -402,10 +366,6 @@ func TestPrompt_TokenBudgetStopsAtTurnBoundary(t *testing.T) {
 	}
 }
 
-// TestPrompt_TokenBudgetFinalAnswerCrossingLineSettles: the bound is checked
-// at turn BOUNDARIES. A final answer turn that starts under the budget and
-// ends over it still settles normally — AgentEnd.Finish is the model's own
-// finish ("stop"), not token_budget, because that turn WAS the answer.
 func TestPrompt_TokenBudgetFinalAnswerCrossingLineSettles(t *testing.T) {
 	srv := newScriptServer(t,
 		budgetToolTurnSSE("c1", 10, 5),          // 15
@@ -458,7 +418,6 @@ func TestPrompt_TokenBudgetFinalAnswerCrossingLineSettles(t *testing.T) {
 	}
 }
 
-// stopEntries returns the recordingHook's stop:* tags.
 func stopEntries(rec *recordingHook) []string {
 	var out []string
 	for _, e := range rec.Events() {
@@ -469,10 +428,6 @@ func stopEntries(rec *recordingHook) []string {
 	return out
 }
 
-// TestPrompt_WallClockCutsInFlightCall: Config.MaxWallClock derives a
-// deadline from the caller's ctx, so a stalled model call is cut at the
-// bound and reported as FinishWallClock — a planned stop (no ErrorEvent),
-// not a caller cancel.
 func TestPrompt_WallClockCutsInFlightCall(t *testing.T) {
 	block := make(chan struct{})
 	t.Cleanup(func() { close(block) })
@@ -521,10 +476,6 @@ func TestPrompt_WallClockCutsInFlightCall(t *testing.T) {
 	assertNoOrphanToolCalls(t, ag.Messages())
 }
 
-// TestPrompt_WallClockAfterSlowToolStopsAtBoundary: the deadline also cuts a
-// tool that respects ctx; the tool round still settles (the failed result is
-// committed, so history stays a legal continuation) and the boundary check
-// reports FinishWallClock before another model call is made.
 func TestPrompt_WallClockAfterSlowToolStopsAtBoundary(t *testing.T) {
 	srv := newScriptServer(t,
 		budgetToolTurnSSE("c1", 10, 5),
@@ -638,10 +589,6 @@ func TestPrompt_CallerCancelStaysCanceled(t *testing.T) {
 	}
 }
 
-// TestUsageTokens_FallsBackToHalvesWhenTotalIsZero: a lane that reports
-// prompt/completion but leaves total_tokens zero must still count toward
-// Config.MaxTotalTokens — the budget cannot be bypassed by a partial
-// usage struct.
 func TestUsageTokens_FallsBackToHalvesWhenTotalIsZero(t *testing.T) {
 	u := deepseek.Usage{PromptTokens: 30, CompletionTokens: 12}
 	if got := usageTokens(u); got != 42 {
@@ -673,13 +620,6 @@ func TestNew_RoundBoundDefaults(t *testing.T) {
 	}
 }
 
-// TestPrompt_MaxTurnsExhaustedReportsFinish: when every iteration of
-// Config.MaxTurns ends in a tool round (or a continuation) and the loop
-// falls off the end, the round was CUT by the bound. AgentEnd.Finish must
-// say FinishMaxTurns — not the last tool turn's upstream "tool_calls",
-// which made a cut round indistinguishable from a finished one on every
-// consumer that classifies by Finish (ACP stopReason, --json agent_end,
-// TUI/print notices). No ErrorEvent: a planned stop, history stays legal.
 func TestPrompt_MaxTurnsExhaustedReportsFinish(t *testing.T) {
 	srv := newScriptServer(t,
 		budgetToolTurnSSE("c1", 10, 5),
@@ -734,10 +674,6 @@ func TestPrompt_MaxTurnsExhaustedReportsFinish(t *testing.T) {
 	}
 }
 
-// TestPrompt_MaxTurnsFinalAnswerSettles: a model that settles on the LAST
-// allowed iteration produced the answer — AgentEnd.Finish is its own
-// "stop", not max_turns. Only falling off the end without settling is a
-// bound stop.
 func TestPrompt_MaxTurnsFinalAnswerSettles(t *testing.T) {
 	srv := newScriptServer(t,
 		budgetToolTurnSSE("c1", 10, 5),

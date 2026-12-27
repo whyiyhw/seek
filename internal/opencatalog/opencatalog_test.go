@@ -29,10 +29,6 @@ func resetOverrides(t *testing.T) {
 	})
 }
 
-// samplePayload is a trimmed copy of the real GET /v1/models shape: one
-// metered chat model with a peak multiplier, one free chat model, one
-// Responses-only model (must be dropped), one non-chat entry (dropped),
-// and one model with no id (dropped).
 const samplePayload = `{
   "object": "list",
   "data": [
@@ -228,11 +224,6 @@ func TestInstall_RatesAndLimits(t *testing.T) {
 	}
 }
 
-// TestInstall_VisionGrants: the catalogue's modalities answer must reach
-// internal/modelcap for every row — including ids the compiled table
-// never heard of, and including direct-lane ids (a capability is not a
-// price card; the skip that protects the rate table must not protect
-// this one).
 func TestInstall_VisionGrants(t *testing.T) {
 	resetOverrides(t)
 	if modelcap.Vision("kimi-k3") {
@@ -461,12 +452,6 @@ func TestCatalogue_ConcurrentReadsDuringInstall(t *testing.T) {
 	wg.Wait()
 }
 
-// TestInstall_OutputLimits: the catalogue's `limit.output` is the ceiling
-// pkg/agent clamps its effort-linked budget to (card c_rnhce7). It must
-// reach internal/budget for rows the compiled table has never heard of,
-// and it must be installed even for direct-lane ids — a model's max
-// completion tokens is a property of the model, not of who bills it (the
-// price-card skip must not protect this axis, same rule as vision/files).
 func TestInstall_OutputLimits(t *testing.T) {
 	resetOverrides(t)
 	if _, ok := budget.OutputLimit("brand-new-model"); ok {
@@ -487,17 +472,12 @@ func TestInstall_OutputLimits(t *testing.T) {
 	if _, ok := budget.OutputLimit("brand-new-model"); ok {
 		t.Error("a row without limit.output must not install a ceiling")
 	}
-	// Clearing the layer returns the compiled floor.
 	budget.SetOutputLimits(nil)
 	if v, ok := budget.OutputLimit("deepseek-v4.1-flash"); !ok || v != 384_000 {
 		t.Errorf("after clearing, compiled floor = %d,%v want 384000,true", v, ok)
 	}
 }
 
-// TestEmbedded_MatchesCompiledTables: the compiled baseline must round-
-// trip through the Snapshot shape — including the output ceiling, which
-// has no per-model Option in pricing.OpenCodeGoModel and therefore has to
-// come from budget.OutputLimit.
 func TestEmbedded_MatchesCompiledTables(t *testing.T) {
 	resetOverrides(t)
 	snap := Embedded()

@@ -7,11 +7,6 @@ import (
 	"testing"
 )
 
-// The projection half of the MCP passthrough: what session/new's
-// mcpServers array becomes once seek decides what it can launch. Nothing
-// here spawns a process — the wire shape and the launch parameters are
-// the whole contract (cmd/seek owns connecting).
-
 func TestMCPTargets_ProjectsStdioAndSkipsTheRest(t *testing.T) {
 	roster := []MCPServer{
 		{Name: "butler", Type: "stdio", Command: "/usr/local/bin/butler-mcp",
@@ -142,10 +137,8 @@ func TestNewSessionParams_DecodesMCPServers(t *testing.T) {
 	}
 }
 
-// A roster-bearing session/new registers tools into a registry a running
-// turn reads, so dispatch rejects it mid-turn; a roster-less one keeps
-// its historical tolerance (acceptance ②: no behaviour change at all for
-// clients that never send mcpServers).
+// A roster-bearing session/new registers tools into a registry a running turn
+// reads, so it is rejected mid-turn.
 func TestServer_NewSessionWithMCPRosterIsRejectedMidTurn(t *testing.T) {
 	started := make(chan struct{})
 	calls := 0

@@ -170,10 +170,6 @@ func TestRedact_NoValuesIsNilNoOp(t *testing.T) {
 
 func TestRedact_DuplicateValuesEmittedOnce(t *testing.T) {
 	r := New([]string{"DEEPSEEK_API_KEY=" + testKey, "GLM_API_KEY=" + testKey})
-	// Two identical pairs would make strings.Replacer panic on a
-	// duplicate old value? It does not, but dedup keeps the replacer
-	// small and the ordering deterministic. The observable contract is
-	// simply "masked once, no panic".
 	if got := r.String(testKey); got != Marker {
 		t.Errorf("String() = %q, want %q", got, Marker)
 	}

@@ -7,10 +7,6 @@ import (
 	"github.com/whyiyhw/seek/internal/upgrade"
 )
 
-// TestVersionCheckCmd_EnvOptOut: SEEK_NO_UPGRADE_CHECK is the user's
-// escape hatch — when set, NOTHING should fire (no goroutine, no
-// network, no message). Returning nil from the factory is how we
-// signal that to bubbletea.
 func TestVersionCheckCmd_EnvOptOut(t *testing.T) {
 	t.Setenv("SEEK_HOME", t.TempDir())
 	t.Setenv("SEEK_NO_UPGRADE_CHECK", "1")
@@ -33,10 +29,6 @@ func TestVersionCheckCmd_DevBuild(t *testing.T) {
 	}
 }
 
-// TestVersionCheckCmd_FreshCacheReplay: when the cache says "we saw a
-// newer tag less than 24h ago" we re-emit the same nudge without a
-// network call. This is what makes the status-bar hint stick across
-// offline relaunches until the user actually upgrades.
 func TestVersionCheckCmd_FreshCacheReplay(t *testing.T) {
 	t.Setenv("SEEK_HOME", t.TempDir())
 	t.Setenv("SEEK_NO_UPGRADE_CHECK", "")
@@ -59,10 +51,6 @@ func TestVersionCheckCmd_FreshCacheReplay(t *testing.T) {
 // recently and the user was up to date" → no message. We don't keep
 // polling GitHub on every launch.
 
-// TestVersionCheckCmd_FreshCacheAlreadyUpgraded: cache still holds the
-// tag the user was nudged toward, but they've since installed it.
-// Replaying that tag without comparing to current would leave a stale
-// "new v0.3.1" hint on the status bar forever (within the 24h TTL).
 func TestVersionCheckCmd_FreshCacheAlreadyUpgraded(t *testing.T) {
 	t.Setenv("SEEK_HOME", t.TempDir())
 	t.Setenv("SEEK_NO_UPGRADE_CHECK", "")

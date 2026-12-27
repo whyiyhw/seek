@@ -42,25 +42,15 @@ func TestIsRemoteMutating_Allows(t *testing.T) {
 			t.Errorf("should allow: %q", c)
 		}
 	}
-	// Documented limitation: string matching can't distinguish a real
-	// `git push` invocation from the words "git push" inside an echo/
-	// comment — it errs toward blocking. The OS sandbox (柱 O) is the
-	// real guarantee. Assert the conservative behavior so it's intentional.
+	// Known limitation: "git push" inside an echo or comment is blocked too;
+	// assert it so it stays intentional.
 	if deny, _ := IsRemoteMutating("echo git push is just text in a comment"); !deny {
 		t.Skip("string-match guard conservatively blocks any 'git push' token — acceptable, 柱 O is the real boundary")
 	}
 }
 
-// The refusal is disposition guidance, not a fact claim (c_ajza7r): the
-// 2026-11-19 release incident had a SEEK_ACP_YOLO session — human present,
-// push explicitly requested — told "autopilot runs unattended", and the
-// model went looking for a bypass. Three elements are load-bearing:
-// (1) this gate is best-effort matching, not a security boundary;
-// (2) which lane refused; (3) what a human-authorised session should do.
-// The same nine blocked commands from TestIsRemoteMutating_Blocks are
-// repeated here on purpose: the wording assertions carry their own copy
-// of the blocking surface, so a text change that widens the gate fails
-// on its own.
+// The blocked commands are repeated on purpose, so a wording change that
+// widens the gate fails on its own.
 func TestIsRemoteMutating_ReasonStatesLaneAndDisposition(t *testing.T) {
 	blocked := []string{
 		"git push",
@@ -93,17 +83,6 @@ func TestIsRemoteMutating_ReasonStatesLaneAndDisposition(t *testing.T) {
 	}
 }
 
-// Two lanes still block by compiled default, each naming its own lane in
-// the reason (c_ajza7r). "Unattended" is a property of the lane, not of
-// this package — the reason must name the lane the guard was mounted on
-// and must not claim a posture the lane doesn't have.
-//
-// The acp lane left this table with c_wi7hzl: a human IS at the editor
-// there, the push is often the user's own next instruction, and
-// refusing it is what taught the model to route around the guard. The
-// acp posture is now a config decision (TestGuardPolicy_FileOverridesPerLane
-// covers the "turn it back on" half), so this test asserts the two
-// unattended lanes and points at the acp test for the third.
 func TestIsRemoteMutatingOnLane_NamesItsLane(t *testing.T) {
 	blocked := []string{
 		"git push",
@@ -145,10 +124,6 @@ func TestIsRemoteMutatingOnLane_NamesItsLane(t *testing.T) {
 	}
 }
 
-// The compiled posture per lane (c_wi7hzl). This is the shipped
-// behaviour when no config file exists: the lane IS the policy input.
-// The three assertions are the card's whole point, in one place:
-// acp OFF (a human is there), goal/autopilot ON (nobody is).
 func TestLaneGuardDefault(t *testing.T) {
 	if LaneGuardDefault(LaneACP) {
 		t.Error("acp must default OFF: a human is at the editor and a push is often their own next instruction")
@@ -172,10 +147,6 @@ func TestLaneGuardDefault(t *testing.T) {
 	}
 }
 
-// Config file lanes override the compiled default, per lane, and only
-// for the lanes named (c_wi7hzl acceptance ③: flipping autopilot off in
-// the file must actually loosen autopilot — proof the switch is
-// consulted, not decoration on a hardcoded table).
 func TestGuardPolicy_FileOverridesPerLane(t *testing.T) {
 	p, warns := ResolveGuardPolicy(GuardConfig{Lanes: map[string]bool{
 		LaneAutopilot: false,
@@ -210,10 +181,6 @@ func TestGuardPolicy_FileOverridesPerLane(t *testing.T) {
 	}
 }
 
-// $SEEK_REMOTE_GUARD beats the file for one launch, same precedence
-// shape as SEEK_AUTO_COMPACT (c_wi7hzl acceptance: CI/one-off injection
-// without editing the user's file). A garbled token must leave the file
-// standing rather than guess.
 func TestGuardPolicy_EnvOverridesFile(t *testing.T) {
 	p, warns := ResolveGuardPolicy(GuardConfig{
 		Lanes: map[string]bool{LaneAutopilot: false},
@@ -242,10 +209,6 @@ func TestGuardPolicy_EnvOverridesFile(t *testing.T) {
 	}
 }
 
-// Append patterns are ADDITIVE: the compiled baseline still fires, and
-// the user's own regexp adds a clause. A bad regexp is a warning, not a
-// startup failure (a hand-edited config must not brick bash); the
-// compiled table keeps working.
 func TestGuardPolicy_AppendPatterns(t *testing.T) {
 	p, warns := ResolveGuardPolicy(GuardConfig{Append: []GuardPattern{
 		{Pattern: `gitlab-push`, Refusal: "does not push to the corporate GitLab"},

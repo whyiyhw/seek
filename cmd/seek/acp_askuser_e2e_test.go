@@ -1,19 +1,5 @@
 package main
 
-// The positive half of the ACP ask lane, end to end through the REAL
-// binary (acp_askuser.go): a client that advertises
-// `clientCapabilities.elicitation.form` gets the question as an
-// `elicitation/create` request and its answer reaches the model as the
-// tool result.
-//
-// The negative half already lives in askuser_lane_test.go: the same lane
-// with NO capabilities declared must keep answering ErrDisabled. These
-// two files pin both sides of the gate — advertising the capability is
-// the only thing that flips the lane.
-//
-// Sandbox-only: httptest backend + temp SEEK_HOME/HOME, no keys, no
-// network.
-
 import (
 	"encoding/json"
 	"fmt"
@@ -25,10 +11,6 @@ import (
 	"time"
 )
 
-// askBackendWithTool answers the first request with one call to `tool`
-// (arguments fixed by the caller), then "done.". Same shape as
-// askToolBackend in askuser_lane_test but parameterised on the tool name,
-// because the lane is shared by ask_user and propose.
 func askBackendWithTool(t *testing.T, tool, args string) *httptest.Server {
 	t.Helper()
 	var reqs int
@@ -117,10 +99,6 @@ func (c *acpChild) startPromptForAsk(t *testing.T, sessionID string) {
 	})
 }
 
-// TestACPElicitationE2E_ClientAdvertisesForm_QuestionReachesUser is the
-// whole point of acp_askuser.go: a client that advertises form
-// elicitation gets the question, answers it, and the answer is what the
-// MODEL sees in the tool result — not ErrDisabled.
 func TestACPElicitationE2E_ClientAdvertisesForm_QuestionReachesUser(t *testing.T) {
 	workDir := t.TempDir()
 	b := askBackendWithQuestion(t, scopeQuestionArgs)
@@ -181,14 +159,6 @@ func TestACPElicitationE2E_ClientAdvertisesForm_QuestionReachesUser(t *testing.T
 	}
 }
 
-// TestACPElicitationE2E_MultiSelectTitledItems pins the multi-select shape
-// on the real binary's wire (card c_w5afz4): the question's array field
-// must carry `items.anyOf` (const + human title per row) and must NOT
-// carry the untitled branch's `items.type` / `items.enum` or a field
-// description (that slot belongs to the question text — a client that
-// prefers `description` would otherwise render the old folded label list
-// as the question), and the answer — an array of ids — must reach the model
-// as chosen_ids.
 func TestACPElicitationE2E_MultiSelectTitledItems(t *testing.T) {
 	workDir := t.TempDir()
 	const multiArgs = `{"question":"Which features?","multi_select":true,"options":[{"id":"a","label":"Alpha"},{"id":"b","label":"Beta"},{"id":"c","label":"Gamma","description":"the loud one"}]}`
@@ -256,10 +226,6 @@ func TestACPElicitationE2E_MultiSelectTitledItems(t *testing.T) {
 	}
 }
 
-// TestACPElicitationE2E_DeclineBecomesCancelled pins the decline ending:
-// the tool result must be a cancelled answer (the tool layer's own
-// contract), and the turn must still end cleanly — a refusal to answer
-// is not an error.
 func TestACPElicitationE2E_DeclineBecomesCancelled(t *testing.T) {
 	workDir := t.TempDir()
 	b := askBackendWithQuestion(t, scopeQuestionArgs)
@@ -280,10 +246,6 @@ func TestACPElicitationE2E_DeclineBecomesCancelled(t *testing.T) {
 	}
 }
 
-// TestACPElicitationE2E_TimeoutBecomesCancelled is the never-hang guard:
-// a client that advertises the capability but never answers must not
-// wedge the turn. SEEK_ACP_ASK_TIMEOUT=1 bounds the wait; the tool then
-// sees a cancelled answer and the run completes.
 func TestACPElicitationE2E_TimeoutBecomesCancelled(t *testing.T) {
 	workDir := t.TempDir()
 	b := askBackendWithQuestion(t, scopeQuestionArgs)
@@ -303,15 +265,6 @@ func TestACPElicitationE2E_TimeoutBecomesCancelled(t *testing.T) {
 	}
 }
 
-// TestACPElicitationE2E_NoCapabilityFallsBackToPermission is the gate's
-// second channel, at the wire level (card c_7bqiq5): the same fake
-// backend, a client that declares NOTHING — like Paseo 0.17.4, which has
-// no elicitation handler at all — and the question arrives as a
-// `session/request_permission` popup instead. No elicitation frame may
-// ever be sent on this path.
-//
-// The answer must reach the model as a real chosen id: that is what makes
-// this a fallback rather than the old ErrDisabled dead end.
 func TestACPElicitationE2E_NoCapabilityFallsBackToPermission(t *testing.T) {
 	workDir := t.TempDir()
 	b := askBackendWithQuestion(t, scopeQuestionArgs)
@@ -367,13 +320,6 @@ func TestACPElicitationE2E_NoCapabilityFallsBackToPermission(t *testing.T) {
 	c.assertNoElicitationFrameEver(t)
 }
 
-// TestACPElicitationE2E_ProposeAnswersThroughForm covers the OTHER tool
-// that reads this lane. propose calls Policy.Ask (v1 single-question),
-// not AskBatch — so this pins the delegation path and the four-option
-// plan menu, whose ids the propose tool switches on
-// (approve / approve_batch / adjust / cancel). Picking "adjust" is the
-// interesting one: it must reach the sink as a plan rejection, which the
-// tool result spells out.
 func TestACPElicitationE2E_ProposeAnswersThroughForm(t *testing.T) {
 	workDir := t.TempDir()
 	const proposeArgs = `{"problem":"Add a widget.","done_when":["go test ./... is green"],"steps":["Add the widget"]}`

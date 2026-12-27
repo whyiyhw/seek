@@ -9,10 +9,6 @@ import (
 	"github.com/whyiyhw/seek/internal/acp"
 )
 
-// TestSubagentProgressPump_CoalescesAndOrders pins the condensed-progress
-// behaviour paseo relies on: token deltas are coalesced into lines, a tool
-// marker flushes pending text BEFORE the marker (so the reasoning region
-// reads in execution order), and a final flush drains the tail.
 func TestSubagentProgressPump_CoalescesAndOrders(t *testing.T) {
 	var got []subagentProgress
 	sink := func(sp subagentProgress) { got = append(got, sp) }
@@ -114,11 +110,7 @@ func TestWithSubagentProgress_Isolation(t *testing.T) {
 	}
 }
 
-// TestACPProgressSink_CancelledTurnDropsLateFlush: the cancellation path.
-// After the turn ctx is cancelled, a late flush must emit NO frame — a frame
-// after the termination/response breaks paseo's frame-before-response
-// invariant. Also asserts the standard agent_thought_chunk shape + the
-// parent's session id on the wire.
+// A frame after the response breaks paseo's frame-before-response invariant.
 func TestACPProgressSink_CancelledTurnDropsLateFlush(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var ups []acp.SessionUpdate

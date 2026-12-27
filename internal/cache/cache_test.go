@@ -59,7 +59,6 @@ func TestTracker_CumulativeAcrossTurns(t *testing.T) {
 
 func TestTracker_Last(t *testing.T) {
 	tr := New()
-	// Empty tracker returns zero usage.
 	if got := tr.Last(); got.PromptTokens != 0 {
 		t.Errorf("Last() on empty = %+v, want zero", got)
 	}
@@ -76,10 +75,6 @@ func TestTracker_Last(t *testing.T) {
 	}
 }
 
-// TestTracker_SetBase_LastIgnoresBase locks in the load-bearing invariant
-// for the resume ctx% fix: SetBase must contribute to Cumulative() but NOT
-// to Last(). Without this, a resumed session's aggregate usage makes the
-// status bar show "ctx 211%" on start.
 func TestTracker_SetBase_LastIgnoresBase(t *testing.T) {
 	tr := New()
 
@@ -123,11 +118,6 @@ func TestTracker_SetBase_EmptyUsageIsNoOp(t *testing.T) {
 	}
 }
 
-// TestTracker_Seal_FoldsTurnsIntoBase is the /compact rebase pin: Seal
-// must keep Cumulative()/CumulativeCost() intact (cost honesty) while
-// emptying Last()/LastCost() so the status bar's ctx% re-bases on the
-// post-compact context instead of sticking at the summariser call's
-// full-history reading.
 func TestTracker_Seal_FoldsTurnsIntoBase(t *testing.T) {
 	tr := New()
 	recordFlash(tr, deepseek.Usage{PromptTokens: 100, CompletionTokens: 10, TotalTokens: 110, PromptCacheHitTokens: 60, PromptCacheMissTokens: 40})
@@ -187,12 +177,6 @@ func TestTracker_Seal_IsIdempotentAndEmptySafe(t *testing.T) {
 	}
 }
 
-// TestTracker_Seal_DoesNotArmDoubleCountGuard pins the deliberate
-// non-interaction with AdoptChild: Seal folds only this Tracker's OWN
-// turns, so the resume-time double-count premise (base already
-// aggregates prior-session children) does not hold and the guard must
-// stay disarmed. Adopting a non-fresh child after Seal is the same
-// benign case as adopting one on a never-resumed parent.
 func TestTracker_Seal_DoesNotArmDoubleCountGuard(t *testing.T) {
 	parent := New()
 	recordFlash(parent, deepseek.Usage{PromptTokens: 100, TotalTokens: 100})
@@ -245,21 +229,6 @@ func TestTracker_ConcurrentSafe(t *testing.T) {
 	}
 }
 
-// TestTracker_CumulativeCostLockedInAtRecord is the load-bearing pin
-// for per-turn cost accounting: each turn's cost is computed from the
-// model+tier active WHEN IT RAN, never retroactively recomputed.
-//
-// Historically this guarded against re-pricing a V4-Flash turn at
-// V4-Pro's 3× card after a mid-session /model switch. Between the
-// 2026-09-10 V4.1 launch and the 2026-11 re-listing every DeepSeek
-// lineage id billed at the same V4.1-Flash card, making that bug
-// cost-invisible; deepseek-v4-pro again carries its own (3.3× on
-// output) card, so the cross-model axis is cost-visible once more —
-// alongside the tier axis (TestTracker_TierTransitionDoesNotRePrice).
-// What this test pins: v4-pro bills at its OWN card (not the fallback),
-// still-retired Flash ids bill at the Flash card (the server's routing
-// contract), and the per-model recording path stays exercised across
-// distinct model keys.
 func TestTracker_CumulativeCostLockedInAtRecord(t *testing.T) {
 	tr := New()
 
@@ -294,10 +263,6 @@ func TestTracker_CumulativeCostLockedInAtRecord(t *testing.T) {
 	}
 }
 
-// TestTracker_AdoptChild_AggregatesUsageAndCost pins the v5 柱 G cost
-// rollup contract: a parent's Cumulative()/CumulativeCost() includes
-// every adopted child's totals so the status bar shows
-// parent + Σ children.
 func TestTracker_AdoptChild_AggregatesUsageAndCost(t *testing.T) {
 	parent := New()
 	recordFlash(parent, deepseek.Usage{PromptTokens: 100, CompletionTokens: 20, TotalTokens: 120, PromptCacheHitTokens: 80, PromptCacheMissTokens: 20})
@@ -383,10 +348,6 @@ func TestTracker_AdoptChild_NilAndSelfAreNoOp(t *testing.T) {
 	nilT.AdoptChild(New()) // nil receiver: must not panic
 }
 
-// TestTracker_AdoptChild_NestedPanics defends spawn-depth = 1 (v5 §2):
-// AdoptChild on a Tracker that already has children panics so the bug
-// surfaces at the orchestrator boundary rather than silently
-// double-counting via transitive walk.
 func TestTracker_AdoptChild_NestedPanics(t *testing.T) {
 	grand := New()
 	child := New()
@@ -426,12 +387,6 @@ func TestTracker_AdoptChild_ConcurrentSpawn(t *testing.T) {
 	}
 }
 
-// TestTracker_AdoptChild_ConcurrentCumulativeDoesNotDeadlock: parent
-// Cumulative running while another goroutine calls AdoptChild + child
-// Record must not deadlock. Cumulative's snapshot-then-release pattern
-// is the load-bearing invariant; without it, holding parent.mu across
-// child.Cumulative() (which takes child.mu) could compose into a lock
-// ordering hazard if any future code path takes the locks in reverse.
 func TestTracker_AdoptChild_ConcurrentCumulativeDoesNotDeadlock(t *testing.T) {
 	parent := New()
 	stop := make(chan struct{})
@@ -492,17 +447,6 @@ func TestTracker_TierTransitionDoesNotRePrice(t *testing.T) {
 	}
 }
 
-// TestTracker_AdoptChild_DoubleCountAfterResumePanics is the load-bearing
-// G2 pin: when the parent has been resumed (SetBase'd), its baseUsage
-// already aggregates every prior-session child's cumulative usage.
-// Adopting a child that itself carries prior turns at this point would
-// silently double-count via the children-walk in Cumulative — a v5 柱 G
-// risk explicitly called out in feature-subagent.md §8.
-//
-// The guard panics rather than returns an error because, like the
-// "nested children" panic on the same function, it represents an
-// orchestrator bug that should fail loudly at the boundary rather than
-// quietly produce mis-priced status-bar numbers.
 func TestTracker_AdoptChild_DoubleCountAfterResumePanics(t *testing.T) {
 	parent := New()
 	// Simulate a resumed session: prior cumulative already includes
@@ -526,10 +470,6 @@ func TestTracker_AdoptChild_DoubleCountAfterResumePanics(t *testing.T) {
 	parent.AdoptChild(child) // expected to panic
 }
 
-// TestTracker_AdoptChild_DoubleCountGuardCoversChildBase covers the
-// "child also has baseUsage" branch of the G2 guard: even if the child
-// has zero Recorded turns, a non-zero baseUsage represents prior
-// accounting that the parent's baseUsage already encompasses.
 func TestTracker_AdoptChild_DoubleCountGuardCoversChildBase(t *testing.T) {
 	parent := New()
 	parent.SetBase(deepseek.Usage{TotalTokens: 1000}, deepseek.ModelV41Flash, pricing.TierStandard)
@@ -547,11 +487,6 @@ func TestTracker_AdoptChild_DoubleCountGuardCoversChildBase(t *testing.T) {
 	parent.AdoptChild(child)
 }
 
-// TestTracker_AdoptChild_FreshChildAfterResumeOK is the inverse pin:
-// the G2 guard MUST NOT fire on the production happy path. After a
-// parent resumes via SetBase, every new Spawn creates a fresh child
-// Tracker (cache.New() — zero turns, zero baseUsage); adopting it is
-// the documented, correct flow and must succeed.
 func TestTracker_AdoptChild_FreshChildAfterResumeOK(t *testing.T) {
 	parent := New()
 	parent.SetBase(deepseek.Usage{TotalTokens: 1000}, deepseek.ModelV41Flash, pricing.TierStandard)
@@ -569,12 +504,6 @@ func TestTracker_AdoptChild_FreshChildAfterResumeOK(t *testing.T) {
 	}
 }
 
-// TestTracker_AdoptChild_NonFreshChildWithoutResumeOK confirms the
-// guard is correctly gated on hasBase: in a fresh (non-resumed) parent,
-// adopting a child that already has its own turns is permitted because
-// there's no overlap with parent's baseUsage (there is none). This is
-// what TestTracker_AdoptChild_IsIdempotent has always relied on; we're
-// pinning it explicitly so the gating intent is documented.
 func TestTracker_AdoptChild_NonFreshChildWithoutResumeOK(t *testing.T) {
 	parent := New() // NO SetBase
 	child := New()
@@ -589,10 +518,6 @@ func TestTracker_AdoptChild_NonFreshChildWithoutResumeOK(t *testing.T) {
 	}
 }
 
-// TestTracker_RecordFlatCost verifies the Search-API cost path: flat
-// per-call dollars must grow CumulativeCost WITHOUT fabricating a token
-// turn — Cumulative()/Last()/LastCost() stay token- and turn-pure so
-// the ctx% indicator and per-turn footer are unaffected.
 func TestTracker_RecordFlatCost(t *testing.T) {
 	tr := New()
 	tr.Record(deepseek.Usage{PromptTokens: 100, CompletionTokens: 20, TotalTokens: 120}, "deepseek-flash", pricing.TierStandard)

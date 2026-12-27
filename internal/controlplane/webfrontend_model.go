@@ -1,35 +1,15 @@
 package controlplane
 
-// Per-conversation model switch (card c_sbiect). The composer's model
-// chip is the page's entry for "run THIS conversation on another model
-// from now on"; two methods ride /rpc (whose §5.2 write gate — cookie
-// alone drives nothing — already covers the route, so this file adds no
-// second gate):
+// Why the write takes a *BindingStore argument instead of using f.store: the
+// frontend's own handle is the READ-ONLY one (Get for /state); the router's
+// handle is the process's sole writer. Two BindingStore values carry
+// independent mutexes, so a read-modify-write through the frontend handle
+// could interleave with the router's session writeback and lose one of the two
+// writes. servecli therefore hands this the ROUTER's store at assembly time —
+// pre-Run, the §3.2 phase contract.
 //
-//	conv/models {"conv"?: "<browser conv id>"}    → {models: [{id, desc, lane}], current}
-//	conv/model  {"conv"?: "...", "model": "<id>"} → {conv, model, lane}   (writes Binding.Model)
-//
-// Rows come from pricing's curated lane menus — the same one-slice-
-// N-surfaces authority the TUI /model picker (internal/tui) and the ACP
-// dropdown (cmd/seek) render — plus the first-tier lane defaults those
-// slices don't repeat (deepseek-flash, already covered: v4-pro/glm-5.3
-// come in with the Go pool and dedupe). No third table: when a
-// settings/models method lands, curatedModelRows is the one seam to
-// replace.
-//
-// Why the write takes a *BindingStore argument instead of using f.store:
-// the frontend's own handle is the READ-ONLY one (Get for /state); the
-// router's handle is the process's sole writer. Two BindingStore values
-// carry independent mutexes, so a read-modify-write through the frontend
-// handle could interleave with the router's session writeback and lose
-// one of the two writes. servecli therefore hands this the ROUTER's
-// store at assembly time — pre-Run, the §3.2 phase contract.
-//
-// Cross-lane ids are accepted, not gated: each row carries its lane
-// label, and the child resolves its own provider (config
-// default_provider / key auto-detect) exactly as before. An id belonging
-// to a lane this process has no credential for answers an in-band
-// upstream error — the honest shape (docs/pitfalls: a lone model id
+// An id belonging to a lane this process has no credential for answers an
+// in-band upstream error — the honest shape (docs/pitfalls: a lone model id
 // carries no lane), not a silent substitution.
 
 import (
@@ -53,10 +33,6 @@ type convModelRow struct {
 	Lane string `json:"lane,omitempty"`
 }
 
-// curatedModelRows is the chip's menu: the DeepSeek lane's default first
-// (the one a serve child resolves without any config override), then the
-// Go pool, then the OpenDesign pool — deduplicated by id in that order,
-// so a shared id keeps its first-tier-owner description.
 func curatedModelRows() []convModelRow {
 	seen := make(map[string]bool, len(pricing.OpenCodeGoModels)+len(pricing.OpenDesignModels)+1)
 	out := make([]convModelRow, 0, len(seen)+1)
@@ -82,10 +58,8 @@ func curatedModelRows() []convModelRow {
 // keeps vendor-qualified forms ("vendor/model") legal.
 const modelIDMax = 96
 
-// validModelID accepts the charset a model id can carry: letters, digits
-// and -._:/ — no whitespace, no control characters, no prose. The id
-// goes straight into the child's argv, so a blank or spaced value has to
-// die here rather than reach `--model`.
+// The id goes straight into the child's argv, so a blank or spaced value has
+// to die here rather than reach `--model`.
 func validModelID(s string) bool {
 	if s == "" || len(s) > modelIDMax {
 		return false

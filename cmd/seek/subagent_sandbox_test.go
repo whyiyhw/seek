@@ -1,19 +1,5 @@
 package main
 
-// Card c_5hdekz: `sandbox.enabled` must reach the bash of a subagent a
-// YOLO session spawns, not just the parent's own bash. Without this the
-// `agent` tool is a two-line way around a boundary the operator just
-// switched on — and the child is exactly where nobody is watching.
-//
-// The wiring is a gate on the CHILD policy (bashSandboxYolo →
-// bash.YoloSandboxGate), so what this proves is the composition:
-// production runner → child registry → bash tool → kernel jail. Which
-// preference the gate reads (child's own, inherited at spawn) is pinned
-// separately in TestResolveSandboxGate_EnabledWiresTheLiveGate and
-// internal/tools/bash/sandboxgate_test.go.
-//
-// Sandbox-only: httptest backend, no keys, no network.
-
 import (
 	"context"
 	"os"
@@ -81,7 +67,6 @@ func TestSubagentYoloSandbox_ConfinesChildBash(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Gate ON: a yolo child's write outside its cwd is kernel-denied...
 	outside := filepath.Join(root, "outside.txt")
 	if runSandboxedChild(t, true, work, "touch ../outside.txt", outside) {
 		t.Fatal("a yolo child's bash wrote outside its cwd — the sandbox gate did not reach the subagent")

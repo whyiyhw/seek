@@ -118,7 +118,6 @@ func TestPolicy_AskRoundtrip(t *testing.T) {
 	if len(ans.ChosenIDs) != 1 || ans.ChosenIDs[0] != "a" {
 		t.Errorf("expected ChosenIDs=[a], got %v", ans.ChosenIDs)
 	}
-	// Callback received the same question.
 	select {
 	case received := <-got:
 		if received.Question != "Pick" {

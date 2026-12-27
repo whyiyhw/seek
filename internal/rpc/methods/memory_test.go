@@ -1,16 +1,5 @@
 package methods
 
-// Memory method set tests (W4.3 acceptance, all sandbox: a temporary
-// SEEK_HOME carrying fake projects/<id>/{manifest.json,memory.jsonl}
-// trees — no real key, no real home):
-//
-//  1. happy paths: list/get/projects over the fixture, default-project
-//     resolution (newest manifest LastSeen), never-null arrays;
-//  2. the §3.5 error table: -32602 malformed params/ids, -32002
-//     unknown memory, -32003 unknown project, -32601 unknown method
-//     (the registry-level row, continuing the W4.2 table style);
-//  3. tolerance: corrupt/foreign project dirs are skipped, not fatal.
-
 import (
 	"context"
 	"encoding/json"
@@ -29,11 +18,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// assetEnv is the shared W4.3 fixture: one SEEK_HOME with two valid
-// projects (alpha: two memories incl. one stale; beta: none, newest
-// LastSeen), one corrupt project dir (valid hex name, no manifest),
-// and a sessions store whose CWDs bucket into alpha (main + branch)
-// and a third no-project hash.
 type assetEnv struct {
 	home      string
 	alphaRoot string
@@ -58,10 +42,8 @@ var (
 	}
 )
 
-// newAssetEnv builds the fixture and wires all four W4.2+W4.3 families
-// the way servecli does. Project roots live INSIDE the temp home so
-// optional-path stats (project/get's AGENTS.md probe) are testable:
-// alpha gets an AGENTS.md, beta gets nothing.
+// Project roots live inside the temp home so project/get's AGENTS.md probe is
+// testable.
 func newAssetEnv(t *testing.T) *assetEnv {
 	t.Helper()
 	home := t.TempDir()
@@ -288,10 +270,6 @@ func TestMemoryProjects(t *testing.T) {
 	}
 }
 
-// The §3.5 error table for the memory family (plus the registry-level
-// -32601 row continuing the W4.2 style): malformed params and ids are
-// -32602; a well-formed but absent memory is -32002 naming it in data;
-// an absent project is -32003.
 func TestMemoryErrorCodes(t *testing.T) {
 	env := newAssetEnv(t)
 	const unknownProject = "0123456789abcdef" // well-formed, not on disk

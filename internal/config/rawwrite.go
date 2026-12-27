@@ -1,26 +1,8 @@
 package config
 
-// The raw write face (card c_rek5gq): a read-modify-write over
-// config.json's TOP-LEVEL JSON OBJECT, touched by the web settings
-// panel's `settings/set` method.
-//
-// WHY RAW AND NOT Load→Save
-//
-// Config is a projection of the file, not the file. `Load` unmarshals
-// into the Config struct, so every key this version has no field for —
-// a user's hand-written knob, a key a LATER seek version wrote, a
-// section that was retired but whose file entry the user still keeps —
-// is invisible to it. Round-tripping Load→mutate→Save would therefore
-// silently delete them: json.Marshal only emits struct fields. This is
-// the exact failure the write face must not have, so the write path
-// reads the file as map[string]json.RawMessage, changes only the keys
-// it was asked to change, and writes the map back. Unknown keys survive
-// as VALUES (the file is re-serialised whole, so key order and the
-// original indent normalise — that is the same shape Save already
-// produces, and the loader never cared).
-//
-// The atomic-write discipline is NOT re-implemented here: writeAtomic
-// is the one tmp+rename-0600 body, and Save uses it too.
+// Read-modify-write over config.json as a raw JSON object: a Load then Save
+// round-trip would silently delete every key the Config struct has no field
+// for.
 
 import (
 	"encoding/json"
@@ -70,10 +52,9 @@ func UpdateRaw(fn func(obj map[string]json.RawMessage) error) error {
 	return saveRawAt(path, obj)
 }
 
-// loadRawAt reads path as a JSON object. An absent or empty file yields
-// an empty object (Save's "fresh install" semantics); a file that is
-// valid JSON of the wrong shape (array, scalar) is a parse error the
-// user must investigate rather than something we overwrite.
+// An absent or empty file yields an empty object (Save's "fresh install"
+// semantics); a file that is valid JSON of the wrong shape (array, scalar) is
+// a parse error the user must investigate rather than something we overwrite.
 func loadRawAt(path string) (map[string]json.RawMessage, error) {
 	obj := map[string]json.RawMessage{}
 	data, err := atomicfile.ReadFile(path)
@@ -111,11 +92,8 @@ func saveRawAt(path string, obj map[string]json.RawMessage) error {
 	return writeAtomic(path, data)
 }
 
-// writeAtomic is the one atomic-write body for config.json: a uniquely
-// named temp at 0600, then rename over the target (internal/atomicfile
-// — a fixed "<path>.tmp" lets two seek processes interleave bytes).
-// Save and saveRawAt both call it — a second implementation would be a
-// second thing to keep 0600-correct.
+// Uniquely named 0600 temp then rename: a fixed "<path>.tmp" lets two seek
+// processes interleave bytes.
 func writeAtomic(path string, data []byte) error {
 	if err := atomicfile.Write(path, data, 0o600); err != nil {
 		return fmt.Errorf("config: %w", err)

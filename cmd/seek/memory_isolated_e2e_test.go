@@ -13,21 +13,6 @@ import (
 	"time"
 )
 
-// memory_isolated_e2e_test.go — card c_4rp2py's wire-level acceptance.
-//
-//   ① default startup (no --memory / no --isolated) is byte-identical
-//      across startups AND identical to an explicit `--memory=rw`;
-//   ② --memory=ro puts L+M in the prompt, exposes memory_recall only, and
-//      leaves the memory files byte-identical; --memory=off loads nothing;
-//   ③ --isolated keeps skill.Load / mcptool.LoadServers out of the run —
-//      proved by the MCP stub's pid file never appearing on disk (the
-//      c_xujwvq E2E precedent) and by the absence of the skill/MCP/
-//      project-md/memory prompt segments.
-//
-// The fixtures are hermetic: SEEK_HOME == HOME == workDir, so the user
-// skill tree, mcp.json, soul.md and the memory project all live inside
-// t.TempDir().
-
 // runSeekPlain is runSeekE2E WITHOUT the fixed --no-save /
 // --no-project-md pair: both flags are part of what these tests vary.
 func runSeekPlain(t *testing.T, backendURL, workDir string, extra ...string) (stdout, stderr string, exitCode int) {
@@ -48,10 +33,9 @@ func runSeekPlain(t *testing.T, backendURL, workDir string, extra ...string) (st
 		"SEEK_HOME="+workDir,
 		"HOME="+workDir,
 		"OPENAI_API_KEY=e2e-key",
-		// Same seam as startACPChild: the startup catalogue gate keys off
-		// the OpenCode CREDENTIAL (c_nfeloo), so an ambient
-		// OPENCODE_API_KEY in the developer's shell must not make these
-		// children fetch the catalogue from opencode.ai.
+		// The startup catalogue gate keys off the OpenCode credential, so an
+		// ambient OPENCODE_API_KEY must not make these children fetch from
+		// opencode.ai.
 		"OPENCODE_API_KEY=",
 		"SEEK_NO_WEBFETCH=1",
 		"SEEK_NO_WEBSEARCH=1",
@@ -90,7 +74,6 @@ func bodyMessages(t *testing.T, body []byte) []struct {
 	return req.Messages
 }
 
-// systemPrompt returns the system message text.
 func systemPrompt(t *testing.T, body []byte) string {
 	t.Helper()
 	for _, m := range bodyMessages(t, body) {
@@ -162,11 +145,6 @@ func seedMemoryFixture(t *testing.T, workDir string) (pidFile string) {
 	return pidFile
 }
 
-// seedProjectMemory creates the project's M directory by running seek
-// once (rw), then appends one entry to memory.jsonl. Returning the
-// created directory keeps the project-id hashing out of the test (the
-// child resolves cwd itself, which is why the id is discovered not
-// computed).
 func seedProjectMemory(t *testing.T, backendURL, workDir string) string {
 	t.Helper()
 	b := newE2EBackend(t)
@@ -177,11 +155,9 @@ func seedProjectMemory(t *testing.T, backendURL, workDir string) string {
 	if err != nil || len(dirs) != 1 {
 		t.Fatalf("seed run did not create exactly one project dir: %v %v", dirs, err)
 	}
-	// Timestamps are relative to now, never a literal date: an rw startup
-	// runs memory GC, and a fixed date ages past the decay threshold
-	// (score < 0.5 ≈ 21 days at the default 30-day half-life) — the entry
-	// goes stale and the index block silently vanishes. An hour ago keeps
-	// it inside the 7-day grace period, so GC never touches it.
+	// Timestamps must be relative to now: an rw startup runs memory GC, and a
+	// fixed date ages past the decay threshold, so the index block silently
+	// vanishes.
 	ts := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
 	entry := `{"schema_version":1,"name":"fixture-decision","tagline":"JSONL for storage","content":"append-only","created_at":"` + ts + `","updated_at":"` + ts + `","last_recalled_at":"` + ts + `","recall_count":0}` + "\n"
 	if err := os.WriteFile(filepath.Join(dirs[0], "memory.jsonl"), []byte(entry), 0o644); err != nil {
@@ -190,10 +166,6 @@ func seedProjectMemory(t *testing.T, backendURL, workDir string) string {
 	return dirs[0]
 }
 
-// Acceptance ①: with no memory/isolation flags the request is byte-
-// identical across startups, and an explicit `--memory=rw` (the default
-// spelled out) produces the same bytes. Also the historical surface is
-// intact: all four memory tools plus the L/M prompt blocks.
 func TestMemoryFlagE2E_DefaultIsByteIdenticalAndRW(t *testing.T) {
 	workDir := t.TempDir()
 	seedMemoryFixture(t, workDir)
@@ -223,10 +195,6 @@ func TestMemoryFlagE2E_DefaultIsByteIdenticalAndRW(t *testing.T) {
 	}
 }
 
-// Acceptance ② (the three-way table): off injects nothing and exposes no
-// memory tool; ro injects L+M and exposes ONLY memory_recall; rw is the
-// baseline. ro must also leave memory.jsonl untouched (no recall touch,
-// no GC flip, no observe-stats file).
 func TestMemoryFlagE2E_ModeTable(t *testing.T) {
 	workDir := t.TempDir()
 	seedMemoryFixture(t, workDir)

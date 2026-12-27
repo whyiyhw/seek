@@ -9,11 +9,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// TestResolveTitle_FallbackChain pins the single precedence rule shared
-// by all three list surfaces: human rename > generated header title >
-// derived first user line. The three-way fixture lives in one session
-// store so the test proves the chain degrades to the exact derivation
-// that predates generated titles.
 func TestResolveTitle_FallbackChain(t *testing.T) {
 	dir := t.TempDir()
 	st, err := session.NewStoreAt(dir)
@@ -42,10 +37,6 @@ func TestResolveTitle_FallbackChain(t *testing.T) {
 	}
 }
 
-// TestPrintSessionList_ShowsTitle captures stdout around printSessionList
-// to pin the new TITLE column and the header-title fallback, without
-// touching the real home directory (sessmeta.Open tolerates a missing
-// ~/.seek/serve side file — best-effort read).
 func TestPrintSessionList_ShowsTitle(t *testing.T) {
 	t.Setenv("SEEK_HOME", t.TempDir()) // isolate sessmeta + session store
 	st, err := session.NewStore()

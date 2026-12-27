@@ -1,14 +1,5 @@
 package controlplane
 
-// Voice frontend v2 push-to-talk inbound (feature-deepseek-app-api
-// §4.3 card V2): the web page's 🎤 button records ≤120 s, encodes
-// 16-bit PCM WAV client-side and POSTs it to /voice; this frontend
-// transcribes it via the ASR seam and pushes the text into the plane
-// as a normal Inbound. No transport of its own: the endpoint rides
-// the web frontend's listener (the card's "录音 UI 载体 = web
-// frontend" — voice without web has no recorder UI and refuses to
-// run), and replies ride the web SSE of the page that uploaded.
-//
 // Semantics pinned by the card:
 //
 //	ConvID    voice:<device-id> — a per-BROWSER uuid, so the voice
@@ -19,11 +10,6 @@ package controlplane
 //	EventID   the recording-session id (one uuid per button press).
 //	          The frontend itself does not dedup — the router's EventID
 //	          LRU is the authority, same as every other channel.
-//
-// Out of scope by design (§4.3): full-duplex streaming (ASR has no
-// streaming endpoint, TTS no interruption — do not fake either). Send
-// is text-only through the web page; TTS playback is the v1 cards'
-// job (V1a/V1b), not this one.
 
 import (
 	"bytes"
@@ -49,11 +35,10 @@ import (
 // ASR call is in flight. Full buffer → 503 (the client shows a hint).
 const voiceQueueDepth = 4
 
-// voiceDeviceCap bounds the device→page routing table. Devices are
-// browser-minted uuids; every private window mints a fresh one, so an
-// unbounded map is a slow leak on a long-lived serve. At the cap the
-// table wipes wholesale — crude but bounded, and the next upload
-// re-registers (a wipe loses at most one stale reply per device).
+// Devices are browser-minted uuids; every private window mints a fresh one, so
+// an unbounded map is a slow leak on a long-lived serve. At the cap the table
+// wipes wholesale — crude but bounded, and the next upload re-registers (a
+// wipe loses at most one stale reply per device).
 const voiceDeviceCap = 1024
 
 // Header names of the /voice upload. Same X-Seek- naming family as
@@ -64,11 +49,6 @@ const (
 	voiceEventHeader  = "X-Seek-Voice-Event"
 )
 
-// VoiceASR is the plane's narrow ASR seam: one clip in, one transcript
-// (+ its billing duration) out. Production is the S2 client adapter
-// below; tests stub it. Keeping the seam inside controlplane means the
-// full inbound path (upload → validate → transcribe → Inbound → Send)
-// is testable without any network.
 type VoiceASR interface {
 	Transcribe(ctx context.Context, audio []byte) (text string, durationMS int64, err error)
 }
@@ -78,15 +58,12 @@ type VoiceASR interface {
 // magic, ≤8 MiB, ≤120 s, transient retry) — the adapter adds nothing.
 type DeepSeekVoiceASR struct{ c *deepseek.Client }
 
-// NewDeepSeekVoiceASR builds the adapter against the default DeepSeek
-// endpoint with the environment API key (deepseek.New's own fallback).
 // A missing key surfaces per upload as an ASR failure — the plane keeps
 // serving, the page gets an actionable error frame.
 func NewDeepSeekVoiceASR() *DeepSeekVoiceASR {
 	return &DeepSeekVoiceASR{c: deepseek.New()}
 }
 
-// Transcribe implements VoiceASR.
 func (a *DeepSeekVoiceASR) Transcribe(ctx context.Context, audio []byte) (string, int64, error) {
 	resp, err := a.c.ASR(ctx, &deepseek.ASRRequest{Audio: audio})
 	if err != nil {
@@ -130,10 +107,7 @@ type voiceUpload struct {
 // Compile-time port check.
 var _ Frontend = (*VoiceFrontend)(nil)
 
-// NewVoice builds the frontend around one ASR implementation. It is
-// inert until Attach hosts it on a web frontend. Billing rows land in
-// <serve>/voice-usage.jsonl (the speaker's file — one ledger, both
-// directions of the voice lane).
+// NewVoice is inert until Attach hosts it on a web frontend.
 func NewVoice(asr VoiceASR) *VoiceFrontend {
 	return newVoice(asr, "")
 }
@@ -153,23 +127,17 @@ func newVoice(asr VoiceASR, usagePath string) *VoiceFrontend {
 	}
 }
 
-// Attach hosts the voice frontend on web's HTTP surface: /voice joins
-// web's route table inside the same auth/CSP/host-gate wrap stack.
-// Pre-Run only (the §3.2 phase contract, like RPC registration) — the
-// mux is built once in web's Run; after that a mount would silently
-// never serve.
+// Pre-Run only (the §3.2 phase contract, like RPC registration) — the mux is
+// built once in web's Run; after that a mount would silently never serve.
 func (v *VoiceFrontend) Attach(web *WebFrontend) {
 	v.web = web
 	web.mountVoice(v.handleUpload)
 }
 
-// Name implements the Frontend port.
 func (v *VoiceFrontend) Name() string { return "voice" }
 
-// Run implements the Frontend port: park on the upload queue, turn
-// each recording into one Inbound (ASR → transcript echo → plane).
-// The uploads are drained SERIALLY — one ASR call at a time; a queue
-// of pending presses waits (§4.3's no-streaming posture: recording is
+// The uploads are drained SERIALLY — one ASR call at a time; a queue of
+// pending presses waits (§4.3's no-streaming posture: recording is
 // push-to-talk, never a live channel).
 func (v *VoiceFrontend) Run(ctx context.Context, in chan<- Inbound) error {
 	if v.web == nil {
@@ -208,11 +176,9 @@ func (v *VoiceFrontend) Run(ctx context.Context, in chan<- Inbound) error {
 	}
 }
 
-// deliver runs the V2 inbound path for one upload: transcribe, echo
-// the transcript to the uploading page, push the Inbound. ASR failure
-// and empty transcripts never reach the plane — the page gets a
-// voice-error frame instead (the router would drop empty text anyway;
-// better to tell the user than to log into the void).
+// ASR failure and empty transcripts never reach the plane — the page gets a
+// voice-error frame instead (the router would drop empty text anyway; better
+// to tell the user than to log into the void).
 func (v *VoiceFrontend) deliver(ctx context.Context, up voiceUpload, in chan<- Inbound) {
 	text, durMS, err := v.asr.Transcribe(ctx, up.wav)
 	if err != nil {
@@ -226,11 +192,9 @@ func (v *VoiceFrontend) deliver(ctx context.Context, up voiceUpload, in chan<- I
 		return
 	}
 	fmt.Fprintf(os.Stderr, "controlplane: voice: transcribed event %s: %dms, %d chars\n", up.event, durMS, len([]rune(text)))
-	// Billed BEFORE the empty-transcript early-out: a 2xx transcription
-	// costs money whether or not it recognised anything (the ASR client's
-	// contract — only 2xx is billable, and this one was). Same posture as
-	// the speaker's logUsage: the row is bookkeeping, the frame below is
-	// the user's answer.
+	// Billed BEFORE the empty-transcript early-out: a 2xx transcription costs
+	// money whether or not it recognised anything (the ASR client's contract —
+	// only 2xx is billable, and this one was).
 	outcome := voiceOutcomeTranscribed
 	if strings.TrimSpace(text) == "" {
 		outcome = voiceOutcomeEmpty
@@ -241,10 +205,8 @@ func (v *VoiceFrontend) deliver(ctx context.Context, up voiceUpload, in chan<- I
 		return
 	}
 
-	// Register the reply route BEFORE the Inbound: the run this message
-	// triggers will Send through the table, and the registering upload
-	// has always arrived before its own reply (Send-after-Inbound is
-	// the router's contract, not a hope).
+	// Register the reply route BEFORE the Inbound: the run it triggers Sends
+	// through this table.
 	v.devMu.Lock()
 	if v.devices == nil {
 		v.devices = make(map[string]ConvID)
@@ -272,18 +234,15 @@ func (v *VoiceFrontend) deliver(ctx context.Context, up voiceUpload, in chan<- I
 	}
 }
 
-// notify frames one named SSE event to the page's own web conv.
 func (v *VoiceFrontend) notify(webConv ConvID, name, data string) {
 	v.web.broadcast(webConv, sseFrame{name: name, data: data})
 }
 
-// logUsage appends one billed-transcription row to the voice ledger —
-// the ASR half of the §6 serve-side bookkeeping the speaker's TTS rows
-// live in. Pricing basis is the SERVER-reported duration_ms (the ASR
-// response's own number, not the uploaded container's), passed raw to
-// pricing.ASRCost which ceils to whole seconds. Best-effort: a failed
-// append WARNs and never disturbs the inbound path (the money was
-// already spent; losing the row loses only the tally).
+// Pricing basis is the SERVER-reported duration_ms (the ASR response's own
+// number, not the uploaded container's), passed raw to pricing.ASRCost which
+// ceils to whole seconds. Best-effort: a failed append WARNs and never
+// disturbs the inbound path (the money was already spent; losing the row loses
+// only the tally).
 func (v *VoiceFrontend) logUsage(device string, durationMS int64, outcome string) {
 	if v.usage == "" || v.usageOff {
 		return // resolution failed (already warned at Run) or not yet run
@@ -300,18 +259,14 @@ func (v *VoiceFrontend) logUsage(device string, durationMS int64, outcome string
 	}
 }
 
-// Send implements the Frontend port: deliver one reply to the PAGE
-// that last spoke for this device. Voice has no own transport — the
-// frame rides the web conv's SSE subscribers with the MVP reply shape.
+// Deliberately NOT web.Send: that method pops the conv's live run for the W1.4
+// close-out, and this conv is the PAGE's web conv — a voice reply arriving
+// while the page's own typed run is streaming would close out that run's
+// bubble with the wrong text. The bare broadcast (no run id) renders as a
+// plain message, which is exactly right.
 //
-// Deliberately NOT web.Send: that method pops the conv's live run for
-// the W1.4 close-out, and this conv is the PAGE's web conv — a voice
-// reply arriving while the page's own typed run is streaming would
-// close out that run's bubble with the wrong text. The bare broadcast
-// (no run id) renders as a plain message, which is exactly right.
-//
-// Unknown device (voice inbound predates this process — restart, or a
-// Send without any upload): drop, best-effort like every Send.
+// Unknown device (voice inbound predates this process — restart, or a Send
+// without any upload): drop, best-effort like every Send.
 func (v *VoiceFrontend) Send(ctx context.Context, conv ConvID, r Reply) error {
 	v.devMu.Lock()
 	webConv, ok := v.devices[conv.Native()]
@@ -327,12 +282,8 @@ func (v *VoiceFrontend) Send(ctx context.Context, conv ConvID, r Reply) error {
 	return nil
 }
 
-// ---- the /voice upload endpoint (mounted on the web frontend) ----
-
-// handleUpload is the push-to-talk transport: auth (the SAME stack as
-// POST /msg — a recording drives seek runs, so it is write-surface),
-// validate, enqueue, 202. Transcription happens in the Run loop, not
-// here: the HTTP request must not hang on a seconds-long ASR call.
+// Same auth stack as POST /msg (a recording drives seek runs). Transcription
+// happens in the Run loop so the request doesn't hang on ASR.
 func (v *VoiceFrontend) handleUpload(w http.ResponseWriter, r *http.Request) {
 	switch v.web.authKind(r) {
 	case credNone:
@@ -409,12 +360,8 @@ func looksLikeVoiceAudio(b []byte) bool {
 	return len(b) >= 12 && bytes.HasPrefix(b, []byte("RIFF")) && bytes.Equal(b[8:12], []byte("WAVE"))
 }
 
-// ---- SSE payload shapes (named events on the page's web conv) ----
-
-// voiceEchoEvent is the transcript echo (named event "voice"): the
-// page renders it as the user's own bubble. Named events are invisible
-// to the MVP onmessage handler by SSE design, so older pages ignore
-// voice entirely.
+// Named events are invisible to the MVP onmessage handler by SSE design, so
+// older pages ignore voice entirely.
 type voiceEchoEvent struct {
 	Text string `json:"text"`
 }

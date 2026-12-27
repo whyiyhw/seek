@@ -1,15 +1,5 @@
 package main
 
-// acp_plan.go — seek's plan task list as the protocol's `plan` update
-// (c_zbxkgu item 4). Live: every agent.PlanStepUpdated (propose approval
-// seeds the list, plan(start|complete|skip) mutates it, a cancelled
-// proposal clears it) maps to one full-list update — acpUpdate's case.
-// Replay: session/load sends ONE update with the plan the transcript
-// folds to (plantool.ReconstructFromTranscript, the TUI resume fold), so
-// the state shown after a reload is the state the plan tool now holds.
-//
-// Wire-only: nothing here feeds the model, so no request byte moves.
-
 import (
 	"github.com/whyiyhw/seek/internal/acp"
 	plantool "github.com/whyiyhw/seek/internal/tools/plan"

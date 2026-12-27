@@ -1,10 +1,5 @@
 package main
 
-// c_zbxkgu — the Paseo-facing ACP surfaces: the effort select (item 3)
-// and the wire-only plan / available_commands / session_info updates
-// (item 4). Unit + in-process backend tests; the real-binary fixture is
-// acp_paseo_e2e_test.go.
-
 import (
 	"context"
 	"encoding/json"
@@ -98,8 +93,6 @@ func optionByID(opts []acp.ConfigOption, id string) (acp.ConfigOption, bool) {
 	return acp.ConfigOption{}, false
 }
 
-// --- item 3: effort ------------------------------------------------------
-
 func TestACPEffortFromEnv(t *testing.T) {
 	cases := []struct {
 		in     string
@@ -145,10 +138,6 @@ func TestACPEffortOption_Shape(t *testing.T) {
 	}
 }
 
-// TestACPBackend_Effort_SetEchoAndLanes: set/echo on the DeepSeek lane,
-// invalid values rejected with state untouched, the option hidden (and a
-// set refused) once the session moves to a second-tier lane, and back —
-// the pick survives the round trip.
 func TestACPBackend_Effort_SetEchoAndLanes(t *testing.T) {
 	b := newSwitchTestBackend(t)
 	st := b.sessions["sess-1"]
@@ -196,10 +185,6 @@ func TestACPBackend_Effort_SetEchoAndLanes(t *testing.T) {
 	}
 }
 
-// TestACPModelMenu_RowMeta: lanes without a reasoning parameter say "no
-// reasoning effort" in _meta (Paseo hides its per-model thinking picker on
-// them); rows on the effort-capable lanes (deepseek, opencode) carry none
-// and inherit the session's thought_level option.
 func TestACPModelMenu_RowMeta(t *testing.T) {
 	for _, lane := range []string{"deepseek", "opencode"} {
 		if m := acpModelRowMeta(lane); m != nil {
@@ -265,10 +250,6 @@ func TestACPBackend_Effort_PerSessionIsolation(t *testing.T) {
 	}
 }
 
-// TestACPBackend_Effort_PersistAndLoad: the pick rides the transcript
-// header and comes back on session/load; a header with "" (every ACP
-// transcript written before this lane persisted effort) loads at the
-// process default, NOT as "off".
 func TestACPBackend_Effort_PersistAndLoad(t *testing.T) {
 	rec := newRecordingSSE(t)
 	b := multiBackend(t, rec.srv.URL)
@@ -315,10 +296,6 @@ func TestACPBackend_Effort_PersistAndLoad(t *testing.T) {
 	}
 }
 
-// TestACPBackend_Effort_OnlyRequestParamsMove is the byte test: the same
-// conversation sent at effort off and at effort high differs ONLY in the
-// request params effort owns — messages, tools and every other key are
-// byte-identical (prefix cache intact; history never rewritten).
 func TestACPBackend_Effort_OnlyRequestParamsMove(t *testing.T) {
 	bodies := map[string]map[string]json.RawMessage{}
 	for _, v := range []string{"off", "high"} {
@@ -368,8 +345,6 @@ func mustAgentAt(t *testing.T, url string) *agent.Agent {
 	}
 	return ag
 }
-
-// --- item 4: plan --------------------------------------------------------
 
 func TestACPPlanUpdate_Mapping(t *testing.T) {
 	u := acpPlanUpdate([]agent.PlanStep{
@@ -504,8 +479,6 @@ func hasUserMsg(msgs []deepseek.Message, prefix string) bool {
 	return false
 }
 
-// --- item 4: commands ----------------------------------------------------
-
 func testSkills() *skill.Set {
 	s := skill.NewSet()
 	s.Add(&skill.Skill{Name: "review-pr", Description: "Review a pull request.\nSecond line is dropped."})
@@ -581,8 +554,6 @@ func TestACPBackend_SkillCommandReachesModelAsUsePrompt(t *testing.T) {
 	}
 }
 
-// --- item 4: SessionStarted + title ---------------------------------------
-
 func TestACPBackend_SessionStarted_CommandsThenNoTitleForNew(t *testing.T) {
 	b := multiBackend(t, multiSSE(t).URL)
 	b.skills = testSkills()
@@ -655,11 +626,6 @@ func TestACPBackend_Title_NoStoreNoTitle(t *testing.T) {
 	}
 }
 
-// TestACPBackend_WireOnlyUpdatesKeepRequestBytes is the item-4 byte test:
-// the same two-turn conversation, with every new wire-only surface live
-// (skills advertised, SessionStarted run, plan restore wired, titles
-// announced) and without any of it, puts byte-identical bodies on the
-// wire.
 func TestACPBackend_WireOnlyUpdatesKeepRequestBytes(t *testing.T) {
 	run := func(withSurfaces bool) []string {
 		rec := newRecordingSSE(t)

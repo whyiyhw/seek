@@ -25,12 +25,10 @@ type Bridge struct {
 	serverName string
 	effectName string // may be prefixed to avoid registry conflicts
 	def        mcp.ToolDef
-	// guard is non-nil only when the server's config opted in with
-	// "guard": true (mcp.json). Every Execute then goes through
-	// permission.Policy as KindMCP before CallTool: readOnlyHint tools
-	// pass without asking, everything else asks (PrefAsk) or is denied
-	// (plan-analyze / PrefDeny). Unguarded servers keep their historical
-	// ungated behaviour.
+	// guard is non-nil only when the server's config opted in with "guard":
+	// true (mcp.json). Every Execute then goes through permission.Policy as
+	// KindMCP before CallTool: readOnlyHint tools pass without asking,
+	// everything else asks (PrefAsk) or is denied (plan-analyze / PrefDeny).
 	guard *permission.Policy
 }
 
@@ -50,13 +48,11 @@ func (b *Bridge) Name() string            { return b.effectName }
 func (b *Bridge) Description() string     { return b.def.Description }
 func (b *Bridge) Schema() json.RawMessage { return b.def.InputSchema }
 
-// Server returns the MCP server name this tool was loaded from. The
-// sysprompt MCPSection assembly (cmd/seek, post-LoadServers) groups
-// registered tools by this to present per-server routing context —
-// the effective Name() may carry a conflict prefix, but the owning
-// server is what the model needs for "which external server provides
-// this". Read-only accessor; registration policy stays in
-// LoadServers/loadOne.
+// Server returns the MCP server name this tool was loaded from. The sysprompt
+// MCPSection assembly (cmd/seek, post-LoadServers) groups registered tools by
+// this to present per-server routing context — the effective Name() may carry
+// a conflict prefix, but the owning server is what the model needs for "which
+// external server provides this".
 func (b *Bridge) Server() string { return b.serverName }
 
 func (b *Bridge) Execute(ctx context.Context, raw json.RawMessage) (string, error) {
@@ -120,15 +116,11 @@ func clampResult(text string) string {
 	return string(clamped)
 }
 
-// offerImages hands MCP image content blocks to the read-vision sink
-// the agent installs per tool call (tools.ImageSinkFrom). Text-only
-// results are untouched — no sink, no image blocks, same bytes as before.
-// A declined sink (non-vision model, exhausted budget) records the
-// reason without decoding; a bad block becomes a not-attached status
-// line the model can read. The candidate Path "mcp:<server>/<tool>" is
-// the marker's display name — it contains no " — from " and no newline,
-// so IsToolImageMessage / ToolImageCallIDs parse the agent-written
-// marker unchanged.
+// A declined sink (non-vision model, exhausted budget) records the reason
+// without decoding; a bad block becomes a not-attached status line the model
+// can read. The candidate Path "mcp:<server>/<tool>" is the marker's display
+// name — it contains no " — from " and no newline, so IsToolImageMessage /
+// ToolImageCallIDs parse the agent-written marker unchanged.
 func (b *Bridge) offerImages(ctx context.Context, result *mcp.CallToolResult) {
 	sink := tools.ImageSinkFrom(ctx)
 	if sink == nil {
@@ -211,11 +203,10 @@ type ServerConfig struct {
 	// inherited environment. nil means no additions.
 	Env []string
 	// NoPrefix opts this server out of the default "<server>__<tool>"
-	// registration name, keeping the server's bare tool names instead.
-	// It is the escape hatch behind mcp.json's "prefix": false. If a
-	// bare name collides with something already registered, the tool
-	// falls back to the prefixed form — the bare name is simply not
-	// available. Zero value (false) = prefix on, the default.
+	// registration name, keeping the server's bare tool names instead. It is
+	// the escape hatch behind mcp.json's "prefix": false. If a bare name
+	// collides with something already registered, the tool falls back to the
+	// prefixed form — the bare name is simply not available.
 	NoPrefix bool
 	// NamePrefix overrides the registration prefix, whose default is
 	// "<server>__". Set only by callers that need a roster to land in a
@@ -233,31 +224,25 @@ type ServerConfig struct {
 	Policy *permission.Policy
 }
 
-// LoadResult holds the Bridges, per-server Errors and the live clients
-// from LoadServers.
-//
-// Clients exists for the callers that OWN the servers' lifetime: the
-// mcp.json path leaks them deliberately (they live until the process
-// exits, chapter-12 §12.7), while the ACP passthrough (session/new's
-// mcpServers) must close them when the session ends — a client is the
-// only handle on a spawned child process. One client per server that
-// connected; bridges of the same server share it.
+// Clients exists for the callers that OWN the servers' lifetime: the mcp.json
+// path leaks them deliberately (they live until the process exits, chapter-12
+// §12.7), while the ACP passthrough (session/new's mcpServers) must close them
+// when the session ends — a client is the only handle on a spawned child
+// process. One client per server that connected; bridges of the same server
+// share it.
 type LoadResult struct {
 	Bridges []*Bridge
 	Errors  []error
 	Clients []*mcp.Client
 }
 
-// Close terminates every connected server (SIGKILL the child, then
-// reap it). Safe on a zero-width result; safe to call once per result.
-// The first REAL error is returned, the remaining ones are still
-// attempted — partial teardown beats leaking a child because a
-// neighbour failed.
+// The first REAL error is returned, the remaining ones are still attempted —
+// partial teardown beats leaking a child because a neighbour failed.
 //
-// A child that exited non-zero is NOT an error here: Close kills it by
-// design (pkg/mcp cancels the exec context, then Waits), so *exec.ExitError
-// is the normal outcome of a deliberate teardown. Only failures of the
-// reaping machinery itself surface.
+// A child that exited non-zero is NOT an error here: Close kills it by design
+// (pkg/mcp cancels the exec context, then Waits), so *exec.ExitError is the
+// normal outcome of a deliberate teardown. Only failures of the reaping
+// machinery itself surface.
 func (lr LoadResult) Close() error {
 	var first error
 	for _, c := range lr.Clients {
@@ -273,15 +258,13 @@ func (lr LoadResult) Close() error {
 	return first
 }
 
-// LoadServers starts each MCP server, runs the initialize handshake,
-// lists tools, and returns Bridge instances ready for registration.
+// LoadServers starts each MCP server, runs the initialize handshake, lists
+// tools, and returns Bridge instances ready for registration.
 //
-// Servers are visited in lexicographic order of their names so the
-// same config produces a byte-identical registration roster (names
-// and order) on every startup — map iteration order never leaks in.
-// Each server's error is collected independently — one broken server
-// does not block the others. existingNames is the set of tool names
-// already in the seek registry.
+// Servers are visited in lexicographic order of their names so the same config
+// produces a byte-identical registration roster (names and order) on every
+// startup — map iteration order never leaks in. Each server's error is
+// collected independently — one broken server does not block the others.
 func LoadServers(ctx context.Context, servers map[string]ServerConfig, existingNames map[string]bool) LoadResult {
 	return loadServers(ctx, servers, existingNames, func(ctx context.Context, cfg ServerConfig) (*mcp.Client, error) {
 		if cfg.URL != "" {
@@ -347,12 +330,10 @@ func loadOne(ctx context.Context, serverName string, cfg ServerConfig, existing 
 	bridges := make([]*Bridge, 0, len(defs))
 	for _, def := range defs {
 		// Default: register as "<server>__<tool>" (e.g. semble__search).
-		// The prefix carries ownership in the name and makes cross-server
-		// collisions impossible. NoPrefix (mcp.json's "prefix": false
-		// escape hatch) keeps the bare name when it is free, falling
-		// back to the prefixed form when something already holds it.
-		// NamePrefix swaps the leading segment (the ACP lane's
-		// "mcp__<server>__"), leaving the shape identical.
+		// NoPrefix (mcp.json's "prefix": false escape hatch) keeps the bare
+		// name when it is free, falling back to the prefixed form when
+		// something already holds it. NamePrefix swaps the leading segment
+		// (the ACP lane's "mcp__<server>__"), leaving the shape identical.
 		prefix := serverName + "__"
 		if cfg.NamePrefix != "" {
 			prefix = cfg.NamePrefix
@@ -386,10 +367,9 @@ func loadOne(ctx context.Context, serverName string, cfg ServerConfig, existing 
 }
 
 // maxToolName is the provider ceiling on tools[].function.name
-// (^[a-zA-Z0-9_-]{1,64}$ — DeepSeek, OpenAI, Anthropic agree). A longer
-// name is not a cosmetic problem: the first request 400s and the whole
-// session is dead. Names short enough pass through byte-identically, so
-// every existing roster is unaffected.
+// (^[a-zA-Z0-9_-]{1,64}$ — DeepSeek, OpenAI, Anthropic agree). A longer name
+// is not a cosmetic problem: the first request 400s and the whole session is
+// dead.
 const maxToolName = 64
 
 // safeToolName folds a registration name into the provider alphabet and

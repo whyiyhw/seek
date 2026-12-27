@@ -1,11 +1,5 @@
 package skilldistill
 
-// auto_test.go — M-SD2 acceptance: a fake session history drives the
-// whole automatic path (funnel → drafts on disk → loader-invisible →
-// no duplicate output), plus the timing and concurrency pins the card
-// asks for: SessionStart never blocks on the batch, and concurrent
-// SessionStarts fire exactly one batch.
-
 import (
 	"context"
 	"encoding/json"
@@ -24,8 +18,6 @@ import (
 	"github.com/whyiyhw/seek/internal/skillstats"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
-
-// ---------- fakes ----------
 
 // fakeAutoSessions is an in-memory SessionReader.
 type fakeAutoSessions struct {
@@ -74,10 +66,6 @@ func (f *fakeAutoSessions) Messages(id string) ([]deepseek.Message, error) {
 	return msgs, nil
 }
 
-// gatedAutoClient is a ChatClient that distinguishes the extraction
-// call from the L3 filter call by system prompt, returns canned
-// payloads, counts calls, and can be held at a gate so tests can
-// observe the batch being in flight.
 type gatedAutoClient struct {
 	extractJSON string // raw reasoner payload for extraction calls
 	filterJSON  string // raw reasoner payload for L3 calls
@@ -119,10 +107,8 @@ func (f *gatedAutoClient) Chat(_ context.Context, req *deepseek.ChatRequest) (*d
 	}}}, nil
 }
 
-// proceduralHistory builds a session transcript that passes L0 (≥20
-// messages, ≥3 tool calls — calls ride on ASSISTANT messages, which is
-// what MechanicalGate counts) and contains the evidence quote
-// verbatim.
+// Tool calls must ride on assistant messages, which is what MechanicalGate
+// counts.
 func proceduralHistory(evidence string) []deepseek.Message {
 	var h []deepseek.Message
 	for i := 0; i < 6; i++ {
@@ -264,7 +250,6 @@ func funnelRowDiff(entries []skillstats.Entry, want map[[2]string]int) string {
 	return sb.String()
 }
 
-// findFunnelRow returns the first staged row matching stage+verdict.
 func findFunnelRow(entries []skillstats.Entry, stage, verdict string) *skillstats.Entry {
 	for i, e := range entries {
 		if e.Stage == stage && e.Verdict == verdict {
@@ -273,8 +258,6 @@ func findFunnelRow(entries []skillstats.Entry, stage, verdict string) *skillstat
 	}
 	return nil
 }
-
-// ---------- cadence + env ----------
 
 func TestAutoEnabled_DefaultOff(t *testing.T) {
 	for _, v := range []string{"", "0", "false", "no", "off", "maybe"} {
@@ -308,8 +291,6 @@ func TestAutoDue(t *testing.T) {
 	}
 }
 
-// ---------- the acceptance path ----------
-
 // TestAutoPath_EndToEnd is the card's headline acceptance: fake
 // session history → full funnel → weak draft on disk → invisible to
 // the loader → nothing installed.
@@ -321,7 +302,6 @@ func TestAutoPath_EndToEnd(t *testing.T) {
 	f.hook.OnSessionStart(context.Background(), hooks.SessionStartEvent{})
 	f.waitDone(t, done)
 
-	// Weak draft landed: recurrence 1, single source, weak status.
 	side := readSidecar(t, f.drafts, "fix-tui-state-bug")
 	if side.Status != skillmgr.DraftStatusWeak || side.Recurrence != 1 {
 		t.Fatalf("first batch: status=%s recurrence=%d, want weak/1", side.Status, side.Recurrence)
@@ -335,7 +315,6 @@ func TestAutoPath_EndToEnd(t *testing.T) {
 	if side.Generator == nil || side.Generator.PromptRev != PromptRev {
 		t.Errorf("generator provenance missing: %+v", side.Generator)
 	}
-	// L3 accept is recorded in the trace.
 	foundL3 := false
 	for _, tr := range side.FilterTrace {
 		if tr.Stage == "L3" && tr.Verdict == "ACCEPT" {
@@ -462,11 +441,8 @@ func TestAutoPath_SecondBatchRecurrence(t *testing.T) {
 	assertLoaderBlind(t, f.userDir)
 }
 
-// TestAutoPath_SameSessionReentryNoRecount: the watermark is the first
-// line of defense, but the window is mtime-based — a session touched
-// after the watermark re-enters the next batch (state reset,
-// overlapping runs). L4 must not recount it: same session, same
-// single observation (card c_jdwywj: 同会话二次进窗不增计).
+// The window is mtime-based, so a session touched after the watermark
+// re-enters the next batch.
 func TestAutoPath_SameSessionReentryNoRecount(t *testing.T) {
 	f := newAutoFixture(t, autoExtractOK, autoFilterAccept)
 	f.sessions.add("sess-1", proceduralHistory(autoEvidence), f.now.Add(-2*time.Hour))
@@ -495,10 +471,6 @@ func TestAutoPath_SameSessionReentryNoRecount(t *testing.T) {
 	}
 }
 
-// TestAutoPath_SessionStartDoesNotBlock: the user's first Prompt is
-// moments away — the batch must run behind a gated reasoner while
-// OnSessionStart has already returned (PRD §8 #9, autoDreamDone
-// method).
 func TestAutoPath_SessionStartDoesNotBlock(t *testing.T) {
 	f := newAutoFixture(t, autoExtractOK, autoFilterAccept)
 	f.client.withGate()
@@ -653,17 +625,7 @@ func TestAutoPath_L0SkipsQASessions(t *testing.T) {
 	}
 }
 
-// TestAutoPath_FunnelTelemetry (三期 c_jqwd72 acceptance): one batch
-// driving every observable funnel outcome — L0 drop+pass, shape /
-// evidence / L2 candidate rejects, L3 accept, L4 draft — lands as
-// staged rows in .stats.jsonl, and the raw JSONL carries the stage /
-// verdict keys so report scripts (seek skill stats --distill, jq)
-// can read them without a Go decoder.
 func TestAutoPath_FunnelTelemetry(t *testing.T) {
-	// One extraction payload, four candidates, four different fates:
-	// good-one passes everything; Bad_Name fails the kebab shape
-	// check; evidence-fail quotes text the transcript doesn't contain;
-	// collide-name collides with an installed skill at L2.
 	extract := `[` +
 		`{"name":"good-one","description":"When a TUI modal swallows keys after exit, follow this reproduction-first sequence to fix the state machine.","body":"## When to use\nA modal's key handler swallows keys after exit.\n\n## Steps\n1. reproduce\n2. fix deregistration\n\n## Verification\ngo test green","evidence":["` + autoEvidence + `"]},` +
 		`{"name":"Bad_Name","description":"When a name is not kebab the shape layer drops it.","body":"## Steps\n1. nope","evidence":["` + autoEvidence + `"]},` +
@@ -735,10 +697,6 @@ func TestAutoPath_FunnelTelemetry(t *testing.T) {
 	}
 }
 
-// TestAutoPath_FunnelTelemetryErrors: the two ERROR verdicts — a
-// whole extraction call that fails (L1) and an L3 filter call that
-// fails — are rows too; an unattended path's failures must stay
-// countable, not just silent.
 func TestAutoPath_FunnelTelemetryErrors(t *testing.T) {
 	// L1 ERROR: unparseable extraction payload.
 	f := newAutoFixture(t, "not json at all", autoFilterAccept)

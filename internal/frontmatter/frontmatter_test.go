@@ -86,11 +86,6 @@ func TestSplit_BOMAndBlankTolerance(t *testing.T) {
 	}
 }
 
-// TestSplit_SkillDialectParity locks the reason this package exists:
-// whatever shape a SKILL.md accepts, an agents/<name>.md accepts too.
-// The canonical shape coverage lives in internal/skill's Parse tests;
-// this asserts the shared Split produces both maps from a kitchen-sink
-// header.
 func TestSplit_SkillDialectParity(t *testing.T) {
 	header := "---\n" +
 		"name: verifier\n" +

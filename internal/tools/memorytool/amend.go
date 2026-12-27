@@ -12,8 +12,6 @@ import (
 	"github.com/whyiyhw/seek/internal/tools"
 )
 
-// ----- memory_amend -----
-
 var amendSchema = []byte(`{
   "type": "object",
   "properties": {
@@ -26,7 +24,6 @@ var amendSchema = []byte(`{
 
 const amendDescription = "Append new information to an existing project-memory entry; the text is timestamped and separated from the original automatically. Use this to supplement an entry, record that a decision evolved, or add evidence: amend preserves the original rationale and adds to it, while memory_observe overwrites the whole entry."
 
-// Amend is the memory_amend tool.
 type Amend struct {
 	project *memory.Project
 }

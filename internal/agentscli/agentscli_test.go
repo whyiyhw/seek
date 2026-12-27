@@ -57,12 +57,6 @@ tools: [read, grep, git]
 You are a test verifier subagent. Run the suite, report failures.
 `
 
-// ---------- check ----------
-
-// TestCheck_IllegalFrontmatterReported: the M-O2.3 acceptance case —
-// an agents/*.md with illegal frontmatter must surface as a check
-// error (message + non-zero exit), while the valid sibling file still
-// counts in the per-source summary.
 func TestCheck_IllegalFrontmatterReported(t *testing.T) {
 	withSeekHome(t)
 	project := inProject(t)
@@ -127,8 +121,6 @@ func TestCheck_EmptyDirs(t *testing.T) {
 	}
 }
 
-// ---------- list ----------
-
 // TestList_ShowsScopesAndShadowing: list renders the same registry
 // view startup builds — custom types first, built-ins last, cross-
 // scope shadowing visible in the footer.
@@ -175,8 +167,6 @@ func TestList_ShowsScopesAndShadowing(t *testing.T) {
 		t.Errorf("shadow footer missing the user-scope path:\n%s", shadowLine)
 	}
 }
-
-// ---------- create / remove (the CLI write path) ----------
 
 // TestCreateAndRemove_UserScope: end-to-end through the verbs — create
 // writes a file the loader accepts, remove deletes it again. Both
@@ -257,8 +247,6 @@ func TestRemove_BuiltinRefused(t *testing.T) {
 		t.Fatalf("remove explore err = %v, want built-in refusal", err)
 	}
 }
-
-// ---------- dispatcher ----------
 
 // TestRun_HelpAndUnknownVerb: no args → help on stdout, exit 0;
 // unknown verb → error naming the verb.

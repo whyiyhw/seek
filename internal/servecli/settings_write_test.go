@@ -1,16 +1,5 @@
 package servecli
 
-// settings/set (card c_rek5gq) — the write face's acceptance tests.
-// One test per card acceptance item; the letter in each test's comment
-// is the card's.
-//
-// (a) unknown keys survive a write   — TestSettingsSet_PreservesUnknownKeys
-// (b) unknown writes rejected, no write — TestSettingsSet_UnknownKeyRejected
-// (c) invalid values → -32602, no write — TestSettingsSet_InvalidValues
-// (d) two writes (incl. concurrent) whole, 0600 — TestSettingsSet_ConcurrentWrites
-// (e) live/restart groups match the spec — TestSettingsSet_LiveRestartGroups
-// (f) cookie w/o same-origin Origin → 403, no write — TestSettingsSet_HTTPWriteGate
-
 import (
 	"context"
 	"encoding/json"
@@ -394,14 +383,6 @@ func TestSettingsSet_LiveRestartGroups(t *testing.T) {
 	}
 }
 
-// (f) A cookie-authenticated POST with no same-origin Origin gets 403
-// and NOTHING lands; the token face (and cookie + same-origin Origin)
-// does land. Reuses the writeGate the route already applies.
-//
-// The cookie is obtained the way the page obtains it — the
-// /?token= first hop mints it into a jar — so the test exercises the
-// real browser credential shape rather than reaching for the cookie's
-// name.
 func TestSettingsSet_HTTPWriteGate(t *testing.T) {
 	home := withHome(t)
 	// Token file the frontend will load (paths.ServeDir = SEEK_HOME/serve).
@@ -557,11 +538,6 @@ func isWindowsTest() bool {
 	return os.PathSeparator == '\\'
 }
 
-// Clearing is part of the write contract: null (and, for the text
-// knobs, the empty string a blanked input posts) removes the KEY from
-// the file — that is the prefix-cache spelling ("no temperature key on
-// the wire"), not a zero. And a cleared section never leaves an empty
-// `"serve": {}` behind.
 func TestSettingsSet_ClearKeys(t *testing.T) {
 	withHome(t)
 	seedConfig(t, `{
@@ -620,10 +596,6 @@ func TestSettingsSet_ClearKeys(t *testing.T) {
 	}
 }
 
-// The production wiring: buildFrontends("web") must hang settings/set
-// with the config-backed writer on the frontend's registry — a
-// regression here would leave the panel read-only in the shipped plane
-// while every writer-level test stayed green.
 func TestBuildFrontendsWebWiresSettingsWriter(t *testing.T) {
 	withHome(t)
 	seedConfig(t, `{"keep":"me"}`)

@@ -14,10 +14,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// emittingStub is a stub tool whose Execute calls a configurable
-// emit closure (typically wrapping the agent's EmitEvent). Used to
-// exercise the "tool pushes side-effect event onto the active
-// Prompt's channel" path that propose relies on.
 type emittingStub struct {
 	name  string
 	reply string

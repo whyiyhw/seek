@@ -1,20 +1,5 @@
 package main
 
-// End-to-end acceptance for the round-level safety bounds
-// (--max-total-tokens / --max-wall-clock), driven through the REAL binary
-// against an httptest OpenAI-compatible backend:
-//
-//	1. a tiny --max-total-tokens + a looping tool backend stops at the
-//	   turn boundary: agent_end.finish_reason=token_budget, no error line,
-//	   exit 0, and the backend saw exactly 3 requests (not the full 6);
-//	2. negative flag values die with the usage contract (exit 2);
-//	3. a tiny --max-wall-clock against a stalled upstream cuts the
-//	   in-flight call: finish_reason=wall_clock, no error line, exit 0;
-//	4. the human print lane says why it stopped on stderr ([budget]).
-//
-// Sandbox-only: httptest backends + a hermetic temp HOME, no keys, no
-// network.
-
 import (
 	"fmt"
 	"io"
@@ -205,11 +190,6 @@ func TestBudgetE2E_PrintLaneAnnouncesStopOnStderr(t *testing.T) {
 	}
 }
 
-// TestBudgetE2E_MaxTurnsStopsLoop: --max-turns is the third round-level
-// bound. The looping backend keeps asking for tools; with --max-turns 2
-// the print lane stops after 2 model turns with agent_end.finish_reason=
-// max_turns (not the last tool turn's upstream "tool_calls"), no error
-// line, exit 0, and the human print lane says why on stderr.
 func TestBudgetE2E_MaxTurnsStopsLoop(t *testing.T) {
 	workDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(workDir, "note.txt"), []byte("hello\n"), 0o600); err != nil {

@@ -71,10 +71,6 @@ func TestSkill_RejectsEmptyName(t *testing.T) {
 }
 
 func TestSkill_SchemaIsStable(t *testing.T) {
-	// Schema must be a package-level constant — re-fetching it must
-	// return the same backing bytes (pointer-equal slice header is
-	// fine for cache purposes; we don't depend on it here, but we DO
-	// depend on identical content turn over turn).
 	a := Tool{}.Schema()
 	b := Tool{}.Schema()
 	if string(a) != string(b) {
@@ -85,12 +81,8 @@ func TestSkill_SchemaIsStable(t *testing.T) {
 	if !strings.Contains(string(a), `"name"`) {
 		t.Errorf("schema missing name field: %s", a)
 	}
-	// D1 guard (docs/prd/archive/feature-code-review.md): the Skill tool stays
-	// {name}-only. Per-skill parameters like /code-review's effort/flags
-	// must live in the invoking slash command, NOT be lowered into this
-	// schema — that would make the cached schema bytes polymorphic per
-	// skill and break the prefix-cache invariant asserted above. If this
-	// trips, you're adding a parameter that belongs in the caller.
+	// Skill stays {name}-only: per-skill parameters would make the cached
+	// schema bytes differ and break the prefix cache.
 	for _, banned := range []string{`"effort"`, `"fix"`, `"comment"`, `"args"`} {
 		if strings.Contains(string(a), banned) {
 			t.Errorf("Skill schema must stay name-only; found per-skill param %s: %s", banned, a)

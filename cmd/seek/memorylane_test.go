@@ -18,8 +18,6 @@ func TestMemoryLaneClient_ACPExcluded(t *testing.T) {
 	}
 }
 
-// memoryLaneClient: default resolution inherits the opendesign key and
-// endpoint; nil when no key anywhere.
 func TestMemoryLaneClient_DefaultResolution(t *testing.T) {
 	cfg := config.Config{}
 	cfg.Providers = map[string]config.ProviderConfig{

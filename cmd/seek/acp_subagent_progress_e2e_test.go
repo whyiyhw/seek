@@ -10,15 +10,6 @@ import (
 	"time"
 )
 
-// subagentProgressBackend drives a real `seek acp` child through one turn
-// that spawns a sync subagent. Three model calls:
-//  1. parent → one `agent` tool call
-//  2. child  → a text delta containing the progress marker (the child's
-//     system prompt names it "You are a subagent spawned by the parent
-//     agent for", which distinguishes it from the parent's request)
-//  3. parent → final answer after the tool result lands
-//
-// Sandbox-only: httptest backend, no keys, no network.
 type subagentProgressBackend struct{ srv *httptest.Server }
 
 const subagentProgressMarker = "SUBAGENT_PROGRESS_E2E"

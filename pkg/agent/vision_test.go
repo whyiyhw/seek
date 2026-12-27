@@ -15,12 +15,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/llm"
 )
 
-// TestPrompt_Images_ResolvedOnWire verifies the feature-vision send
-// path end to end: Prompt(..., images) attaches an Asset-only part to
-// the user message, ImageLoader materialises it into a data URL at
-// send time, and the request body carries array-form content — while
-// the agent's own history keeps the durable Asset reference (what a
-// session save would persist).
 func TestPrompt_Images_ResolvedOnWire(t *testing.T) {
 	t.Parallel()
 	var reqBody []byte
@@ -192,10 +186,6 @@ func TestSummarise_StripsImages(t *testing.T) {
 	t.Fatal("Summarise must not mutate history")
 }
 
-// TestPrompt_NonVisionModel_StripsHistoryImages: /model can switch a
-// session to a non-vision model while image-bearing messages sit in
-// history. The send path must drop them (markers stay in Content)
-// rather than 400 the whole turn.
 func TestPrompt_NonVisionModel_StripsHistoryImages(t *testing.T) {
 	t.Parallel()
 	var reqBody []byte
@@ -273,11 +263,6 @@ func (p *recordingProvider) last(t *testing.T) llm.ChatRequest {
 	return p.reqs[len(p.reqs)-1]
 }
 
-// TestPrompt_LLMPath_CarriesImages: the second-tier send path must
-// attach image bytes on a vision-capable model. This is the regression
-// the OpenCode Go lane hit — its deepseek-v4.1-flash accepted images but
-// the agent's llm path dropped every part (msgsToLLM was text-only) and
-// the submit-time router had already refused to store them.
 func TestPrompt_LLMPath_CarriesImages(t *testing.T) {
 	prov := &recordingProvider{}
 	ag, err := New(Config{

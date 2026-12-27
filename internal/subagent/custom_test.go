@@ -13,10 +13,6 @@ import (
 	"github.com/whyiyhw/seek/internal/permission"
 )
 
-// customParentTools is the fake parent registry the gate tests run
-// against — a plausible seek registry INCLUDING the forbidden names
-// (agent, ask_user) so the tests prove the gate refuses them even
-// though the parent has them.
 var customParentTools = []string{
 	"read", "grep", "list_dir", "git", "webfetch",
 	"agent", "ask_user", "bash", "write", "edit",
@@ -51,11 +47,6 @@ func def(name string, mut func(*agenttypes.Definition)) *agenttypes.Definition {
 	return d
 }
 
-// TestValidateCustomType_IllegalShapes is D13's full illegal-shape
-// table: every shape the PRD names (放宽 pref 见
-// TestCustomType_PolicyGateTightenOnly — the pref axis has no
-// frontmatter field by design, so its clear error lives at the
-// permission hard gate) must produce a distinct, greppable error.
 func TestValidateCustomType_IllegalShapes(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -107,10 +98,6 @@ func TestValidateCustomType_IllegalShapes(t *testing.T) {
 	}
 }
 
-// TestValidateCustomType_UnknownToolsWarningDocumentsDegradation: the
-// startup warning must tell the user what happens at spawn — D13's
-// "not silent" half. (The degrade behaviour itself is pinned in
-// TestSpawn_CustomType below.)
 func TestValidateCustomType_UnknownToolsWarningDocumentsDegradation(t *testing.T) {
 	err := ValidateCustomType(def("v", func(d *agenttypes.Definition) {
 		d.Tools = []string{"grpe"}
@@ -209,11 +196,6 @@ func newCustomManager(t *testing.T, runner Runner, pref permission.Preference, s
 	return mgr
 }
 
-// TestSpawn_CustomType is the P2 acceptance #2 core: spawn a
-// file-defined type through the Manager and the child sees exactly
-// what the frontmatter declared — tools, workflow, provider/model —
-// plus the D13 special cases (degrade, call-over-def routing, file
-// shadowing a built-in, gate rejections).
 func TestSpawn_CustomType(t *testing.T) {
 	type want struct {
 		toolNames []string
@@ -336,10 +318,8 @@ func TestSpawn_CustomType(t *testing.T) {
 	}
 }
 
-// TestSpawn_CustomTypeGateRejections: illegal shapes that the gate
-// hard-rejects fail the spawn with the gate's message and never reach
-// the Runner — hand-built Sets are exactly the feeder these re-checks
-// guard (files were already vetted by agenttypes.Parse).
+// Hand-built Sets exercise these re-checks; files are already vetted by
+// agenttypes.Parse.
 func TestSpawn_CustomTypeGateRejections(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -404,10 +384,6 @@ func TestSpawn_UnknownTypeStillRejectedWithSet(t *testing.T) {
 	}
 }
 
-// TestSpawn_BuiltinBytePathWithSetWired: with a Set wired (builtins
-// only), spawning a built-in must produce EXACTLY the compile-time
-// template's output — the Set must not divert built-ins onto the
-// custom adaptation path (P2-a byte-identity, restated for P2-b).
 func TestSpawn_BuiltinBytePathWithSetWired(t *testing.T) {
 	set := agenttypes.NewSet()
 	for _, b := range agenttypes.Builtins() {
@@ -434,19 +410,6 @@ func TestSpawn_BuiltinBytePathWithSetWired(t *testing.T) {
 	}
 }
 
-// TestCustomType_PolicyGateTightenOnly: D13's HARD door is
-// permission.Policy.Spawn's Restriction monotonicity — the frontmatter
-// is just one more source for a Restriction (custom.go can only ever
-// produce a Workflow tighten or an empty Restriction, so a def alone
-// can never loosen). The pref axis deliberately has NO frontmatter
-// field (D11), so the 放宽-pref illegal shape is only reachable via
-// non-file restriction sources; this test pins BOTH facts:
-//
-//   - through the wiring: custom spawns tighten (Yolo parent +
-//     plan-analyze def → read-only child; Deny parent stays Deny);
-//   - at the door: a loosening Pref Restriction is rejected with the
-//     permission layer's clear "loosen" error — the same call begin
-//     step 3 makes for every spawn, custom or not.
 func TestCustomType_PolicyGateTightenOnly(t *testing.T) {
 	set := agenttypes.NewSet()
 	set.Add(def("analyzer", func(d *agenttypes.Definition) { d.Workflow = "plan-analyze" }))
@@ -491,8 +454,6 @@ func TestCustomType_PolicyGateTightenOnly(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "loosen") {
 			t.Fatalf("Policy.Spawn error = %v, want the monotonic 'loosen' rejection", err)
 		}
-		// plan-execute from a plan-analyze parent — the workflow
-		// flavour of the same loosening attempt.
 		parent2, _ := permission.New(t.TempDir(), permission.PrefYolo)
 		parent2.SetWorkflow(permission.WorkflowPlanAnalyze)
 		exec := permission.WorkflowPlanExecute
@@ -503,11 +464,6 @@ func TestCustomType_PolicyGateTightenOnly(t *testing.T) {
 	})
 }
 
-// TestSpawn_CustomTypeDegradeIsDeterministicAcrossSpawns: the degrade
-// decision is a pure function of def.Tools × the live parent registry
-// — two spawns of the same typo'd type degrade identically (the
-// startup warning already told the user; the spawn itself stays
-// predictable).
 func TestSpawn_CustomTypeDegradeIsDeterministicAcrossSpawns(t *testing.T) {
 	set := agenttypes.NewSet()
 	set.Add(def("typo-clerk", func(d *agenttypes.Definition) {
@@ -534,21 +490,6 @@ func TestSpawn_CustomTypeDegradeIsDeterministicAcrossSpawns(t *testing.T) {
 	}
 }
 
-// --- P2-c: config-layer definitions through the unified typed route ---
-
-// TestSpawn_ConfigOverrideRoutesBuiltin: a config-layer clone
-// (OriginConfig — what agenttypes.Load builds from the config
-// `agents` 段) routes the built-in onto another lane while keeping the
-// built-in's everything-else verbatim. Two load-bearing properties:
-//
-//   - def provider/model merge into the spawn route (glm/glm-5.3 on
-//     the RunnerJob) — the "免每次传参的默认路由";
-//   - NO unknown-tools degrade: with webfetch absent from the parent
-//     registry the clone's whitelist INTERSECTS (5 of 6 tools) instead
-//     of degrading to the general-purpose set — the intersect
-//     semantics the compile-time built-in path always had
-//     (acceptance #5's byte-path guarantee, restated for the config
-//     layer).
 func TestSpawn_ConfigOverrideRoutesBuiltin(t *testing.T) {
 	set, stats, err := agenttypes.Load(agenttypes.LoadOptions{
 		ProjectDir:    t.TempDir(),
@@ -592,10 +533,6 @@ func TestSpawn_ConfigOverrideRoutesBuiltin(t *testing.T) {
 	}
 }
 
-// newCustomManagerWithTools is newCustomManager with a configurable
-// parent registry — the fixed helper pins customParentTools, and the
-// config-layer test needs a webfetch-less parent to distinguish
-// intersect from degrade.
 func newCustomManagerWithTools(t *testing.T, runner Runner, pref permission.Preference, set *agenttypes.Set, parentTools []string) *Manager {
 	t.Helper()
 	parentCwd := t.TempDir()

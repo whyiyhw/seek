@@ -5,17 +5,9 @@ import (
 	"testing"
 )
 
-// Mid-turn compaction (pkg/agent/midturn.go) blocks the round on a
-// CompactStart/CompactCommit handshake that only a lane answering those
-// events can complete. It is armed through a setter, not a Config field,
-// precisely so a lane that copies Config cannot arm it by accident — and
-// this guard keeps the setter's callers to the shared helper
-// (cmd/seek/compact_midturn.go:armLaneMidTurnCompact) and the helper's
-// callers to the lanes that answer the handshake
-// (docs/design/midturn-compact.md §3.1): ACP, print/json and the TUI (the
-// latter's two call sites are both inside run(): the TUI entry and
-// RebuildAgent). A new lane arms it by answering all three events first,
-// then widening this list.
+// Mid-turn compaction blocks the round on a CompactStart/CompactCommit
+// handshake, so only a lane answering those events may arm it: answer all
+// three events first, then widen this list.
 func TestGuardMidTurnCompactArmedOnlyByHandshakeLanes(t *testing.T) {
 	root := repoRoot(t)
 	dirs := []string{"cmd", "internal", "pkg"}

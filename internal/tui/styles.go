@@ -6,13 +6,6 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// Palette is the colour set shared across the TUI. Kept small and
-// boring on purpose — most differentiation comes from layout, not
-// chroma.
-//
-// Two palettes are defined: one for dark backgrounds and one for
-// light backgrounds. SetTheme() picks the right one and rebuilds
-// the package-level style vars.
 type palette struct {
 	User      color.Color
 	Assistant color.Color
@@ -51,16 +44,8 @@ var lightPalette = palette{
 	Tool:      lipgloss.Color("136"), // darker amber
 	ToolErr:   lipgloss.Color("196"), // bright red
 	Reasoning: lipgloss.Color("243"), // medium grey
-	// Muted is the "recede behind the body text" role, so on a light
-	// ground it has to move UP toward white — but this palette was
-	// derived by darkening each dark-theme counterpart, which pushed it
-	// the other way. 237 (#3a3a3a) landed one grey step off Assistant's
-	// 235 (#262626): 11.4:1 against white where body text is 15.1:1, a
-	// 1.33x separation where the dark palette has 3.2x. Nothing receded
-	// — plan rows, separators, unselected menu items and footer hints
-	// all read as loud as prose. 245 (#8a8a8a) is 3.45:1 on white,
-	// matching the dark palette's Muted at 3.44:1 on black, so the two
-	// themes now step back by the same amount. Guarded by
+	// On a light ground Muted must be lighter than body text so it recedes;
+	// 245 matches the dark palette's ~3.4:1. Guarded by
 	// TestPalettes_MutedRecedesBehindBody.
 	Muted:    lipgloss.Color("245"),
 	Accent:   lipgloss.Color("134"), // deeper magenta
@@ -98,10 +83,6 @@ var (
 	styleToolLine  = lipgloss.NewStyle().Foreground(colourTool)
 	styleToolError = lipgloss.NewStyle().Foreground(colourToolErr)
 
-	// styleToolSkill is the dedicated colour for `Skill` tool invocations
-	// — accent magenta + bold — so a human scrolling back can spot
-	// "the model used a skill here" without parsing the tool name. Other
-	// tool calls stay on styleToolLine (amber).
 	styleToolSkill = lipgloss.NewStyle().Foreground(colourAccent).Bold(true)
 
 	// Diff-block accents used by colorizeDiffBlocks (view.go). Applied to

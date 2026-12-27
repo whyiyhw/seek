@@ -9,10 +9,7 @@ import (
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
-// checkCacheTTL throttles how often the startup check actually hits
-// GitHub. 24h is the right scale for a hobby CLI: not so short that
-// we hammer the API, not so long that a fresh release stays invisible
-// for a week.
+// checkCacheTTL throttles how often the startup check actually hits GitHub.
 const checkCacheTTL = 24 * time.Hour
 
 // CheckCache is the on-disk record of the last upgrade probe. Lives at

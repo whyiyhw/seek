@@ -55,23 +55,7 @@ func TestGC_BadDurationArg(t *testing.T) {
 	}
 }
 
-// Note: cmdList and cmdGC themselves shell out to git via
-// worktree.Manager.{ListFromDisk,PruneDiscarded}; those are
-// already covered by internal/worktree/worktree_test.go's
-// scripted-git tests. Re-exercising the same code paths here
-// would require either a real git binary in tempdir (heavy) or
-// reaching into worktree's private GitRunner injection (already
-// exposed but redundant). Keep the CLI tests focused on what
-// they actually own: arg parsing, dispatch, and help output.
-
-// TestList_NonGitDirAnswersNone pins the fix for the fresh-install
-// behaviour: `seek worktree list` in a directory that is not a git
-// working tree must answer "none" (exit 0), not relay git's
-// `fatal: not a git repository` as an error. `gc` deliberately keeps
-// surfacing git's error — that verb mutates.
-//
-// Uses the real git binary on an empty temp dir: the assertion is about
-// the InRepo probe's answer, and a fake runner would be testing the fake.
+// Uses the real git binary: a fake runner would be testing the fake.
 func TestList_NonGitDirAnswersNone(t *testing.T) {
 	t.Setenv("SEEK_HOME", t.TempDir())
 	dir := t.TempDir()

@@ -227,10 +227,6 @@ func TestRoute_UploadFailKeepsAsset(t *testing.T) {
 	}
 }
 
-// TestRoute_IncapableModelNote: on a second-tier lane (client nil) a
-// model outside modelcap's Files axis (unknown id, or a lane whose
-// endpoint has no document input — GLM) gets the switch-model note,
-// before any stat/read/store/upload work.
 func TestRoute_IncapableModelNote(t *testing.T) {
 	r := Router{assetsDir: t.TempDir(), maxBytes: deepseek.FileMaxBytes}
 	doc := writePDF(t, "report.pdf", 8)
@@ -247,12 +243,9 @@ func TestRoute_IncapableModelNote(t *testing.T) {
 	}
 }
 
-// TestRoute_DeepSeekLaneIgnoresModelTable: file input on the DeepSeek
-// lane is account-level (the Files API parses server-side), so an id the
-// modelcap table has never heard of — deepseek-v4-pro, or a freeform id
-// — must still upload. Gating this lane on a per-id table is exactly the
-// regression the vision allow-list taught (docs/pitfalls.md): a capable
-// model silently answered "unsupported".
+// Gating this lane on a per-id table is exactly the regression the vision
+// allow-list taught (docs/pitfalls.md): a capable model silently answered
+// "unsupported".
 func TestRoute_DeepSeekLaneIgnoresModelTable(t *testing.T) {
 	for _, model := range []string{deepseek.ModelV41Flash, "deepseek-v4-pro", "some-freeform-id", ""} {
 		up := &fakeUploader{obj: okObj()}
@@ -272,10 +265,6 @@ func TestRoute_DeepSeekLaneIgnoresModelTable(t *testing.T) {
 	}
 }
 
-// TestRoute_SecondTierAttaches: no Files API client, but the model is
-// file-capable (modelcap) — the PDF is stored and attached Asset-only;
-// nothing is uploaded, no parse fee is recorded. The send path owns
-// materialisation (deepseek.ResolveFileData).
 func TestRoute_SecondTierAttaches(t *testing.T) {
 	cs := &costSink{}
 	r := Router{assetsDir: t.TempDir(), cost: cs, maxBytes: deepseek.FileMaxBytes}
@@ -296,10 +285,6 @@ func TestRoute_SecondTierAttaches(t *testing.T) {
 	}
 }
 
-// TestRoute_SecondTierPDFOnly: Word/PPT have no second-tier wire
-// format (pkg/llm's transport set is PDF-only) — the router says so at
-// submit time and attaches nothing, so the transcript never gains an
-// "attached" marker a later send would have to walk back.
 func TestRoute_SecondTierPDFOnly(t *testing.T) {
 	r := Router{assetsDir: t.TempDir(), maxBytes: deepseek.FileMaxBytes}
 	dir := t.TempDir()
@@ -337,10 +322,6 @@ func TestRoute_StatGateNoFalsePositive(t *testing.T) {
 	}
 }
 
-// TestMarker_Family pins the wire-format contract: every marker this
-// package produces starts with "[file: " so a single replay styling
-// rule can cover the whole family (F5). Variants may only extend
-// AFTER the family prefix (AGENTS.md wire-format rule).
 func TestMarker_Family(t *testing.T) {
 	markers := []string{
 		switchModelNote("x.pdf"),
@@ -412,12 +393,6 @@ func TestRoute_CostSinkOptional(t *testing.T) {
 	}
 }
 
-// TestRoute_MissingPageCountFallsBackToEstimate: the live API omits
-// page_count (docs/pitfalls.md) — the router must NOT bill a flat $0
-// for a parse that really happened; it records the flagged size
-// estimate instead (card c_y2akdi, 口径 in pricing.EstimateParsePages).
-// The upload-failure path still bills nothing: only a returned id
-// means a parse ran.
 func TestRoute_MissingPageCountFallsBackToEstimate(t *testing.T) {
 	up := &fakeUploader{obj: &deepseek.FileObject{ID: "file-api-nopg"}}
 	cs := &costSink{}
@@ -448,11 +423,6 @@ func TestRoute_MissingPageCountFallsBackToEstimate(t *testing.T) {
 	}
 }
 
-// TestRoute_RealClientIntegration drives the router against a REAL
-// *deepseek.Client on an httptest Files API — the Uploader seam is
-// interface-shaped, so this is the one test that would catch a
-// router↔client contract drift the fakes can't (multipart purpose
-// order, FileObject decode, cost off the returned page_count).
 func TestRoute_RealClientIntegration(t *testing.T) {
 	var gotPurpose, gotPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -503,12 +473,6 @@ func TestRoute_RealClientIntegration(t *testing.T) {
 	}
 }
 
-// TestRoute_RealClient_PageCountFallback is acceptance ①'s missing-
-// count state on a REAL *deepseek.Client behind httptest: the live
-// API shape (id/bytes/filename/purpose, no page_count) must bill the
-// flagged size estimate, never the old flat $0. The exact state is
-// pinned by TestRoute_RealClientIntegration (page_count=12 →
-// ParseCost(12)); together the two tests are the two-state assertion.
 func TestRoute_RealClient_PageCountFallback(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/files" || r.Method != http.MethodPost {
@@ -565,22 +529,7 @@ func (s *seqUploader) UploadFile(ctx context.Context, req *deepseek.FileUploadRe
 	return o, nil
 }
 
-// TestRoute_ObservationRecordReconcilable is acceptance ②: the
-// transcript's parse-observation records must (a) carry the whole
-// client-side assertion material — file id + claimed pages + the
-// estimate flag — through the session JSONL round-trip, and (b) make
-// the post-hoc reconciliation computable from the records alone:
-// recorded dollars re-derive from ParseCost(pages), and the
-// same-document-twice uploads of the pitfall pair up by their shared
-// content-addressed asset. (The API side offers nothing to reconcile
-// against: GET /files/{id} is metadata-only and parse results are not
-// downloadable — checked 2026-11-19 — so the runtime usage rows /
-// smoke test are the other half, out of this file.)
 func TestRoute_ObservationRecordReconcilable(t *testing.T) {
-	// Three submits: the same PDF twice with the live-API response
-	// shape (no page_count → estimated), then a different document
-	// whose server DOES return a count (exact reading; a different
-	// file so its content-addressed asset is its own).
 	up := &seqUploader{objs: []*deepseek.FileObject{
 		{ID: "file-api-a", Bytes: 8192, Purpose: deepseek.PurposeTextRecognition},
 		{ID: "file-api-b", Bytes: 8192, Purpose: deepseek.PurposeTextRecognition},

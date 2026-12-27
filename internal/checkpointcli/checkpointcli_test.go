@@ -250,13 +250,6 @@ func TestIntegration_RealGit(t *testing.T) {
 		t.Fatalf("expected 1 checkpoint, got %d", len(list))
 	}
 
-	// Restore (note: working tree is currently "v2", restore brings
-	// back the stash which IS "v2" — so use --force; the actual
-	// invariant we care about is HEAD unchanged).
-	//
-	// Flags come BEFORE the positional turn arg because Go's
-	// stdlib flag package stops parsing at the first non-flag
-	// token. This matches `git`'s conventional layout.
 	var out bytes.Buffer
 	if err := Run([]string{"restore", "--session", s.ID, "--force", "1"}, &out, os.Stderr); err != nil {
 		t.Fatalf("restore: %v", err)

@@ -47,11 +47,8 @@ func TestEdit_BasicReplace(t *testing.T) {
 }
 
 func TestEdit_SuccessResultWrapsDiffInFence(t *testing.T) {
-	// The TUI scrollback renderer keys off ```diff fences to decide whether
-	// to surface a coloured diff under the success line. If this fence ever
-	// disappears the human-visible "before/after" view goes silently dark
-	// while the model still sees the diff — a regression that's hard to
-	// notice without screen-watching. Pin the contract here.
+	// The TUI keys off the ```diff fence to show the coloured diff; without it
+	// the view silently goes dark while the model still sees the diff.
 	path, tool := setup(t, "hello world\n")
 	out, err := run(t, tool, Args{Path: path, OldString: "world", NewString: "there"})
 	if err != nil {
@@ -259,11 +256,6 @@ func TestEdit_ClosestCandidateHint(t *testing.T) {
 }
 
 func TestEdit_ClosestCandidateExposesInvisibleUnicodeDiff(t *testing.T) {
-	// The whole point: a Unicode mismatch that's byte-different but visually
-	// identical. The diff format puts the two sequences on adjacent lines so
-	// the model can SEE which bytes differ even when the rendered glyphs are
-	// the same. We use a zero-width space (U+200B) to make the test robust:
-	// the file has it, the model's needle doesn't.
 	const zws = "​"
 	fileLine := "value=" + zws + "config" // contains zero-width space
 	body := "header\n" + fileLine + "\ntrailer\n"

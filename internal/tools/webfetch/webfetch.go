@@ -1,23 +1,11 @@
-// webfetch.go — the `webfetch` Tool implementation: fetch one HTTPS
-// URL via GET, returning a size-capped, text-only body. The validator
-// in validate.go is the SSRF gate; the custom http.Client wires it
-// into the dial path (DNS lookup + IP pinning + redirect re-validation)
-// so the model can't reach private addresses even if it controls the
-// hostname.
+// webfetch.go — the `webfetch` Tool implementation: fetch one HTTPS URL via
+// GET, returning a size-capped, text-only body.
 //
-// Why a custom Client. The default http.Client lets the OS resolve
-// hostnames every dial, which opens us to DNS rebinding: attacker
-// returns a public IP at validation time, a private IP at dial time.
-// We resolve once, validate, then pin the connection to the validated
-// IP via a custom DialContext. Same logic re-runs on every redirect.
-//
-// What this Tool does NOT do (see PRD §四 non-goals):
-//   - POST / PUT / DELETE — GET only, forever
-//   - cookies / auth headers / custom headers — fixed set
-//   - JS rendering, PDF parsing, binary content
-//   - caching — every call is independent
-//
-// See docs/prd/archive/feature-webfetch.md for the full design + threat model.
+// The default http.Client lets the OS resolve hostnames every dial, which
+// opens us to DNS rebinding: attacker returns a public IP at validation time,
+// a private IP at dial time. We resolve once, validate, then pin the
+// connection to the validated IP via a custom DialContext. Same logic re-runs
+// on every redirect.
 
 package webfetch
 
@@ -65,11 +53,7 @@ const (
 	// defaultMaxBytes — 64 KiB covers ~80% of typical doc pages
 	// after HTML→text simplification (PRD §3.5).
 	defaultMaxBytes = 64 * 1024
-	// hardMaxBytes — 256 KiB. Matches the schema's `maximum`. Hard
-	// ceiling; values higher than this are rejected by the schema
-	// before reaching Execute, but we double-check at runtime as
-	// defence in depth.
-	hardMaxBytes = 256 * 1024
+	hardMaxBytes    = 256 * 1024
 	// minMaxBytes — 1 KiB. Anything smaller than this is more
 	// useful as a HEAD probe, which we don't expose; reject so
 	// the model can't accidentally truncate to uselessness.
@@ -101,18 +85,14 @@ var allowedContentTypes = []string{
 	"application/javascript",
 }
 
-// Tool is the webfetch implementation. It holds the resolved
-// ValidationOptions + a pre-built http.Client wired to the SSRF gate.
-// New constructs a Tool; tests can poke `skipIPValidation` via the
-// package-private testing helper to dial loopback for httptest.
+// Tool is the webfetch implementation.
 type Tool struct {
 	opts   ValidationOptions
 	client *http.Client
 
-	// skipIPValidation lets unit tests dial httptest servers (which
-	// bind to 127.0.0.1) without disabling the validator entirely.
-	// Production code MUST NOT touch this. It's package-private and
-	// only set via the testing helper in webfetch_test_helpers.go.
+	// skipIPValidation lets unit tests dial httptest servers (which bind to
+	// 127.0.0.1) without disabling the validator entirely. Production code
+	// MUST NOT touch this.
 	skipIPValidation bool
 }
 
@@ -127,7 +107,6 @@ func New(opts ValidationOptions) *Tool {
 	return t
 }
 
-// Name / Description / Schema satisfy tools.Tool.
 func (*Tool) Name() string            { return toolName }
 func (*Tool) Description() string     { return description }
 func (*Tool) Schema() json.RawMessage { return schemaBytes }
@@ -179,13 +158,11 @@ func (t *Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error)
 	// that webfetch was created to close.
 	req.Header.Set("User-Agent", "seek-webfetch/0.1")
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,application/json,text/plain,text/markdown,*/*;q=0.5")
-	// NOTE: do NOT set Accept-Encoding manually. Go's http.Transport
-	// adds gzip on its own AND transparently decodes the response body
-	// — but ONLY when the caller leaves the header unset. Setting it
-	// here ourselves tells the transport "I'll decode it" and leaves
-	// us with raw gzip bytes in resp.Body, which then look like
-	// garbage to the model. Real bug seen during smoke testing
-	// 2026-05-26. See net/http.Transport.DisableCompression docs.
+	// NOTE: do NOT set Accept-Encoding manually. Go's http.Transport adds gzip
+	// on its own AND transparently decodes the response body — but ONLY when
+	// the caller leaves the header unset. Setting it here ourselves tells the
+	// transport "I'll decode it" and leaves us with raw gzip bytes in
+	// resp.Body, which then look like garbage to the model.
 
 	resp, err := t.client.Do(req)
 	if err != nil {
@@ -217,8 +194,6 @@ func (t *Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error)
 	return formatSuccess(a.URL, resp, rendered, truncated, limit), nil
 }
 
-// buildClient assembles the http.Client with the SSRF-aware
-// DialContext + redirect re-validation.
 func (t *Tool) buildClient() *http.Client {
 	transport := &http.Transport{
 		// DialContext is the SSRF chokepoint. Steps:
@@ -234,10 +209,8 @@ func (t *Tool) buildClient() *http.Client {
 		MaxIdleConns:        4,
 		IdleConnTimeout:     30 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second,
-		// Follow standard proxy env vars (HTTP_PROXY, HTTPS_PROXY,
-		// NO_PROXY). Honoring these is the user's choice; if they
-		// set HTTPS_PROXY they accept that webfetch URLs traverse
-		// their corp proxy.
+		// Honoring these is the user's choice; if they set HTTPS_PROXY they
+		// accept that webfetch URLs traverse their corp proxy.
 		Proxy: http.ProxyFromEnvironment,
 	}
 
@@ -280,11 +253,9 @@ func (t *Tool) ssrfDialContext(ctx context.Context, network, addr string) (net.C
 		return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, addr)
 	}
 
-	// Resolve hostname. Use the default resolver but with our own
-	// context so it's cancellable. We resolve to ALL candidates
-	// rather than just the first so we can prefer a public one if
-	// the OS happened to put a private one first (shouldn't happen
-	// for public DNS, but cheap insurance).
+	// We resolve to ALL candidates rather than just the first so we can prefer
+	// a public one if the OS happened to put a private one first (shouldn't
+	// happen for public DNS, but cheap insurance).
 	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
 	if err != nil {
 		return nil, fmt.Errorf("resolve %q: %w", host, err)
@@ -340,7 +311,6 @@ func classifyTransportError(err error) error {
 	if errors.Is(err, ErrInvalidURL) {
 		return err
 	}
-	// Context deadline → timeout category.
 	if errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("timeout after %s: %w", requestTimeout, err)
 	}

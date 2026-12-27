@@ -1,15 +1,5 @@
 package controlplane
 
-// Route-level permission test for the W5 session write pair
-// (c_rqcuaa acceptance ①'s 无权限 leg): /rpc's §5.2 write gate
-// (cookie alone drives nothing) must cover session/rename and
-// session/archive exactly as it covers approval/decide — a
-// cookie-authenticated POST without a same-origin Origin (or
-// X-Seek-Token) answers 403 AND leaves the meta state untouched,
-// while the token face reaches the real family and lands the
-// mutation. The generic table (TestWeb_RPCWriteGate) drives a test
-// method; this one proves the real family rides the same route.
-
 import (
 	"net/http"
 	"net/http/httptest"

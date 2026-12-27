@@ -13,8 +13,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/llm"
 )
 
-// --- resolver -------------------------------------------------------------
-
 func envMap(kv map[string]string) func(string) string {
 	return func(k string) string { return kv[k] }
 }
@@ -140,8 +138,6 @@ func TestResolveAutopilotCronLane_TrimsEnvValues(t *testing.T) {
 	}
 }
 
-// --- llmChatClient ---------------------------------------------------------
-
 // stubProvider streams a scripted event sequence per call.
 type stubProvider struct {
 	events []llm.Event
@@ -165,10 +161,6 @@ func (s *stubProvider) ChatStream(ctx context.Context, req llm.ChatRequest) (<-c
 	return ch, nil
 }
 
-// blockingProvider emits a scripted prefix then blocks until ctx is
-// done — the cancellation shape (AGENTS.md testing discipline). The
-// adapter must return ctx.Err() rather than hang or claim an empty
-// reply.
 type blockingProvider struct {
 	reqs []llm.ChatRequest
 }
@@ -216,13 +208,9 @@ func TestLlmChatClient_AssemblesTextAndUsage(t *testing.T) {
 	}
 }
 
-// The OpenCode Go lane 400s with MissingSessionID when
-// x-opencode-session is absent — the openai client only sets the
-// header when ChatRequest.SessionID is non-empty. The decomposer/judge
-// are the FIRST calls of a cron run, so an empty id there makes a
-// pinned lane unrunnable (the whole point of c_kdblc4's rework round).
-// Pinned here at the adapter's own boundary: non-empty, and identical
-// across the run's calls (decompose + judge = one conversation).
+// The OpenCode Go lane 400s with MissingSessionID when x-opencode-session is
+// absent — the openai client only sets the header when ChatRequest.SessionID
+// is non-empty.
 func TestLlmChatClient_CarriesStableSessionID(t *testing.T) {
 	p := &stubProvider{events: []llm.Event{
 		llm.TextDelta{Delta: "ok"},
@@ -247,10 +235,6 @@ func TestLlmChatClient_CarriesStableSessionID(t *testing.T) {
 	}
 }
 
-// An empty run id must not be silently invented per call: the adapter
-// forwards exactly what the run gave it. (runAutopilot is responsible
-// for minting the id; this pins the "don't fabricate" half so a future
-// edit can't quietly drop back to "" and re-open the 400.)
 func TestLlmChatClient_EmptySessionIDIsNotFabricated(t *testing.T) {
 	p := &stubProvider{events: []llm.Event{
 		llm.TextDelta{Delta: "ok"},
@@ -265,10 +249,6 @@ func TestLlmChatClient_EmptySessionIDIsNotFabricated(t *testing.T) {
 	}
 }
 
-// Temperature must ride through VERBATIM: nil stays nil (no key on the
-// wire, the prefix-cache-identical shape), and the judge lane's explicit
-// 0 arrives as a real zero. Dropping it was the original bug — the pin
-// then only existed in _meta on every second-tier provider.
 func TestLlmChatClient_TemperatureRidesThrough(t *testing.T) {
 	zero := 0.0
 	for _, tc := range []struct {
@@ -312,12 +292,6 @@ func TestLlmChatClient_StreamErrorPropagates(t *testing.T) {
 	}
 }
 
-// A provider that keeps emitting AFTER its terminal error must not
-// block: the adapter drains to close and reports the FIRST error.
-// (Before the rework it returned on ErrorEvent, leaving the rest of
-// the channel unread — the provider's send side then blocks once the
-// 16-slot buffer fills, leaking the goroutine. Regression guard for
-// that shape: the scripted stream here is longer than 16 events.)
 func TestLlmChatClient_DrainsAfterStreamError(t *testing.T) {
 	events := []llm.Event{llm.ErrorEvent{Err: errors.New("first")}}
 	for i := 0; i < 40; i++ {
@@ -385,18 +359,6 @@ func TestLlmChatClient_NilProviderIsError(t *testing.T) {
 		t.Fatal("nil provider must error")
 	}
 }
-
-// --- acceptance ③ linkage: pref=Yolo ⇒ autopilot worker bash runs ---
-//
-// The pref card (autopilot lane self-elevating to Yolo) is NOT merged,
-// so this pins the LINKAGE the card's acceptance ③ names at the
-// mechanism layer: the moment the autopilot lane runs under Yolo (by
-// whatever lands it there), the worker's bash passes Check with no
-// human to ask — and under Deny it is refused. This is exactly the
-// ParentPolicy.Spawn inheritance the subagent manager wires
-// (manager.go: m.opts.ParentPolicy.Spawn(cwd, tmpl.Restriction)); the
-// general-purpose template carries no Restriction override, so the
-// child's pref IS the parent lane's pref, monotonic-only.
 
 // yoloParentStub stands in for the subagent manager's ParentPolicy
 // spawn path: same constructor, same Spawn call, zero cmd/seek

@@ -7,9 +7,6 @@ import (
 	"github.com/whyiyhw/seek/internal/askuser"
 )
 
-// handleApprovalKey is the inline-prompt key handler. While
-// pendingApproval is set, every key reaches here. Keys:
-//
 //	y / Y / Enter  → reply true (allow once)
 //	n / N / Esc    → reply false (deny once)
 //	a / A          → reply true AND grant this Action's Kind for the
@@ -21,8 +18,8 @@ import (
 //	j / k          → scroll the diff window (when the diff overflows)
 //	Ctrl+C         → reply false then quit (so the agent unblocks)
 //
-// Replies on req.Reply are non-blocking because the channel is
-// buffered to 1; we still wrap in a select to be defensive.
+// Replies on req.Reply are non-blocking because the channel is buffered to 1;
+// we still wrap in a select to be defensive.
 func (m Model) handleApprovalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.pendingApproval == nil {
 		return m, nil
@@ -78,10 +75,6 @@ func (m Model) handleApprovalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	m.replyApproval(allow)
 	if always {
-		// Per-Kind session grant — the narrow replacement for the old
-		// "[a] = yolo for session" escalation. The permission layer
-		// stops asking about THIS Kind; everything else keeps its
-		// prompt. Session-wide yolo remains an explicit /yolo act.
 		if m.opts.AlwaysAllowKind != nil {
 			m.opts.AlwaysAllowKind(m.pendingApproval.Action.Kind)
 		}
@@ -114,7 +107,7 @@ func (m *Model) replyApproval(allow bool) {
 	}
 }
 
-// handleQuestionKey drives the ask_user picker. Two states:
+// Two states:
 //
 //   - choice mode (free-text bool false): ↑/↓ moves the cursor,
 //     Space toggles in multi-select, Enter accepts (single-select)
@@ -123,10 +116,8 @@ func (m *Model) replyApproval(allow bool) {
 //   - free-text mode: the textarea is focused; Enter submits the
 //     typed content as FreeText; Esc reverts to choice mode.
 //
-// Esc at top level cancels: Answer{Cancelled: true} goes back, the
-// tool returns {cancelled: true} to the model. The model is
-// expected to gracefully step down to plain-text questioning when
-// it sees that.
+// Esc at top level cancels: Answer{Cancelled: true} goes back, the tool
+// returns {cancelled: true} to the model.
 func (m Model) handleQuestionKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.pendingQuestion == nil {
 		return m, nil
@@ -175,12 +166,8 @@ func (m Model) handleQuestionKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if !q.MultiSelect {
 			return m, nil
 		}
-		// Toggle current row. The "Other" row is mutually exclusive
-		// with the option rows: picking Other clears everything else,
-		// picking anything else clears Other. This matches the
-		// "free-text replaces structured choices" semantic from the
-		// design — you wouldn't say "ids: A, B + free_text: ..." at
-		// the same time, the reply schema is one-or-the-other.
+		// "Other" is mutually exclusive with the option rows: the reply schema
+		// is ids or free text, never both.
 		if m.pendingQuestionCursor == otherIdx {
 			if m.pendingQuestionSelected[otherIdx] {
 				delete(m.pendingQuestionSelected, otherIdx)
@@ -197,11 +184,6 @@ func (m Model) handleQuestionKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "enter":
-		// Single-select: accept the cursor row.
-		// Multi-select:  if nothing toggled, treat current row as
-		//                the single pick (a one-line shortcut for
-		//                "I just want this one"); otherwise confirm
-		//                the toggled set.
 		if !q.MultiSelect {
 			if m.pendingQuestionCursor == otherIdx {
 				return m.enterFreeText()
@@ -236,10 +218,6 @@ func (m Model) handleQuestionKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// enterFreeText flips the picker into "Other / type your own"
-// mode: textarea takes focus, the picker collapses to a single
-// status line. The Answer flows back via the next Enter handled
-// in the free-text branch above.
 func (m Model) enterFreeText() (tea.Model, tea.Cmd) {
 	m.pendingQuestionFreeText = true
 	m.input.Reset()
@@ -280,17 +258,10 @@ func (m Model) completeQuestion(ans askuser.Answer) (tea.Model, tea.Cmd) {
 	return m, waitForAskUser(m.opts.AskUserCh)
 }
 
-// handleBatchKey is the v2 multi-question dispatcher. It works by
-// temporarily setting m.pendingQuestion to the current question
-// in the batch, delegating to handleQuestionKey (which uses the
-// shared cursor / selected / freeText state), intercepting the
-// resulting Answer, and either advancing pendingBatchIdx or
-// completing the batch.
-//
-// The delegation trick keeps single-question and multi-question
-// pickers byte-identical at the input layer — the only difference
-// is what completion does: single completes the request; batch
-// either advances or completes the BATCH request.
+// handleBatchKey works by temporarily setting m.pendingQuestion to the current question in
+// the batch, delegating to handleQuestionKey (which uses the shared cursor /
+// selected / freeText state), intercepting the resulting Answer, and either
+// advancing pendingBatchIdx or completing the batch.
 func (m Model) handleBatchKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.pendingBatch == nil {
 		return m, nil
@@ -302,20 +273,12 @@ func (m Model) handleBatchKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.completeBatch(askuser.Answer{})
 	}
 
-	// Sentinel: borrow a faux *Request that points at the active
-	// question so handleQuestionKey can read it via m.pendingQuestion.
-	// We DON'T install a real channel — the caller (this function)
-	// intercepts the Answer via the per-question pipeline below,
-	// bypassing the v1 reply path entirely.
+	// Faux request with no real channel: the caller intercepts the Answer
+	// itself.
 	q := m.pendingBatch.Batch.Questions[m.pendingBatchIdx]
 	answerCh := make(chan askuser.Answer, 1)
 	m.pendingQuestion = &askuser.Request{Question: q, Reply: answerCh}
 
-	// Delegate. handleQuestionKey may call completeQuestion which
-	// sends to answerCh + clears m.pendingQuestion + re-arms the
-	// v1 channel (the last is harmless — re-arming a never-firing
-	// channel just queues a Cmd that blocks forever in Go's
-	// scheduler, GC'd when the program exits).
 	updated, _ := m.handleQuestionKey(msg)
 	m = updated.(Model)
 
@@ -324,26 +287,18 @@ func (m Model) handleBatchKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case ans := <-answerCh:
 		return m.batchAdvance(ans)
 	default:
-		// In-progress (navigating, toggling, typing free-text). Clear
-		// the transient faux pendingQuestion we installed above: it must
+		// Clear the transient faux pendingQuestion we installed above: it must
 		// NOT survive into the next key, or the router's single-question
-		// branch would capture that key and send its answer to this now-
-		// orphaned channel (the "only the first option works" bug).
-		// handleBatchKey rebuilds the faux request fresh on every key, so
-		// nothing is lost; the shared cursor / selected / freeText state
-		// lives on the Model and persists independently. The router also
-		// prefers pendingBatch over pendingQuestion as a second line of
-		// defense — see handleKey.
+		// branch would capture that key and send its answer to this
+		// now-orphaned channel (the "only the first option works" bug).
 		m.pendingQuestion = nil
 		return m, nil
 	}
 }
 
-// batchAdvance records an answer for the current question and
-// either moves to the next question or completes the batch.
-// Cancel semantics: a Cancelled answer at index i appends
-// Cancelled for the rest (mirrors AskBatch's v1-fallback loop)
-// and fires the reply immediately — user gave up, stop asking.
+// Cancel semantics: a Cancelled answer at index i appends Cancelled for the
+// rest (mirrors AskBatch's v1-fallback loop) and fires the reply immediately —
+// user gave up, stop asking.
 func (m Model) batchAdvance(ans askuser.Answer) (tea.Model, tea.Cmd) {
 	if m.pendingBatch == nil {
 		return m, nil

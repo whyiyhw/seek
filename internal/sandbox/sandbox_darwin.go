@@ -21,15 +21,8 @@ func Available() bool {
 	return err == nil
 }
 
-// Wrap runs name+args under a seatbelt profile (SBPL) generated from opt:
-// reads + exec are allowed broadly, file WRITES are denied except to
-// WritableDirs + the system temp dir, and network is denied unless
-// AllowNetwork. Falls back to the plain command if sandbox-exec is
-// missing (gate on Available() when confinement is required).
-//
-// seatbelt's `sandbox-exec` is deprecated-but-functional and needs no
-// cgo (seek is CGO_ENABLED=0), which is why we shell out rather than use
-// the sandbox_init C API.
+// Falls back to the plain command if sandbox-exec is missing, so gate on
+// Available() when confinement is required.
 func Wrap(ctx context.Context, opt Options, name string, args ...string) *exec.Cmd {
 	n, a := Argv(opt, name, args...)
 	return exec.CommandContext(ctx, n, a...)
@@ -57,10 +50,8 @@ func profileFor(opt Options) string {
 	b.WriteString("(allow default)\n")
 	b.WriteString("(deny file-write*)\n")
 
-	// Always allow writes to the system temp dir (subprocesses need it)
-	// plus the explicit writable dirs, resolved through symlinks so
-	// /var → /private/var and /tmp → /private/tmp match the kernel's
-	// canonical paths.
+	// Resolve symlinks so /var → /private/var and /tmp → /private/tmp match
+	// the kernel's canonical paths.
 	writable := append([]string{os.TempDir(), "/private/tmp"}, opt.WritableDirs...)
 	b.WriteString("(allow file-write*")
 	for _, d := range writable {

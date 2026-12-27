@@ -1,31 +1,5 @@
 package hooks
 
-// Three-zone byte-assertion guard (feature-hooks-injection §4.1/§4.6,
-// orchestration §6 D16 — milestone M-O3.2 acceptance).
-//
-// The three laws, as testable properties of the Registry + the
-// authorized inject face:
-//
-//	cache-stable   — committed history is never rewritten: after a turn
-//	                 WITH injection, the previous request's bytes are a
-//	                 strict prefix of the next request's bytes (命题一's
-//	                 guard: a mid-stream rewrite would break the prefix
-//	                 and cost tail × 0.9 every turn);
-//	cache-volatile — the ONLY injection surface is Prepend at the
-//	                 frontier: every injected message is user-role,
-//	                 UserText threading never rewrites old bytes, and
-//	                 new content lands strictly AFTER the committed
-//	                 prefix (命题二: frontier append = zero marginal cost);
-//	session-bounds — the system prompt is frozen in-process: composed
-//	                 once per session from the Header, byte-identical
-//	                 across turns no matter what hooks injected (命题三:
-//	                 recomputation happens only at process boundaries).
-//
-// The inject hook's stdout here is deliberately NON-DETERMINISTIC
-// (different bytes every turn): per §2.3/§4.5-精确化-1, even that must
-// not be able to break the cache — commit-once + append-only are the
-// architecture's guarantee, not the hook author's discipline.
-
 import (
 	"bytes"
 	"context"
@@ -39,10 +13,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// msgBytes serialises a message list the way the session/API layer
-// sees it: one canonical JSON document per message, in order. The
-// exact encoding does not matter for the guard — what matters is that
-// it is deterministic and append-only.
 func msgBytes(t *testing.T, ms []deepseek.Message) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -86,7 +56,6 @@ func runTurn(t *testing.T, reg *Registry, history []deepseek.Message, userText s
 }
 
 func TestInjectionZones_ByteAssertion(t *testing.T) {
-	// --- session-boundary zone: sys composed once at startup ---
 	header := sysprompt.Header{
 		Cwd:            "/repo/seek",
 		Date:           "Tuesday, 2026-11-17",

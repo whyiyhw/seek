@@ -18,17 +18,11 @@ import (
 // owns the keyboard (see pendingMCandidates).
 type memoryCandidates = []memory.Candidate
 
-// handleDistillDone is the entry point for the async reasoner result.
-// On error or no candidates we print a single muted line to scrollback
-// and stay idle. On a non-empty candidate list we open the review modal
-// and the next keypress flows into handleDistillKey.
-//
-// Skill-segment interleave: /distill also runs a skill pass in
-// parallel (distill_skill.go). If that review modal is somehow still
-// open when the M result lands (M round-trip slower than skill — rare
-// but possible), the M candidates are held in pendingMCandidates and
-// opened when the skill review closes, mirroring how the skill pass
-// waits behind an open M review.
+// Skill-segment interleave: /distill also runs a skill pass in parallel
+// (distill_skill.go). If that review modal is somehow still open when the M
+// result lands (M round-trip slower than skill — rare but possible), the M
+// candidates are held in pendingMCandidates and opened when the skill review
+// closes, mirroring how the skill pass waits behind an open M review.
 func (m *Model) handleDistillDone(msg distillDoneMsg) []tea.Cmd {
 	m.distilling = false
 
@@ -58,7 +52,7 @@ func (m *Model) handleDistillDone(msg distillDoneMsg) []tea.Cmd {
 	return []tea.Cmd{m.appendHistory(styleMuted.Render(fmt.Sprintf("  · distill: %d candidate(s) — review with [y] save  [n] drop  [e] edit  [s] → skill  [q] quit", len(msg.candidates))))}
 }
 
-// handleDistillKey is the review-modal key handler. Four sub-modes:
+// Four sub-modes:
 //
 //   - distillEditing == true: the main input area is the content
 //     editor; Enter commits the edit (saves the candidate), Esc
@@ -73,9 +67,7 @@ func (m *Model) handleDistillDone(msg distillDoneMsg) []tea.Cmd {
 //     the prompt (y/n/e/s all usable again), q quits.
 //   - otherwise: y/n/e/s/q decide the current candidate.
 //
-// Ctrl+C in every sub-mode aborts the review entirely (same exit as
-// 'q'). The review state persists across keys until exhausted; nothing
-// re-enters this handler once distillReviewOpen flips back to false.
+// Ctrl+C in every sub-mode aborts the review entirely (same exit as 'q').
 func (m Model) handleDistillKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if !m.distillReviewOpen {
 		return m, nil
@@ -95,12 +87,9 @@ func (m Model) handleDistillKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			case "q":
 				return m.exitDistillReview(true)
 			case "n":
-				// §11: `n` retreats from the conversion too — back to
-				// the candidate prompt, y/n/e/s live again. The
-				// in-flight call is orphaned, not cancelled: bump the
-				// generation so its late result stays stale even after
-				// an immediate `s` refire on the same idx (idx +
-				// converting alone would re-admit it).
+				// The in-flight call is orphaned, not cancelled: bump the
+				// generation so its late result stays stale even after an
+				// immediate `s` refire on the same idx.
 				m.distillConverting = false
 				m.distillConvertGen++
 				return m, nil
@@ -165,10 +154,8 @@ func (m Model) handleDistillKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// distillAcceptCurrent saves the current candidate into M, advances the
-// pointer, and closes the modal if that was the last one. Project.Add
-// failures are surfaced to scrollback but don't kill the review — the
-// user can still answer y/n/e for the remaining candidates.
+// Project.Add failures are surfaced to scrollback but don't kill the review —
+// the user can still answer y/n/e for the remaining candidates.
 func (m Model) distillAcceptCurrent() (tea.Model, tea.Cmd) {
 	if m.distillIdx >= len(m.distillCandidates) {
 		return m.exitDistillReview(false)
@@ -203,10 +190,6 @@ func (m Model) distillDropCurrent() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// enterDistillEdit switches to edit-mode: the main input area becomes
-// a multi-line content editor prefilled with the candidate's current
-// Content. Enter commits, Esc cancels back to the review prompt with
-// no changes.
 func (m Model) enterDistillEdit() (tea.Model, tea.Cmd) {
 	if m.distillIdx >= len(m.distillCandidates) {
 		return m.exitDistillReview(false)
@@ -220,10 +203,6 @@ func (m Model) enterDistillEdit() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// handleDistillEditKey is the edit-mode key handler. Enter commits the
-// edited content into the candidate and treats it as accepted (saves
-// to M, advances). Esc cancels the edit and returns to y/n/e/q without
-// changing anything.
 func (m Model) handleDistillEditKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "ctrl+c":
@@ -263,14 +242,9 @@ func (m Model) handleDistillEditKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// ---------- `s`: convert-to-skill fast lane (bridge §3.1, M-B2) ----------
-
-// distillConvertDoneMsg carries the async ConvertToSkill result. idx is
-// the candidate index the call was fired for; gen is the conversion
-// generation it was fired under — the stale guard in the handler drops
-// results whose review closed, advanced past them, or whose generation
-// was orphaned by an `n` retreat (same-idx refire would otherwise
-// re-admit the old result).
+// gen is the conversion generation the call was fired under; the handler drops
+// stale results, including one orphaned by an `n` retreat and refired on the
+// same idx.
 type distillConvertDoneMsg struct {
 	idx  int
 	gen  int
@@ -279,24 +253,13 @@ type distillConvertDoneMsg struct {
 	err  error
 }
 
-// distillConvertEntry is the pay-once cache payload (§3.2, 2026-11-19
-// 拍板「按候选 idx 缓存」): a completed (err==nil) conversion outcome —
-// the converted candidate plus its L2 verdict — replayable by a later
-// `s` on the same candidate without a second reasoner round-trip.
-// Errors never enter the cache: their messages promise "retry with s",
-// and a retry must be able to re-pay.
+// Cached conversion outcome, replayed by a later `s` without a second reasoner
+// call. Errors are never cached: their messages promise "retry with s".
 type distillConvertEntry struct {
 	cand skilldistill.SkillCandidate
 	l2   skilldistill.L2Result
 }
 
-// distillStartConvert is the `s` entry: cross-layer same-name refusal
-// first (§2.3 — any of project/user/builtin owning the name means
-// "edit the existing skill", never a second copy; the loader's Set is
-// already the merged cascade), then the pay-once cache (a completed
-// conversion for this idx replays instead of re-paying), and only then
-// flip to the converting state and fire one reasoner round-trip. Every
-// refusal is a line + stay on the prompt: y/n/e keep working.
 func (m Model) distillStartConvert() (tea.Model, tea.Cmd) {
 	if m.distillIdx >= len(m.distillCandidates) {
 		return m.exitDistillReview(false)
@@ -324,10 +287,6 @@ func (m Model) distillStartConvert() (tea.Model, tea.Cmd) {
 	return m, startDistillConvertCmd(&m, m.distillIdx, m.distillConvertGen)
 }
 
-// startDistillConvertCmd runs the conversion round-trip as a tea.Cmd —
-// same 90s bound and parent-ctx propagation as the two distill passes
-// (§3.2: one reasoner call, paid only when `s` is pressed and the idx
-// cache misses).
 func startDistillConvertCmd(m *Model, idx, gen int) tea.Cmd {
 	distiller := m.opts.SkillDistiller
 	mc := m.distillCandidates[idx] // copied by value below
@@ -351,15 +310,12 @@ func startDistillConvertCmd(m *Model, idx, gen int) tea.Cmd {
 	}
 }
 
-// handleDistillConvertDone routes the conversion result. err prints one
-// line and returns to the candidate prompt (degrade, never terminate —
-// §3.1); anything else hands over to routeConvertOutcome. The stale
-// guard is load-bearing: a result whose review closed (q mid-convert),
-// whose candidate index no longer matches, or whose generation was
-// orphaned by an `n` retreat would otherwise splice into a different
-// turn — idx alone is NOT enough because a fresh review restarts at 0,
-// and idx + converting alone are not enough because `n` + a same-idx
-// refire re-arms both.
+// The stale guard is load-bearing: a result whose review closed (q
+// mid-convert), whose candidate index no longer matches, or whose generation
+// was orphaned by an `n` retreat would otherwise splice into a different turn
+// — idx alone is NOT enough because a fresh review restarts at 0, and idx +
+// converting alone are not enough because `n` + a same-idx refire re-arms
+// both.
 func (m *Model) handleDistillConvertDone(msg distillConvertDoneMsg) []tea.Cmd {
 	if !m.distillReviewOpen || !m.distillConverting || msg.idx != m.distillConvertIdx || msg.gen != m.distillConvertGen {
 		return nil
@@ -372,13 +328,6 @@ func (m *Model) handleDistillConvertDone(msg distillConvertDoneMsg) []tea.Cmd {
 	return m.routeConvertOutcome(msg.idx, msg.cand, msg.l2, true)
 }
 
-// routeConvertOutcome is the single router a live result and a cache
-// replay share: L2Reject prints its line and stays on the prompt,
-// PASS/GREY open the preview with the GREY warning riding along.
-// cache=true (live results only) also files the outcome into the
-// per-idx pay-once cache — a completed round-trip is never paid twice
-// for the same candidate (§3.2). Errors never reach this router, so
-// they are never cached and "retry with s" stays honest.
 func (m *Model) routeConvertOutcome(idx int, cand skilldistill.SkillCandidate, l2 skilldistill.L2Result, cache bool) []tea.Cmd {
 	if cache {
 		if m.distillConvertCache == nil {
@@ -397,12 +346,6 @@ func (m *Model) routeConvertOutcome(idx int, cand skilldistill.SkillCandidate, l
 	return nil
 }
 
-// distillInstallConverted is the preview's y: render the installed-shape
-// SKILL.md (keywords = the M candidate's tags) and WriteProjectSkill it
-// into <project>/.seek/skills/. No .install.json, no M write — `s` is
-// save-AS, not save-AND (§3.5). Render/write failures degrade exactly
-// like distillAcceptCurrent's Project.Add failure: error line, count as
-// dropped, advance — the review survives.
 func (m Model) distillInstallConverted() (tea.Model, tea.Cmd) {
 	if m.distillConverted == nil || m.distillIdx >= len(m.distillCandidates) {
 		return m.exitDistillReview(false)
@@ -442,20 +385,14 @@ func (m Model) distillInstallConverted() (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-// exitDistillReview tears down the modal and prints a one-line summary
-// to scrollback. aborted=true means the user hit q / Ctrl+C / Esc; the
-// summary suffix reflects that so the user knows remaining candidates
-// were skipped on purpose.
 func (m Model) exitDistillReview(aborted bool) (tea.Model, tea.Cmd) {
 	remaining := len(m.distillCandidates) - m.distillIdx
 	m.distillReviewOpen = false
 	m.distillEditing = false
 	m.distillCandidates = nil
 	m.distillIdx = 0
-	// Also tear down any `s` state: an in-flight convert's late result
-	// must find !distillConverting (stale guard), a preview must not
-	// leak into the next review, and the pay-once cache dies with the
-	// review that paid for it.
+	// An in-flight convert's late result must find !distillConverting, and a
+	// preview must not leak into the next review.
 	m.distillConverting = false
 	m.distillConvertIdx = 0
 	m.distillConverted = nil
@@ -500,14 +437,7 @@ func saveDistillCandidate(p *memory.Project, c memory.Candidate) error {
 	})
 }
 
-// distillOverlapWarning is the ⚡ review's dual-store alert
-// (feature-memory-skill-bridge §8.4): a memory candidate whose
-// name+tagline+content overlaps an installed skill's description at or
-// above the L2 reject threshold would store the same knowledge in two
-// layers if `y`'d. Pure display — no gate; the y/n/e/s review stays the
-// arbiter. Runs the same trigram-Jaccard (via skilldistill.NearestSkill)
-// the novelty funnel itself uses, so the number behind this line is the
-// one L2 would have computed.
+// Pure display — no gate; the y/n/e/s review stays the arbiter.
 func distillOverlapWarning(cand memory.Candidate, skills *skill.Set) string {
 	if skills == nil || skills.Len() == 0 {
 		return ""
@@ -519,11 +449,6 @@ func distillOverlapWarning(cand memory.Candidate, skills *skill.Set) string {
 	return fmt.Sprintf("⚠ overlaps installed skill %q — pressing y will double-store; consider s / editing the skill", name)
 }
 
-// renderDistillReview draws the modal shown while the user is reviewing
-// distillation candidates. Two variants — y/n/e/q prompt and the
-// in-place content editor (when distillEditing is true). Both share the
-// "candidate N/M: name — tagline" header so the user always knows where
-// they are in the queue.
 func (m Model) renderDistillReview() string {
 	if !m.distillReviewOpen || m.distillIdx >= len(m.distillCandidates) {
 		return ""
@@ -549,10 +474,6 @@ func (m Model) renderDistillReview() string {
 	}
 
 	if m.distillEditing {
-		// Edit mode: textarea is rendered up top via m.input.View()
-		// (the View() pass already draws it). Show only the footer
-		// hint and the live preview boundary so it's clear where
-		// content ends.
 		sb.WriteString("\n")
 		sb.WriteString(styleMuted.Render("  Editing content — [Enter] save  [Esc] cancel"))
 		sb.WriteString("\n")
@@ -568,10 +489,6 @@ func (m Model) renderDistillReview() string {
 		return sb.String()
 	}
 
-	// Converted-skill preview: the REWRITTEN description on top (the
-	// field that will live in every future session's manifest — the
-	// thing the human is really approving), the GREY warning if any,
-	// then the body (= content, verbatim by design).
 	if m.distillConverted != nil {
 		conv := m.distillConverted
 		sb.WriteString("\n")

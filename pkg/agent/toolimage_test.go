@@ -27,8 +27,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// --- fakes -----------------------------------------------------------------
-
 type call struct{ id, name, args string }
 
 // scriptServer answers request n with turns[n] (the last one repeats) and
@@ -228,12 +226,6 @@ func wireMessages(t *testing.T, body []byte) []json.RawMessage {
 	return b.Messages
 }
 
-// --- tests -----------------------------------------------------------------
-
-// Three calls in one batch (image, plain, image): one user message after
-// the tool messages, images in CALL order, status lines on the image
-// results only, the event before the batch's MessageStarts, the image only
-// on the user message on the wire, and request N+1 extending request N.
 func TestToolImages_BatchAttachesInCallOrder(t *testing.T) {
 	srv := newScriptServer(t,
 		toolCallsSSE(call{"c1", "read", readArgs("/a.png")}, call{"c2", "read", readArgs("/b.txt")}, call{"c3", "read", readArgs("/c.png")}),
@@ -380,10 +372,6 @@ func TestToolImages_OffClearsOuterSink(t *testing.T) {
 	}
 }
 
-// Non-vision model and missing loader/store: a clear status line, no
-// image message. /model back to a vision model attaches again; /model to
-// a non-vision model later strips the image on the wire but keeps the
-// marker text.
 func TestToolImages_CapabilityGateAndModelSwitch(t *testing.T) {
 	srv := newScriptServer(t,
 		toolCallsSSE(call{"c1", "read", readArgs("/a.png")}), textSSE("can't see"),
@@ -486,8 +474,6 @@ func TestToolImages_SessionBudgetFoldedFromHistory(t *testing.T) {
 	}
 }
 
-// A store failure and a failed call: no attachment, the store error is the
-// reason, the failed call's result is its error text only.
 func TestToolImages_StoreFailureAndToolError(t *testing.T) {
 	srv := newScriptServer(t, toolCallsSSE(call{"c1", "read", readArgs("/a.png")}, call{"c2", "read", readArgs("/bad.png")}), textSSE("ok"))
 	tool := &imgTool{name: "read", cands: map[string]tools.ImageCandidate{"/a.png": cand(1, 1, "a"), "/bad.png": cand(1, 1, "b")},

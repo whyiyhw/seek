@@ -1,16 +1,7 @@
 package taskproc
 
-// Spawn and kill: the two places the registry touches a real process.
-// Both take their syscall surface from the Runner's injected fields so
-// the CLI's table-driven tests can present fake processes, graft
-// zombies, and force timeouts without depending on the machine's
-// process table. Production fills them from probe_*.go and spawn_*.go.
-//
 // The lifetime contract (docs/prd/archive/feature-task-lifetime.md §1.3): the
-// WRAPPER owns the exit fact, not the spawning seek process. A spawner
-// that dies immediately after forking therefore loses nothing — the
-// record is still completed by the process it started, which is the
-// whole point of detaching.
+// WRAPPER owns the exit fact, not the spawning seek process.
 
 import (
 	"errors"
@@ -57,11 +48,8 @@ type SpawnOptions struct {
 	Project string
 }
 
-// Spawn starts the detached wrapper and returns the recorded task. The
-// returned task's Status is whatever the record folds to right now —
-// usually `running`, but a command that exits instantly may already be
-// `exited` by the time this returns, which is why the pid fact is
-// appended by the wrapper rather than raced in from here.
+// Spawn starts the detached wrapper. The wrapper, not the spawner, appends the
+// pid fact, so the returned task may already be exited.
 func (r *Runner) Spawn(o SpawnOptions) (Task, error) {
 	if r.Store == nil {
 		return Task{}, errors.New("taskproc: Spawn needs a Store")
@@ -135,10 +123,9 @@ func (r *Runner) Spawn(o SpawnOptions) (Task, error) {
 	return r.Store.Read(id, r.probe())
 }
 
-// Kill terminates the task if it is still running and records the kill
-// fact. A task that already reached a terminal state is returned
-// unchanged with a nil error — "it is not running any more" is the
-// caller's goal, not a failure.
+// A task that already reached a terminal state is returned unchanged with a
+// nil error — "it is not running any more" is the caller's goal, not a
+// failure.
 func (r *Runner) Kill(id string, grace time.Duration) (Task, error) {
 	if r.Store == nil {
 		return Task{}, errors.New("taskproc: Kill needs a Store")
@@ -151,15 +138,9 @@ func (r *Runner) Kill(id string, grace time.Duration) (Task, error) {
 	if t.Status.Terminal() || t.Status == StatusZombie {
 		return t, nil
 	}
-	// Between the spawner's start fact and the wrapper's pid fact there is
-	// a window (microseconds, but reachable from a script that backgrounds
-	// `seek task run` and kills immediately). Signalling pid 0 is
-	// meaningless, and recording `killed` there would be a lie the operator
-	// cannot recover from: the task would keep running while `ps` reports
-	// it killed. Refuse instead — the caller retries a moment later. The
-	// hint names the escape hatch for the wedged case (a wrapper that died
-	// before it could report a pid leaves no process to signal and no
-	// terminal fact — GC is out of scope, PRD §5).
+	// Before the wrapper reports its pid there is nothing to signal; recording
+	// `killed` would leave the task running while `ps` claims it is dead, so
+	// refuse.
 	if t.PID == 0 {
 		return t, fmt.Errorf("taskproc: task %s is still starting (no pid recorded yet); retry in a moment — "+
 			"if it stays that way the wrapper never ran, and %s can be removed", id, r.Store.RecordPath(id))

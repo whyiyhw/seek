@@ -1,34 +1,13 @@
-// Package git is the read-only git wrapper exposed as a tool. It
-// exists for one reason: in plan mode the bash tool is denied (and
-// in ask mode it pops a y/N for every shell command), so the model
-// can't run `git log` / `git diff` / `git blame` to inspect history.
-// Those are *read-only* operations — they belong in plan mode and
-// should not require interactive approval — but the bash tool can't
-// distinguish them from `rm -rf`.
+// Package git is the read-only git wrapper exposed as a tool.
 //
-// The git tool solves this with a hardcoded subcommand whitelist.
-// Only read operations are dispatched; mutating ones (push, commit,
-// reset, checkout, rebase, merge, clean, fetch, pull, clone,
-// worktree) are refused before exec.Command is even constructed.
-// The tool holds no *permission.Policy and never calls Check: that is
-// why it stays usable in plan mode and never prompts in ask mode. The
-// safety property comes from this package's subcommand whitelist and
-// argument rules; there is deliberately no git Kind.
+// The tool holds no *permission.Policy and never calls Check: that is why it
+// stays usable in plan mode and never prompts in ask mode. The safety property
+// comes from this package's subcommand whitelist and argument rules; there is
+// deliberately no git Kind.
 //
 // Defence in depth:
-//   - No shell. git is started directly (childenv.Git);
-//     args are passed as a slice, never interpolated.
-//   - Subcommand allowlist (read ops only).
-//   - Argument rules (args.go): the options decide whether a
-//     whitelisted subcommand really only reads.
 //   - Writes to .git are gated in internal/permission, because git
 //     runs programs named in its config.
-//   - Output cap (500 lines hard). Default 100. Model can lower
-//     but cannot raise above 500. Mirrors the read tool's policy.
-//   - 30s timeout. git operations that hang (network, stuck index
-//     lock) can't park the agent goroutine forever.
-//   - --no-color via -c color.ui=false. The tool result the model
-//     sees stays plain text — no ANSI codes leaking into prompts.
 package git
 
 import (
@@ -47,17 +26,10 @@ import (
 
 const toolName = "git"
 
-// hardLineCap is the absolute maximum number of lines returned from
-// any git invocation. The model's max_lines arg is clamped to this
-// before the command runs — there is no way to bypass it. Same
-// philosophy as the read tool's output limits: the safety is in the
-// tool, not in the schema (which the LLM can lie about).
+// hardLineCap is the absolute line maximum of any git invocation; max_lines is
+// clamped to it in the tool, not only in the schema.
 const hardLineCap = 500
 
-// defaultLineCap is what runs when the model doesn't specify a
-// max_lines. 100 lines is enough to see, e.g., 20 recent commits in
-// `git log --oneline` or a moderate-sized diff. Larger queries need
-// the model to explicitly opt in by passing max_lines.
 const defaultLineCap = 100
 
 // maxArgs caps the arg slice; mirrors the schema's `maxItems`. A
@@ -65,25 +37,15 @@ const defaultLineCap = 100
 // beyond this is a runaway call, not an intent.
 const maxArgs = 32
 
-// execTimeout caps how long a single git invocation can run. 30s
-// covers `git blame` on a 5K-line file or `git diff` across a
-// thousand-commit range; longer is suspicious and usually means a
-// stuck index or a misuse (e.g. blaming a 100K-line file).
 const execTimeout = 30 * time.Second
 
-// allowedSubcommands is the complete list of git subcommands the
-// tool will dispatch. Read-only by construction. New additions
-// require evidence the subcommand cannot mutate the working tree,
-// the index, the object database, or the remote.
+// Read-only by construction. New additions require evidence the subcommand
+// cannot mutate the working tree, the index, the object database, or the
+// remote.
 //
-// Local-only reads: the bulk of the list. No network, no disk
-// writes, no ref updates.
-//
-// Network reads: `ls-remote` is the one exception. It hits a remote
-// to enumerate refs but doesn't fetch their objects, doesn't write
-// to .git/, and doesn't update local refs. We allow it for "what
-// branches/tags exist on origin?" style questions; the 30s timeout
-// keeps a slow or stalled remote from parking the agent.
+// Network reads: `ls-remote` is the one exception. It hits a remote to
+// enumerate refs but doesn't fetch their objects, doesn't write to .git/, and
+// doesn't update local refs.
 var allowedSubcommands = map[string]bool{
 	"log":       true, // commit history
 	"diff":      true, // file/commit/branch diffs
@@ -165,17 +127,15 @@ func (Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) {
 			a.Subcommand, allowedList(),
 		)
 	}
-	// A duplicated subcommand as the first arg — `git log log --oneline`
-	// — is a shape DeepSeek emits regularly (observed in the wild: two
-	// of four git calls in one turn), and a refusal it does not learn
-	// from is a pure tax: every occurrence burns a full round trip and
-	// the next call repeats the same shape. The intent is unambiguous,
-	// the tool is read-only, and the worst case of auto-fixing (a
-	// missing path/ref filter the model genuinely wanted) is recoverable
-	// from the output — so drop the duplicate and proceed, with an
-	// in-result note that names the effective command AND how to express
-	// a genuine same-named path/ref. Same philosophy as read's
-	// directory→listing fallback: do the obvious thing, teach in-band.
+	// A duplicated subcommand as the first arg — `git log log --oneline` — is
+	// a shape DeepSeek emits regularly (observed in the wild: two of four git
+	// calls in one turn), and a refusal it does not learn from is a pure tax:
+	// every occurrence burns a full round trip and the next call repeats the
+	// same shape. The intent is unambiguous, the tool is read-only, and the
+	// worst case of auto-fixing (a missing path/ref filter the model genuinely
+	// wanted) is recoverable from the output — so drop the duplicate and
+	// proceed, with an in-result note that names the effective command AND how
+	// to express a genuine same-named path/ref.
 	dropNote := ""
 	if len(a.Args) > 0 && a.Args[0] == a.Subcommand {
 		a.Args = a.Args[1:]
@@ -201,30 +161,21 @@ func (Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) {
 		limit = defaultLineCap
 	}
 	if limit > hardLineCap {
-		// Clamp silently to the hard cap. We don't error out: the
-		// LLM's intent is "give me more output", and saturating
-		// at 500 lines is closer to that intent than refusing.
-		// The truncation marker below tells the model output was
-		// cut.
 		limit = hardLineCap
 	}
 
 	cctx, cancel := context.WithTimeout(ctx, execTimeout)
 	defer cancel()
 
-	// -c color.ui=false: belt-and-suspenders against ANSI sneaking
-	// in even when our explicit --no-color isn't supported by the
-	// subcommand. -c is blocked for caller input (args.go), but we add
-	// it ourselves here, before the subcommand.
-	// --no-optional-locks keeps status and diff from rewriting the
-	// index, and with core.hooksPath no hook runs if something does.
+	// -c is blocked for caller input (args.go), but we add it ourselves here,
+	// before the subcommand. --no-optional-locks keeps status and diff from
+	// rewriting the index, and with core.hooksPath no hook runs if something
+	// does.
 	gitArgs := append([]string{"--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "color.ui=false", a.Subcommand}, runArgs...)
 
 	cmd := childenv.Git(cctx, "", gitArgs...)
-	// stderr captured so a `not a git repository` style error
-	// surfaces clearly. Some subcommands (status) write to stderr
-	// even on success; we concatenate after stdout so the model
-	// sees both in order.
+	// Some subcommands (status) write to stderr even on success; we
+	// concatenate after stdout so the model sees both in order.
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

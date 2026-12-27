@@ -6,19 +6,16 @@ import (
 )
 
 // ClampMiddle bounds out to maxBytes while keeping BOTH ends — the first
-// headBytes and the tail filling the rest of the budget after the marker
-// — and reports how many bytes were dropped. markerFmt is the elision
-// notice spliced between the two kept spans; it takes exactly one int
-// argument: the elided size in KiB (rounded up). Cuts land on line
-// boundaries when the window holds a newline; a single enormous line is
-// cut mid-line so the budget still holds.
+// headBytes and the tail filling the rest of the budget after the marker — and
+// reports how many bytes were dropped. markerFmt is the elision notice spliced
+// between the two kept spans; it takes exactly one int argument: the elided
+// size in KiB (rounded up). Cuts land on line boundaries when the window holds
+// a newline; a single enormous line is cut mid-line so the budget still holds.
 //
-// Both-end retention is the whole point: tools that run a command (bash)
-// or proxy a remote payload (MCP) put the verdict / the fresh tail
-// LAST, so head-only truncation feeds the model the preamble and hides
-// the outcome — a silent wrong answer rather than a degraded one. It
-// lives here so bash's clampOutput and mcptool's Bridge.Execute share
-// one implementation instead of drifting copies.
+// Both-end retention is the whole point: tools that run a command (bash) or
+// proxy a remote payload (MCP) put the verdict / the fresh tail LAST, so
+// head-only truncation feeds the model the preamble and hides the outcome — a
+// silent wrong answer rather than a degraded one.
 func ClampMiddle(out []byte, maxBytes, headBytes int, markerFmt string) (clamped []byte, elidedBytes int) {
 	if len(out) <= maxBytes {
 		return out, 0

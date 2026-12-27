@@ -1,13 +1,5 @@
 package controlplane
 
-// POST /rpc envelope tests (W4.1 acceptance): a table over the whole
-// JSON-RPC 2.0 envelope — happy paths with both id kinds, null-result
-// member survival, every -32xxx error tier, the app-error range, and
-// notification silence. Transport-tier behaviour (auth / 405 / 413)
-// and the production-empty-registry -32601 contract get dedicated
-// tests. The registry here carries test methods only; the method sets
-// themselves are W4.2/W4.3.
-
 import (
 	"context"
 	"encoding/json"
@@ -313,12 +305,6 @@ func TestWeb_RPCBodyTooLarge(t *testing.T) {
 	}
 }
 
-// TestWeb_RPCWriteGate: the §5.2 CSRF bar on /rpc (c_n37tnr). /rpc
-// shipped as a read-only data plane and only carried the token gate;
-// approval/decide is the first state-mutating method on it, so the
-// "cookie alone drives nothing" rule now has to hold here too. Same
-// table shape as TestWeb_WriteGate (/msg), same expectations — the
-// two routes must not drift apart.
 func TestWeb_RPCWriteGate(t *testing.T) {
 	srv := newTestRPC(t)
 	tok := "test-token-0123456789abcdef"

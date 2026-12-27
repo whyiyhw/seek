@@ -43,10 +43,6 @@ func runGit(t *testing.T, dir string, args ...string) {
 	}
 }
 
-// initRepoWith creates a temporary git repo populated with the given
-// files (relative path → contents) on the default branch (main).
-// Returns the repo's absolute path — `file://<path>` can be passed
-// as a Git source URL.
 func initRepoWith(t *testing.T, files map[string]string, tag string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -67,8 +63,6 @@ func initRepoWith(t *testing.T, files map[string]string, tag string) string {
 	}
 	return dir
 }
-
-// ---------- git happy paths ----------
 
 func TestInstall_Git_HappyPath_DefaultBranch(t *testing.T) {
 	ensureGit(t)
@@ -150,8 +144,6 @@ func TestInstall_Git_WithSubpath(t *testing.T) {
 		t.Errorf("subpath leaked sibling files; stat err=%v", err)
 	}
 }
-
-// ---------- git error paths ----------
 
 func TestInstall_Git_NoSKILLMd(t *testing.T) {
 	ensureGit(t)

@@ -28,11 +28,6 @@ func TestStdinTrustPrompt_NoTTY_AlwaysRefuses(t *testing.T) {
 	}
 }
 
-// The no-TTY line must describe the file that was actually skipped:
-// "defines 0 shell hook(s)" for a [deny]-only file reads as "nothing
-// here" while the session silently loses the owner's rules (c_ueixka).
-// It also has to say the file stayed untrusted, which is what the
-// operator's log grep looks for.
 func TestStdinTrustPrompt_NoTTY_SummaryNamesDenyRules(t *testing.T) {
 	var stderr bytes.Buffer
 	p := &stdinTrustPrompt{in: strings.NewReader(""), out: &stderr, tty: false}

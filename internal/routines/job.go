@@ -7,13 +7,8 @@ import (
 	"time"
 )
 
-// Job is the in-memory + on-disk shape of one cron job. See
-// feature-routines.md §3.2 for field semantics.
-//
-// JSON layout deliberately uses snake_case keys to match every
-// other persistent state seek writes (session JSONL, subagents
-// jsonl). Renaming a key is a breaking schema change — existing
-// jobs.jsonl entries would silently lose values on Load.
+// The snake_case keys are a persisted schema: renaming one silently loses
+// values on Load.
 type Job struct {
 	Name        string    `json:"name"`
 	Schedule    Schedule  `json:"schedule"`
@@ -38,10 +33,6 @@ type Job struct {
 	Goal bool `json:"goal,omitempty"`
 }
 
-// MarshalJSON encodes the Schedule field by its Raw form rather
-// than as a nested object — matches what a user would type into
-// `seek cron create --at`. Decoding goes through UnmarshalJSON
-// below to round-trip cleanly.
 type jobWire struct {
 	Name        string    `json:"name"`
 	Schedule    string    `json:"schedule"`
@@ -88,11 +79,6 @@ func (j Job) MarshalJSON() ([]byte, error) {
 	return json.Marshal(w)
 }
 
-// UnmarshalJSON decodes the Schedule by re-parsing its Raw form
-// at load time. Any schedule that was valid on `create` remains
-// valid on `Load`; corrupted entries surface a clear error
-// pointing at the bad field so the user can fix jobs.jsonl by
-// hand if disaster strikes.
 func (j *Job) UnmarshalJSON(data []byte) error {
 	var w jobWire
 	if err := json.Unmarshal(data, &w); err != nil {
@@ -123,17 +109,9 @@ func (j *Job) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// validNameRe permits alnum + dash + underscore, must start
-// with alnum, max 64 chars. The 64-char cap is generous —
-// the auto-generated names plus room for descriptive user
-// names fit comfortably. Filesystem-safe by construction
-// (these names appear in runs/<name>.lock paths).
+// Filesystem-safe on purpose: names appear in runs/<name>.lock paths.
 var validNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
-// ValidateName returns nil iff name passes the canonical job-
-// name shape. Surfaced as a public function (rather than
-// inline) so the CLI can pre-flight names before
-// reaching Store.Create.
 func ValidateName(name string) error {
 	if name == "" {
 		return fmt.Errorf("routines: job name required")
@@ -154,7 +132,6 @@ const (
 	StatusKilled    = "killed"
 )
 
-// Notify constants for the Notify field.
 const (
 	NotifyAlways    = "always"
 	NotifyOnFailure = "on_failure"

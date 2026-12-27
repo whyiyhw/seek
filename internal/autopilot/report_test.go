@@ -49,10 +49,6 @@ func TestReport_Body(t *testing.T) {
 	}
 }
 
-// TestReport_BodyEvidence: every task line carries the v8 柱 R R1
-// suffix "Δ<files>f +<ins>/-<del> · <tokens>tok · $<cost>", the header
-// carries the total cost, and the pre-existing fragments (title, SHA,
-// worktree) survive on the SAME line as the suffix.
 func TestReport_BodyEvidence(t *testing.T) {
 	body := sampleReport().Body()
 	lines := strings.Split(body, "\n")
@@ -77,10 +73,6 @@ func TestReport_BodyEvidence(t *testing.T) {
 	}
 }
 
-// TestReport_BodyVerdicts: v8 柱 R R2 — tasks carrying a verdict get
-// the "· verdict=<v>" suffix on their line, the header carries the
-// pass/doubt/fail counts when verification ran, and verdict-less
-// reports render exactly as before.
 func TestReport_BodyVerdicts(t *testing.T) {
 	rep := sampleReport()
 	rep.Outcomes[0].Verdict = &verifier.Verdict{Overall: verifier.Pass}

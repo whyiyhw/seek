@@ -1,33 +1,12 @@
 // Package redact masks credential VALUES on the way into the transcript.
 //
-// # Why this exists
-//
-// The credential scrub has two sides, and only one of them existed:
-//
-//   - INPUT side — internal/childenv decides which variables a child
-//     process may inherit, per VARIABLE NAME; internal/agenthook lets a
-//     PreToolUse hook deny a call or rewrite its args.
-//   - OUTPUT side — what a tool prints. `npm test` echoing a token, a
-//     compiler error quoting a key, `env` dumping everything: none of it
-//     is visible to a name-based deny rule, and every byte of it lands in
-//     a deepseek.Message, then in ~/.seek/sessions/<id>.jsonl, and stays
-//     there for the life of the file.
-//
-// This package is the output-side counterpart. It matches on VALUES, not
-// names, and deliberately only on values that come from variables
-// internal/childenv already classifies as credential-bearing
-// (childenv.IsCredential) — the same name set that stops the child from
-// seeing them in the first place. So there is no entropy heuristic here
-// and no scanner over unknown text: the candidate list is "what seek's
-// own environment says is a credential", which is the list the name
-// predicate already owns. A variable nobody classifies as a credential
-// contributes nothing to mask.
+// It matches on VALUES, not names, and deliberately only on values that come
+// from variables internal/childenv already classifies as credential-bearing
+// (childenv.IsCredential) — the same name set that stops the child from seeing
+// them in the first place.
 //
 // # Deliberate exclusions
 //
-//   - Internal/childenv's SEEK_* namespace is scrubbed from children but
-//     is NOT secret (paths, flags). Masking SEEK_HOME's value would
-//     corrupt every path a tool prints; only IsCredential counts here.
 //   - Values shorter than MinValueLen are left alone. A one-character
 //     token is not a secret, and masking short common strings ("true",
 //     "1", a bare "test") would rewrite arbitrary output.
@@ -35,13 +14,9 @@
 //     variable) are out of scope: they have no name to classify them by.
 //     A tool that cats that file can still surface them.
 //
-// # One built Redactor per session
-//
-// The candidate set is read ONCE (FromEnv) when the agent is constructed,
-// so a Redactor is immutable and therefore safe to call from the
-// concurrent dispatch batch as well as the sequential one. Same
-// discipline as the system prompt's session date: capture at the
-// boundary, never recompute per turn.
+// The candidate set is read ONCE (FromEnv) when the agent is constructed, so a
+// Redactor is immutable and therefore safe to call from the concurrent
+// dispatch batch as well as the sequential one.
 package redact
 
 import (
@@ -68,12 +43,8 @@ type Redactor struct {
 	replacer *strings.Replacer
 }
 
-// New builds a Redactor from env entries of the "NAME=value" form. Only
-// entries whose NAME childenv.IsCredential accepts contribute; the rest
-// are ignored. Values shorter than MinValueLen are skipped.
-//
-// Longest value first: a credential that happens to be a prefix of a
-// longer one must not win the match and leave the tail standing.
+// Longest value first: a credential that is a prefix of a longer one must not
+// win and leave the tail.
 func New(env []string) *Redactor {
 	seen := make(map[string]struct{}, len(env))
 	var values []string

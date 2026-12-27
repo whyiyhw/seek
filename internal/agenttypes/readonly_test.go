@@ -9,14 +9,6 @@ import (
 	"time"
 )
 
-// readonly_test.go pins the loader's red line (PRD P2 acceptance #4 /
-// AGENTS.md): internal/agenttypes has NO write API — the write path
-// under ~/.seek/agents/ belongs exclusively to internal/agentsmgr,
-// exactly as ~/.seek/skills/ belongs to skillmgr/skillstats. The
-// sandbox-testable form of "no write API" is behavioural: Load must
-// leave the filesystem byte-identical and must not even materialise
-// the directories it reads.
-
 // fsSnapshot walks root and records every regular file's path, size,
 // and mtime. Directories are recorded by their mere existence in the
 // walked paths.
@@ -45,10 +37,6 @@ func fsSnapshot(t *testing.T, root string) map[string][2]int64 {
 	return snap
 }
 
-// TestLoad_ReadOnly_NeverWrites: with well-populated project + user
-// directories (including a file that FAILS parse, so every code path
-// including the error one runs), Load must not create, delete, resize
-// or touch-mtime a single file — no caches, no indexes, no locks.
 func TestLoad_ReadOnly_NeverWrites(t *testing.T) {
 	project := t.TempDir()
 	user := t.TempDir()
@@ -84,10 +72,6 @@ func TestLoad_ReadOnly_NeverWrites(t *testing.T) {
 	}
 }
 
-// TestLoad_ReadOnly_DoesNotCreateMissingDirs: a missing user agents
-// directory is the common case; Load must skip it without creating it
-// (creating ~/.seek/agents/ on read would already be a write-path
-// violation — that right belongs to agentsmgr).
 func TestLoad_ReadOnly_DoesNotCreateMissingDirs(t *testing.T) {
 	project := t.TempDir()
 	user := filepath.Join(t.TempDir(), "absent-agents")
@@ -103,10 +87,6 @@ func TestLoad_ReadOnly_DoesNotCreateMissingDirs(t *testing.T) {
 	}
 }
 
-// TestLoad_ReadOnly_MtimesUnchanged guards the subtle variant: a file
-// whose content parses fine gets READ — on some filesystems a read
-// can update atime, but mtime must never move. An mtime change would
-// mean something wrote.
 func TestLoad_ReadOnly_MtimesUnchanged(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "verifier.md")

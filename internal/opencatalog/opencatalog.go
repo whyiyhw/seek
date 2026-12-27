@@ -1,15 +1,5 @@
 // Package opencatalog keeps the OpenCode Go lane's model list current.
 //
-// The lane's gateway publishes its whole catalogue — ids, per-model cost
-// blocks, context windows, and which wire protocol each model speaks — at
-// GET https://opencode.ai/inference/go/v1/models. That list churns on a
-// days-long cadence (models appear and are deprecated week to week), so
-// the compiled baseline in internal/pricing would fall out of date
-// between releases. This package fetches the list, normalises it into the
-// same shape the embedded catalogue uses, caches it on disk for 24h, and
-// installs the result into internal/pricing / internal/budget as runtime
-// overrides.
-//
 // Three rules shape the design:
 //
 //  1. **Static is the floor, dynamic is the ceiling.** Every failure —
@@ -52,15 +42,8 @@ import (
 const DefaultModelsURL = "https://opencode.ai/inference/go/v1/models"
 
 const (
-	// cacheTTL is how long a fetched list is trusted. Same scale as the
-	// upgrade check (internal/upgrade): long enough to keep startup
-	// offline-friendly, short enough that a re-listed model shows up
-	// within a day.
 	cacheTTL = 24 * time.Hour
-	// staleTTL is how long a stale cache still beats the compiled
-	// baseline. A week-old price list is closer to the truth than a
-	// release-old binary; older than that and the embedded table wins,
-	// because the endpoint itself may have moved.
+	// staleTTL is how long a stale cache still beats the compiled baseline.
 	staleTTL = 7 * 24 * time.Hour
 	// maxLabelRunes matches the picker's row budget: the TUI pads the id
 	// column to 32 and appends " (current)" inside ~100 columns.
@@ -75,23 +58,14 @@ type Model struct {
 	ID      string `json:"id"`
 	Label   string `json:"label"`
 	Context int    `json:"context"`
-	// OutputLimit is the endpoint's `limit.output` — the model's max
-	// completion tokens. Installed into internal/budget's output table so
-	// the effort-linked cap in pkg/agent can be clamped to a number the
-	// model actually accepts (card c_rnhce7). 0 = the endpoint didn't say,
-	// which leaves whatever compiled value is in force.
+	// OutputLimit is the model's max completion tokens; 0 means the endpoint
+	// didn't say.
 	OutputLimit int     `json:"output_limit,omitempty"`
 	Input       float64 `json:"input_per_mtok"`
 	Hit         float64 `json:"hit_per_mtok"`
 	Output      float64 `json:"output_per_mtok"`
 	Free        bool    `json:"free"`
-	// Vision mirrors the endpoint's `modalities.input`: true when the
-	// model accepts image content parts. It is the lane's authoritative
-	// answer for ids the compiled table (internal/modelcap) has never
-	// heard of — without it, seek asked only its DeepSeek-shaped
-	// allow-list and told OpenCode users their vision model couldn't
-	// see the screenshot they had just pasted.
-	Vision bool `json:"vision"`
+	Vision      bool    `json:"vision"`
 	// Files is the document sibling of Vision: true when
 	// `modalities.input` declares a document media type
 	// (application/pdf). Installed into modelcap.SetFiles.
@@ -116,28 +90,16 @@ func (s Snapshot) Usable(now time.Time) bool {
 	return !s.FetchedAt.IsZero() && now.Sub(s.FetchedAt) < staleTTL && len(s.Models) > 0
 }
 
-// directLaneIDs are ids that also belong to a first-tier lane, where the
-// compiled card prices that lane's real per-token billing. The registry
-// is keyed by wire id alone, so installing this lane's card for them
-// would misprice the other lane's turns; their compiled entries are close
-// enough for the Go display and stay untouched.
+// These ids also belong to a first-tier lane and the registry is keyed by wire
+// id, so installing this lane's card would misprice the other lane.
 var directLaneIDs = map[string]bool{
 	"glm-5.3":         true, // --provider=glm (Zhipu, CNY card)
 	"deepseek-v4-pro": true, // direct DeepSeek API
 }
 
-// Install pushes the snapshot's rates, context windows, vision and
-// file capabilities into the pricing / budget / modelcap override
-// layers. Every card is installed flat-rate: the Go plan is a
-// request-window subscription with no DeepSeek peak clock, and a
-// remote cost block must never be halved by one.
-//
-// Vision and Files are installed for EVERY row, including
-// directLaneIDs: the skip above exists because a shared id's rate card
-// belongs to its other lane, not because the capability answer differs.
-// modelcap treats the maps as additive grants (its static tables stay
-// the deny-by-default floor — see that package's comment for why
-// absence can't mean "no").
+// Cards are installed flat-rate so no remote cost block is halved by the peak
+// clock. Vision/files are installed even for directLaneIDs: only the rate card
+// is lane-specific.
 func (s Snapshot) Install() {
 	rates := make(map[string]pricing.ModelPricing, len(s.Models))
 	limits := make(map[string]int, len(s.Models))
@@ -150,11 +112,8 @@ func (s Snapshot) Install() {
 		}
 		vision[m.ID] = m.Vision
 		files[m.ID] = m.Files
-		// The output ceiling is installed even for directLaneIDs: the
-		// pricing skip below exists because a shared id's RATE CARD
-		// belongs to its other lane, but max-completion-tokens is a
-		// property of the model, not of who bills it (same reasoning as
-		// the vision/files grants just above).
+		// Installed even for directLaneIDs: max output is a property of the
+		// model, not of who bills it.
 		if m.OutputLimit > 0 {
 			outputs[m.ID] = m.OutputLimit
 		}
@@ -210,10 +169,6 @@ func New() *Catalogue {
 	return &Catalogue{snap: Embedded()}
 }
 
-// Embedded builds the compiled baseline as a Snapshot: ids and labels
-// from pricing.OpenCodeGoModels, rates from the pricing table, windows
-// from budget, vision and files from modelcap's static tables, free
-// rows detected by a $0 card.
 func Embedded() Snapshot {
 	models := make([]Model, 0, len(pricing.OpenCodeGoModels))
 	for _, row := range pricing.OpenCodeGoModels {
@@ -257,7 +212,6 @@ func (c *Catalogue) Rows() []pricing.OpenCodeGoModel {
 	return c.snap.Rows()
 }
 
-// Snapshot returns a copy of the current catalogue.
 func (c *Catalogue) Snapshot() Snapshot {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -298,8 +252,6 @@ func (c *Catalogue) url() string {
 	return DefaultModelsURL
 }
 
-// --- network ---
-
 // wireList is the OpenAI-style list envelope.
 type wireList struct {
 	Data []wireModel `json:"data"`
@@ -325,10 +277,7 @@ type wireModel struct {
 				Price float64 `json:"price"`
 			} `json:"output"`
 		} `json:"text"`
-		// Multipliers are time-of-day surcharges (DeepSeek peak in the
-		// pool's case, 2× on weekdays). The price fields are the base;
-		// the displayed card uses the peak figure so the estimate errs
-		// high, matching the embedded cards.
+		// The displayed card uses the peak figure so the estimate errs high.
 		Multipliers []struct {
 			Factor float64 `json:"factor"`
 		} `json:"multipliers"`
@@ -352,18 +301,14 @@ func DefaultClient() *http.Client {
 	return &http.Client{Timeout: 5 * time.Second}
 }
 
-// Fetch performs one catalogue request with a static API key. An empty
-// key is a hard error: the docs say an unkeyed list contains every public
-// model, and offering models the workspace can't call is worse than an
-// empty menu (the caller keeps the embedded baseline).
+// An empty key is a hard error: an unkeyed list holds every public model,
+// including ones the workspace can't call.
 func Fetch(ctx context.Context, url, apiKey string, client *http.Client) (Snapshot, error) {
 	return FetchBearer(ctx, url, apiKey, "", client)
 }
 
-// FetchBearer is Fetch with an explicit bearer + the workspace header the
-// OpenCode gateway requires when the credential is an OAuth token
-// ("Workspace selection is required" 403 otherwise). orgID may be empty
-// for static API keys, which are workspace-bound already.
+// The gateway requires the workspace header for OAuth tokens (403 otherwise);
+// orgID may be empty for static API keys.
 func FetchBearer(ctx context.Context, url, bearer, orgID string, client *http.Client) (Snapshot, error) {
 	if bearer == "" {
 		return Snapshot{}, fmt.Errorf("opencatalog: no credential — the unkeyed list is not workspace-scoped")
@@ -411,10 +356,8 @@ func userAgent() string {
 	return "seek/" + v
 }
 
-// Parse normalises a models payload into a Snapshot. Rows that aren't
-// chat models, don't speak chat-completions, or have no id are dropped.
-// An empty result is an error — it usually means the response shape
-// changed, and installing it would blank the menu.
+// An empty result is an error: the response shape probably changed, and
+// installing it would blank the menu.
 func Parse(body []byte, now time.Time) (Snapshot, error) {
 	var list wireList
 	if err := json.Unmarshal(body, &list); err != nil {
@@ -455,11 +398,8 @@ func Parse(body []byte, now time.Time) (Snapshot, error) {
 	return snap, nil
 }
 
-// merge keeps the embedded ordering (so the lane default stays first and
-// muscle memory survives a refresh) and appends ids the compile-time list
-// has never heard of, in the order the endpoint returned them. Ids the
-// endpoint no longer lists are dropped — a removed model must leave the
-// menu with it.
+// Embedded order is kept so the lane default stays first; ids the endpoint no
+// longer lists are dropped.
 func merge(embedded []pricing.OpenCodeGoModel, fetched []Model) []Model {
 	byID := make(map[string]Model, len(fetched))
 	for _, m := range fetched {
@@ -505,10 +445,8 @@ func labelFor(w wireModel, free bool) string {
 	return truncateRunes(strings.Join(parts, " · "), maxLabelRunes)
 }
 
-// acceptsImages reports whether a model's declared input modalities
-// include an image (or video) type. The single definition both the
-// picker label and the installed vision grant read, so the "vision" tag
-// a user sees and the capability seek acts on can never disagree.
+// Single definition shared by the picker label and the vision grant, so they
+// can't disagree.
 func acceptsImages(modalities []string) bool {
 	for _, mod := range modalities {
 		if strings.HasPrefix(mod, "image/") || strings.HasPrefix(mod, "video/") {
@@ -518,11 +456,7 @@ func acceptsImages(modalities []string) bool {
 	return false
 }
 
-// acceptsFiles is the document sibling of acceptsImages: a declared
-// application/pdf input modality means the model takes document parts.
-// PDF only, deliberately narrow: it is the one document format every
-// second-tier wire format accepts (see pkg/llm's file transport notes),
-// so a broader match would grant a capability the transport can't use.
+// PDF only: the one document format every second-tier wire accepts.
 func acceptsFiles(modalities []string) bool {
 	for _, mod := range modalities {
 		if mod == "application/pdf" {
@@ -551,8 +485,6 @@ func truncateRunes(s string, max int) string {
 	r := []rune(s)
 	return strings.TrimSpace(string(r[:max-1])) + "…"
 }
-
-// --- disk cache ---
 
 // CachePath is $SEEK_HOME/opencode-catalog.json — same flat layout as
 // upgrade-check.json.

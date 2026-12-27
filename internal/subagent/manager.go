@@ -20,21 +20,13 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// defaultMaxConcurrent caps the number of active subagents the LLM
-// can have running at once. Set deliberately low — the LLM can
-// re-spawn after one completes (via the failed reason=too_many_subagents
-// path), and the cap exists to prevent runaway parallelism that
-// would N× the API rate limit hit.
-//
-// See docs/prd/archive/feature-subagent.md §8 risk "并发 spawn N 个子" for
-// the design rationale.
+// defaultMaxConcurrent caps the number of active subagents the LLM can have
+// running at once. Set deliberately low — the LLM can re-spawn after one
+// completes (via the failed reason=too_many_subagents path), and the cap
+// exists to prevent runaway parallelism that would N× the API rate limit hit.
 const defaultMaxConcurrent = 3
 
-// Runner is the LLM-execution side of subagent spawning. In
-// production cmd/seek wires it to a function that builds a fresh
-// pkg/agent.Agent + calls Prompt with the supplied prompt; in unit
-// tests it's a stub that simulates summary / error / cancellation
-// paths.
+// Runner is the LLM-execution side of subagent spawning.
 //
 // Contract — Runner MUST:
 //
@@ -70,21 +62,15 @@ type RunnerJob struct {
 	Tracker    *cache.Tracker
 	Policy     *permission.Policy
 	// ToolNames is the filtered tool allow-list per the template.
-	// Runner uses this to construct the child tools.Registry
-	// (typically by re-registering the parent's tool instances
-	// keyed by name).
 	ToolNames []string
-	// PriorMessages, when non-empty, seeds the child agent's history
-	// — the message payload loaded from a prior run's transcript at
-	// Manager.Continue time (context continuity). Fresh spawns leave
-	// it nil. Production Runner maps it onto agent.Config.
-	// InitialMessages; stub Runners in tests can assert on it.
+	// PriorMessages, when non-empty, seeds the child agent's history — the
+	// message payload loaded from a prior run's transcript at Manager.Continue
+	// time (context continuity).
 	//
-	// SystemPrompt is NOT part of this payload: it is recomposed
-	// fresh from the prior run's recorded template so the header
-	// reflects the CURRENT parent segments (cwd / project section /
-	// skills) rather than the stale ones baked into the old
-	// transcript header.
+	// SystemPrompt is NOT part of this payload: it is recomposed fresh from
+	// the prior run's recorded template so the header reflects the CURRENT
+	// parent segments (cwd / project section / skills) rather than the stale
+	// ones baked into the old transcript header.
 	PriorMessages []deepseek.Message
 	// Provider is the resolved routing lane ("" = inherit the
 	// parent session's provider). Set from SpawnArgs via
@@ -96,32 +82,21 @@ type RunnerJob struct {
 	Model string
 }
 
-// RunnerResult is what Runner returns on success. Summary is the
-// subagent's final assistant message body (NOT yet wrapped in the
-// [agent: completed] wire format — that's Manager's job). Turns is
-// the count of LLM turns the subagent took; goes into the wire-
-// format footer.
+// RunnerResult is what Runner returns on success. Summary is the subagent's
+// final assistant message body (NOT yet wrapped in the [agent: completed] wire
+// format — that's Manager's job).
 type RunnerResult struct {
 	Summary string
 	Tokens  Tokens
 	Turns   int
 }
 
-// ManagerOpts configures a new Manager.
-//
-// ProjectAbsPath / ParentTracker / ParentPolicy are bound at
-// construction — the path is immutable, and the pointers themselves
-// don't change (Tracker / Policy own their own state mutation under
-// their own locks).
-//
-// ParentSid / ProjectSection / SkillManifest / ParentToolNames are
-// supplied as func() closures, not values, because:
+// ParentSid / ProjectSection / SkillManifest / ParentToolNames are supplied as
+// func() closures, not values, because:
 //
 //   - ParentSid: /compact forks a new session with a new ID; the
 //     closure pattern (typed by main.go's planBridge.sessionID) ensures
 //     subagents spawned after /compact use the live ID.
-//   - ProjectSection: stable today, but the closure form keeps the
-//     contract uniform with the rest.
 //   - SkillManifest: skill_commit + /new hot-reloads the manifest;
 //     subagents spawned after the reload must see the new manifest.
 //   - ParentToolNames: the parent's Registry is built in stages
@@ -131,15 +106,12 @@ type RunnerResult struct {
 //     template Filter strips it universally so the recursion guard
 //     stays intact.
 //
-// SessionCtx is the process/session-level context that background
-// spawns (SpawnBackground) derive from — NEVER the calling turn's
-// ctx, otherwise the parent turn returning would cancel the child
-// and "background" would be a lie (feature-orchestration PRD §4.1
-// D1, the 柱 K bgjob D5 lesson lifted to agent level). Optional at
-// construction: sync-only Managers leave it nil, and SpawnBackground
-// refuses with a wire-format failure when it's missing.
-//
-// MaxConcurrent defaults to 3 when zero. Runner is required.
+// SessionCtx is the process/session-level context that background spawns
+// (SpawnBackground) derive from — NEVER the calling turn's ctx, otherwise the
+// parent turn returning would cancel the child and "background" would be a lie
+// (feature-orchestration PRD §4.1 D1, the 柱 K bgjob D5 lesson lifted to agent
+// level). Optional at construction: sync-only Managers leave it nil, and
+// SpawnBackground refuses with a wire-format failure when it's missing.
 type ManagerOpts struct {
 	ProjectAbsPath string
 	ParentTracker  *cache.Tracker
@@ -156,14 +128,12 @@ type ManagerOpts struct {
 	// Tests inject a stub so sub-sids are reproducible.
 	Now func() time.Time
 
-	// SessionDate is the parent's fixed session date string (e.g.
-	// "Wednesday, 2026-06-03"), captured once at session start and
-	// passed verbatim into every subagent's system prompt. It is a
-	// static value, NOT derived from Now(): it must stay byte-identical
-	// to the parent's prompt (the §3.6.1 header-inheritance invariant),
-	// and recomputing it from Now() at Spawn time would drift if the
-	// session spans midnight. Empty in tests that don't exercise the
-	// prompt body.
+	// SessionDate is the parent's fixed session date string (e.g. "Wednesday,
+	// 2026-06-03"), captured once at session start and passed verbatim into
+	// every subagent's system prompt. It is a static value, NOT derived from
+	// Now(): it must stay byte-identical to the parent's prompt (the §3.6.1
+	// header-inheritance invariant), and recomputing it from Now() at Spawn
+	// time would drift if the session spans midnight.
 	SessionDate string
 
 	// MCPSection is the parent's MCP server listing for the system
@@ -176,23 +146,15 @@ type ManagerOpts struct {
 	// which appends zero prompt bytes, same as the parent path.
 	MCPSection string
 
-	// Dynamic accessors — called at each Spawn so RebuildAgent,
-	// skill hot-reload, and session compaction (fork-new-SID) pick
-	// up fresh values. See struct doc above for the rationale per
-	// field. All are required.
+	// Dynamic accessors — called at each Spawn so RebuildAgent, skill
+	// hot-reload, and session compaction (fork-new-SID) pick up fresh values.
 	ParentSidFn       func() string
 	ProjectSectionFn  func() string
 	SkillManifestFn   func() string
 	ParentToolNamesFn func() []string
 
-	// AgentTypes is the typed-agent registry from the P2-a loader
-	// (agenttypes.Load, frozen at session start). Since P2-c EVERY
-	// entry routes through the same typed path in Manager.resolveType
-	// — file-scope customs via the D13 gate (custom.go), built-ins
-	// byte-identically to the retired compile-time table, config
-	// clones (OriginConfig) carrying their routing knobs. nil =
-	// built-ins only via the compile-time fallback (the pre-P2-b
-	// behaviour of callers that don't set it).
+	// AgentTypes is the typed-agent registry, frozen at session start; nil
+	// means built-ins only.
 	AgentTypes *agenttypes.Set
 
 	// Hooks, when non-nil, receives the P3-a subagent lifecycle
@@ -236,11 +198,8 @@ type Manager struct {
 	wakeCh   chan struct{}
 }
 
-// inFlight is the per-spawn mutable state that lives only between
-// the `started` event and the terminal event. cancel terminates
-// the Runner; killedByUser distinguishes Manager.Kill (explicit
-// user action → `killed` event) from generic ctx.Canceled (parent
-// turn cancelled → `failed reason=canceled` event).
+// killedByUser distinguishes Manager.Kill (`killed` event) from a cancelled
+// parent turn (`failed reason=canceled`).
 type inFlight struct {
 	cancel       context.CancelFunc
 	killedByUser bool
@@ -296,10 +255,9 @@ type SpawnArgs struct {
 	Prompt      string
 	Type        Type
 	ParentTurn  int
-	// WorktreePath is set when isolation:"worktree" is in effect
-	// (the agent tool handles the worktree create call BEFORE
-	// invoking Spawn). Empty for isolation:"none". Goes into the
-	// started event for the /worktrees panel's cross-reference.
+	// WorktreePath is set when isolation:"worktree" is in effect (the agent
+	// tool handles the worktree create call BEFORE invoking Spawn). Empty for
+	// isolation:"none".
 	WorktreePath string
 	// Provider / Model are the optional per-call routing params
 	// (feature-orchestration.md §4.2). Both empty = inherit the
@@ -310,29 +268,14 @@ type SpawnArgs struct {
 	Model    string
 }
 
-// Spawn launches one subagent and blocks until it terminates.
-// Returns a Result whose Summary field is ALWAYS a well-formed
-// wire-format string (success path = "[agent: completed] ...",
-// any failure path = "[agent: failed reason=...] ...") — the
-// caller can return it verbatim as a tool result.
+// Spawn launches one subagent and blocks until it terminates. Returns a Result
+// whose Summary field is ALWAYS a well-formed wire-format string (success path
+// = "[agent: completed] ...", any failure path = "[agent: failed reason=...]
+// ...") — the caller can return it verbatim as a tool result.
 //
-// Concurrency model:
-//
-//   - Validation and the budget gate run under m.mu briefly.
-//   - The Runner runs with m.mu released; it can take seconds to
-//     minutes (LLM generation time).
-//   - Terminal-event emission re-acquires m.mu only to mutate
-//     m.active; the appendEvent call to the index is serialised
-//     globally via indexLock.
-//
-// Spawn is sync, but the LLM can call the `agent` tool multiple
-// times in one turn → multiple Spawns running in parallel
-// goroutines. The MaxConcurrent gate caps simultaneous in-flights.
-//
-// Spawn and SpawnBackground share steps 1–8 via begin and steps
-// 9–11 via runAndFinish; the ONLY divergence is which ctx the
-// child runs under (caller turn ctx vs ManagerOpts.SessionCtx)
-// and where the Result goes (return value vs notice inbox).
+// Spawn is sync, but the LLM can call the `agent` tool multiple times in one
+// turn → multiple Spawns running in parallel goroutines. The MaxConcurrent
+// gate caps simultaneous in-flights.
 func (m *Manager) Spawn(ctx context.Context, args SpawnArgs) Result {
 	sp, fail := m.begin(ctx, args, false)
 	if fail != nil {
@@ -341,23 +284,16 @@ func (m *Manager) Spawn(ctx context.Context, args SpawnArgs) Result {
 	return m.runAndFinish(sp, false)
 }
 
-// SpawnBackground launches one subagent detached and returns
-// IMMEDIATELY with a "[agent: background started sub-sid=...]"
-// wire-format Result — the parent turn keeps going while the child
-// runs (feature-orchestration PRD §4.1 D1).
+// SpawnBackground launches one subagent detached and returns IMMEDIATELY with
+// a "[agent: background started sub-sid=...]" wire-format Result — the parent
+// turn keeps going while the child runs (feature-orchestration PRD §4.1 D1).
 //
-// The child goroutine is bound to ManagerOpts.SessionCtx, NOT the
-// caller's ctx: cancelling the parent turn (Esc) must never kill a
-// background child. Kill / the capacity gate / ActiveCount treat
-// sync and background spawns identically (same m.active map +
-// MaxConcurrent door).
+// The child goroutine is bound to ManagerOpts.SessionCtx, NOT the caller's
+// ctx: cancelling the parent turn (Esc) must never kill a background child.
 //
-// On terminal state the goroutine writes the same subagents.jsonl
-// event kinds as the sync path (no new event types) and enqueues a
-// BackgroundNotice. Delivery into the parent session is the
-// Notifier PrePrompt hook's job (next Prompt prepends the notice
-// as a <context> message); the TUI gets a WakeCh signal for
-// immediate UI feedback. See D2 for the notification protocol.
+// Delivery into the parent session is the Notifier PrePrompt hook's job (next
+// Prompt prepends the notice as a <context> message); the TUI gets a WakeCh
+// signal for immediate UI feedback.
 func (m *Manager) SpawnBackground(args SpawnArgs) Result {
 	if m.opts.SessionCtx == nil {
 		return failResult("", "spawn_error",
@@ -385,10 +321,8 @@ func (m *Manager) SpawnBackground(args SpawnArgs) Result {
 	}
 }
 
-// spawnSetup is the per-spawn state produced by begin — everything
-// steps 1–8 allocated, with the child registered in m.active. The
-// name mirrors the step numbering of the original Spawn body so the
-// split stays auditable against feature-subagent.md §3.
+// spawnSetup is the per-spawn state produced by begin — everything steps 1–8
+// allocated, with the child registered in m.active.
 type spawnSetup struct {
 	args         SpawnArgs
 	subSid       string
@@ -398,10 +332,9 @@ type spawnSetup struct {
 	childTracker *cache.Tracker
 	systemPrompt string
 	toolNames    []string
-	// Provider / Model carry the RESOLVED route from ResolveRoute
-	// (begin step 1) through to the RunnerJob — never the raw
-	// tool-call values, which validation has already rejected.
-	// Both empty = inherit the parent session's lane.
+	// Provider / Model carry the RESOLVED route from ResolveRoute (begin step 1)
+	// through to the RunnerJob — never the raw tool-call values, which
+	// validation has already rejected.
 	Provider string
 	Model    string
 	// fromSid is non-empty ONLY for continuation runs (beginContinue,
@@ -431,16 +364,8 @@ type spawnSetup struct {
 // runner started (wire-format failure, no active entry); on success
 // the caller owns the child lifecycle from step 9.
 func (m *Manager) begin(parentCtx context.Context, args SpawnArgs, background bool) (*spawnSetup, *Result) {
-	// Step 1: validate args. Failures here produce a wire-format
-	// result with no index event — the spawn never happened.
-	//
-	// Type resolution goes through resolveType (P2-b): a custom
-	// file-defined type (or a file shadowing a built-in name) is
-	// adapted through the D13 gate; built-ins keep the compile-time
-	// template path byte-identical. Gate failures (loosening
-	// workflow, forbidden tools, unknown provider) fail the spawn
-	// with the gate's message — same wire-format class as an unknown
-	// type.
+	// Failures here produce a wire-format result with no index event: the
+	// spawn never happened.
 	tmpl, def, terr := m.resolveType(args.Type)
 	if terr != nil {
 		r := failResult("", "spawn_error", terr.Error())
@@ -454,18 +379,15 @@ func (m *Manager) begin(parentCtx context.Context, args SpawnArgs, background bo
 		r := failResult("", "spawn_error", "prompt required")
 		return nil, &r
 	}
-	// Routing params: unknown provider / model is a validation
-	// failure, same class as unknown subagent_type (feature-
-	// orchestration.md §4.2). Route keeps "" provider for the
-	// inherit path so the Runner's default lane is byte-identical
-	// to the pre-routing behaviour.
+	// Route keeps "" provider for the inherit path so the Runner's default
+	// lane is byte-identical to the pre-routing behaviour.
 	//
-	// A custom Definition's provider/model (D11) fill the gaps the
-	// per-call params leave; explicit call params win — the caller's
-	// more specific request at call time (routing is not a
-	// permission axis, so override is not a D13 concern). The MERGED
-	// pair is re-validated by ResolveRoute: def provider + call model
-	// from different lanes is a clear error, not a mispriced spawn.
+	// A custom Definition's provider/model (D11) fill the gaps the per-call
+	// params leave; explicit call params win — the caller's more specific
+	// request at call time (routing is not a permission axis, so override is
+	// not a D13 concern). The MERGED pair is re-validated by ResolveRoute: def
+	// provider + call model from different lanes is a clear error, not a
+	// mispriced spawn.
 	provider, model := args.Provider, args.Model
 	if def != nil {
 		if provider == "" {
@@ -509,16 +431,14 @@ func (m *Manager) begin(parentCtx context.Context, args SpawnArgs, background bo
 		return nil, &r
 	}
 
-	// Step 4: create + adopt child Tracker. The parent's
-	// CumulativeCost from this point on transitively includes the
-	// child's Record calls; AdoptChild is safe to call on a fresh
-	// Tracker per the contract in cache.AdoptChild's doc.
+	// The parent's CumulativeCost from this point on transitively includes the
+	// child's Record calls; AdoptChild is safe to call on a fresh Tracker per
+	// the contract in cache.AdoptChild's doc.
 	childTracker := cache.New()
 	m.opts.ParentTracker.AdoptChild(childTracker)
 
-	// Step 5: allocate sub_sid + session directory. Resolve the
-	// parent sid via the supplied closure so /compact-forked sessions
-	// pick up the new ID. Empty result is a programmer error (the
+	// Resolve the parent sid via the supplied closure so /compact-forked
+	// sessions pick up the new ID. Empty result is a programmer error (the
 	// host program should not allow Spawn with no active session).
 	parentSid := m.opts.ParentSidFn()
 	if parentSid == "" {
@@ -537,12 +457,11 @@ func (m *Manager) begin(parentCtx context.Context, args SpawnArgs, background bo
 		return nil, &r
 	}
 
-	// Step 6: compose system prompt. Header is byte-identical to
-	// the parent's segments 1-3 (sysprompt.Compose guarantees
-	// determinism for the same inputs); the trailing role + summary
-	// hint differs per template. Project section + skill manifest
-	// are resolved fresh each spawn so skill_commit + /new is
-	// reflected in the next subagent's prompt.
+	// Header is byte-identical to the parent's segments 1-3 (sysprompt.Compose
+	// guarantees determinism for the same inputs); the trailing role + summary
+	// hint differs per template. Project section + skill manifest are resolved
+	// fresh each spawn so skill_commit + /new is reflected in the next
+	// subagent's prompt.
 	systemPrompt := sysprompt.ComposeSubagent(sysprompt.Header{
 		Cwd:            cwd,
 		ProjectSection: m.opts.ProjectSectionFn(),
@@ -581,18 +500,15 @@ func (m *Manager) begin(parentCtx context.Context, args SpawnArgs, background bo
 	m.active[subSid] = inf
 	m.mu.Unlock()
 
-	// SubagentStart observer (feature-orchestration D15): fires once
-	// per spawn, sync and background alike, immediately after the
-	// `started` index event. Deliberately AFTER m.mu is released —
-	// a hook implementation may call back into the Manager (list /
-	// active count) and must not deadlock on the lock we just took.
-	// runAndFinish is still ahead of us on both paths (Spawn calls it
-	// after begin returns; SpawnBackground starts its goroutine after
-	// begin returns), so Start can never be overtaken by Stop.
+	// Deliberately AFTER m.mu is released — a hook implementation may call
+	// back into the Manager (list / active count) and must not deadlock on the
+	// lock we just took. runAndFinish is still ahead of us on both paths
+	// (Spawn calls it after begin returns; SpawnBackground starts its
+	// goroutine after begin returns), so Start can never be overtaken by Stop.
 	//
-	// WithoutCancel for the same reason as SubagentStop: the event
-	// reports that a spawn happened, so it must not be dropped because
-	// the caller's ctx was cancelled a moment later.
+	// WithoutCancel for the same reason as SubagentStop: the event reports
+	// that a spawn happened, so it must not be dropped because the caller's
+	// ctx was cancelled a moment later.
 	m.opts.Hooks.NotifySubagentStart(context.WithoutCancel(parentCtx), hooks.SubagentStartEvent{
 		SID:  subSid,
 		Type: string(args.Type),
@@ -616,26 +532,16 @@ func (m *Manager) begin(parentCtx context.Context, args SpawnArgs, background bo
 	}, nil
 }
 
-// resolveType looks up the spawn-time Template for a subagent_type
-// (P2-c, feature-orchestration.md §5): every definition in
-// ManagerOpts.AgentTypes — built-in, config-override clone, or file
-// scope — routes through the SAME typed path (resolveTypedDef). The
-// built-ins' entries in a Load()ed Set are the compile-time
-// Definitions themselves, so this path is byte-identical to the old
-// compile-time-template special case (locked by
-// TestSpawn_BuiltinBytePathWithSetWired); the special case itself
-// retired in P2-c ("内置三模板进默认路由").
+// resolveType looks up the spawn-time Template for a subagent_type (P2-c,
+// feature-orchestration.md §5): every definition in ManagerOpts.AgentTypes —
+// built-in, config-override clone, or file scope — routes through the SAME
+// typed path (resolveTypedDef).
 //
-// The compile-time table remains only as the fallback for Managers
-// with no AgentTypes wired (nil = pre-P2-b callers, tests) and as the
-// byte-identity oracle for the tests.
-//
-// The returned *agenttypes.Definition is non-nil whenever the Set
-// resolved the name; begin merges its provider/model routing knobs
-// into the per-call params (empty knobs on plain built-ins — a
-// no-op). A non-nil error fails the spawn before any state is
-// allocated (unknown type name, or a gate rejection — the message is
-// the gate's own).
+// The returned *agenttypes.Definition is non-nil whenever the Set resolved the
+// name; begin merges its provider/model routing knobs into the per-call params
+// (empty knobs on plain built-ins — a no-op). A non-nil error fails the spawn
+// before any state is allocated (unknown type name, or a gate rejection — the
+// message is the gate's own).
 func (m *Manager) resolveType(t Type) (Template, *agenttypes.Definition, error) {
 	if m.opts.AgentTypes != nil {
 		if def := m.opts.AgentTypes.Get(string(t)); def != nil {
@@ -658,14 +564,11 @@ func (m *Manager) resolveType(t Type) (Template, *agenttypes.Definition, error) 
 // run; Prompt is the follow-up instruction appended after the
 // restored context.
 type ContinueArgs struct {
-	// FromSubSid is the sub-sid of the run being continued. Accepts
-	// the full id or its short random suffix (what the wire-format
-	// footer and /agents panel show — uniquely resolved within this
-	// project's index; ambiguity errors with the full candidates).
-	// Must exist and must NOT be currently active (still running)
-	// or promoted. The prior run's transcript.jsonl is loaded and
-	// becomes the child agent's seed history, so the follow-up
-	// instruction lands in-context.
+	// FromSubSid is the sub-sid of the run being continued. Accepts the full
+	// id or its short random suffix (what the wire-format footer and /agents
+	// panel show — uniquely resolved within this project's index; ambiguity
+	// errors with the full candidates). Must exist and must NOT be currently
+	// active (still running) or promoted.
 	FromSubSid string
 	// Description labels THIS run in /agents (a fresh label, not the
 	// prior one — the index lineage keeps the connection).
@@ -688,29 +591,21 @@ type ContinueArgs struct {
 	Model    string
 }
 
-// Continue launches a follow-up run of a prior subagent and blocks
-// until it terminates (the sync counterpart of Spawn): the prior
-// run's transcript is restored as the child's initial context and
-// args.Prompt is delivered as the next instruction. The run gets a
-// FRESH sub_sid — one sub_sid = one lifecycle (the fold contract in
-// types.go) — with the lineage recorded via the started event's
-// resumed_from field.
+// Continue launches a follow-up run of a prior subagent and blocks until it
+// terminates (the sync counterpart of Spawn): the prior run's transcript is
+// restored as the child's initial context and args.Prompt is delivered as the
+// next instruction. The run gets a FRESH sub_sid — one sub_sid = one lifecycle
+// (the fold contract in types.go) — with the lineage recorded via the started
+// event's resumed_from field.
 //
-// Everything the continuation needs is rebuilt from the on-disk
-// event stream + transcripts: a Manager constructed fresh over the
-// same project (e.g. the parent seek process died and was -resume'd)
-// continues a prior run — sync or background — with zero in-memory
-// carry-over. That is the event-sourcing property this entry point
-// is required to preserve: no parallel runtime state mirrors the
-// index.
+// Everything the continuation needs is rebuilt from the on-disk event stream +
+// transcripts: a Manager constructed fresh over the same project (e.g. the
+// parent seek process died and was -resume'd) continues a prior run — sync or
+// background — with zero in-memory carry-over. That is the event-sourcing
+// property this entry point is required to preserve: no parallel runtime state
+// mirrors the index.
 //
-// Completion merges with the spawn path by construction: Continue
-// funnels into the same runAndFinish classify-and-emit tail, so the
-// terminal event kinds, /agents kill semantics, capacity gate, and
-// cost roll-up are identical to a fresh spawn.
-//
-// Failure taxonomy (all pre-run, wire-format results with no new
-// index event):
+// Failure taxonomy (all pre-run, wire-format results with no new index event):
 //
 //   - unknown id, ended-without-transcript (failed/killed/orphaned),
 //     promoted, or transcript unreadable → reason=unknown_session,
@@ -759,17 +654,13 @@ func (m *Manager) ContinueBackground(args ContinueArgs) Result {
 	}
 }
 
-// beginContinue runs the continuation-specific steps 1–8 — the
-// mirror of begin with three divergences: the template comes from
-// the PRIOR run's recorded type (resolveType, so custom
-// file-defined types keep working), the `started` event carries
-// resumed_from lineage, and the RunnerJob is seeded with the prior
-// transcript's messages. Capacity gate, child Policy/Tracker, fresh
-// sub_sid + session dir, system-prompt recomposition, and active
-// registration are byte-for-byte the begin discipline. parentCtx is
-// the CALLER's ctx for sync Continue, ManagerOpts.SessionCtx for
-// ContinueBackground — the same one-line divergence that makes
-// background real in begin.
+// beginContinue runs the continuation-specific steps 1–8 — the mirror of begin
+// with three divergences: the template comes from the PRIOR run's recorded
+// type (resolveType, so custom file-defined types keep working), the `started`
+// event carries resumed_from lineage, and the RunnerJob is seeded with the
+// prior transcript's messages. parentCtx is the CALLER's ctx for sync
+// Continue, ManagerOpts.SessionCtx for ContinueBackground — the same one-line
+// divergence that makes background real in begin.
 func (m *Manager) beginContinue(parentCtx context.Context, args ContinueArgs) (*spawnSetup, *Result) {
 	// Step 1: validate args.
 	if args.FromSubSid == "" {
@@ -797,11 +688,6 @@ func (m *Manager) beginContinue(parentCtx context.Context, args ContinueArgs) (*
 	}
 	m.mu.Unlock()
 
-	// Step 3: fold the index and locate the prior record. This is
-	// the event-sourcing rebuild: the Manager needs nothing beyond
-	// subagents.jsonl + the prior transcript to continue — background
-	// runs are continuable exactly like sync runs because both write
-	// the same event kinds.
 	recs, err := m.List(ListFilter{})
 	if err != nil {
 		r := failResult(args.FromSubSid, "spawn_error", "read index: "+err.Error())
@@ -850,15 +736,10 @@ func (m *Manager) beginContinue(parentCtx context.Context, args ContinueArgs) (*
 		return nil, &r
 	}
 
-	// Step 4: load the prior transcript. Failed / killed / orphaned
-	// runs never wrote one (the production Runner persists the
-	// transcript only on success), so the load error below IS their
-	// clear failure surface — the hint names the status so the model
-	// understands why the chain is broken. A background run killed
-	// by process death folds to orphaned here — that is the
-	// "resume 重建" answer for in-flight runs: they are dead, the
-	// state is rebuilt from the event stream, and continuation says
-	// so instead of pretending.
+	// Failed / killed / orphaned runs never wrote one (the production Runner
+	// persists the transcript only on success), so the load error below IS
+	// their clear failure surface — the hint names the status so the model
+	// understands why the chain is broken.
 	oldDir, err := paths.SubagentSessionDir(m.opts.ProjectAbsPath, rec.ParentSid, rec.SubSid)
 	if err != nil {
 		r := failResult(args.FromSubSid, "spawn_error", err.Error())
@@ -970,10 +851,8 @@ func (m *Manager) beginContinue(parentCtx context.Context, args ContinueArgs) (*
 	m.active[subSid] = inf
 	m.mu.Unlock()
 
-	// SubagentStart observer — same contract as begin (see the
-	// comment there). Type comes from the PRIOR run's recorded type
-	// (the continuation inherits it), not from args.Type, which is
-	// empty on this path.
+	// Type comes from the PRIOR run's recorded type (the continuation inherits
+	// it), not from args.Type, which is empty on this path.
 	m.opts.Hooks.NotifySubagentStart(context.WithoutCancel(parentCtx), hooks.SubagentStartEvent{
 		SID:  subSid,
 		Type: string(rec.Type),
@@ -1098,19 +977,17 @@ func (m *Manager) runAndFinish(sp *spawnSetup, background bool) (final Result) {
 	delete(m.active, sp.subSid)
 	m.mu.Unlock()
 
-	// Classify outcome → terminal event + wire-format result. Order
-	// matters: explicit kill takes precedence over ctx.Canceled
-	// detection because Kill sets the flag THEN cancels, so a Kill
-	// is observable both ways.
+	// Order matters: explicit kill takes precedence over ctx.Canceled
+	// detection because Kill sets the flag THEN cancels, so a Kill is
+	// observable both ways.
 	endTS := m.opts.Now()
 
 	switch {
 	case runErr == nil && runResult.Summary != "":
-		// Happy path. Continuations (sp.fromSid != "") swap the
-		// success wire format to the lineage-carrying variants so
-		// the footer shows resumed-from — the "[agent: completed]"
-		// / "[agent: background done ...]" prefixes stay identical
-		// to fresh runs (a completed continuation IS a completed
+		// Continuations (sp.fromSid != "") swap the success wire format to the
+		// lineage-carrying variants so the footer shows resumed-from — the
+		// "[agent: completed]" / "[agent: background done ...]" prefixes stay
+		// identical to fresh runs (a completed continuation IS a completed
 		// run; prefix parsers keep working).
 		tokens := runResult.Tokens
 		_ = appendEvent(sp.indexPath, event{
@@ -1199,22 +1076,18 @@ func (m *Manager) runAndFinish(sp *spawnSetup, background bool) (final Result) {
 		}
 
 	default:
-		// Catch-all: Runner returned an error we don't classify into a
-		// wire reason. The wire `reason=` stays the closed-enum
-		// "spawn_error"; the index-only Cause carries WHAT actually
-		// failed (rate_limit / auth / balance / upstream / transport /
-		// route / empty_response / other — failure.go), so subagents.jsonl
-		// can be folded without reading parent transcripts.
+		// The wire `reason=` stays the closed-enum "spawn_error"; the
+		// index-only Cause carries WHAT actually failed (rate_limit / auth /
+		// balance / upstream / transport / route / empty_response / other —
+		// failure.go), so subagents.jsonl can be folded without reading parent
+		// transcripts.
 		reason := "spawn_error"
 		cause := classifyFailureCause(runErr)
 		hint := "runner error"
 		if runErr != nil {
 			hint = runErr.Error()
 		} else {
-			// runErr == nil but Summary == "" — Runner contract
-			// violation. Surface as spawn_error so the LLM can
-			// retry; production crash report happens in a future
-			// hook.
+			// runErr == nil but Summary == "" — Runner contract violation.
 			hint = "runner returned empty summary with no error (contract violation)"
 		}
 		_ = appendEvent(sp.indexPath, event{
@@ -1261,14 +1134,10 @@ func (m *Manager) Kill(subSid string) error {
 // active subagent" — the failure case is benign.
 var ErrUnknownSubagent = errors.New("subagent: unknown or no longer active")
 
-// BackgroundNotice is one terminal-state notification for a
-// background-spawned subagent. The Manager's background goroutine
-// enqueues it right after writing the terminal index event; the
-// Notifier PrePrompt hook drains the queue into the parent session
-// as <context> Prepend messages. Summary is the full wire-format
-// text ("[agent: background done/failed ...]") — system-written,
-// never model-authored (the CC "notification is never something you
-// write yourself" contract, PRD §2.1).
+// BackgroundNotice is one terminal-state notification for a background-spawned
+// subagent. Summary is the full wire-format text ("[agent: background
+// done/failed ...]") — system-written, never model-authored (the CC
+// "notification is never something you write yourself" contract, PRD §2.1).
 type BackgroundNotice struct {
 	SubSid      string
 	Description string
@@ -1276,14 +1145,11 @@ type BackgroundNotice struct {
 	Summary     string
 }
 
-// DrainNotices pops every pending notice in FIFO order. Called by
-// the Notifier at the start of each parent Prompt so completions
-// that stacked up between turns land together in the next one. An
-// empty (nil) return is the steady state.
+// DrainNotices pops every pending notice in FIFO order.
 //
-// Deliberately destructive: only the delivery path (Notifier) may
-// drain. UI surfaces that just want to NAME what finished use
-// PendingNotices so they never steal from delivery.
+// Deliberately destructive: only the delivery path (Notifier) may drain. UI
+// surfaces that just want to NAME what finished use PendingNotices so they
+// never steal from delivery.
 func (m *Manager) DrainNotices() []BackgroundNotice {
 	m.noticeMu.Lock()
 	defer m.noticeMu.Unlock()
@@ -1311,10 +1177,9 @@ func (m *Manager) PendingNotices() []BackgroundNotice {
 // the delivery queue.
 func (m *Manager) WakeCh() <-chan struct{} { return m.wakeCh }
 
-// enqueueNotice appends to the FIFO and pokes the wake channel.
-// Never blocks: a full wake channel just means one wake is already
-// pending; the notice itself is safe in the queue (drained in full
-// by the Notifier regardless of wake count).
+// Never blocks: a full wake channel just means one wake is already pending;
+// the notice itself is safe in the queue (drained in full by the Notifier
+// regardless of wake count).
 func (m *Manager) enqueueNotice(n BackgroundNotice) {
 	m.noticeMu.Lock()
 	m.pending = append(m.pending, n)
@@ -1325,22 +1190,17 @@ func (m *Manager) enqueueNotice(n BackgroundNotice) {
 	}
 }
 
-// Shutdown cancels every active subagent (sync + background) and
-// waits for background goroutines to finish writing their terminal
-// events — the agent-level counterpart of bgjob.Manager.Shutdown
-// (v6 柱 K). Wire into the session teardown path: on clean exit
-// every background child gets a `failed reason=canceled` terminal
-// event, leaving no started-without-terminal residue for the
-// orphan scanner to mop up (feature-orchestration PRD §4.1 D3).
+// Shutdown cancels every active subagent (sync + background) and waits for
+// background goroutines to finish writing their terminal events — the
+// agent-level counterpart of bgjob.Manager.Shutdown (v6 柱 K).
 //
-// Cancel WITHOUT setting killedByUser — Kill is the user-action
-// path (`killed` event); Shutdown is lifecycle teardown
-// (`failed reason=canceled`).
+// Cancel WITHOUT setting killedByUser — Kill is the user-action path (`killed`
+// event); Shutdown is lifecycle teardown (`failed reason=canceled`).
 //
-// Blocking contract: waits as long as Runners take to honour ctx
-// cancellation (the Runner contract requires a prompt return; a
-// pathological Runner that ignores its ctx would hang Shutdown the
-// same way it would hang the sync Spawn it belonged to).
+// Blocking contract: waits as long as Runners take to honour ctx cancellation
+// (the Runner contract requires a prompt return; a pathological Runner that
+// ignores its ctx would hang Shutdown the same way it would hang the sync
+// Spawn it belonged to).
 func (m *Manager) Shutdown() {
 	m.mu.Lock()
 	infs := make([]*inFlight, 0, len(m.active))

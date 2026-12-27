@@ -1,18 +1,5 @@
 package controlplane
 
-// Web frontend (MVP, card c_qucxtu): drive seek from a browser chat
-// page. Default build, stdlib only — the D-F1 SDK-isolation gate exists
-// to keep frontend SDKs out of the shipped binary, and net/http IS the
-// stdlib, so unlike feishu this adapter needs no build tag.
-//
-// Shape: per-conversation addressing (W1.3, webfrontend_conv.go) — the
-// page mints a uuid (crypto.randomUUID, localStorage) and carries it as
-// X-Seek-Conversation; requests without it address the legacy default
-// conv "web:default" (D-W3 compat, bindings stay untouched). The page
-// is a go:embed'ed single HTML file (webfrontend.html, zero build
-// chain); commands like /bind pass through as plain text and reuse the
-// M2 router verbatim.
-//
 //	GET  /        the embedded page (no auth — it holds no secrets; a
 //	              valid ?token= never renders: the first hop 303-
 //	              exchanges it for an HttpOnly cookie, §5.1 W1.2)
@@ -42,26 +29,16 @@ package controlplane
 //	POST /voice      push-to-talk audio upload (V2, voicefrontend.go —
 //	              mounted only when a VoiceFrontend Attached pre-Run)
 //
-// Approval cards (W5 c_n37tnr) ride the CONV stream as the named SSE
-// event `approval` (not the ?topic= dimension — that one is for the
-// file-follow backed panels; a card must pop in every view, and the
-// main /events connection is the always-on carrier, voice precedent).
-// Decisions go through POST /rpc approval/decide — see
-// webfrontend_approval.go for the whole contract.
-//
 // Token posture mirrors butler's /today precedent (localhost / tailnet
-// audience): a per-install random token in ~/.seek/serve/web.token,
-// accepted as `?token=` (EventSource cannot set headers) or
-// `Authorization: Bearer`; since W1.2 also as the HttpOnly cookie the
-// /?token= first hop exchanges (webfrontend_auth.go carries the whole
-// credential/gate stack: authKind, writeGate, gateHost). Comparison is
-// constant-time on every branch. The full UI (auth, multi-tab sync,
-// history) is deliberately out of MVP scope — design card c_7pptol
-// owns that.
+// audience): a per-install random token in ~/.seek/serve/web.token, accepted
+// as `?token=` (EventSource cannot set headers) or `Authorization: Bearer`;
+// since W1.2 also as the HttpOnly cookie the /?token= first hop exchanges
+// (webfrontend_auth.go carries the whole credential/gate stack: authKind,
+// writeGate, gateHost). Comparison is constant-time on every branch.
 //
-// Known MVP limitation, by design: Send with no connected SSE client
-// drops the reply (chat-history persistence is out of scope; seek runs
-// take seconds, SSE connects in milliseconds, the race is negligible).
+// Known MVP limitation, by design: Send with no connected SSE client drops the
+// reply (chat-history persistence is out of scope; seek runs take seconds, SSE
+// connects in milliseconds, the race is negligible).
 
 import (
 	"context"
@@ -88,9 +65,7 @@ import (
 //go:embed webfrontend.html
 var webPage []byte
 
-// webConvNative is the LEGACY default conversation: pre-W1.3 clients
-// sent no conv id and every tab shared this one conversation. It stays
-// as the address for header-less requests so existing web:default
+// webConvNative stays as the address for header-less requests so existing web:default
 // bindings keep working (D-W3 compat: not migrated, not deleted).
 const webConvNative = "default"
 
@@ -122,15 +97,11 @@ var tailnetCGNAT = net.IPNet{
 // with its own (authoritative) error.
 //
 // Exported as CheckWebAddr too: the settings write face validates
-// serve.web_addr before persisting it (c_rek5gq), and that gate must be
+// serve.web_addr before persisting it, and that gate must be
 // THIS one — a second copy would let a write accept an address the
 // listen later refuses, or vice versa.
 func checkWebAddr(addr string) error { return CheckWebAddr(addr) }
 
-// CheckWebAddr is checkWebAddr's exported face for callers outside this
-// package (the settings write path). One body, two names: the unexported
-// spelling predates the export and every internal call site plus the
-// tests use it.
 func CheckWebAddr(addr string) error {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -155,15 +126,8 @@ type WebConfig struct {
 	StorePath string    // binding store path; "" → <ServeDir>/bindings.json
 	Banner    io.Writer // startup line ("web up: <url>"); nil → os.Stderr
 
-	// Settings is the serve-side settings snapshot the page's settings
-	// panel falls back to (W5 c_ni7mzw, webfrontend_settings.go; editable
-	// since c_o4v4h7). In production servecli installs SettingsProjector
-	// instead — the panel re-projects from config.json on every
-	// settings/get, so a write is visible on the next read. This field is
-	// the fallback for a bare frontend (tests/embedders):
-	// nil = settings/get answers -32603 and the page shows
-	// "settings unavailable". controlplane deliberately never reads
-	// config.json itself.
+	// Fallback snapshot for a bare frontend; nil = settings/get answers
+	// -32603. controlplane never reads config.json itself.
 	Settings *ServeSettings
 
 	// SettingsProjector, when set, supersedes Settings: settings/get
@@ -173,18 +137,9 @@ type WebConfig struct {
 	// memory.
 	SettingsProjector func() (ServeSettings, error)
 
-	// SettingsWriter is the write half (c_rek5gq): settings/set hands
-	// the raw params object to it. servecli injects a config-backed
-	// writer; nil = a bare frontend whose settings/set answers -32603
-	// (the page shows "没保存" and repaints from the last good snapshot
-	// instead of claiming a write landed).
+	// The write half of settings/set; nil = it answers -32603.
 	SettingsWriter SettingsWriter
 
-	// SettingsCatalog is the dropdown menu half (c_o4v4h7,
-	// settings/models): which lanes have credentials and which model ids
-	// each offers, built from modelcap's curated menus. nil = a bare
-	// frontend whose settings/models answers -32603 and whose panel
-	// falls back to a freeform model input.
 	SettingsCatalog SettingsCatalog
 }
 
@@ -197,20 +152,16 @@ type WebFrontend struct {
 
 	store *BindingStore
 
-	// attachDir is where POST /attach stages uploaded bytes
-	// (webfrontend_attach.go): <ServeDir>/attachments. Derived next to
-	// the token/bindings paths so a test-injected store keeps uploads
-	// in its own temp tree.
+	// Derived next to the token/bindings paths so a test-injected store keeps
+	// uploads in its own temp tree.
 	attachDir string
 
 	// rpcReg serves POST /rpc (W4.1). Built empty in NewWeb, registered
 	// into only before Run — the §3.2 phase contract; handlers dispatch.
 	rpcReg *rpc.Registry
 
-	// voiceMount (V2 push-to-talk, voicefrontend.go): when Attach sets
-	// it, the /voice upload endpoint rides this mux — same listener,
-	// same auth/CSP/host-gate wrap. Mounted at most once, strictly
-	// before Run builds the mux (the §3.2 phase contract again).
+	// Mounted at most once, strictly before Run builds the mux (the §3.2 phase
+	// contract again).
 	voiceMount http.HandlerFunc
 
 	tokenOnce sync.Once
@@ -225,10 +176,7 @@ type WebFrontend struct {
 	next int                              // subscriber ids, unique across convs
 	runs map[ConvID]*webRun               // live streamed run per conv (W1.4); guarded by mu
 
-	// Approval hub (W5 c_n37tnr, webfrontend_approval.go): pending and
-	// recently-terminal cards keyed by request id, plus the terminal
-	// eviction FIFO. Guarded by mu like subs/runs — the hub is hub
-	// state.
+	// Guarded by mu like subs/runs — the hub is hub state.
 	approvals    map[string]*webApproval
 	approvalDone []string
 	// approvalDeliver holds the live run's stdin writers keyed by
@@ -249,10 +197,8 @@ type WebFrontend struct {
 // Compile-time port check (the fake asserts the same contract).
 var _ Frontend = (*WebFrontend)(nil)
 
-// NewWeb builds the frontend, resolving zero WebConfig fields against
-// the serve dir and scope-gating Addr (checkWebAddr). Resolution and
-// scope errors are held and surfaced by Run (the registry constructor
-// cannot fail, so failure stays lazy-but-loud).
+// Resolution and scope errors are held and surfaced by Run (the registry
+// constructor cannot fail, so failure stays lazy-but-loud).
 func NewWeb(cfg WebConfig) *WebFrontend {
 	if cfg.Addr == "" {
 		cfg.Addr = DefaultWebAddr
@@ -335,13 +281,11 @@ func (f *WebFrontend) ensureToken() (string, error) {
 	return f.token, f.tokenErr
 }
 
-// handler builds the route table. Unexported so tests drive it via
-// httptest without a listener; Run is the only production caller. The
-// Host allowlist wraps the whole table (§5.3, webfrontend_auth.go) —
-// rebinding defense sits outside every route, auth included. Inside
-// it, the W1.5 asset pipeline (webfrontend_static.go) wraps every
-// route twice: CSP on each response, gzip on the textual ones (SSE
-// passes through uncompressed — flushing beats compressing there).
+// The Host allowlist wraps the whole table (§5.3, webfrontend_auth.go) —
+// rebinding defense sits outside every route, auth included. Inside it, the
+// W1.5 asset pipeline (webfrontend_static.go) wraps every route twice: CSP on
+// each response, gzip on the textual ones (SSE passes through uncompressed —
+// flushing beats compressing there).
 func (f *WebFrontend) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", f.handlePage)
@@ -420,20 +364,15 @@ func (f *WebFrontend) Send(ctx context.Context, conv ConvID, r Reply) error {
 	return nil
 }
 
-// ---- HTTP handlers ----
-
 func (f *WebFrontend) handlePage(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
 		return
 	}
-	// First-hop token exchange (W1.2, §5.1): a VALID ?token= on the
-	// browser entry never renders the page with the token in the URL —
-	// 303 to a bare / with the token moved into an HttpOnly cookie, so
-	// the address bar, history and referer stay clean. Wrong/absent
-	// tokens fall through and serve the page: its fetches then 401 and
-	// the status line says so (a garbage token is scrubbed from
-	// nothing — it was never the secret).
+	// First-hop token exchange (W1.2, §5.1): a VALID ?token= on the browser
+	// entry never renders the page with the token in the URL — 303 to a bare /
+	// with the token moved into an HttpOnly cookie, so the address bar,
+	// history and referer stay clean.
 	if tok := r.URL.Query().Get("token"); tok != "" && f.authKind(r) == credParam {
 		f.setTokenCookie(w, r, tok)
 		http.Redirect(w, r, "/", http.StatusSeeOther)
@@ -486,9 +425,8 @@ func (f *WebFrontend) handleMsg(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// EventID stays empty: browsers do not redeliver, and the router's
-	// contract says empty ids are never deduped — distinct messages
-	// cannot be collapsed. DirectAt is always true: a browser page IS
-	// the direct audience; there is no group-chatter shape here.
+	// contract says empty ids are never deduped — distinct messages cannot be
+	// collapsed.
 	select {
 	case in <- Inbound{Conv: conv, Text: body.Text, Sender: "web", DirectAt: true}:
 	case <-r.Context().Done():
@@ -512,19 +450,12 @@ func (f *WebFrontend) handleState(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	// project_id is the /rpc families' key (subagent/list & co. take one):
-	// deriving it here keeps the page from hashing paths in JS. Unbound
-	// stays "" — the zero-binding path must not hash an empty string into
-	// a plausible-looking id.
+	// Unbound stays "" — the zero-binding path must not hash an empty string
+	// into a plausible-looking id.
 	projectID := ""
 	if err == nil {
 		projectID = paths.ProjectID(b.ProjectPath)
 	}
-	// Model / lane (c_sbiect): the composer's chips draws the
-	// conversation's current model from the binding, so a page refresh
-	// restores it without waiting for a usage frame (which only arrives
-	// after a run). Empty model = no per-conversation override — the
-	// page then falls back to whatever the last usage frame reported.
 	_, lane := modelcap.LaneOf(b.Model)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"bound":      err == nil,
@@ -536,17 +467,8 @@ func (f *WebFrontend) handleState(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleEvents is the SSE downstream. One goroutine per tab: replay
-// nothing, stream the conv's frames — the MVP default-event replies
-// plus the W1.4 named-event family delta/tool/usage and the approval
-// family (W5 c_n37tnr; EventSource
-// delivers named events only to addEventListener, so the pre-W1.4
-// page's onmessage is untouched) — and a 15s heartbeat (keeps
-// intermediaries from idling the conn; `retry:` makes the browser
-// reconnect after a serve restart), exit on client disconnect or write
-// error. Every event is written and flushed immediately (§10: a proxy
-// must never batch it). The conv comes from ?conv= (EventSource cannot
-// set headers).
+// Every event is written and flushed immediately (§10: a proxy must never
+// batch it). The conv comes from ?conv= (EventSource cannot set headers).
 func (f *WebFrontend) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if !f.auth(r) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or missing token"})
@@ -557,13 +479,8 @@ func (f *WebFrontend) handleEvents(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	// Topic dimension (W3.2): ?topic= opts this connection into a
-	// topic stream alongside the conv stream. Validated and resolved
-	// BEFORE the SSE headers so a bad topic or unbound conv answers
-	// plain 400/500 JSON, never a broken event-stream. `subagents`
-	// resolves the conv's bound-project index (W3.2); `hooks` resolves
-	// the GLOBAL audit log (W5 c_xz2bey) — no binding needed, the file
-	// is machine-global.
+	// Validated and resolved BEFORE the SSE headers so a bad topic or unbound
+	// conv answers plain 400/500 JSON, never a broken event-stream.
 	topic := r.URL.Query().Get("topic")
 	var indexPath, auditPath string
 	if topic != "" {

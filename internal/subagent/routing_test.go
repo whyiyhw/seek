@@ -64,25 +64,14 @@ func TestResolveRoute(t *testing.T) {
 			wantRoute: Route{Provider: ProviderOpenCode, Model: pricing.ModelOpenCodeV41Flash},
 		},
 		{
-			// c_tnzudu ①: the Go entry is the lane's MENU now, not a
-			// one-row allow-list. Any id the picker offers must resolve.
-			// The id is read off the live menu rather than hand-copied:
-			// the pool churns (the 2026-12-01 sweep retired
-			// kimi-k2.7-code, which used to stand here, from this lane
-			// while leaving it on OpenDesign's menu).
+			// The id is read off the live menu, not hand-copied, because the
+			// pool churns.
 			name:      "opencode + Go menu id accepted",
 			provider:  ProviderOpenCode,
 			model:     pricing.OpenCodeGoModels[len(pricing.OpenCodeGoModels)-3].ID,
 			wantRoute: Route{Provider: ProviderOpenCode, Model: pricing.OpenCodeGoModels[len(pricing.OpenCodeGoModels)-3].ID},
 		},
 		{
-			// c_tnzudu ②: deepseek-v4-pro is on the official API's own
-			// supported-name list — "The supported API model names are
-			// deepseek-flash, deepseek-v4-pro" — and modelcap.LaneOf
-			// resolves the id to THIS lane, so the first-tier entry must
-			// carry it. Without it the cross-lane refusal for e.g.
-			// (glm, v4-pro) said "pass provider=deepseek" and that pair
-			// was refused again.
 			name:      "deepseek + v4-pro accepted",
 			provider:  ProviderDeepSeek,
 			model:     pricing.ModelV4Pro,
@@ -292,12 +281,6 @@ func TestSpawn_RejectsInvalidRoute(t *testing.T) {
 	}
 }
 
-// TestSpawnBackground_RoutePlumbedToRunnerJob pins the P1-a × P1-c
-// merge point (card c_bickfj 二次收口): SpawnBackground runs the same
-// begin-step-1 ResolveRoute as sync Spawn, and the resolved route
-// rides the spawnSetup struct into the background RunnerJob — routing
-// a background subagent to another lane must not silently fall back
-// to the parent's lane.
 func TestSpawnBackground_RoutePlumbedToRunnerJob(t *testing.T) {
 	release := make(chan struct{})
 	jobCh := make(chan RunnerJob, 1)
@@ -337,10 +320,6 @@ func TestSpawnBackground_RoutePlumbedToRunnerJob(t *testing.T) {
 	}
 }
 
-// TestSpawnBackground_RejectsInvalidRoute: the background entry runs
-// the identical single-point validation — an unknown provider fails
-// with the wire-format spawn_error (NOT a background handle), the
-// Runner never executes, and no index event is written.
 func TestSpawnBackground_RejectsInvalidRoute(t *testing.T) {
 	runnerRan := false
 	runner := func(ctx context.Context, job RunnerJob) (RunnerResult, error) {
@@ -376,12 +355,6 @@ func TestSpawnBackground_RejectsInvalidRoute(t *testing.T) {
 	}
 }
 
-// TestResolveRoute_ModelOnlyAgreesWithLaneOf is the drift guard for the two
-// lane authorities (c_dxrjjl): the routing table's providerOrder inference
-// and modelcap.LaneOf must name the SAME lane for every menu id, otherwise a
-// spawn that passes only a model would land somewhere the ACP startup gate
-// (and the web lane chip) disagree with. Both derive from pricing's menus —
-// this test is what keeps it that way.
 func TestResolveRoute_ModelOnlyAgreesWithLaneOf(t *testing.T) {
 	check := func(id string) {
 		wantLane, _ := modelcap.LaneOf(id)
@@ -403,10 +376,8 @@ func TestResolveRoute_ModelOnlyAgreesWithLaneOf(t *testing.T) {
 		}
 		check(row.ID)
 	}
-	// The OpenDesign menu too — its exclusive rows (the eco id, flashx,
-	// claude-haiku-5.5, gpt-6-luna) are exactly the ones that only LaneOf
-	// can place, so a menu row appearing there without a matching LaneOf
-	// answer would be invisible to the loop above.
+	// These exclusive rows only LaneOf can place, so the loop above would miss
+	// them.
 	for _, row := range pricing.OpenDesignModels {
 		check(row.ID)
 	}
@@ -417,19 +388,6 @@ func TestResolveRoute_ModelOnlyAgreesWithLaneOf(t *testing.T) {
 	check(pricing.ModelOpenDesignV41Flash)
 }
 
-// TestResolveRoute_NoDeadEndHints is acceptance ③ of c_tnzudu: every
-// refusal that advises "pass provider=X" must be a step the caller can
-// actually take — following it and retrying the SAME model must resolve.
-// A hint that leads to another refusal is worse than no hint: the model
-// (or the human) burns a turn on it and has no way to tell an advice
-// problem from a routing problem.
-//
-// The sweep is exhaustive over the routing table minus nothing: every
-// (lane, id) pair in the cross-product of providerOrder × all known ids,
-// plus first-tier freeform ids that only LaneOf's prefix fallback
-// recognises (the retired deepseek-v4-flash family, unfetched vendor
-// defaults), plus ids no lane knows. Where the advice is emitted, it must
-// work; where it would not work, it must not be emitted.
 func TestResolveRoute_NoDeadEndHints(t *testing.T) {
 	ids := map[string]bool{
 		deepseek.ModelV41Flash: true,
@@ -468,10 +426,6 @@ func TestResolveRoute_NoDeadEndHints(t *testing.T) {
 	}
 }
 
-// passProviderAdvice pulls the lane name out of a "pass provider=%q"
-// hint ("" when the refusal carries no advice). Substring-anchored rather
-// than a full regexp: the surrounding prose is free to change, the quoted
-// lane name is the part callers act on.
 func passProviderAdvice(msg string) string {
 	const marker = `pass provider="`
 	i := strings.Index(msg, marker)
@@ -485,13 +439,6 @@ func passProviderAdvice(msg string) string {
 	return ""
 }
 
-// TestResolveRoute_MenusAreRoutable is acceptance ①/④ of c_tnzudu: a lane's
-// entry IS its menu, so every id either subscription surface offers must be
-// spawnable on that lane — and, because the agent tool's description tells
-// the model to "pass both when the gateway matters", every id BOTH gateway
-// menus carry must resolve under both entries. The enum in the tool schema
-// and the menus in pricing are the inputs; the routing table must accept
-// their cross-product without a second table drifting away from them.
 func TestResolveRoute_MenusAreRoutable(t *testing.T) {
 	for _, lane := range []string{ProviderOpenCode, ProviderOpenDesign} {
 		for _, row := range knownModels[lane] {
@@ -530,11 +477,6 @@ func TestResolveRoute_MenusAreRoutable(t *testing.T) {
 	}
 }
 
-// TestResolveRoute_ModelOnlyStaysBounded pins the EDGE of the LaneOf-first
-// inference: an id whose lane has no route entry in this process (openai /
-// anthropic / gemini children are not routed at all) must still be refused,
-// not silently mapped onto some lane. Widening inference to "any lane the id
-// looks like" would let a typo spawn on the wrong gateway.
 func TestResolveRoute_ModelOnlyStaysBounded(t *testing.T) {
 	for _, model := range []string{"gpt-4o", "claude-opus-9", "gemini-2.0-flash", "totally-unknown"} {
 		if _, err := ResolveRoute("", model); err == nil {

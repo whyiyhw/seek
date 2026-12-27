@@ -115,10 +115,6 @@ func TestRepeatGuard_EscalatesWording(t *testing.T) {
 	}
 }
 
-// TestRepeatGuard_NoPickerLaneDropsTheAskUserPointer is the c_agq2v4 half
-// of the repeat-guard: the bluntest nudge names ask_user as the escape
-// hatch only on a lane whose registry carries it. A headless lane (no
-// picker) would otherwise point the model at an "unknown tool" wall.
 func TestRepeatGuard_NoPickerLaneDropsTheAskUserPointer(t *testing.T) {
 	g := NewRepeatGuard().WithAskTools(false)
 	tool := WithRepeatGuard(&rgTool{name: "bash", result: "output"}, g)
@@ -222,11 +218,6 @@ func TestRepeatGuard_WhitespaceDoesNotDefeatIt(t *testing.T) {
 	}
 }
 
-// TestRepeatGuard_ReminderSurvivesOnErrorPath is the load-bearing case:
-// the archetypal loop is a command that keeps FAILING, and pkg/agent's
-// buildToolResultMsg discards the result string whenever the error is
-// non-nil. A reminder attached only to the result would vanish exactly
-// when it is needed.
 func TestRepeatGuard_ReminderSurvivesOnErrorPath(t *testing.T) {
 	g := NewRepeatGuard()
 	tool := WithRepeatGuard(&rgTool{name: "bash", err: errors.New("exit status 1")}, g)

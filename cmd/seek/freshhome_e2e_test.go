@@ -9,31 +9,6 @@ import (
 	"testing"
 )
 
-// freshhome_e2e_test.go — "开箱即用" as a machine-checked invariant.
-//
-// A fresh install is a brand-new ~/.seek (or none at all), pointed at a
-// directory that has never stored memory. That is the state every
-// `go install` / download-tarball user starts in, and nothing in the
-// repo asserted it: eval/cases has no fresh-install case and
-// internal/guards has no zero-config guard, so the only thing exercising
-// it was a human typing commands (2026-12: `seek memory list` in a new
-// directory was a nil-pointer SIGSEGV — see docs/pitfalls).
-//
-// The bar is the one SQLite sets for itself: an empty database is a
-// normal state, not a crash. Two assertions, both against the REAL
-// binary (a unit test on memorycli would not have caught the wiring):
-//
-//	① every read-only verb exits 0 with a human sentence, on an empty
-//	   HOME and in a directory with no project memory;
-//	② a headless launch with no credential fails with a message that
-//	   names something the user can actually RUN — the first-run wizard
-//	   never fires off a TUI launch, so "run seek once to use the setup
-//	   wizard" pointed scripts at a prompt that could not appear.
-//
-// Hermetic: SEEK_HOME and HOME are both t.TempDir(), and the ambient
-// provider keys are cleared so the host's own credentials can't make a
-// lane silently available.
-
 // freshHomeEnv is the child environment for a first-run simulation:
 // every provider env var blanked, both home roots inside a temp dir,
 // ambient/unattended lanes switched off.
@@ -60,11 +35,8 @@ func freshHomeEnv(home string) []string {
 		"SEEK_AUTO_DREAM=0",
 		"SEEK_NO_UPGRADE_CHECK=1",
 		// os.UserHomeDir reads %USERPROFILE% on Windows and ignores HOME.
-		// Set on EVERY platform: harmless on POSIX (which reads $HOME), and
-		// it lets home_env_test.go pin the invariant on any host instead of
-		// only on the runner that happens to be Windows (card c_vbjp3z).
-		// Passing the host's USERPROFILE through instead — the pre-fix shape
-		// — silently put a "fresh home" child in the developer's real home.
+		// Passing the host's USERPROFILE through instead — the pre-fix shape —
+		// silently put a "fresh home" child in the developer's real home.
 		"USERPROFILE=" + home,
 	}
 	if runtime.GOOS == "windows" {
@@ -180,10 +152,6 @@ func TestFreshHome_ReadVerbsWriteNothing(t *testing.T) {
 	}
 }
 
-// TestFreshHome_NoKeyErrorIsActionable asserts ②: the missing-credential
-// error must name a command that works on every launch shape. The wizard
-// is TUI-only and requires no key for ANY lane, so it is not an answer a
-// headless launch can act on.
 func TestFreshHome_NoKeyErrorIsActionable(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fresh-HOME env scrubbing is POSIX-shaped")

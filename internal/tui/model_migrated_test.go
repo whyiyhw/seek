@@ -1,11 +1,5 @@
 package tui
 
-// Model retirement (HTTP 410 ModelDeprecated) used to leave the TUI
-// showing an id the gateway no longer serves: the status bar and the
-// /model picker's "(current)" row kept naming the dead model while every
-// request actually carried the replacement. agent.ModelMigrated is the
-// notice that closes that gap.
-
 import (
 	"testing"
 

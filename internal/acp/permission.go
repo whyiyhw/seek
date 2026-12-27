@@ -1,21 +1,5 @@
-// permission.go is the protocol half of session/request_permission
-// (feature-acp.md backlog ①): the wire types seek SENDS and the outcome
-// decoding for what the client ANSWERS. The permission.Policy/askFn
-// wiring lives one layer up in cmd/seek (acp_approval.go — the third
-// approval lane after the TUI's askuser and print mode's
-// --approval-stdin); this package stays domain-free by design, same
-// layering as session.go's Reanchorer.
-//
-// Wire contract reverse-engineered from the @agentclientprotocol/sdk
-// v1 schema bundled on this machine (zcode-acp bridge,
-// dist/schema/types.gen.d.ts — the pitfall lesson "reverse the local
-// SDK schema FIRST" applied): request params carry sessionId + a
-// toolCall update (toolCallId/kind/title/content) + options
-// [{optionId,name,kind}]; the response result is
-// {"outcome":{"outcome":"selected","optionId":…}} or
-// {"outcome":{"outcome":"cancelled"}}. The pre-1.0 draft's bare-string
-// outcome ({"outcome":"allow_once"}) is still accepted on decode —
-// older clients exist in the wild and lenience here costs nothing.
+// Wire types and outcome decoding for session/request_permission. The legacy
+// bare-string outcome is still accepted on decode for older clients.
 package acp
 
 import (
@@ -23,17 +7,10 @@ import (
 )
 
 // MethodRequestPermission is the wire method for a client-side approval
-// prompt (schema: CLIENT_METHODS.session_request_permission). Two lanes
-// call it: the permission gate (acp_approval.go) and — since card
-// c_7bqiq5 — the ask_user FALLBACK for clients that do not implement
-// `elicitation/create`. The constant exists so those two call sites can
-// never drift apart on the spelling.
+// prompt.
 const MethodRequestPermission = "session/request_permission"
 
-// Permission option kinds — the vocabulary both sides speak. seek
-// offers all four of the schema's PermissionOptionKind values;
-// reject_always maps onto permission.Policy's per-Kind session denylist
-// (card c_4v62el), the mirror of allow_always's allowlist.
+// Permission option kinds, per the schema's PermissionOptionKind.
 const (
 	OptionAllowOnce    = "allow_once"
 	OptionAllowAlways  = "allow_always"
@@ -41,10 +18,8 @@ const (
 	OptionRejectAlways = "reject_always"
 )
 
-// RequestPermissionParams is session/request_permission's request
-// params (schema: RequestPermissionRequest). Options must contain at
-// least one entry per the schema; PermissionOptions() builds seek's
-// standard four.
+// RequestPermissionParams is session/request_permission's params; Options must
+// have at least one entry.
 type RequestPermissionParams struct {
 	SessionID string             `json:"sessionId"`
 	ToolCall  PermissionToolCall `json:"toolCall"`
@@ -90,10 +65,8 @@ func PermissionOptions() []PermissionOption {
 	}
 }
 
-// PermissionDecision is the decoded answer to one permission request.
-// Allow/Reject carry WHICH advertised option the user picked (the
-// optionId); Cancelled covers both the protocol's cancelled outcome and
-// every no-answer ending (the asker maps those before decoding).
+// PermissionDecision is the decoded answer to one permission request;
+// Cancelled covers every no-answer ending.
 type PermissionDecision int
 
 const (
@@ -104,17 +77,8 @@ const (
 	DecisionRejectAlways
 )
 
-// ParsePermissionOutcome decodes a session/request_permission reply
-// body (the Call result). Shapes accepted:
-//
-//	{"outcome":{"outcome":"selected","optionId":"allow_once"}}  (v1 schema)
-//	{"outcome":{"outcome":"cancelled"}}                          (v1 schema)
-//	{"outcome":"allow_once"}                                     (legacy draft)
-//
-// A selected optionId outside the offered four is a rejection — the
-// same posture as --approval-stdin ("anything else is a denial"): the
-// client was handed a closed menu, so an exotic echo is a client bug,
-// not a new permission.
+// ParsePermissionOutcome decodes a session/request_permission reply; an
+// optionId outside the offered four is a rejection.
 func ParsePermissionOutcome(raw []byte) PermissionDecision {
 	var body struct {
 		Outcome json.RawMessage `json:"outcome"`
@@ -154,23 +118,13 @@ func classifyOptionID(id string) PermissionDecision {
 	case OptionRejectAlways:
 		return DecisionRejectAlways
 	default:
-		return DecisionReject // unknown echo: deny (see doc comment)
+		return DecisionReject // unknown echo: deny
 	}
 }
 
-// ParsePermissionSelection decodes a session/request_permission reply into
-// the RAW optionId the client echoed, without classifying it.
-//
-// Why this exists alongside ParsePermissionOutcome: the approval lane hands
-// the client a closed menu of four fixed ids, so an exotic echo there is a
-// client bug and "deny" is the honest reading. The ask_user FALLBACK (card
-// c_7bqiq5) instead hands over the QUESTION's own option ids, so the id is
-// the answer — interpreting it against the approval vocabulary would turn
-// every one of them into a denial.
-//
-// second=false means "no usable selection" (the protocol's cancelled
-// outcome, a malformed body, or a client error); callers treat that as the
-// cancelled answer, the same posture as the form channel's decline.
+// ParsePermissionSelection returns the raw optionId unclassified, for the
+// ask_user fallback where ids are the question's own; ok=false means no usable
+// selection.
 func ParsePermissionSelection(raw []byte) (optionID string, ok bool) {
 	var body struct {
 		Outcome json.RawMessage `json:"outcome"`

@@ -1,12 +1,5 @@
 package subagent
 
-// Resume-backfill tests (feature-orchestration PRD §4.1 D3, M-O1.3):
-// hand-crafted subagents.jsonl + child transcripts folded by
-// recoverNotices — selection (completed-unnotified only, this parent,
-// background only), summary-vs-status-note shaping, terminal-time
-// FIFO, idempotency (repeated resume never re-enqueues after the
-// notified marker lands), and the Notifier's notified write surface.
-
 import (
 	"context"
 	"os"
@@ -40,11 +33,6 @@ func writeIndexLines(t *testing.T, project string, lines ...string) {
 
 const trHeader = `{"schema_version":2,"id":"h","created_at":"2026-01-01T00:00:00Z"}`
 
-// wantNotice is the per-case expectation: which sub_sid produces a
-// notice, which prefix it must carry, and extra fragments the body
-// must contain (checked with Contains so the full wire format isn't
-// re-asserted line-by-line here — the formatters have their own
-// tests).
 type wantNotice struct {
 	subSid     string
 	prefix     string
@@ -326,12 +314,6 @@ func newManagerOver(t *testing.T, project, parentSid string) *Manager {
 	return mgr
 }
 
-// TestRecoverNotices_ManagerEnqueueDeliverAndIdempotency: the full D3
-// resume chain over hand-crafted disk state — RecoverNotices
-// enqueues, the Notifier delivers on the first Prompt-shaped
-// OnPrePrompt AND writes the notified markers, the fold reads them
-// back, and a second RecoverNotices (repeated resume) finds nothing
-// left to re-inject. PRD 验收 #6/#7.
 func TestRecoverNotices_ManagerEnqueueDeliverAndIdempotency(t *testing.T) {
 	// Manager first: newManagerOver's withHome pins SEEK_HOME for the
 	// whole test, so the fixtures written next resolve into the same
@@ -431,10 +413,6 @@ func TestRecoverNotices_ManagerEnqueueDeliverAndIdempotency(t *testing.T) {
 	}
 }
 
-// TestNotifier_MarksNotifiedOnLiveDelivery: the live (in-process) D2
-// path writes the same notified marker at delivery — one write
-// surface for both channels, so the resume fold can trust the marker
-// regardless of which path delivered.
 func TestNotifier_MarksNotifiedOnLiveDelivery(t *testing.T) {
 	mgr, _ := newBackgroundManager(t, func(ctx context.Context, job RunnerJob) (RunnerResult, error) {
 		return RunnerResult{

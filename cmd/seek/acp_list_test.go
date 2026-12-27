@@ -11,16 +11,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// The session/list acceptance fixtures: two STORE STATES (has history /
-// empty store) against the real transcript store, plus the persistence-
-// off posture. Together with internal/acp's dispatch tests these pin
-// the whole path: advertisement → dispatch → store scan → wire shape.
-
-// TestACPBackend_ListSessions_HasHistory is the primary fixture: two
-// stored transcripts come back newest-first, each with its id, the cwd
-// recorded in the header, a title derived from the first user message,
-// and an RFC3339 mtime — and every listed id is loadable (same store
-// session/load reads).
 func TestACPBackend_ListSessions_HasHistory(t *testing.T) {
 	b, store := loadTestBackend(t)
 	cwd := mustGetwd(t)

@@ -1,43 +1,13 @@
 package controlplane
 
-// Attachment intake for the web page (W5, card c_56yrcj;
-// feature-web-frontend §13.1).
-//
-// The page has three entry points — click-select, drag-and-drop, paste —
-// and they all end in one POST /attach of raw bytes. What the server
-// does is deliberately small: authenticate (the SAME stack as
-// POST /msg — an attachment ends up driving a seek run), sniff the
-// container, enforce the DOWNSTREAM lane's own cap, and stage the bytes
-// under the serve dir.
-//
-// The plane gains NO attachment pipeline (frontend.go's contract note:
-// "the plane stores each attachment to disk verbatim and injects an
-// @<path> reference into Text"). The page appends "@<abs path>" tokens
-// to the outgoing /msg text, and the child process's existing
-// submit-time routers do the rest:
-//
-//   - images → cmd/seek's visionRouter: imgrefs.Detect (stat gate) →
-//     modelcap.Vision(model) — the second-tier lanes' capability
-//     decision — → assets.Store → ImagePart (124b6f4);
-//   - documents → fileroute.Router: copy-at-submit + Files API upload,
-//     or the lane note when the active lane has no file input.
-//
-// So the capability judgement, the asset naming, and the in-band
-// failure notes stay in exactly one place, and the web channel inherits
-// whatever lane the serve/CLI session runs on. The one thing this file
-// must get right is that the path it returns is a valid @-reference:
-// imgrefs/filerefs tokenize on whitespace, so the staged name is
-// sanitised to [A-Za-z0-9._-] and a data dir containing whitespace is
+// The one thing this file must get right is that the path it returns is a
+// valid @-reference: imgrefs/filerefs tokenize on whitespace, so the staged
+// name is sanitised to [A-Za-z0-9._-] and a data dir containing whitespace is
 // refused rather than silently handing back an unusable token.
 //
-//	POST /attach?name=<display name>   raw body → 201 {ok,path,name,kind,bytes}
-//
-// Caps mirror the lanes that consume the file (not a second opinion):
-// images at assets.MaxAssetBytes (32 MiB), documents at
-// deepseek.FileMaxBytes (100 MiB). The extension table mirrors
-// assets.allowedExt ∪ filerefs' doc set — a type neither lane can take
-// is refused HERE with a 415 instead of becoming an in-band note deep
-// inside a run.
+// The extension table mirrors assets.allowedExt ∪ filerefs' doc set — a type
+// neither lane can take is refused HERE with a 415 instead of becoming an
+// in-band note deep inside a run.
 
 import (
 	"bytes"
@@ -54,10 +24,6 @@ import (
 )
 
 const (
-	// attachDirName is the staging directory under the serve dir
-	// (…/serve/attachments/<conv>/). Bytes live only until the child
-	// run has copied them into the project's asset store, so the
-	// per-conv sweep below is a bound on a staging area, not an archive.
 	attachDirName = "attachments"
 	// attachKeepPerConv bounds one conversation's staging directory.
 	// A prune victim is at worst a file the user attached but never
@@ -96,10 +62,9 @@ type attachResponse struct {
 	Bytes int64  `json:"bytes"`
 }
 
-// handleAttach stages one attachment. Auth first (write surface, §5.2:
-// a cookie alone must not drive it — same writeGate as /msg and /voice),
-// then method, then the extension table, which decides the cap BEFORE
-// any bytes are read.
+// Auth first (write surface, §5.2: a cookie alone must not drive it — same
+// writeGate as /msg and /voice), then method, then the extension table, which
+// decides the cap BEFORE any bytes are read.
 func (f *WebFrontend) handleAttach(w http.ResponseWriter, r *http.Request) {
 	fail := func(code int, format string, args ...any) {
 		writeJSON(w, code, map[string]string{"error": fmt.Sprintf(format, args...)})
@@ -181,10 +146,8 @@ func (f *WebFrontend) handleAttach(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Container check — a .png that is not a PNG (or a .pdf that is not
-	// a PDF) would die inside the run as an in-band note, several
-	// seconds later and with a worse sentence. Check the magic up
-	// front so the failure is attributable to the file the user picked.
+	// Check the magic up front so the failure is attributable to the file the
+	// user picked.
 	head := make([]byte, 512)
 	fh, err := os.Open(tmpName)
 	if err == nil {
@@ -218,10 +181,6 @@ func (f *WebFrontend) handleAttach(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, attachResponse{OK: true, Path: final, Name: display, Kind: kind, Bytes: n})
 }
 
-// attachMagicOK reports whether head matches the container ext claims.
-// Images are checked with net/http's own sniffer, which covers exactly
-// the five formats assets.Store accepts; documents check their three
-// container magics directly (Go's sniffer has no CFB/Office row).
 func attachMagicOK(ext string, head []byte) bool {
 	if want := attachImageMIME[ext]; want != "" {
 		got := http.DetectContentType(head)
@@ -244,11 +203,8 @@ func attachMagicOK(ext string, head []byte) bool {
 	}
 }
 
-// sanitizeAttachName turns a user filename into a token-safe base name
-// plus its lowercased extension: path separators stripped (Windows
-// backslashes included), everything outside [A-Za-z0-9._-] folded to
-// '_', runs collapsed, stem bounded, and the extension preserved so the
-// child's routers (both extension-keyed) still classify it.
+// The extension is preserved because the child's routers are both
+// extension-keyed.
 func sanitizeAttachName(raw string) (string, string) {
 	base := filepath.Base(strings.ReplaceAll(raw, `\`, "/"))
 	if base == "." || base == ".." || base == "/" {
@@ -286,10 +242,9 @@ func sanitizeAttachName(raw string) (string, string) {
 	return clean + ext, ext
 }
 
-// pruneAttachments keeps at most keep files in one conv's staging dir.
-// Names carry a zero-padded-free UnixNano prefix, so a plain string sort
-// is chronological ordering — no per-file stat, no reflect. Best-effort:
-// a failed sweep costs disk, never the request.
+// Names carry a zero-padded-free UnixNano prefix, so a plain string sort is
+// chronological ordering — no per-file stat, no reflect. Best-effort: a failed
+// sweep costs disk, never the request.
 func pruneAttachments(dir string, keep int) {
 	ents, err := os.ReadDir(dir)
 	if err != nil || len(ents) <= keep {

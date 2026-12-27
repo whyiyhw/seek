@@ -11,10 +11,6 @@ import (
 	"github.com/whyiyhw/seek/internal/skilldistill"
 )
 
-// setupDistillModel builds a Model wired to a real (tempdir-backed)
-// memory.Project so accept paths can verify Project.Add actually wrote
-// to disk. Returns the Model and the Project so tests can assert on
-// either side.
 func setupDistillModel(t *testing.T) (Model, *memory.Project) {
 	t.Helper()
 	home := t.TempDir()
@@ -289,8 +285,6 @@ func TestRenderDistillReview_HiddenWhenModalClosed(t *testing.T) {
 	}
 }
 
-// ---------- ⚡ dual-store overlap warning (bridge §8.4 / M-B4) ----------
-
 // newDistillModelWithSkills mirrors setupDistillModel but wires a
 // loaded skill Set — the overlap warning reads it via m.opts.Skills.
 func newDistillModelWithSkills(t *testing.T, set *skill.Set) Model {
@@ -303,13 +297,8 @@ func newDistillModelWithSkills(t *testing.T, set *skill.Set) Model {
 	return New(Options{MemoryProject: p, Skills: set})
 }
 
-// The warning fires exactly at the L2 reject threshold (inclusive) and
-// NOT inside the grey band — the gate is the reject line, not grey.
-// Fixtures are built for exact Jaccard values: with Name/Tagline
-// empty, the compared text normalizes to Content verbatim
-// (whitespace-run collapsing drops the joiner), so hand-counted
-// trigram sets hold: "abcdef" vs "zabcde" → 3/5 = 0.60 exactly;
-// "abcdefgh" vs "zabcdefz" → 4/8 = 0.50 (grey zone).
+// With Name/Tagline empty the compared text is Content verbatim: "abcdef" vs
+// "zabcde" → 3/5 = 0.60; "abcdefgh" vs "zabcdefz" → 4/8 = 0.50.
 func TestDistillOverlapWarning_ThresholdBoundary(t *testing.T) {
 	exact := skill.NewSet()
 	exact.Add(&skill.Skill{Name: "exact-boundary", Description: "zabcde"})

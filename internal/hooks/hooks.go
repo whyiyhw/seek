@@ -1,7 +1,7 @@
 // Package hooks defines lifecycle interception points for the seek agent.
 //
-// Two kinds of hooks, separated at the type level so prefix-cache safety is
-// a compile-time property rather than a convention:
+// Two kinds of hooks, separated at the type level so prefix-cache safety is a
+// compile-time property rather than a convention:
 //
 //   - Decorators (PrePromptHook, PreToolUseHook) run synchronously in
 //     registration order and may mutate the request — but only at the
@@ -19,16 +19,6 @@
 //     PreCompact, Notification) have no return value. The interface
 //     signature itself enforces that they cannot alter the
 //     conversation, the request, or control flow.
-//
-// A single struct may implement multiple interfaces; Registry.Register
-// dispatches it into every slot it satisfies. The v1 memory subsystem
-// uses this to plug PrePrompt + PreToolUse + PostTurn + SessionEnd in one
-// place without touching pkg/agent. The one shell-side PrePrompt entry
-// is the authorized pre_prompt_inject face (shell_inject.go): opt-in
-// stdout injection through the same Prepend seam, bounded and audited.
-// The one non-shell PreToolUse entry is the declarative [deny] face
-// (deny.go): literal rules from hooks.toml, matched in-process — same
-// PreToolUseHook chain, so the deny surface does not grow.
 package hooks
 
 import (
@@ -38,13 +28,8 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// ----- Decorator hooks -----
-
 // PrePromptHook fires once per Prompt() call, before the user message is
-// appended to history. Use it to inject memory, expand slash commands, or
-// rewrite the user text. Deterministic output is still PREFERRED (it
-// costs zero extra history bytes across turns) but not cache-required —
-// see the package doc for the commit-once argument.
+// appended to history.
 type PrePromptHook interface {
 	OnPrePrompt(ctx context.Context, in PrePromptIn) (PrePromptOut, error)
 }
@@ -69,8 +54,6 @@ type (
 	PreToolUseOut = agenthook.PreToolUseOut
 )
 
-// ----- Observer events -----
-
 // The agent-loop observer events are kernel-side types too (aliases).
 type (
 	PreTurnEvent     = agenthook.PreTurnEvent
@@ -92,13 +75,8 @@ type SessionEndEvent struct {
 	Usage     deepseek.Usage
 }
 
-// ----- P3 observer events (feature-orchestration §6 D15) -----
-//
-// Five observer-only points. None of them has ANY control-flow effect:
-// the shell-hook implementations treat timeout / non-zero exit as
-// log-and-continue (the pre_tool deny surface stays the ONLY deny
-// point), and the interface signatures carry no return value that
-// could touch prompt bytes (feature-hooks-injection §3.3).
+// Observer-only events: timeout / non-zero exit is log-and-continue; pre_tool
+// stays the only deny point.
 
 // SubagentStartEvent fires after the subagent Manager emits its
 // `started` event (sync and background spawns alike).
@@ -136,8 +114,6 @@ type NotificationEvent struct {
 	Kind  string // e.g. "os" | "ask_user"
 	Title string
 }
-
-// ----- Observer interfaces -----
 
 type PreTurnObserver interface {
 	OnPreTurn(ctx context.Context, ev PreTurnEvent)

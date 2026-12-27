@@ -1,18 +1,7 @@
 package main
 
-// project-md scope, end to end: what the agent actually receives when
-// AGENTS.md files sit in several places around the working directory.
-// The unit tests in internal/projectmd pin the discovery rule; these
-// prove the wiring (main.go) honours it — including the startup line
-// that tells a user their ~/AGENTS.md is out of scope, and the fact
-// that no home-level file ever reaches the system prompt.
-//
-// These cases are also the subject of scripts/projectmd-scope-mutation-test.sh:
-// that script rebuilds the PRE-FIX loader and wiring and asserts the two
-// boundary cases go red while the RepoRootFileWins control stays green, so
-// "this test would have caught the regression" is checked mechanically
-// instead of once by hand. Change a test name or a fixture here and that
-// script's expected-fail list must change with it.
+// scripts/projectmd-scope-mutation-test.sh lists these test names as expected
+// to fail; renaming a test or changing a fixture means updating that list.
 
 import (
 	"bytes"
@@ -24,20 +13,11 @@ import (
 	"testing"
 )
 
-// projectMDE2EEnv is the child environment for these cases: the fixture home
-// in every variable that can name a home, plus the credentials/unattended
-// switches they need. Split out from runSeekFromHome so home_env_test.go can
-// assert the Windows rule (USERPROFILE, not HOME, is what os.UserHomeDir reads)
-// without spawning a binary — the nightly run 51686240035 failed exactly there
-// on Windows (card c_vbjp3z).
 func projectMDE2EEnv(home string) []string {
 	return append(os.Environ(),
 		"SEEK_HOME="+home,
 		"HOME="+home,
-		// os.UserHomeDir reads %USERPROFILE% on Windows and ignores HOME, so
-		// HOME alone left the child resolving its home to the runner's real
-		// machine home — the projectmd walk then never recognised the fixture
-		// as a boundary and a home-level AGENTS.md reached the prompt.
+		// os.UserHomeDir reads %USERPROFILE% on Windows and ignores HOME.
 		"USERPROFILE="+home,
 		"OPENAI_API_KEY=e2e-key",
 		"OPENCODE_API_KEY=",

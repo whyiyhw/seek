@@ -46,14 +46,11 @@ func styleCode(page []byte) string {
 	return cssCommentRE.ReplaceAllString(string(page[s:e]), " ")
 }
 
-// styleRules lists every rule of the page's <style>, each tagged with the
-// breakpoint block it sits in. By offset, not Contains: the same rule text may
-// sit in the base and again in a block, and a text lookup only ever finds the
-// first. mediaBlocks returns the blocks in document order, each a substring of
-// the comment-stripped style, so a cursor that only moves forward places them.
-// The cursor restarts just AFTER each block's opener, not at its end: two
-// byte-identical sibling blocks are one text twice, and a cursor parked on the
-// end of the first would hand the second one's rules to the desktop.
+// By offset, not Contains: the same rule text may sit in the base and again in
+// a block, and a text lookup only ever finds the first. The cursor restarts
+// just AFTER each block's opener, not at its end: two byte-identical sibling
+// blocks are one text twice, and a cursor parked on the end of the first would
+// hand the second one's rules to the desktop.
 func styleRules(page []byte) []styleRule {
 	s, e := bytes.Index(page, []byte("<style>")), bytes.Index(page, []byte("</style>"))
 	if s < 0 || e < s {
@@ -103,12 +100,11 @@ type styleRule struct {
 	media string // 所在 @media 块的开块原文；空 = 所有断点块之外
 }
 
-// mediaBlocks returns every @media block of the page's <style> block, comments
-// stripped and brace-matched from each opener. Both halves are load-bearing:
-// the page carries two identical prefers-reduced-motion openers, so a
-// first-occurrence lookup would only ever see one of them; and an opener (or
-// a stray brace) named inside a comment must not open or swallow a block — a
-// block that goes missing here is a base rule the B group stops checking.
+// Both halves are load-bearing: the page carries two identical
+// prefers-reduced-motion openers, so a first-occurrence lookup would only ever
+// see one of them; and an opener (or a stray brace) named inside a comment
+// must not open or swallow a block — a block that goes missing here is a base
+// rule the B group stops checking.
 func mediaBlocks(page []byte) []string {
 	s, e := bytes.Index(page, []byte("<style>")), bytes.Index(page, []byte("</style>"))
 	if s < 0 || e < s {

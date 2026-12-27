@@ -1,16 +1,7 @@
 package i18n
 
-// messagesZh is the Simplified-Chinese catalogue. The key set must
-// match messagesEn exactly (TestCatalogueParity). Translations keep
-// the same positional placeholders (%s / %d / %q) as the English
-// source; reordering arguments requires touching every catalogue in
-// the same change.
-//
-// Punctuation note: full-width （）：、。—— are fine here — these
-// strings render in the chat / popup zone, not the status bar, so the
-// width-oracle discipline that keeps statusbar.go ASCII does not
-// apply. The only constraint is that these strings never enter the
-// LLM prompt path (see i18n.go's scope note).
+// Keep the same positional placeholders as the English source; reordering
+// arguments means touching every catalogue.
 var messagesZh = map[string]string{
 	"view.starting":        "启动中…",
 	"view.provider_banner": "⚠ 提供方：%s — 缓存统计已禁用",

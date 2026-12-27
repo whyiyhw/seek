@@ -1,17 +1,5 @@
 package controlplane
 
-// c_4doebx close-out (inspect-rpc §6 #12): subagent/list|get ride the
-// /rpc plane, and GET /subagents stays mounted as the compatibility口.
-// The two must be ONE projection — the same disk fold, the same row
-// bytes — or the panel and any external consumer would disagree about
-// the same subagent. This test pins that agreement over a real
-// subagents.jsonl, plus the fact that both routes exist side by side
-// (removing either is a deliberate act, not a refactor side effect).
-//
-// The registry is wired here the way servecli wires it; importing the
-// methods package from a controlplane test is fine (methods imports rpc
-// and the data packages, never controlplane — no cycle).
-
 import (
 	"encoding/json"
 	"net/http"
@@ -42,10 +30,9 @@ func TestWeb_SubagentMethodsMatchCompatEndpoint(t *testing.T) {
 	// The production wiring (servecli) hangs the family on the registry;
 	// mirror it so /rpc answers for real.
 	methods.NewSubagents().RegisterAll(fe.RPCRegistry())
-	// A project record exists in production because a seek child ran in
-	// the directory (memory.LoadOrCreate on session start) — the /rpc
-	// family resolves project_id through that record, so the fixture
-	// must have one. LoadOrCreate is the production path.
+	// A project record exists in production because a seek child ran in the
+	// directory (memory.LoadOrCreate on session start) — the /rpc family
+	// resolves project_id through that record, so the fixture must have one.
 	if _, err := memory.LoadOrCreate(project); err != nil {
 		t.Fatalf("LoadOrCreate(%s): %v", project, err)
 	}
@@ -110,7 +97,6 @@ func TestWeb_SubagentMethodsMatchCompatEndpoint(t *testing.T) {
 		}
 	}
 
-	// /rpc subagent/get — the detail half, same information as ?sub=.
 	getRes := callRPC(t, "subagent/get", map[string]string{"sub_sid": "done-1", "project_id": projectID})
 	var detail struct {
 		Sub           subagent.Subagent `json:"sub"`
@@ -172,10 +158,6 @@ func callRPCError(t *testing.T, srv *httptest.Server, method string, params any)
 	return env.Error
 }
 
-// TestWeb_StateCarriesProjectID pins the /state addition the panel
-// relies on: the bound project's 16-hex id (the /rpc families' key),
-// empty when unbound — never a hash of "" that would look like a real
-// project.
 func TestWeb_StateCarriesProjectID(t *testing.T) {
 	fe, _, _ := newTestWeb(t)
 	srv := httptest.NewServer(fe.handler())
