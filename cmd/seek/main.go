@@ -2915,11 +2915,21 @@ type acpBackend struct {
 	// the transport rejects it while any prompt is in flight and the
 	// read loop is serial, so it overlaps neither a turn nor a new.
 	// sessions maps ACP sessionId (= durable transcript id) → state.
-	// Entries live for the process lifetime: ACP v1 has no
-	// session/delete (seek deliberately does not advertise it), so
-	// "session end" is the process ending — the table is bounded by
-	// however many conversations the client opens, each a few structs.
+	// Entries are freed by session/close (close.go, card c_qi3l36) —
+	// before that they lived for the process lifetime, and 29 closes in
+	// 14h all came back -32601, so a long-running Paseo child grew with
+	// every conversation it opened (144MB RSS after 7h). A closed id is
+	// BOTH gone from this table and not silently re-created: Prompt on it
+	// fails loud (see closed-session handling there), and session/load of
+	// the same id still works because the transcript is untouched.
 	sessions map[string]*acpSession
+	// closedIDs + closedOrder remember ids freed by session/close
+	// (acp_close.go) so a prompt for one fails loud instead of silently
+	// re-creating it from the installed session. Bounded at closedCap;
+	// both cleared for an id the moment session/new or session/load
+	// hands it out again. Guarded by mu.
+	closedIDs   map[string]struct{}
+	closedOrder []string
 	// installed is the session whose state currently sits in the shared
 	// machine. nil until the first session/new / session/load (or in
 	// --no-save tests that never create one — Prompt then runs bare, on
@@ -3011,7 +3021,14 @@ func (b *acpBackend) Initialize(p acp.InitializeParams) acp.InitializeResult {
 	persisted := b.store != nil && b.sess != nil
 	var sessCaps *acp.SessionCapabilities
 	if persisted {
-		sessCaps = &acp.SessionCapabilities{List: &acp.SessionListCapabilities{}}
+		// list + close share the persistence gate: listing transcripts no
+		// client can load is a menu of dead ends, and close's contract is
+		// "the transcript is already on disk" (acp_close.go). Both are
+		// OBJECT-shaped sub-capabilities ({} on the wire = supported).
+		sessCaps = &acp.SessionCapabilities{
+			List:  &acp.SessionListCapabilities{},
+			Close: &acp.SessionCloseCapabilities{},
+		}
 	}
 	version, matched := acp.NegotiateVersion(p.ProtocolVersion)
 	if !matched || version != p.ProtocolVersion {
@@ -3067,11 +3084,16 @@ func (b *acpBackend) Initialize(p acp.InitializeParams) acp.InitializeResult {
 			// with nothing behind it turns "continue this conversation"
 			// into a hard error at the client.
 			LoadSession: persisted,
-			// sessionCapabilities.list advertises session/list, gated on
-			// the SAME store: listing transcripts no client can then
-			// load would be a menu of dead ends. Shape note: the schema
-			// defines list as an OBJECT where presence = advertised
-			// ({} on the wire), not a boolean.
+			// sessionCapabilities.list advertises session/list and
+			// sessionCapabilities.close advertises session/close, both
+			// gated on the SAME store: listing transcripts no client can
+			// then load would be a menu of dead ends, and close promises
+			// "the transcript is already on disk, only memory goes". Paseo
+			// gates its closeLoadedSession on `sessionCapabilities.close`
+			// (acp-agent.js) — unadvertised, it never called close at all,
+			// which is how 29 closes in 14h were all -32601 (c_qi3l36).
+			// Shape note: the schema defines both as OBJECTS where presence
+			// = advertised ({} on the wire), not booleans.
 			SessionCapabilities: sessCaps,
 			// Advertise image so editors (Zed) offer image attachment;
 			// on a vision model the bytes attach natively, otherwise an
@@ -3164,6 +3186,16 @@ func (b *acpBackend) NewSession(p acp.NewSessionParams) (acp.NewSessionResult, e
 		b.sessions = make(map[string]*acpSession)
 	}
 	b.sessions[st.id] = st
+	// A leftover closed-id memory on this id (impossible for a minted id,
+	// but a no-store literal can hand out the project name again) must not
+	// outlive the new entry: drop it so its prompts are not refused as
+	// "was closed" (acp_close.go). Note the first branch's id comes from
+	// b.sess, which close re-keyed to a brand-new session — so a closed id
+	// is never handed out here again and its transcript can never be
+	// overwritten by a new conversation.
+	if b.closedIDs != nil {
+		b.forgetClosedLocked(st.id)
+	}
 	if first {
 		b.installed = st
 		b.sessionID = st.id
@@ -3277,6 +3309,12 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 		b.sessions = make(map[string]*acpSession)
 	}
 	b.sessions[originalID] = st
+	// Resuming a transcript that this process closed earlier makes the id
+	// live again — the transcript is the source of truth, so the "was
+	// closed" memory must not survive a successful load (acp_close.go).
+	if b.closedIDs != nil {
+		b.forgetClosedLocked(originalID)
+	}
 	b.installed = st
 	b.sessionID = originalID
 	b.mu.Unlock()
@@ -3358,6 +3396,9 @@ func (b *acpBackend) loadDetached(p acp.LoadSessionParams, loaded *session.Sessi
 		b.sessions = make(map[string]*acpSession)
 	}
 	b.sessions[loaded.ID] = st
+	if b.closedIDs != nil {
+		b.forgetClosedLocked(loaded.ID)
+	}
 	b.mu.Unlock()
 	for _, u := range acpReplayUpdates(loaded.ID, loaded.Messages, abs, b.imageLoad) {
 		sendU(u)
@@ -3830,14 +3871,24 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 	// Unknown ids fall back to the installed session — the pre-P1-2
 	// semantics where every prompt runs on the one live session (probe
 	// "smoke" in acp-smoke-test.sh rides this). Known ids switch the
-	// machine first.
+	// machine first. One exception (card c_qi3l36): an id this process
+	// CLOSED is not unknown, it is finished — resurrecting it from the
+	// installed session would hand the client a conversation it believes
+	// was freed, so that prompt fails loud and the client can session/load
+	// the transcript (still on disk) if it wants the session back.
 	b.mu.Lock()
 	st := b.sessions[p.SessionID]
-	if st == nil {
+	closed := st == nil && p.SessionID != "" && b.wasClosed(p.SessionID)
+	if st == nil && !closed {
 		st = b.installed
 	}
 	switching := st != nil && st != b.installed
 	b.mu.Unlock()
+	if closed {
+		err := fmt.Errorf("session %s was closed in this process: its transcript is still on disk — start a new conversation, or session/load %s to resume it", p.SessionID, p.SessionID)
+		turnStop(acp.FrameStopFromError(err), err.Error(), "")
+		return acp.PromptResult{}, err
+	}
 	// A session loaded with a vanished cwd (loadDetached) is viewable,
 	// not runnable. Re-checked per prompt under the gate so restoring
 	// the directory revives it; never falls back to another directory.
