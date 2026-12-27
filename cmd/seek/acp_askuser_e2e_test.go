@@ -20,7 +20,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 )
@@ -298,9 +297,7 @@ func TestACPElicitationE2E_TimeoutBecomesCancelled(t *testing.T) {
 	if reason := c.awaitTurnEnd(t); reason != "end_turn" {
 		t.Fatalf("stopReason = %q, want end_turn", reason)
 	}
-	if !strings.Contains(c.stderrText(), "ask_user unanswered") {
-		t.Errorf("stderr should record why the picker never appeared:\n%s", c.stderrText())
-	}
+	c.waitStderr(t, "ask_user unanswered")
 }
 
 // TestACPElicitationE2E_NoCapabilityFallsBackToPermission is the gate's

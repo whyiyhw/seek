@@ -222,9 +222,7 @@ func TestACPDenyE2E_UntrustedProjectRulesStayDormant(t *testing.T) {
 			t.Errorf("call %d did not run (sentinel %s missing) — an untrusted file must not refuse anything", i, path)
 		}
 	}
-	if !strings.Contains(c.stderrText(), "untrusted") {
-		t.Errorf("expected the untrusted-project warning on stderr:\n%s", c.stderrText())
-	}
+	c.waitStderr(t, "untrusted")
 }
 
 func fileExists(path string) bool {

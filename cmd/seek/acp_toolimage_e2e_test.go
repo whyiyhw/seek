@@ -286,9 +286,7 @@ func TestACPToolImageE2E_LiveBatchReplayAndMissingAsset(t *testing.T) {
 	if completed != 2 {
 		t.Fatalf("replayed closing updates = %d, want 2", completed)
 	}
-	if !strings.Contains(c3.stderrText(), "acp: replay: tool image") {
-		t.Fatalf("missing asset must leave a stderr note; stderr:\n%s", c3.stderrText())
-	}
+	c3.waitStderr(t, "acp: replay: tool image")
 }
 
 // ③ Nothing to show when the model never saw the image.
