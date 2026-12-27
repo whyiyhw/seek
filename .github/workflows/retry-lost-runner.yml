@@ -1,0 +1,30 @@
+name: retry a job that got no runner
+
+# GitHub drops a job that gets no machine within 15 minutes, which happens to
+# macOS, and marks the run failed. Such a job is "cancelled" with no steps.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100" \
+            --jq 'first(.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0) | .id)')
+          if [ -z "$job" ]; then
+            echo "every failed job ran: nothing to retry"
+            exit 0
+          fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/jobs/$job/rerun"
+          echo "restarted job $job"
