@@ -1,0 +1,37 @@
+v0.18.1 — a security release: closes four ways a misled model could get past the permission rules, and fixes AGENTS.md scope, symlinked skills and the ACP trace log.
+
+Everyone should upgrade: v0.18.0 and earlier are affected in every mode, the interactive UI included. It matters most for `seek -p`, `seek acp`, plan mode and `seek goal run`. `seek --upgrade` installs this release.
+
+Security fixes:
+
+- **Calls that never ask could start programs.** The built-in `git` tool and a short list of "safe" bash commands run without asking in every mode, including `seek -p` and plan mode. Certain options, or project files that those commands obey, could make them run any program. Safe commands now accept only flags known to be harmless. The `git` tool does the same for `branch`, `tag` and `ls-remote`, and refuses the known dangerous options everywhere else, abbreviated or not.
+- **Edits in `.git` were ordinary project edits.** Git's config and hooks can name programs to run. Changing anything in a git or Mercurial directory now counts as editing outside the project: `seek -p` refuses it, the interactive UI and `seek acp` ask, yolo allows it.
+- **`grep` and `list_dir` read outside the project without asking.** They now follow the same rule as `read`. A search asks one question, about the folder it starts from, and skips files that a symlink takes elsewhere unless you have already allowed such reads.
+- **Sub-agents of `seek goal run` could push.** The guard that blocks `git push` and pull requests covered only the main agent. It now covers its sub-agents too.
+
+Behaviour changes:
+
+- `make -n`, `npm ls`, `pnpm ls`, `yarn list` and `go mod download` no longer run unasked: `seek -p` and plan mode refuse them, the interactive UI and `seek acp` ask. `go vet ./...`, `go list`, `go doc`, `go build -n`, `which` and similar still run unasked with their common flags.
+- A safe command loses that status when it contains an unquoted glob, a variable or an escape, or when its program lies inside the project, such as a `go` wrapper in the project's own `bin` folder.
+- The `git` tool now refuses: unknown options on `branch`, `tag` and `ls-remote`; creating a branch or tag; changing the reflog; `diff`, `blame` and `ls-files` options that read files from elsewhere; local paths as a remote for `ls-remote`; and running inside a bare repository.
+- Plan mode refuses `grep` and `list_dir` outside the project even under yolo, as it already did for `read`.
+- Answering "always" to a `read` question now covers `grep` and `list_dir` as well.
+- **`AGENTS.md` stops at the repository root.** A file in a folder above the repository is no longer read, and neither is `~/AGENTS.md` unless you start seek in your home folder. seek says so on stderr when it ignores the one in your home folder, but not for other folders. Outside a repository it still looks up to five levels, but never in your home folder from below. Rules for all projects belong in `~/.seek/soul.md`.
+
+Other fixes:
+
+- Skills installed as a symlink to a folder now load. They used to vanish without a message; a broken link now gives a warning, and `seek skill list` prints load problems on stderr. On macOS, the false warning about `SKILL.md` and `skill.md` both existing is gone.
+- `grep` and `list_dir` in a sub-agent with its own worktree now search that worktree, not the main checkout.
+- `SEEK_ACP_LOG` writes one ACP frame per line, after a short prefix with the time and direction. Incoming frames used to be cut across several lines.
+- Web console: approval cards have their shadow back. At phone width, the message box no longer breaks when no workspace is chosen, and wrapped audit rows stay with their own entry.
+
+Prefix cache: tool schemas and descriptions are unchanged. A project whose prompt used to include an `AGENTS.md` from outside it, or that gains a symlinked skill, misses the cache once and rebuilds.
+
+Verification: `go test -race ./...` passes on Linux, macOS and Windows in CI. New end-to-end tests run the real binary in print mode, plan mode, ACP and `goal run`; their bug cases fail on the old code. Each protection in the `git` tool and the safe command list was switched off in turn, and a test caught every one.
+
+Known limitations:
+
+- These rules are guardrails, not a security boundary. The `git` tool and the safe commands can still reach outside the project and over the network. The push guard matches command text and can be bypassed, so don't give an unattended run credentials that can push. For code or prompts you don't trust, use a container without secrets.
+- Answering "always" to an `edit` or `write` question also covers later calls of that tool in `.git` and outside the project. It lasts until the mode changes or seek exits; in `seek acp`, until the session ends.
+
+Binary size (darwin/arm64, go1.27.3, `-trimpath -ldflags "-s -w"`): 15,947,154 B, +84,144 B vs v0.18.0, both rebuilt for this comparison.
