@@ -414,13 +414,11 @@ func TestACPTerminalE2E_CreateNotImplementedFallsBackLocal(t *testing.T) {
 		return status == "completed" && bytes.Contains(compactJSON(u["rawOutput"]), []byte("approval-e2e"))
 	})
 
+	c.waitStderr(t, "terminal channel disabled for this session")
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.createCount != 1 {
 		t.Fatalf("terminal/create attempts = %d, want exactly 1 (the circuit breaker forbids retries)", c.createCount)
-	}
-	if !strings.Contains(c.stderrText(), "terminal channel disabled for this session") {
-		t.Fatalf("expected the circuit-breaker stderr line, got:\n%s", c.stderrText())
 	}
 	for _, u := range c.updates {
 		var kind string
@@ -555,9 +553,7 @@ func TestACPTerminalE2E_PlatformWithoutEnvRunsLocally(t *testing.T) {
 	c.runTurn(t, sid)
 	c.waitFor(t, "completed bash update with local output", 30*time.Second, completedBashUpdate("approval-e2e"))
 
-	if !strings.Contains(c.stderrText(), "terminal channel not used on this platform") {
-		t.Fatalf("expected the platform stderr line, got:\n%s", c.stderrText())
-	}
+	c.waitStderr(t, "terminal channel not used on this platform")
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.calls) != 0 {
