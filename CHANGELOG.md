@@ -2,6 +2,10 @@
 
 ## 已进 main、未部署
 
+- 安全：升到 Go 1.27.5 与 `golang.org/x/net` v0.65.0，修掉 seek 用得到的 5 个已公开漏洞（v0.18.1 及更早的二进制受影响）。
+- 安全：`skill_fetch` 的 `subpath`、技能仓库里的链接、技能名都不能再指到技能目录之外；此前会移走或删掉用户自己的文件夹，且不询问。
+- 安全：项目自己的文件夹在 PATH 里时，免询问的 `go` 命令和 seek 自己调用的 git 不再启动里面的程序；macOS 沙箱启动器、编辑器终端里的 `env`、Windows 的 `cmd.exe` 改用固定路径。
+
 ## v0.18.1（2026-12-27）
 
 发布说明见 [GitHub Release v0.18.1](https://github.com/whyiyhw/seek/releases/tag/v0.18.1)（与 annotated tag `v0.18.1` 同文：`git tag -n99 v0.18.1`；源文件 `docs/release-notes-v0.18.1.tagmsg`）。

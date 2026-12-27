@@ -66,3 +66,12 @@ func TestIsReadOnlySafe_ProgramBehindJunction(t *testing.T) {
 		t.Error("inside the project, behind a junction: isReadOnlySafe = true, want false")
 	}
 }
+
+// PATH must not choose the shell either.
+func TestShellArgv_IgnoresPath(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	name, _ := Tool{}.shellArgv("go version", nil)
+	if _, err := os.Stat(name); err != nil || !filepath.IsAbs(name) {
+		t.Errorf("shell = %q (%v), want the full path of cmd.exe", name, err)
+	}
+}

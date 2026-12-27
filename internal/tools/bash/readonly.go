@@ -33,13 +33,11 @@
 package bash
 
 import (
-	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/whyiyhw/seek/internal/childenv"
 )
 
 // safeForm is one command that may run unasked, with every flag it may carry.
@@ -82,33 +80,7 @@ func isReadOnlySafe(cmd, cwd string) bool {
 		return false
 	}
 	words, _ := shellWords(cmd, windows)
-	return !liesInProject(words[0], cwd)
-}
-
-// liesInProject reports whether PATH leads to a program under cwd, such as
-// a wrapper in the project's own bin folder.
-func liesInProject(program, cwd string) bool {
-	path, err := exec.LookPath(program)
-	if err != nil {
-		return errors.Is(err, exec.ErrDot) // PATH holds a relative folder
-	}
-	// Fails on Windows when a folder on the way is a junction, which is how
-	// Scoop and CI runners install Go. The path as given then has to do.
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
-	}
-	root, err := os.Stat(cwd)
-	if err != nil {
-		return true
-	}
-	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
-		if fi, err := os.Stat(dir); err == nil && os.SameFile(fi, root) {
-			return true
-		}
-		if dir == filepath.Dir(dir) {
-			return false
-		}
-	}
+	return !childenv.InProject(words[0], cwd)
 }
 
 func readOnlySafe(cmd string, windows bool) bool {

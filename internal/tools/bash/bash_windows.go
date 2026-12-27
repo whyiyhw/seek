@@ -4,8 +4,11 @@ package bash
 
 import (
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"syscall"
+
+	"golang.org/x/sys/windows"
 )
 
 // useRawCmdLine hands cmd.exe the command line built by cmdExeCmdLine
@@ -49,4 +52,14 @@ func killProcessGroup(cmd *exec.Cmd) {
 	kill := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid))
 	kill.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	_ = kill.Run()
+}
+
+// cmdExe is the full path of the shell: PATH can hold a folder of the project,
+// and a cmd.exe in there would run every command, the unasked ones included.
+func cmdExe() string {
+	dir, err := windows.GetSystemDirectory()
+	if err != nil {
+		return "cmd.exe"
+	}
+	return filepath.Join(dir, "cmd.exe")
 }

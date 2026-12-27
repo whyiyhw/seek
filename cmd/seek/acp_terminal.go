@@ -46,7 +46,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"runtime"
 	"sync"
 	"time"
@@ -266,7 +265,9 @@ func (t *acpTerminals) runner(ctx context.Context, req bash.RunnerRequest) (bash
 //
 // The path is resolved here and handed to the client ABSOLUTE: the client
 // resolves a bare name against ITS OWN PATH, and a differently-shaped one
-// there would turn every delegated command into a spawn failure.
+// there would turn every delegated command into a spawn failure. Not from our
+// PATH either: an `env` in the project's bin folder would wrap every command,
+// those that run unasked included.
 //
 // Windows is refused outright rather than approximated. cmd.exe has no
 // `env -i`; deleting by name (`set VAR=`) would need the client's variable
@@ -277,11 +278,11 @@ func terminalEnvPath(goos string) string {
 	if goos == "windows" {
 		return ""
 	}
-	p, err := exec.LookPath("env")
-	if err != nil {
+	const env = "/usr/bin/env"
+	if _, err := os.Stat(env); err != nil {
 		return ""
 	}
-	return p
+	return env
 }
 
 // terminalArgv is the argv handed to terminal/create for command:

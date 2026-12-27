@@ -28,12 +28,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/whyiyhw/seek/internal/atomicfile"
+	"github.com/whyiyhw/seek/internal/childenv"
 	"github.com/whyiyhw/seek/internal/permission"
 )
 
@@ -44,8 +44,7 @@ import (
 type gitRunner func(ctx context.Context, cwd string, args ...string) (stdout, stderr string, err error)
 
 func runGitReal(ctx context.Context, cwd string, args ...string) (string, string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = cwd
+	cmd := childenv.Git(ctx, cwd, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

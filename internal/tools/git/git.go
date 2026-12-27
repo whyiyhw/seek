@@ -16,7 +16,7 @@
 // argument rules; there is deliberately no git Kind.
 //
 // Defence in depth:
-//   - No shell. exec.Command("git", subcommand, args...) directly;
+//   - No shell. git is started directly (childenv.Git);
 //     args are passed as a slice, never interpolated.
 //   - Subcommand allowlist (read ops only).
 //   - Argument rules (args.go): the options decide whether a
@@ -38,10 +38,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 
+	"github.com/whyiyhw/seek/internal/childenv"
 	"github.com/whyiyhw/seek/internal/tools"
 )
 
@@ -220,7 +220,7 @@ func (Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) {
 	// index, and with core.hooksPath no hook runs if something does.
 	gitArgs := append([]string{"--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "color.ui=false", a.Subcommand}, runArgs...)
 
-	cmd := exec.CommandContext(cctx, "git", gitArgs...)
+	cmd := childenv.Git(cctx, "", gitArgs...)
 	// stderr captured so a `not a git repository` style error
 	// surfaces clearly. Some subcommands (status) write to stderr
 	// even on success; we concatenate after stdout so the model

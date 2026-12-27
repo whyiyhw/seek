@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os/exec"
 	"runtime"
 	"sort"
 	"strconv"
@@ -16,6 +15,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/whyiyhw/seek/internal/cache"
 	"github.com/whyiyhw/seek/internal/checkpoint"
+	"github.com/whyiyhw/seek/internal/childenv"
 	"github.com/whyiyhw/seek/internal/config"
 	"github.com/whyiyhw/seek/internal/hooks"
 	"github.com/whyiyhw/seek/internal/hookscli"
@@ -1203,8 +1203,7 @@ func reviewChoices(cwd string) []modelChoice {
 	defer cancel()
 
 	// Check if this is a git repo at all.
-	gitCmd := exec.CommandContext(ctx, "git", "rev-parse", "--git-dir")
-	gitCmd.Dir = cwd
+	gitCmd := childenv.Git(ctx, cwd, "rev-parse", "--git-dir")
 	if err := gitCmd.Run(); err != nil {
 		return nil
 	}
@@ -1212,8 +1211,7 @@ func reviewChoices(cwd string) []modelChoice {
 	var choices []modelChoice
 
 	// Option 1: working tree changes (if any).
-	statusCmd := exec.CommandContext(ctx, "git", "status", "--porcelain")
-	statusCmd.Dir = cwd
+	statusCmd := childenv.Git(ctx, cwd, "status", "--porcelain")
 	if out, err := statusCmd.Output(); err == nil && len(strings.TrimSpace(string(out))) > 0 {
 		choices = append(choices, modelChoice{
 			id:          "working-tree",
@@ -1222,8 +1220,7 @@ func reviewChoices(cwd string) []modelChoice {
 	}
 
 	// Option 2..N: local branches.
-	branchCmd := exec.CommandContext(ctx, "git", "branch", "--format=%(refname:short)")
-	branchCmd.Dir = cwd
+	branchCmd := childenv.Git(ctx, cwd, "branch", "--format=%(refname:short)")
 	if out, err := branchCmd.Output(); err == nil {
 		var branches []string
 		for b := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
@@ -1321,8 +1318,7 @@ func gatherChangedFiles(cwd string) (string, bool) {
 	gitCmd := func(args ...string) (string, bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "git", args...)
-		cmd.Dir = cwd
+		cmd := childenv.Git(ctx, cwd, args...)
 		out, err := cmd.Output()
 		if err != nil {
 			return "", false
@@ -1363,8 +1359,7 @@ func currentGitBranch(ctx context.Context, cwd string) string {
 	if cwd == "" {
 		return ""
 	}
-	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--abbrev-ref", "HEAD")
-	cmd.Dir = cwd
+	cmd := childenv.Git(ctx, cwd, "rev-parse", "--abbrev-ref", "HEAD")
 	out, err := cmd.Output()
 	if err != nil {
 		return ""
@@ -1403,8 +1398,7 @@ func gatherBranchDiff(cwd, target string) (string, bool) {
 	// so an earlier slow command doesn't eat into the budget of later ones.
 	diffCtx, diffCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer diffCancel()
-	diffCmd := exec.CommandContext(diffCtx, "git", "diff", target+"...HEAD")
-	diffCmd.Dir = cwd
+	diffCmd := childenv.Git(diffCtx, cwd, "diff", target+"...HEAD")
 	out, err := diffCmd.Output()
 	if err != nil {
 		return "", false
@@ -1417,8 +1411,7 @@ func gatherBranchDiff(cwd, target string) (string, bool) {
 	// Accurate stat from the CLI (handles binary files, renames, etc.).
 	statCtx, statCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer statCancel()
-	statCmd := exec.CommandContext(statCtx, "git", "diff", "--stat", target+"...HEAD")
-	statCmd.Dir = cwd
+	statCmd := childenv.Git(statCtx, cwd, "diff", "--stat", target+"...HEAD")
 	statOut, err := statCmd.Output()
 	if err != nil {
 		return "", false

@@ -3,12 +3,12 @@ package autopilot
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/whyiyhw/seek/internal/childenv"
 	"github.com/whyiyhw/seek/internal/pricing"
 	"github.com/whyiyhw/seek/internal/subagent"
 	"github.com/whyiyhw/seek/internal/verifier"
@@ -233,8 +233,7 @@ func commitWorktree(ctx context.Context, dir, msg string) string {
 }
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
+	cmd := childenv.Git(ctx, dir, args...)
 	b, err := cmd.CombinedOutput()
 	return string(b), err
 }

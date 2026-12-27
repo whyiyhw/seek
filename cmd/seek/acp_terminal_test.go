@@ -32,6 +32,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"runtime"
@@ -1097,7 +1098,15 @@ func TestTerminalEnvPath(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		return
 	}
+	fake := t.TempDir()
+	if err := os.WriteFile(filepath.Join(fake, "env"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fake) // a project's bin folder must not supply it
 	got := terminalEnvPath(runtime.GOOS)
+	if filepath.Dir(got) == fake {
+		t.Fatalf("terminalEnvPath(%s) = %q, taken from PATH", runtime.GOOS, got)
+	}
 	if !strings.HasPrefix(got, "/") {
 		t.Fatalf("terminalEnvPath(%s) = %q, want an absolute path — the client must not resolve it against its own PATH", runtime.GOOS, got)
 	}
