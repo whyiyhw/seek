@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/license-MIT-f5a623?style=flat-square" alt="MIT">
   <img src="https://img.shields.io/badge/CI-race--tested-2ea043?style=flat-square&logo=github&logoColor=white" alt="CI">
-  <img src="https://img.shields.io/badge/release-v0.18.0-f5a623?style=flat-square" alt="release">
+  <img src="https://img.shields.io/badge/release-v0.18.1-f5a623?style=flat-square" alt="release">
   <img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-2b2b32?style=flat-square" alt="Platforms">
   &nbsp;·&nbsp; <a href="README.md">English</a>
 </p>
@@ -123,8 +123,6 @@ test "$(jq -r 'select(.type=="agent_end") | .finish_reason' run.jsonl)" = stop
 ## 不问你就能做什么
 
 seek 能读写项目内的文件（plan 模式下只能读）。修改 `.git` 或 `.hg` 文件夹里的内容按项目外处理。其余取决于你怎么启动它。
-
-> **v0.18.0 及更早版本比下表宽松。** 在这些版本里，`grep` 和 `list_dir` 在任何模式下都能读项目外的文件，而且不会询问；`git` 工具和那几条安全命令的过滤更松；允许修改 `.git` 和 `.hg` 里的内容；在 `goal run` 下，拦 push 管不到子代理。这些都已在 `main` 上修好，会随下一个版本发布。
 
 | 启动方式 | shell 命令 | 项目外的文件 | `git push` |
 |---|---|---|---|
