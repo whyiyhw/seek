@@ -8,22 +8,10 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// Direct helper tests live in view_test.go alongside the shared
-// renderUserBlock / renderAssistantBlock / renderToolResultLine
-// functions. Replay-side coverage lives here as integration tests
-// against renderReplayHistory — the only function unique to replay.
-
-// --- renderReplayHistory ---------------------------------------------------
-
 func sessionWith(msgs []deepseek.Message) *session.Session {
 	return &session.Session{ID: "test-session", Messages: msgs}
 }
 
-// countReplayBlocks counts how many message blocks a rendered replay
-// string represents. Each user message produces a block starting with
-// the "▌ you" label; each assistant block starts with "▸ seek". We use
-// stripped (ANSI-free) strings.Count to avoid depending on lipgloss
-// styling state in the test.
 func countReplayBlocks(s string) int {
 	return strings.Count(stripANSI(s), "▌ you") + strings.Count(stripANSI(s), "▸ seek")
 }
@@ -100,12 +88,6 @@ func TestRenderReplayHistory_OneBlockPerMessage(t *testing.T) {
 	}
 }
 
-// TestRenderReplayHistory_ToolCallAssistantNoDuplicate pins the Option-A
-// invariant: a tool call must appear EXACTLY ONCE in replay scrollback
-// (as the `↳ name(args) → N bytes` line from the RoleTool message). The
-// previous implementation rendered tool calls TWICE — once as inline
-// `🛠 name(args)` inside the assistant block, again as `↳ ...` from the
-// matching tool message. Live path only emits the `↳` form.
 func TestRenderReplayHistory_ToolCallAssistantNoDuplicate(t *testing.T) {
 	t.Parallel()
 	out := renderReplayHistory(sessionWith([]deepseek.Message{
@@ -142,7 +124,6 @@ func TestRenderReplayHistory_MixedAllTypes(t *testing.T) {
 		{Role: deepseek.RoleTool, Content: "t", ToolCallID: "c1"}, // skip (no matching tool_calls in preceding assistant)
 		{Role: deepseek.RoleAssistant, Content: "done"},           // 1 block
 	}), false, 0, "")
-	// 3 counted messages: user + 2× assistant. (system + tool are skipped.)
 	if got := countReplayBlocks(out); got != 3 {
 		t.Errorf("replay blocks = %d, want 3 (system+tool skipped, user + 2 assistant)", got)
 	}
@@ -150,7 +131,6 @@ func TestRenderReplayHistory_MixedAllTypes(t *testing.T) {
 
 func TestRenderReplayHistory_ReasoningPassedThrough(t *testing.T) {
 	t.Parallel()
-	// showReasoning=false → hidden hint should appear.
 	out := renderReplayHistory(sessionWith([]deepseek.Message{
 		{Role: deepseek.RoleAssistant, Content: "answer", ReasoningContent: "plan"},
 	}), false, 0, "")

@@ -19,15 +19,9 @@ import (
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
-// Project is the M-layer handle for a single project.
-// Safe for concurrent reads; write methods must be externally serialised
-// (the agent loop provides this — see note on concurrent access below).
-//
-// The embedded sync.RWMutex guards entries and order against the async
-// memory_observe goroutine (ObserveEnqueue) racing with OnPrePrompt or
-// OnSessionStart (RunGC). Read paths (Index, Get, Entries) take RLock;
-// write paths (Add, Remove, TouchRecall, TouchInjections, RunGC) take
-// Lock.
+// Project is the M-layer handle for one project. Safe for concurrent reads;
+// write methods must be externally serialised. The RWMutex guards entries and
+// order against the async memory_observe goroutine.
 type Project struct {
 	mu sync.RWMutex
 
@@ -39,13 +33,8 @@ type Project struct {
 	entries map[string]Entry
 	order   []string // insertion order for deterministic iteration
 
-	// readOnly marks a handle produced by LoadReadOnly (or
-	// loadProjectReadOnly). Every mutating method refuses and every
-	// bookkeeping write (recall touch, injection touch, GC) becomes a
-	// no-op, so `seek --memory=ro` can inject L+M into the prompt
-	// without a single byte landing on disk (judge-engine PRD §2.2
-	// 缺口②, card c_4rp2py). Default false — LoadOrCreate keeps the
-	// historical read-write handle.
+	// On a readOnly handle mutating methods refuse and bookkeeping writes are
+	// no-ops, so `--memory=ro` never writes to disk.
 	readOnly bool
 }
 
@@ -59,18 +48,8 @@ var ErrReadOnly = errors.New("memory: project opened read-only")
 // instead of printing a spurious "failed to update" warning.
 func (p *Project) ReadOnly() bool { return p.readOnly }
 
-// LoadOrCreate returns the Project for cwd. Resolution order matches
-// PRD §4:
-//
-//  1. If <abs(cwd)>/.seek/project-id exists, read its hash — this is
-//     how a moved project recovers its M.
-//  2. Otherwise compute sha256(abs(cwd))[:16].
-//
-// Side effects: creates ~/.seek/projects/<id>/ on first visit, writes
-// (or updates) manifest.json with LastSeen = now, and best-effort drops
-// <cwd>/.seek/project-id so the project can be found again after a
-// directory move. A read-only filesystem at cwd is tolerated — the
-// pointer is recovery, not correctness.
+// .seek/project-id, when present, wins over the path hash: that is how a moved
+// project recovers its M. A read-only cwd is tolerated.
 func LoadOrCreate(cwd string) (*Project, error) {
 	abs, err := filepath.Abs(cwd)
 	if err != nil {
@@ -145,14 +124,8 @@ func LoadOrCreate(cwd string) (*Project, error) {
 	return p, nil
 }
 
-// LoadReadOnly returns the Project for cwd WITHOUT creating or modifying
-// anything on disk. It finds the project by resolving the project ID from
-// the absolute path of cwd, then checks whether the project directory
-// exists under ~/.seek/projects/<id>/. If it doesn't exist (first visit,
-// never had memory), returns (nil, nil) — this is NOT an error.
-//
-// Use this for read-only commands (list, show, search) where accidentally
-// creating an empty project directory would be a side effect.
+// Creates nothing; returns (nil, nil), not an error, when the project has no
+// memory yet.
 func LoadReadOnly(cwd string) (*Project, error) {
 	abs, err := filepath.Abs(cwd)
 	if err != nil {
@@ -180,16 +153,8 @@ func LoadReadOnly(cwd string) (*Project, error) {
 	return loadProjectReadOnly(dir)
 }
 
-// OpenReadOnly is the session-lane read-only handle: it loads the
-// project exactly like LoadReadOnly (no directory creation, no
-// manifest bump, no pointer write) AND marks the handle so every
-// mutating method refuses. This is what `--memory=ro` opens — the
-// prompt gets L+M, the model gets memory_recall, and nothing on disk
-// changes (judge-engine PRD §2.2 缺口②, card c_4rp2py).
-//
-// Distinct from LoadReadOnly on purpose: the `seek memory` CLI uses
-// LoadReadOnly for its read verbs and then writes through the same
-// handle for `archive`, so that constructor must stay mutable.
+// Like LoadReadOnly but marks the handle immutable. Kept separate because
+// `seek memory archive` writes through a LoadReadOnly handle.
 func OpenReadOnly(cwd string) (*Project, error) {
 	p, err := LoadReadOnly(cwd)
 	if err != nil || p == nil {
@@ -234,12 +199,9 @@ var Warnf = func(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, format+"\n", args...)
 }
 
-// loadManifestRecover is LoadOrCreate's manifest read. An unparseable
-// manifest.json (seen in the wild: a concurrent fixed-.tmp write left
-// an extra trailing "}") must neither fail the load — that silently
-// disables memory for the project on every start — nor be discarded:
-// the bytes are kept beside it (quarantine), the leading JSON object is
-// salvaged when it decodes, and LoadOrCreate rewrites a clean manifest.
+// An unparseable manifest must neither fail the load (which silently disables
+// memory) nor be discarded: it is quarantined, salvaged if possible, and
+// rewritten.
 func (p *Project) loadManifestRecover() error {
 	path := filepath.Join(p.Dir, "manifest.json")
 	data, err := atomicfile.ReadFile(path)
@@ -266,12 +228,8 @@ func (p *Project) loadManifestRecover() error {
 	return nil
 }
 
-// quarantine copies data beside path as <path>.corrupt-<sha256[:12]>
-// and returns that path. Content-addressed on purpose: every process
-// that hits the same corrupt file (153 `seek acp` starts in one dir)
-// writes the same name with identical bytes, so repeated starts keep
-// one copy rather than one per start, and two racing processes never
-// overwrite a different original.
+// Content-addressed so repeated starts keep one copy and racing processes
+// never overwrite a different original.
 func quarantine(path string, data []byte) (string, error) {
 	sum := sha256.Sum256(data)
 	dst := path + ".corrupt-" + hex.EncodeToString(sum[:6])
@@ -293,15 +251,9 @@ func (p *Project) writeManifest() error {
 	return atomicWrite(filepath.Join(p.Dir, "manifest.json"), data)
 }
 
-// loadEntries reads memory.jsonl line-by-line with bufio.Scanner so a
-// single corrupt line doesn't poison the rest of the file. Empty lines
-// are skipped; unparseable lines and entries with no Name are dropped
-// and counted — the caller decides whether to keep a copy (raw is the
-// file's bytes as read).
-//
-// We deliberately avoid json.Decoder here: Decoder's internal state
-// across line boundaries makes single-line recovery ambiguous, and the
-// pitfall log already warns about it.
+// Not json.Decoder: its state across line boundaries makes single-line
+// recovery ambiguous. raw is the file's bytes so the caller can keep a copy
+// when lines were dropped.
 func (p *Project) loadEntries() (raw []byte, dropped int, err error) {
 	raw, err = atomicfile.ReadFile(filepath.Join(p.Dir, "memory.jsonl"))
 	if err != nil {
@@ -365,10 +317,6 @@ func (p *Project) Save() error {
 	return p.writeEntries()
 }
 
-// Add inserts (or replaces) an entry by Name. SchemaVersion is forced
-// to current; CreatedAt and LastRecalledAt are set if zero; UpdatedAt
-// is always bumped to now. The on-disk file is rewritten before Add
-// returns — callers don't need to remember to Save.
 func (p *Project) Add(e Entry) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -473,10 +421,6 @@ func (p *Project) Archive(name, reason string) error {
 	return p.writeEntries()
 }
 
-// Amend appends new content to an existing entry's rationale. The
-// appended text is separated with a horizontal rule and timestamp.
-// UpdatedAt and LastRecalledAt are bumped to now. Returns ErrNotFound
-// when name doesn't exist.
 func (p *Project) Amend(name, appendContent string, now time.Time) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -502,10 +446,7 @@ func (p *Project) Amend(name, appendContent string, now time.Time) error {
 	return p.writeEntries()
 }
 
-// TouchRecall increments recall_count and updates last_recalled_at,
-// then persists. Returns ErrNotFound for missing names so callers can
-// distinguish a typo from a successful no-op (Add/Remove are idempotent
-// because there's a single sensible behaviour; TouchRecall isn't).
+// Returns ErrNotFound for missing names, unlike the idempotent Add/Remove.
 func (p *Project) TouchRecall(name string, t time.Time) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -531,21 +472,9 @@ func (p *Project) TouchRecall(name string, t time.Time) error {
 	return p.writeEntries()
 }
 
-// TouchInjections refreshes last_injected_at for the named entries in
-// one lock + one write (active-memory first slice: the M-index snapshot
-// injection counts as effective use, so continuously-injected entries
-// don't decay to stale — docs/prd/archive/feature-active-memory.md §1.1).
-//
-// Missing names are silently skipped rather than erroring: the caller
-// passes the name set it computed moments ago from Entries(), and a
-// concurrent Remove can only shrink that set — failing the whole batch
-// over a lost race would drop the freshness signal for every other
-// entry. This differs from TouchRecall's ErrNotFound contract because
-// TouchRecall serves a model-issued explicit call (a typo is signal
-// there), while TouchInjections is an internal system bookkeeping pass.
-//
-// A no-op batch (no names resolved) does NOT rewrite memory.jsonl —
-// same disk-I/O-proportional-to-change discipline as RunGC.
+// Missing names are skipped, not errors: losing a race with Remove must not
+// drop the freshness signal for the rest. A no-op batch does not rewrite the
+// file.
 func (p *Project) TouchInjections(names []string, t time.Time) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -585,11 +514,8 @@ func (p *Project) Index() []IndexEntry {
 	return out
 }
 
-// Entries returns all entries (stale included) in insertion order.
-// Each entry's Tags slice is defensively copied so callers cannot
-// mutate the project's internal state via slice aliasing.
-// Used by /distill and GC; callers that want the injection-ready list
-// should call Index() instead.
+// Tags are copied so callers cannot mutate internal state through slice
+// aliasing.
 func (p *Project) Entries() []Entry {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -606,15 +532,7 @@ func (p *Project) Entries() []Entry {
 	return out
 }
 
-// ListProjects walks ~/.seek/projects/ and returns a read-only handle
-// for every subdirectory that contains a valid manifest.json. Unlike
-// LoadOrCreate this has NO side effects — no manifest LastSeen bump,
-// no .seek/project-id pointer write — so it's safe for `seek -dream`
-// to scan without disturbing the M-layer state.
-//
-// Subdirs without a parseable manifest are silently skipped (could be
-// half-written, foreign tool, or an in-progress migration). The
-// returned slice is sorted by ProjectID for deterministic iteration.
+// Has no side effects, so `seek -dream` can scan without disturbing state.
 func ListProjects() ([]*Project, error) {
 	root, err := paths.Projects()
 	if err != nil {
@@ -646,19 +564,11 @@ func ListProjects() ([]*Project, error) {
 	return out, nil
 }
 
-// archiveFileName is the file holding entries that have been deeply
-// stale long enough to retire from the active set (PRD §6). The active
-// set lives in memory.jsonl; archived.jsonl is grep-only by design —
-// no tool path reads it back into Project.
+// archived.jsonl is never read back into the active set.
 const archiveFileName = "archived.jsonl"
 
-// appendArchive writes one Entry to <Dir>/archived.jsonl as a new
-// JSONL record. Append-mode rather than the full atomic-rewrite path
-// used by memory.jsonl: archived entries are write-once, and the
-// failure modes are different — partial write here means a duplicate
-// archive line on the next GC, which is harmless (archived.jsonl is
-// not authoritative for anything; memory.jsonl is the source of truth
-// for what's "active").
+// Appended rather than atomically rewritten: a partial write only risks a
+// duplicate line, and archived.jsonl is not authoritative.
 func (p *Project) appendArchive(e Entry) error {
 	if err := os.MkdirAll(p.Dir, 0o755); err != nil {
 		return err
@@ -674,12 +584,6 @@ func (p *Project) appendArchive(e Entry) error {
 	return enc.Encode(&e)
 }
 
-// LoadArchived reads <Dir>/archived.jsonl for inspection / debugging.
-// Returns nil when the file doesn't exist (no entries have ever been
-// archived in this project). Per PRD §6 the active surface NEVER
-// reaches archived entries — this exposes the data for grep-like
-// tooling only; production code paths (Index, Get, Entries) keep
-// ignoring them.
 func (p *Project) LoadArchived() ([]Entry, error) {
 	f, err := os.Open(filepath.Join(p.Dir, archiveFileName))
 	if err != nil {
@@ -708,12 +612,8 @@ func (p *Project) LoadArchived() ([]Entry, error) {
 	return out, scanner.Err()
 }
 
-// loadProjectReadOnly reads a project's manifest + entries from disk
-// without creating or modifying anything. Used by ListProjects.
-// Returns os.ErrNotExist when the manifest is missing — callers
-// (currently just ListProjects) skip those. An unparseable manifest is
-// salvaged in memory only (read-only means no quarantine write); the
-// next LoadOrCreate keeps a copy and rewrites it.
+// Read-only: a corrupt manifest is salvaged in memory only, with no quarantine
+// write. A missing manifest returns os.ErrNotExist.
 func loadProjectReadOnly(dir string) (*Project, error) {
 	p := &Project{Dir: dir, entries: map[string]Entry{}}
 	if err := p.loadManifest(); err != nil {

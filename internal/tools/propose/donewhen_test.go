@@ -9,13 +9,6 @@ import (
 	auser "github.com/whyiyhw/seek/internal/askuser"
 )
 
-// done_when / reviewed_by landed as the "plan is closeable" gate.
-// These tests lock the three things that make it a gate rather than a
-// suggestion: the field is REQUIRED, the caps are enforced with
-// recovery-shaped errors, and the approved result hands the
-// assertions back to the model (the whole point is that they stay in
-// working attention during execution).
-
 func TestExecute_RejectsMissingDoneWhen(t *testing.T) {
 	policy := newPolicyReturning(auser.Answer{ChosenIDs: []string{"approve"}})
 
@@ -121,8 +114,6 @@ func TestExecute_AcceptsMinimalDoneWhen(t *testing.T) {
 	}
 }
 
-// --- gate placement: the approved result must echo done_when ---------
-
 func TestApproveResult_EchoesDoneWhenAndReviewedBy(t *testing.T) {
 	policy := newPolicyReturning(auser.Answer{ChosenIDs: []string{"approve"}})
 	raw := json.RawMessage(`{
@@ -167,8 +158,6 @@ func TestApproveResult_OmitsReviewedByWhenAbsent(t *testing.T) {
 	}
 }
 
-// --- picker header --------------------------------------------------
-
 func TestQuestion_IncludesDoneWhenBeforeSteps(t *testing.T) {
 	var captured auser.Question
 	p := auser.New(auser.ModeAsk)
@@ -193,8 +182,6 @@ func TestQuestion_IncludesDoneWhenBeforeSteps(t *testing.T) {
 		t.Errorf("picker header must show the assertion text, got: %s", hdr)
 	}
 }
-
-// --- CompletionReceiver sibling interface ---------------------------
 
 type completionSink struct {
 	recordingSink
@@ -228,10 +215,6 @@ func TestCompletion_ReceiverFiresBeforePicker(t *testing.T) {
 }
 
 func TestCompletion_SinkWithoutInterfaceStillWorks(t *testing.T) {
-	// recordingSink implements Sink only — the sibling interface must
-	// stay optional, exactly like ContextReceiver / ArtifactReporter.
-	// This is the compile-time + runtime guarantee that adding
-	// done_when didn't widen the existing contract.
 	policy := newPolicyReturning(auser.Answer{ChosenIDs: []string{"approve"}})
 	sink := &recordingSink{}
 	if _, err := New(policy, sink).Execute(context.Background(), json.RawMessage(validArgs)); err != nil {

@@ -56,11 +56,8 @@ type anthropicRequest struct {
 	System    string             `json:"system,omitempty"`
 	Messages  []anthropicMessage `json:"messages"`
 	Tools     []anthropicTool    `json:"tools,omitempty"`
-	// Temperature is a pointer so absent (nil) omits the key entirely —
-	// text-only requests keep their pre-knob bytes (prefix-cache
-	// contract). Anthropic's documented range is 0..1; a wider value is
-	// forwarded verbatim and answered by the API's own 400 rather than
-	// silently clamped here.
+	// A pointer so nil omits the key (prefix cache); values above Anthropic's
+	// 0..1 are forwarded for the API to reject.
 	Temperature *float64 `json:"temperature,omitempty"`
 	Stream      bool     `json:"stream"`
 }
@@ -107,7 +104,6 @@ type anthropicTool struct {
 //     top-level system field (Anthropic does not accept system in messages[]).
 //   - Consecutive tool-result messages are grouped into a single user message
 //     with a []contentBlock payload (Anthropic requirement).
-//   - Assistant messages with tool calls become content-block arrays.
 func buildRequest(req llm.ChatRequest) anthropicRequest {
 	ar := anthropicRequest{
 		Model:     req.Model,
@@ -181,10 +177,9 @@ func buildRequest(req llm.ChatRequest) anthropicRequest {
 			continue
 		}
 
-		// Plain user or assistant message. Images and documents — user-only
-		// by contract — turn the content into a block array: text first,
-		// then one base64 image block per image, then one document block
-		// per file.
+		// Images and documents — user-only by contract — turn the content into
+		// a block array: text first, then one base64 image block per image,
+		// then one document block per file.
 		if len(m.Images) > 0 || len(m.Files) > 0 {
 			var blocks []contentBlock
 			if m.Content != "" {
@@ -225,11 +220,7 @@ func buildRequest(req llm.ChatRequest) anthropicRequest {
 	return ar
 }
 
-// imageBlock renders one user attachment as an Anthropic image block.
-// Anthropic takes base64 bytes plus a media_type, so the data: URL the
-// caller supplies is split; URLs that aren't base64 data URLs (an
-// https link, a malformed string) are skipped — the same never-error
-// posture as the rest of the attachment plumbing.
+// URLs that aren't base64 data: URLs are skipped, never fatal.
 func imageBlock(url string) (contentBlock, bool) {
 	src, ok := base64Source(url)
 	if !ok {
@@ -238,11 +229,7 @@ func imageBlock(url string) (contentBlock, bool) {
 	return contentBlock{Type: "image", Source: src}, true
 }
 
-// documentBlock renders one user document attachment as an Anthropic
-// document block — the PDF shape from the PDF-support guide:
-// {"type":"document","source":{"type":"base64","media_type":
-// "application/pdf","data":"…"}}. The base64 source accepts
-// application/pdf only (the API 400s other media types), so anything
+// Anthropic's base64 document source accepts application/pdf only; anything
 // else is skipped, never fatal.
 func documentBlock(f llm.File) (contentBlock, bool) {
 	src, ok := base64Source(f.URL)
@@ -275,10 +262,6 @@ func base64Source(url string) (*imageSource, bool) {
 	}
 	return &imageSource{Type: "base64", MediaType: mediaType, Data: data}, true
 }
-
-// ---------------------------------------------------------------------------
-// SSE parsing types
-// ---------------------------------------------------------------------------
 
 type sseEvent struct {
 	Type string `json:"type"`
@@ -319,10 +302,6 @@ type toolState struct {
 	name string
 	args strings.Builder
 }
-
-// ---------------------------------------------------------------------------
-// ChatStream
-// ---------------------------------------------------------------------------
 
 // ChatStream implements llm.Provider. It opens an SSE stream, parses events,
 // and forwards them to the returned channel. The channel is always closed,

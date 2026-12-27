@@ -1,46 +1,6 @@
-// ShellRunner is the user-configurable shell-hook implementation of
-// the Registry interfaces (PRD v3 pillar B / feature-shell-hooks).
-//
-// It implements PreToolUseHook + the nine observer interfaces in one
-// struct so a single Registry.Register call wires everything. Per PRD
-// §3.2:
-//
-//   - pre_tool   → PreToolUseHook (exit code ≠ 0 = deny, stdout = reason)
-//   - post_tool  → PostToolUseObserver (no return value; result logged)
-//   - pre_prompt → PreTurnObserver (deliberately NOT PrePromptHook —
-//     PRD §2.1 + §3.2 forbid shell stdout from entering the prompt
-//     byte sequence)
-//   - session_start → SessionStartObserver
-//   - session_end   → SessionEndObserver
-//
-// The ONE authorized exception to the stdout rule is pre_prompt_inject
-// (M-O3.2 / feature-hooks-injection §4.5): stdout of an explicitly
-// opted-in hook may enter the prompt as a <context type="hook"> Prepend
-// message. That face lives in shell_inject.go as a SEPARATE
-// InjectRunner type rather than a method on ShellRunner, purely so the
-// wiring can register it AFTER the in-process PrePrompt hooks (memory
-// snapshot, background notices) while ShellRunner itself stays
-// registered early for the pre_tool deny gate — the PRD's
-// "in-process hooks 之后" ordering without disturbing the deny chain.
-//
-// P3 observer-only events (feature-orchestration §6 D15 /
-// feature-hooks-injection §3.3) — same observer semantics as above,
-// timeout / non-zero exit only audit + status:
-//
-//   - subagent_start / subagent_stop → Subagent{Start,Stop}Observer
-//   - stop        → StopObserver (once per Prompt(), vs PostTurn's
-//     per-model-turn granularity)
-//   - pre_compact → PreCompactObserver
-//   - notification → NotificationObserver
-//
-// The deny surface does NOT grow: pre_tool stays the only event whose
-// outcome can veto anything (feature-hooks-injection §5.3).
-//
-// Note: ShellRunner deliberately lives in package hooks (not
-// internal/hooksconfig) because it implements the Registry interfaces
-// defined here. The CONFIG loading (toml parse, sha256, trust, audit
-// log) lives in internal/hooksconfig — this file only consumes
-// hooksconfig.Config and runs commands.
+// ShellRunner runs user-configured shell hooks. pre_prompt is a
+// PreTurnObserver, not a PrePromptHook: shell stdout must not enter the prompt
+// (except pre_prompt_inject, shell_inject.go).
 package hooks
 
 import (
@@ -73,23 +33,8 @@ const (
 	truncationMarker = " [truncated]"
 )
 
-// ShellRunner ties a hooksconfig.Config to the Registry interfaces.
-// It is the only file in the codebase that calls `exec.CommandContext(
-// "bash", "-c", ...)` for hooks.
-//
-// The runner is stateless across calls except for:
-//
-//   - cfg: the merged hook config snapshot, set at construction time.
-//     ShellRunner is NOT hot-reloadable on purpose — a config change
-//     ought to be visible at startup so users see startup warnings
-//     for any newly-broken hook, and so cache-relevant decisions
-//     (which hooks were active for this turn) are stable.
-//
-//   - sessionID / projectID / projectPath / version: stamped at
-//     SessionStart for use in environment variables.
-//
-//   - audit log: a thread-safe AuditLog handle used by every dispatch
-//     path. Nil-safe — when nil the audit writes are no-ops.
+// ShellRunner is deliberately not hot-reloadable: config warnings show at
+// startup and the set of active hooks stays stable.
 type ShellRunner struct {
 	cfg   hooksconfig.Config
 	audit *hooksconfig.AuditLog
@@ -117,7 +62,6 @@ func WithAuditLog(a *hooksconfig.AuditLog) Option {
 	return func(r *ShellRunner) { r.audit = a }
 }
 
-// WithVersion stamps the SEEK_VERSION env var. Optional.
 func WithVersion(v string) Option {
 	return func(r *ShellRunner) { r.version = v }
 }
@@ -173,23 +117,9 @@ func (r *ShellRunner) HasHooks() bool {
 // the CLI reads the same merged view the runner dispatches against.
 func (r *ShellRunner) Config() hooksconfig.Config { return r.cfg }
 
-// ---- env var building ----
-
-// baseEnv builds the hook process environment.
-//
-// Deliberately NOT scrubbed through internal/childenv, unlike the bash
-// tool / MCP / LSP spawn paths. Those run code seek does not control —
-// model-chosen commands and third-party binaries. A hook command is the
-// USER's own shell snippet from their own settings file: same trust
-// level as their .bashrc, and the whole point of a hook is often to
-// reach a credentialed service (post to a webhook, call gh, hit an
-// internal API). Scrubbing here would break that with no attacker
-// removed from the picture — the person who wrote the hook already has
-// the environment.
-//
-// If this ever changes, it needs a passthrough channel first (the bash
-// tool has config.BashEnvPassthrough); silently withholding variables
-// from user-authored hooks is a worse failure than the leak it prevents.
+// Deliberately not scrubbed through internal/childenv: hooks are the user's
+// own shell snippets, often needing credentials, so scrubbing would break them
+// without removing any attacker.
 func (r *ShellRunner) baseEnv(event string) []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -232,32 +162,15 @@ func truncatedResult(result string) string {
 	return result[:resultBudget] + truncationMarker
 }
 
-// ---- dispatch helpers ----
-
-// runHook is the single point that shells out. It applies the per-hook
-// timeout, captures stdout (used as deny reason for pre_tool), and
-// writes the audit row. Returns (stdout, exitCode, timedOut).
-//
-// sid carries the subagent_sid audit field — empty for every event
-// except subagent_start / subagent_stop.
-//
-// Callers MUST short-circuit on h.SkipReason before reaching here —
-// the responsibility lives at each event entry point because the
-// "what does skip mean for THIS event" decision differs (pre_tool
-// skips silently, observer paths log it). Reaching this function with
-// SkipReason set is a programming error; we still defend-in-depth by
-// auditing and returning a benign code.
+// Callers must short-circuit on h.SkipReason before calling: what a skip means
+// differs per event.
 func (r *ShellRunner) runHook(ctx context.Context, h hooksconfig.Hook, tool, sid string, env []string) (string, int, bool) {
 	stdout, entry, timedOut := r.execHook(ctx, h, tool, sid, env)
 	r.writeAudit(entry)
 	return stdout, entry.ExitCode, timedOut
 }
 
-// execHook is the exec + audit-row-building half of runHook, split so
-// the pre_prompt_inject face can annotate its row (injected byte
-// count, truncation reason — feature-hooks-injection §4.5) between the
-// run and the audit write. Returns (stdout, auditEntry, timedOut); the
-// caller owns writing the entry.
+// execHook leaves writing the audit entry to the caller.
 func (r *ShellRunner) execHook(ctx context.Context, h hooksconfig.Hook, tool, sid string, env []string) (string, hooksconfig.AuditEntry, bool) {
 	if h.SkipReason != "" {
 		return "", hooksconfig.AuditEntry{
@@ -319,26 +232,16 @@ func (r *ShellRunner) writeAudit(e hooksconfig.AuditEntry) {
 	_ = r.audit.Append(e)
 }
 
-// ---- PreToolUseHook ----
-
-// OnPreToolUse runs every matching pre_tool hook in declaration order.
-// First non-zero exit OR timeout short-circuits with Deny set to a
-// pasted-together explanation (PRD §3.2). Hooks that don't match the
-// tool name are skipped. Errors that aren't "bash returned non-zero"
-// — i.e., exec failures like bash missing — surface as deny too with
-// a reason indicating the exec failure (defensive: a broken bash on
-// PATH shouldn't silently let traffic through past a hook the user
-// believes is gating).
+// A timeout or exec failure (e.g. bash missing) also denies: a broken bash
+// must not silently let traffic past a hook the user believes is gating.
 func (r *ShellRunner) OnPreToolUse(ctx context.Context, in PreToolUseIn) (PreToolUseOut, error) {
 	for _, h := range r.cfg.PreTool {
 		if !h.MatchTool(in.Name) {
 			continue
 		}
 		if h.SkipReason != "" {
-			// Static-check failed at startup. PRD §3.4: failed hooks
-			// are skipped, not converted to deny — the user's startup
-			// banner already warned them. Record an audit row noting
-			// the skip and move on (next hook still runs).
+			// A hook that failed the static check is skipped, not converted to
+			// deny.
 			r.writeAudit(hooksconfig.AuditEntry{
 				Event:    hooksconfig.EventPreTool,
 				Hook:     h.Name,
@@ -369,13 +272,8 @@ func (r *ShellRunner) OnPreToolUse(ctx context.Context, in PreToolUseIn) (PreToo
 	return PreToolUseOut{}, nil
 }
 
-// ---- PostToolUseObserver ----
-
-// OnPostToolUse runs every matching post_tool hook. Observer-only:
-// stdout / exit code go to the audit log, NEVER into the prompt
-// history (PRD §2.1 hard rule). Failure here is silent by design —
-// post_tool is the "tell something about what happened" event, not a
-// gate.
+// Observer-only: stdout / exit code go to the audit log, never into the prompt
+// history.
 func (r *ShellRunner) OnPostToolUse(ctx context.Context, ev PostToolUseEvent) {
 	for _, h := range r.cfg.PostTool {
 		if !h.MatchTool(ev.Name) {
@@ -396,16 +294,12 @@ func (r *ShellRunner) OnPostToolUse(ctx context.Context, ev PostToolUseEvent) {
 	}
 }
 
-// ---- PreTurnObserver (pre_prompt) ----
-
 // OnPreTurn fires before the model sees a new user turn. Deliberately
 // observer-only — see file-level comment. Hook stdout never reaches
 // the prompt because there's no plumbing in PreTurnObserver for it.
 func (r *ShellRunner) OnPreTurn(ctx context.Context, ev PreTurnEvent) {
 	r.runObserverHooks(ctx, r.cfg.PrePrompt, hooksconfig.EventPrePrompt, "", nil)
 }
-
-// ---- SessionStartObserver ----
 
 // OnSessionStart stamps runtime metadata onto the runner so future
 // hook dispatches see SEEK_SESSION_ID etc., then runs session_start
@@ -420,8 +314,6 @@ func (r *ShellRunner) OnSessionStart(ctx context.Context, ev SessionStartEvent) 
 	r.runObserverHooks(ctx, r.cfg.SessionStart, hooksconfig.EventSessionStart, "", nil)
 }
 
-// ---- SessionEndObserver ----
-
 // OnSessionEnd runs the session_end hooks then closes the audit log.
 // Per PRD §3.4 we run synchronously (so the audit write happens
 // before process exit). Audit close is best-effort.
@@ -429,11 +321,6 @@ func (r *ShellRunner) OnSessionEnd(ctx context.Context, ev SessionEndEvent) {
 	r.runObserverHooks(ctx, r.cfg.SessionEnd, hooksconfig.EventSessionEnd, "", nil)
 }
 
-// ---- P3 observer events (orchestration §6 D15) ----
-
-// OnSubagentStart runs subagent_start hooks. Env carries
-// SEEK_SUBAGENT_SID / SEEK_SUBAGENT_TYPE / SEEK_SUBAGENT_DESC
-// (feature-hooks-injection §3.3).
 func (r *ShellRunner) OnSubagentStart(ctx context.Context, ev SubagentStartEvent) {
 	r.runObserverHooks(ctx, r.cfg.SubagentStart, hooksconfig.EventSubagentStart, ev.SID, []string{
 		envPrefix + "SUBAGENT_SID=" + ev.SID,
@@ -442,10 +329,6 @@ func (r *ShellRunner) OnSubagentStart(ctx context.Context, ev SubagentStartEvent
 	})
 }
 
-// OnSubagentStop runs subagent_stop hooks. Env adds
-// SEEK_SUBAGENT_STATUS / SEEK_SUBAGENT_TURNS / SEEK_SUBAGENT_TOKENS on
-// top of the subagent_start set. The audit row's subagent_sid field is
-// populated for both subagent events.
 func (r *ShellRunner) OnSubagentStop(ctx context.Context, ev SubagentStopEvent) {
 	r.runObserverHooks(ctx, r.cfg.SubagentStop, hooksconfig.EventSubagentStop, ev.SID, []string{
 		envPrefix + "SUBAGENT_SID=" + ev.SID,
@@ -485,11 +368,6 @@ func (r *ShellRunner) OnNotification(ctx context.Context, ev NotificationEvent) 
 	})
 }
 
-// runObserverHooks is the shared loop for every observer-only event:
-// run each hook with the event's base env plus the event-specific
-// additions; timeout / non-zero exit only audit, never deny (pre_tool
-// is the sole deny point). sid threads the subagent_sid audit field —
-// "" outside the subagent events.
 func (r *ShellRunner) runObserverHooks(ctx context.Context, hs []hooksconfig.Hook, event, sid string, extraEnv []string) {
 	for _, h := range hs {
 		env := append(r.baseEnv(event), extraEnv...)
@@ -506,18 +384,9 @@ func (r *ShellRunner) Close() error {
 	return r.audit.Close()
 }
 
-// ---- default exec ----
-
-// defaultExec runs `bash -c <command>` with the given cwd / env and
-// returns (stdout, exitCode, error). exitCode follows POSIX
-// convention: 0 on success, 1..255 from the process, -1 when exec
-// itself failed (returned in err).
-//
-// Note: stderr is captured but discarded — only stdout becomes the
-// deny reason for pre_tool. Stderr lands in the audit "reason" field
-// only on exec failure. This matches the PRD's explicit contract
-// ("stdout 进 deny reason") and avoids accidentally surfacing a hook
-// author's noisy logging as the LLM-facing denial text.
+// defaultExec returns exitCode -1 when exec itself failed. stderr is discarded
+// on purpose, so a hook's noisy logging never becomes the LLM-facing denial
+// text.
 func defaultExec(ctx context.Context, command, cwd string, env []string) (string, int, error) {
 	cmd := exec.CommandContext(ctx, "bash", "-c", command)
 	cmd.Dir = cwd
@@ -538,7 +407,6 @@ func defaultExec(ctx context.Context, command, cwd string, env []string) (string
 	if ctx.Err() != nil {
 		return strings.TrimRight(stdoutBuf.String(), "\n"), -1, ctx.Err()
 	}
-	// ExitError carries an explicit exit code.
 	if ee, ok := err.(*exec.ExitError); ok {
 		return strings.TrimRight(stdoutBuf.String(), "\n"), ee.ExitCode(), nil
 	}
@@ -546,10 +414,8 @@ func defaultExec(ctx context.Context, command, cwd string, env []string) (string
 	return strings.TrimRight(stdoutBuf.String(), "\n"), -1, err
 }
 
-// limitedWriter caps the bytes captured from a hook so a
-// runaway-stdout hook can't blow process memory. Excess bytes are
-// silently dropped — by the time we hit the limit the user's hook is
-// already pathological.
+// limitedWriter silently drops excess bytes so a runaway-stdout hook can't
+// blow process memory.
 type limitedWriter struct {
 	w   io.Writer
 	max int

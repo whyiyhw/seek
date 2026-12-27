@@ -1,17 +1,5 @@
 package uitracecli
 
-// CLI tests. The load-bearing behaviours:
-//
-//  1. A missing trace file is a UX state ("no interactions recorded"),
-//     not an error and not an empty success that looks broken.
-//  2. --since filters by row timestamp and keeps rows it can't parse
-//     (dropping them would undercount silently).
-//  3. --rows prints newest-first; --limit keeps the NEWEST rows, which
-//     is what an operator tailing a live session wants.
-//  4. --json is stable enough for jq: it carries the path and either a
-//     summary or a rows array, never null.
-//  5. The summary's percentages don't divide by zero on an empty window.
-
 import (
 	"bytes"
 	"encoding/json"
@@ -204,11 +192,6 @@ func TestRun_JSONEmptyWindowHasEmptyArray(t *testing.T) {
 	}
 }
 
-// TestRun_CompactLineCarriesDuration: the folded compact line must report
-// the wait as well as the tokens. Two shapes are pinned: with durations
-// recorded it prints total+mean (a sum alone can't distinguish one 60s
-// stall from ten fast runs); with none recorded it falls back to the old
-// token-only wording so pre-existing trace files still read correctly.
 func TestRun_CompactLineCarriesDuration(t *testing.T) {
 	withTrace(t,
 		uitrace.Event{Event: uitrace.EventCompact, Tokens: 1000, DurMS: 5000},

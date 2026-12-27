@@ -12,30 +12,8 @@ import (
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
-// Soul is the parsed view of ~/.seek/soul.md (the L layer).
-//
-// For v1 only the section bodies are exposed — Stable goes into the
-// PrePromptHook injection, Pending is read by `seek -dream` to find
-// candidates due for promotion. The body of each section is opaque
-// markdown by design: the dream process writes structured bullets but
-// the model reads them as prose, so there's no value in re-parsing.
-//
-// Raw holds the full file contents so Save() round-trips bytes that
-// sit outside the recognised sections (intro text, comments,
-// hand-edited annotations).
-//
-// TODO(M8+): PRD v1 §4 specifies two L-layer constraints, both now
-// enforced:
-//
-//  1. ✅ Injection limit — handled by hook.go:OnPrePrompt via
-//     truncateSoulStable (tokens.go); keeps injected L ≤~500 tokens
-//     by dropping trailing bullet entries at deterministic boundaries.
-//
-//  2. ✅ Dream-time merging — MergeIntoL (merge.go)
-//     consolidates near-duplicate L candidates by word-level Jaccard
-//     similarity (≥0.55) and falls back to Levenshtein for CJK;
-//     sources are merged, why evidence extended, and the output is
-//     capped at maxPendingTokens (2000) via truncateSoulStable.
+// Raw holds the whole file so Save() round-trips bytes outside the recognised
+// sections.
 type Soul struct {
 	Path          string
 	SchemaVersion int
@@ -108,11 +86,8 @@ func parseSoulFrontmatter(front string, s *Soul) {
 	}
 }
 
-// extractSoulSection returns the trimmed body between a line that
-// HasPrefix(prefix) and the next line that HasPrefix("## "), or EOF.
-// HasPrefix matching lets the PRD's "## Stable（已确认 ≥3 次会话无反例）"
-// also match "## Stable" — the parenthetical caption is descriptive and
-// not part of the header identity.
+// HasPrefix so a captioned header such as "## Stable（已确认 ≥3 次会话无反例）
+// " matches "## Stable".
 func extractSoulSection(body, prefix string) string {
 	lines := strings.Split(body, "\n")
 	start, end := -1, len(lines)
@@ -132,10 +107,7 @@ func extractSoulSection(body, prefix string) string {
 	return strings.TrimSpace(strings.Join(lines[start:end], "\n"))
 }
 
-// Save writes Raw back to disk atomically. Path defaults to ~/.seek/soul.md
-// when zero. The caller is responsible for keeping Raw in sync with any
-// edits to the structured fields — for v1 only `seek -dream` writes,
-// and dream constructs a fresh Raw each time.
+// Writes Raw, so the caller must keep Raw in sync with the structured fields.
 func (s *Soul) Save() error {
 	path := s.Path
 	if path == "" {
@@ -148,18 +120,7 @@ func (s *Soul) Save() error {
 	return atomicWrite(path, []byte(s.Raw))
 }
 
-// SetSections regenerates Raw from the given Stable + Pending section
-// bodies, bumps SchemaVersion + UpdatedAt, and updates the parsed
-// fields to match. Used by `seek -dream` to land new L-pending
-// candidates without trashing existing Stable.
-//
-// NOTE: this is a full re-render — any markdown content the user
-// inserted outside the two recognised sections (intro paragraphs,
-// hand-typed notes between Stable and Pending, extra `##` headers)
-// is LOST. v1 makes this trade because the alternative — surgical
-// in-place section edits that preserve arbitrary surrounding markdown —
-// is significantly harder to get right, and the file format is
-// documented as auto-managed.
+// Full re-render: any content outside the Stable and Pending sections is lost.
 func (s *Soul) SetSections(stable, pending string) {
 	s.Stable = stable
 	s.Pending = pending
@@ -168,10 +129,8 @@ func (s *Soul) SetSections(stable, pending string) {
 	s.Raw = renderSoul(s.SchemaVersion, s.UpdatedAt, stable, pending)
 }
 
-// renderSoul builds the on-disk markdown layout. Section headers match
-// what parseSoul / extractSoulSection expect (HasPrefix on "## Stable"
-// / "## Pending") so round-tripping (parse → SetSections → save → parse)
-// is invariant.
+// Headers must match what parseSoul expects, so parse → save → parse is
+// invariant.
 func renderSoul(version int, updatedAt time.Time, stable, pending string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "---\nschema_version: %d\nupdated_at: %s\n---\n\n", version, updatedAt.Format(time.RFC3339))

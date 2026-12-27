@@ -8,17 +8,8 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// The palettes encode a HIERARCHY, not just a set of colours: body text
-// carries the message, Muted is everything that must step behind it
-// (plan rows, separators, unselected menu items, footer hints), and
-// Reasoning sits between the two. That hierarchy is a relationship
-// between contrast ratios, and it is invisible in the source — the
-// light palette shipped for months with Muted just one grey step off
-// body text (237 #3a3a3a against 235 #262626), which reads as a
-// perfectly sensible pair of constants in a diff and as a flat,
-// undifferentiated wall on screen. These tests measure the
-// relationship instead of pinning colour constants, so a future
-// re-tint is free to move every value as long as the roles still
+// These tests measure the relationship instead of pinning colour constants, so
+// a future re-tint is free to move every value as long as the roles still
 // order correctly.
 
 // relLuminance is WCAG 2.x relative luminance. c must be opaque;
@@ -42,10 +33,8 @@ func contrast(a, b color.Color) float64 {
 	return (hi + 0.05) / (lo + 0.05)
 }
 
-// minRecede is the floor on how much further from the ground body text
-// sits than Muted does. The dark palette measures 3.21x; requiring 3.0
-// leaves room to re-tint without letting the hierarchy flatten. The
-// broken light palette scored 1.33x.
+// The dark palette measures 3.21x; requiring 3.0 leaves room to re-tint
+// without letting the hierarchy flatten.
 const minRecede = 3.0
 
 func TestPalettes_MutedRecedesBehindBody(t *testing.T) {
@@ -56,15 +45,10 @@ func TestPalettes_MutedRecedesBehindBody(t *testing.T) {
 		name   string
 		pal    palette
 		ground color.Color
-		// mutedLighter is the DIRECTION the recede must take: away from
-		// body text, toward the ground. On a light ground Muted must be
-		// lighter than body; on a dark ground, darker. Note this is NOT
-		// what caught the shipped bug — 237 was a hair lighter than 235,
-		// i.e. technically the right side — the separation floor below
-		// is what caught that. This assertion guards the coarser
-		// failure a floor alone would miss: a re-tint that lands Muted
-		// on the far side of body text, where it would be both distant
-		// from the ground and wrong.
+		// On a light ground Muted must be lighter than body; on a dark ground,
+		// darker. This assertion guards the coarser failure a floor alone
+		// would miss: a re-tint that lands Muted on the far side of body text,
+		// where it would be both distant from the ground and wrong.
 		mutedLighter bool
 	}{
 		{"dark", darkPalette, black, false},
@@ -96,11 +80,6 @@ func TestPalettes_MutedRecedesBehindBody(t *testing.T) {
 	}
 }
 
-// The two themes should recede by comparable amounts — a viewer
-// switching themes should not find the chrome noticeably louder in one
-// of them. Both Muted values are tuned to ~3.4:1 against their own
-// ground; allow a generous band so a re-tint is not blocked by a
-// rounding difference.
 func TestPalettes_MutedComparableAcrossThemes(t *testing.T) {
 	darkMuted := contrast(darkPalette.Muted, lipgloss.Color("#000000"))
 	lightMuted := contrast(lightPalette.Muted, lipgloss.Color("#ffffff"))

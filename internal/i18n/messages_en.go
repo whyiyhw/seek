@@ -1,13 +1,6 @@
 package i18n
 
-// messagesEn is the source-language catalogue. Every key used anywhere
-// in the codebase MUST have an entry here; TestCatalogueParity fails
-// the build-side check if a translation catalogue drifts from this key
-// set. English text lives here (not inline at call sites) so the
-// English rendering itself is diffable against the translations.
-//
-// Keys are namespaced "<surface>.<element>": view.* for render-layer
-// prose, cmd.* for slash-command feedback, lang.* for /lang itself.
+// Keys are namespaced "<surface>.<element>".
 var messagesEn = map[string]string{
 	// view.go — pre-sizing hint, provider banner, streaming label,
 	// queue hint.

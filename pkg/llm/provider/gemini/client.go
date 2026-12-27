@@ -35,10 +35,6 @@ func newWithBase(apiKey, baseURL string) *Client {
 // Name implements llm.Provider.
 func (c *Client) Name() string { return "Gemini" }
 
-// ---------------------------------------------------------------------------
-// Wire types – request
-// ---------------------------------------------------------------------------
-
 type geminiRequest struct {
 	Contents          []geminiContent  `json:"contents"`
 	Tools             []geminiToolList `json:"tools,omitempty"`
@@ -94,10 +90,6 @@ type geminiFuncDecl struct {
 	Parameters  json.RawMessage `json:"parameters,omitempty"`
 }
 
-// ---------------------------------------------------------------------------
-// Wire types – response
-// ---------------------------------------------------------------------------
-
 type geminiResponse struct {
 	Candidates    []geminiCandidate `json:"candidates"`
 	UsageMetadata *geminiUsage      `json:"usageMetadata,omitempty"`
@@ -112,10 +104,6 @@ type geminiUsage struct {
 	PromptTokenCount     int `json:"promptTokenCount"`
 	CandidatesTokenCount int `json:"candidatesTokenCount"`
 }
-
-// ---------------------------------------------------------------------------
-// ChatStream
-// ---------------------------------------------------------------------------
 
 // ChatStream implements llm.Provider. The returned channel is always closed.
 func (c *Client) ChatStream(ctx context.Context, req llm.ChatRequest) (<-chan llm.Event, error) {
@@ -193,12 +181,6 @@ func buildRequest(req llm.ChatRequest) ([]byte, error) {
 	return json.Marshal(gr)
 }
 
-// userParts converts a user message to Gemini parts: the text part
-// first, then one inlineData part per image attachment, then one per
-// document attachment (Gemini's shape for bytes carried inside the
-// request — document understanding reads inline application/pdf, per
-// the document-processing guide). A message with no attachments keeps
-// exactly the single text part it always had.
 func userParts(m llm.Message) []geminiPart {
 	if len(m.Images) == 0 && len(m.Files) == 0 {
 		return []geminiPart{{Text: m.Content}}
@@ -250,7 +232,6 @@ func inlineData(url string) (*geminiInlineData, bool) {
 	return &geminiInlineData{MimeType: mime, Data: data}, true
 }
 
-// assistantParts converts an assistant message (with optional tool calls) to Gemini parts.
 func assistantParts(m llm.Message) []geminiPart {
 	var parts []geminiPart
 	if m.Content != "" {
@@ -269,14 +250,8 @@ func assistantParts(m llm.Message) []geminiPart {
 	return parts
 }
 
-// parseStream reads an SSE body and sends Events to out until EOF or error.
-//
-// The trailing sc.Err() check is load-bearing (card c_koutux): without
-// it a mid-body transport break (an HTTP/2 stream reset, a dropped TLS
-// connection) is indistinguishable from a normal EOF, and the turn was
-// reported as a clean completion whose real error vanished. anthropic's
-// client has always checked it; the openai client had the same hole and
-// now does too.
+// The trailing sc.Err() check is load-bearing: without it a mid-body transport
+// break looks like a normal EOF.
 func parseStream(ctx context.Context, body io.Reader, out chan<- llm.Event) {
 	sc := bufio.NewScanner(body)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -330,12 +305,7 @@ func parseStream(ctx context.Context, body io.Reader, out chan<- llm.Event) {
 		}
 	}
 
-	// A read failure must not be laundered into a clean TurnDone. There
-	// is no error channel on the return path, so report it as an
-	// ErrorEvent — the same shape anthropic uses. Nothing about the
-	// partial answer is retried (gemini's client has no retry policy),
-	// but at least the failure is visible instead of looking like the
-	// model said nothing.
+	// A read failure must not be laundered into a clean TurnDone.
 	if err := sc.Err(); err != nil && ctx.Err() == nil {
 		out <- llm.ErrorEvent{Err: fmt.Errorf("gemini: stream read: %w", err)}
 		return

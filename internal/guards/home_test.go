@@ -6,11 +6,9 @@ import (
 	"testing"
 )
 
-// TestGuardHomeIsolation_RealTree is the gate itself: no test may reach a
-// home-rooted internal/paths helper without pinning SEEK_HOME, because
-// that is precisely how the "writes into the real ~/.seek" pitfall
-// travels (docs/pitfalls/testing/a-test-that-builds-a-project-asset-store-
-// writes-into-the-real-seek-home-unless-seek-home-is-set.md).
+// No test may reach a home-rooted internal/paths helper without pinning
+// SEEK_HOME
+// (docs/pitfalls/testing/a-test-that-builds-a-project-asset-store-writes-into-the-real-seek-home-unless-seek-home-is-set.md).
 func TestGuardHomeIsolation_RealTree(t *testing.T) {
 	root := repoRoot(t)
 	mod, err := ModulePath(root)
@@ -26,12 +24,8 @@ func TestGuardHomeIsolation_RealTree(t *testing.T) {
 			strings.Join(rep.Violations, "\n  "))
 	}
 
-	// Guard-of-the-guard: a clean result must not be a vacuous one. If the
-	// walk or import resolution breaks (module path drift, a renamed
-	// helper), every test silently stops matching and this guard reports
-	// green while checking nothing — the failure mode the ledger already
-	// recorded for CI ("a self-skipping test suite makes a missing secret
-	// look like a pass").
+	// Guard against a vacuous pass: if the walk or import resolution breaks,
+	// this guard would report green while checking nothing.
 	if rep.Reaching < 10 {
 		t.Errorf("only %d test functions reach a home-rooted helper — the guard's matcher looks broken (expect dozens across the repo)", rep.Reaching)
 	}
@@ -43,11 +37,6 @@ func TestGuardHomeIsolation_RealTree(t *testing.T) {
 	}
 }
 
-// homeFixture is a minimal module whose internal/paths package looks like
-// the real one (Home() reads SEEK_HOME, then falls back to the user home)
-// plus a battery of test shapes: isolated, bare, dot-imported, and one
-// that hides the leak behind a helper — the exact shape the pitfall
-// records ("the panic/leak surfaces from a helper, not the test").
 func homeFixture(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
@@ -237,11 +226,6 @@ func TestGuardHomeIsolation_FlagsLeaks(t *testing.T) {
 	}
 }
 
-// TestGuardHomeIsolation_AcceptsIsolatedShapes is the positive half:
-// a test that pins SEEK_HOME itself, one whose shared fixture does, and
-// one that pins via the unexported envHome identifier must all pass —
-// false positives here would push authors to add t.Setenv to tests that
-// already have isolation, or to stop using fixtures.
 func TestGuardHomeIsolation_AcceptsIsolatedShapes(t *testing.T) {
 	root := homeFixture(t)
 	rep, err := HomeIsolationCheck(root, "fixture.example/home")
@@ -290,11 +274,6 @@ func TestDotted(t *testing.T) { _, _ = dotted.Home() }
 	}
 }
 
-// TestGuardHomeIsolation_BareNameWithoutImportIsNotAReach guards the
-// opposite error: a test file that does NOT import internal/paths but calls
-// some same-named local function (Home, Sessions, …) must not be counted as
-// a home reach. Without this, a package with an unrelated `Home()` helper
-// would demand a spurious SEEK_HOME pin.
 func TestGuardHomeIsolation_BareNameWithoutImportIsNotAReach(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, map[string]string{

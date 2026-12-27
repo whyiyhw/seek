@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-// TestGuardSchemaShape_RealTree runs the guard over every tool package.
-// A Tool.Schema() that rebuilds its bytes per call is the shape that
-// collapses DeepSeek's prefix cache (PRD §4.8.1); the per-tool idempotency
-// tests only exist for tools someone remembered to write one for.
 func TestGuardSchemaShape_RealTree(t *testing.T) {
 	root := repoRoot(t)
 	viol, err := SchemaShapeViolations(root, []string{"internal/tools"})
@@ -105,10 +101,6 @@ func (Tool) Schema() json.RawMessage { return schemaBytes }
 	}
 }
 
-// TestGuardSchemaShape_AcceptsStructFieldReturn keeps the road open for
-// tools that copy a definition at construction time (mcptool.Bridge
-// returns b.def.InputSchema): reading a struct field is stable per
-// instance and must not be flagged.
 func TestGuardSchemaShape_AcceptsStructFieldReturn(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, map[string]string{

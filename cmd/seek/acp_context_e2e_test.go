@@ -1,11 +1,5 @@
 package main
 
-// Real-binary fixtures for the context-length select (acp_context.go) and
-// the OpenCode Go lane's effort opt-in: one `seek acp` child against an
-// httptest backend, SEEK_ACP_CONTEXT=300k as the host default and
-// auto-compact disabled (the meter is the surface under test here; the
-// trigger clamp is pinned in-process by acp_context_test.go).
-
 import (
 	"encoding/json"
 	"fmt"
@@ -106,10 +100,6 @@ func TestACPPaseoE2E_ContextLength(t *testing.T) {
 	}
 }
 
-// TestACPPaseoE2E_OpenCodeEffortWire: the OpenCode Go lane (the user's
-// Paseo default) serves the effort select and forwards it as
-// reasoning_effort. OPENCODE_BASE_URL points the compatible client at the
-// fake gateway (one endpoint for OAuth and API-key constructors).
 func TestACPPaseoE2E_OpenCodeEffortWire(t *testing.T) {
 	workDir := t.TempDir()
 	var mu sync.Mutex
@@ -201,7 +191,6 @@ func TestACPPaseoE2E_OpenCodeEffortWire(t *testing.T) {
 	}
 }
 
-// parseUsage extracts used/size from a usage_update frame.
 func parseUsage(t *testing.T, m map[string]json.RawMessage) (int, int) {
 	t.Helper()
 	var frame struct {

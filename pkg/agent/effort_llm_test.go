@@ -28,10 +28,6 @@ func (c *effortCapturingProvider) ChatStream(_ context.Context, req llm.ChatRequ
 	return ch, nil
 }
 
-// TestSecondTierLaneForwardsEffort: the agent's Effort rides
-// llm.ChatRequest.ReasoningEffort on the second-tier path (the OpenCode Go
-// lane's client opts into forwarding it; other adapters drop it). "" stays
-// "" so every lane that never sets an effort keeps its pre-knob bytes.
 func TestSecondTierLaneForwardsEffort(t *testing.T) {
 	for _, effort := range []string{"", "high", "max"} {
 		prov := &effortCapturingProvider{}

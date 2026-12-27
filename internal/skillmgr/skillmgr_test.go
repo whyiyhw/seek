@@ -9,10 +9,8 @@ import (
 	"github.com/whyiyhw/seek/internal/skill"
 )
 
-// writePackage drops a minimal valid directory-package skill at
-// <parent>/<dirname>/. The skill's frontmatter `name` is `frontName`,
-// independent of the directory name so we can verify name-resolution
-// rules (PRD v2 §5.1: --name > frontmatter.name > directory name).
+// The frontmatter name is independent of the directory name so name resolution
+// (--name > frontmatter > directory) can be tested.
 func writePackage(t *testing.T, parent, dirname, frontName, desc string) string {
 	t.Helper()
 	dir := filepath.Join(parent, dirname)
@@ -25,8 +23,6 @@ func writePackage(t *testing.T, parent, dirname, frontName, desc string) string 
 	}
 	return dir
 }
-
-// ---------- Source detection ----------
 
 func TestDetectSource_LocalPaths(t *testing.T) {
 	cases := []string{
@@ -82,8 +78,6 @@ func TestDetectSource_Git(t *testing.T) {
 	}
 }
 
-// ---------- Install: local ----------
-
 func TestInstall_Local_HappyPath(t *testing.T) {
 	srcParent := t.TempDir()
 	userDir := t.TempDir()
@@ -99,7 +93,6 @@ func TestInstall_Local_HappyPath(t *testing.T) {
 	if res.Name != "foo-skill" {
 		t.Errorf("Name = %q, want foo-skill (from frontmatter)", res.Name)
 	}
-	// Expected target: <userDir>/foo-skill/
 	want := filepath.Join(userDir, "foo-skill")
 	if res.Dir != want {
 		t.Errorf("Dir = %q, want %q", res.Dir, want)
@@ -234,7 +227,6 @@ func TestInstall_Project_SkipsSidecar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Lands in <projectDir>/.seek/skills/team-skill/, not user dir.
 	wantDir := filepath.Join(projectDir, ".seek", "skills", "team-skill")
 	if res.Dir != wantDir {
 		t.Errorf("Dir = %q, want %q", res.Dir, wantDir)
@@ -249,8 +241,6 @@ func TestInstall_Project_SkipsSidecar(t *testing.T) {
 		t.Errorf(".install.json was written for project install; should be skipped")
 	}
 }
-
-// ---------- Uninstall ----------
 
 func TestUninstall_HappyPath_Package(t *testing.T) {
 	srcParent := t.TempDir()
@@ -278,7 +268,6 @@ func TestUninstall_HappyPath_Package(t *testing.T) {
 
 func TestUninstall_HappyPath_SingleFile(t *testing.T) {
 	userDir := t.TempDir()
-	// Single-file skill: <userDir>/lone.md
 	content := "---\nname: lone\ndescription: x\n---\nbody\n"
 	if err := os.WriteFile(filepath.Join(userDir, "lone.md"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)

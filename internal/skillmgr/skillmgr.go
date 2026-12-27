@@ -1,20 +1,10 @@
-// Package skillmgr owns the lifecycle of on-disk skill packages —
-// install, uninstall, update, and the queries needed to back the
-// `seek skill ...` CLI subcommands (PRD v2 §5).
+// Package skillmgr owns the lifecycle of on-disk skill packages — install,
+// uninstall, update, and the queries needed to back the `seek skill ...` CLI
+// subcommands (PRD v2 §5).
 //
-// The loader in internal/skill is intentionally read-only; this
-// package is the only one that mutates the filesystem under
-// ~/.seek/skills/ (or <project>/.seek/skills/ for --project). Splitting
-// the two keeps the loader's cost model predictable — it's called once
-// at startup and never wakes up later — while letting management
-// commands be heavier without complicating the agent path.
-//
-// What this package does NOT own:
-//   - Parsing skill files — that's internal/skill.Parse.
-//   - Recording call statistics — that's internal/skillstats (M8.3).
-//   - CLI wiring — that's cmd/seek/skill.go (M8.4). This package
-//     exposes pure functions that take options and return results;
-//     the CLI translates flags into those.
+// The loader in internal/skill is intentionally read-only; this package is the
+// only one that mutates the filesystem under ~/.seek/skills/ (or
+// <project>/.seek/skills/ for --project).
 package skillmgr
 
 import (
@@ -68,12 +58,10 @@ type InstallOptions struct {
 	Name   string     // override; "" = use SKILL.md frontmatter name → fallback to dir name
 	Force  bool       // overwrite an existing skill of the same name
 
-	// Project=true installs into <ProjectDir>/.seek/skills/<name>/
-	// instead of <UserDir>/<name>/. ProjectDir defaults to cwd.
-	// Project installs deliberately skip writing .install.json
-	// (PRD v2 §4.2) — they are "team-shared via git" and shouldn't
-	// carry local install state. Trade-off: no `seek skill update`
-	// support for project skills.
+	// Project=true installs into <ProjectDir>/.seek/skills/<name>/ instead of
+	// <UserDir>/<name>/. ProjectDir defaults to cwd. Project installs
+	// deliberately skip writing .install.json (PRD v2 §4.2) — they are
+	// "team-shared via git" and shouldn't carry local install state.
 	Project    bool
 	ProjectDir string
 
@@ -106,16 +94,10 @@ type InstallResult struct {
 	Type SourceType
 }
 
-// StageResult is the output of Stage(). It carries everything Commit
-// needs to finish the install without re-fetching, plus the metadata
-// the model uses to decide whether to commit at all.
+// StageResult is the output of Stage().
 //
-// StagingDir lives under os.TempDir() with a "seek-skill-staging-"
-// prefix; the caller passes it back into Commit. The skill's body has
-// already been parsed and validated; Description and BodyPreview are
-// surfaced so the LLM has enough context to judge legitimacy without
-// re-reading from disk (though it can: the staging files are real
-// files at StagingDir).
+// StagingDir lives under os.TempDir() with a "seek-skill-staging-" prefix; the
+// caller passes it back into Commit.
 type StageResult struct {
 	Name        string     // resolved kebab-case name (frontmatter / override / dir)
 	Description string     // from frontmatter (single line)
@@ -152,14 +134,11 @@ type UninstallResult struct {
 	Path string // absolute path of what was deleted
 }
 
-// Install fetches and lays down a skill. Side effects are gated on
-// success: a failed fetch or validation leaves the target untouched.
+// Install fetches and lays down a skill. Side effects are gated on success: a
+// failed fetch or validation leaves the target untouched.
 //
-// Implementation is the Stage + Commit pair — kept as a single entry
-// point for the CLI path where the user has already opted in at the
-// shell. The interactive (tool-driven) path goes Stage → human
-// approval → Commit so the user sees the staged skill before it lands
-// on disk.
+// The interactive (tool-driven) path goes Stage → human approval → Commit so
+// the user sees the staged skill before it lands on disk.
 func Install(opts InstallOptions) (*InstallResult, error) {
 	stage, err := Stage(StageOptions{
 		Source:     opts.Source,
@@ -184,11 +163,8 @@ func Install(opts InstallOptions) (*InstallResult, error) {
 	return Commit(stage)
 }
 
-// StageOptions mirrors InstallOptions but is the input to Stage —
-// the half of the flow that fetches and validates. The two structs
-// stay in sync deliberately: the only thing CallSite-the-tool needs
-// that CallSite-the-CLI doesn't is the ability to pause between
-// these two phases for human approval.
+// StageOptions mirrors InstallOptions but is the input to Stage — the half of
+// the flow that fetches and validates.
 type StageOptions struct {
 	Source     string
 	Type       SourceType
@@ -203,18 +179,12 @@ type StageOptions struct {
 	Now        func() time.Time
 }
 
-// Stage fetches and validates a skill package without writing to the
-// user's skills directory. Output is a *StageResult that can be:
+// Stage fetches and validates a skill package without writing to the user's
+// skills directory.
 //
-//   - displayed to a human for approval (Source / Name / Description),
-//   - inspected by an LLM via the staged filesystem path (StagingDir),
-//   - handed back to Commit verbatim to finish the install.
-//
-// The staging directory lives under os.TempDir() with a
-// "seek-skill-staging-" prefix; callers SHOULD treat the path as
-// opaque and only re-feed it through Commit. The directory survives
-// until Commit consumes it (via rename — both callers then remove the
-// parent); a fetch that is never committed is left for the OS to clean.
+// The directory survives until Commit consumes it (via rename — both callers
+// then remove the parent); a fetch that is never committed is left for the OS
+// to clean.
 func Stage(opts StageOptions) (*StageResult, error) {
 	if opts.Source == "" {
 		return nil, errors.New("skillmgr: stage: Source is required")
@@ -364,11 +334,8 @@ func Commit(stage *StageResult) (*InstallResult, error) {
 	return &InstallResult{Name: stage.Name, Dir: target, Type: stage.Type}, nil
 }
 
-// installOptsFromStage converts a StageOptions back into the shape
-// the source-specific stagers (stageHTTPS / stageGit) expect. Keeping
-// the legacy InstallOptions input on those helpers avoids touching
-// the four files they live in for a refactor that doesn't change
-// behaviour.
+// installOptsFromStage converts a StageOptions back into the shape the
+// source-specific stagers (stageHTTPS / stageGit) expect.
 func installOptsFromStage(s StageOptions) InstallOptions {
 	return InstallOptions{
 		Source:     s.Source,
@@ -401,7 +368,6 @@ func validateStagingPath(p string) error {
 	if err != nil {
 		return fmt.Errorf("skillmgr: commit: resolve tempdir: %w", err)
 	}
-	// The staging dir is `<TempDir>/seek-skill-staging-XYZ/pkg`.
 	rel, err := filepath.Rel(tmpDir, abs)
 	if err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
 		return fmt.Errorf("skillmgr: commit: staging path %q is not under temp dir %q", abs, tmpDir)
@@ -533,20 +499,11 @@ func Uninstall(opts UninstallOptions) (*UninstallResult, error) {
 	return nil, fmt.Errorf("skillmgr: %q not found in %s", opts.Name, userDir)
 }
 
-// detectSourceType infers a SourceType from the source string. The
-// rules are deliberately conservative:
+// detectSourceType infers a SourceType from the source string.
 //
-//   - Has a scheme that's clearly a fetch protocol (http/https/git/
-//     ssh) AND the URL path ends with a known archive extension
-//     (.tar.gz / .tgz / .tar / .zip) → SourceHTTPS.
-//   - Otherwise has one of those schemes (or git@host: style) →
-//     SourceGit.
-//   - Anything else → SourceLocal.
-//
-// This means "plain-name" without a path qualifier is treated as a
-// local path — Install will then fail with a clear "no such file"
-// error rather than guessing the user meant a non-existent registry
-// lookup. Explicit --type at the CLI layer can override (M8.4).
+// This means "plain-name" without a path qualifier is treated as a local path
+// — Install will then fail with a clear "no such file" error rather than
+// guessing the user meant a non-existent registry lookup.
 func detectSourceType(src string) SourceType {
 	s := src
 	// scp-like syntax: user@host:path
@@ -661,11 +618,8 @@ func resolveUserDir(override string) (string, error) {
 	return dir, nil
 }
 
-// writeInstallSidecar serialises the install state to .install.json
-// inside the target directory. The recorded fields are exactly what
-// Update needs to re-fetch — store too little here and `seek skill
-// update` can't tell what to do; store too much and the format
-// becomes a private migration burden.
+// writeInstallSidecar serialises the install state to .install.json inside the
+// target directory.
 func writeInstallSidecar(target string, opts *InstallOptions, typ SourceType) error {
 	now := opts.Now
 	if now == nil {

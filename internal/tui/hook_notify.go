@@ -9,26 +9,12 @@ import (
 	"github.com/whyiyhw/seek/internal/hooks"
 )
 
-// notifyTitleMax caps the question text carried into
-// hooks.NotificationEvent.Title. The shell env (SEEK_NOTIFY_TITLE) is
-// one env var on a hook process command line — an unbounded picker
-// question (they can be long) would be a footgun there. The cap is
-// generous enough to identify the prompt and short enough that a hook
-// logging it stays readable.
+// Caps the question text in hooks.NotificationEvent.Title, which reaches the
+// hook process as the SEEK_NOTIFY_TITLE env var.
 const notifyTitleMax = 120
 
-// askUserNotificationCmd returns a tea.Cmd that fires the Notification
-// observer for an ask_user picker popping up ("something surfaced
-// outside the TUI's text plane" — feature-hooks-injection §3.3).
-//
-// Deliberately a Cmd and NOT a synchronous call in the Update handler:
-// a shell `notification` hook execs `bash -c` with its own timeout
-// (default 5s), and blocking the Bubble Tea loop on that would freeze
-// the picker the user is about to interact with. The Cmd runs on a
-// separate goroutine, so the picker renders immediately.
-//
-// nil registry → nil Cmd (no batch entry), keeping the no-hooks path
-// byte-for-byte the same as before this wiring.
+// A Cmd, not a synchronous call: a shell `notification` hook can block for its
+// timeout and would freeze the picker. nil registry → nil Cmd.
 func askUserNotificationCmd(hreg *hooks.Registry, question string) tea.Cmd {
 	if hreg == nil {
 		return nil
@@ -45,16 +31,11 @@ func askUserNotificationCmd(hreg *hooks.Registry, question string) tea.Cmd {
 	}
 }
 
-// batchNotificationTitle renders the Notification title for a v2
-// ask_user batch: the first question — what the user is answering
-// right now, which is what a hook author wants to key on — plus a
-// "(1/N)" suffix when the batch has more, so a hook can tell 1-of-1
-// from 1-of-4 (update.go's wiring comment promises exactly this).
-// The suffix rides through the shared notifyTitleMax truncation: a
-// question long enough to hit the cap loses it, which is the same
-// "truncated" signal as any other over-long title. An empty batch is
-// defensive-only (the tool rejects it); fall back to a generic label
-// rather than an empty Title.
+// batchNotificationTitle renders the Notification title for a v2 ask_user
+// batch: the first question — what the user is answering right now, which is
+// what a hook author wants to key on — plus a "(1/N)" suffix when the batch
+// has more, so a hook can tell 1-of-1 from 1-of-4 (update.go's wiring comment
+// promises exactly this).
 func batchNotificationTitle(b askuser.Batch) string {
 	if len(b.Questions) == 0 {
 		return "ask_user"

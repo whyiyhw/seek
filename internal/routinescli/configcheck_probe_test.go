@@ -11,11 +11,6 @@ import (
 	"github.com/whyiyhw/seek/internal/config"
 )
 
-// TestConfigCheckProbe_TemplateDelivered guards the bug where
-// `cron config check --probe` built its WebhookTarget without the
-// Template field, so a format="template" webhook rendered to "" → invalid
-// JSON → probe failed. Asserts the template is passed through, rendered
-// with the test values, and delivered as valid JSON.
 func TestConfigCheckProbe_TemplateDelivered(t *testing.T) {
 	withTestHome(t)
 	var gotBody string

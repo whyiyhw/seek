@@ -35,10 +35,6 @@ func TestParseJudgement_RejectsGarbage(t *testing.T) {
 	}
 }
 
-// TestDeepSeekJudge_FreshContextSingleCall: the judge session is ONE
-// chat call whose messages are exactly [system: SystemPrompt,
-// user: bundle] — fresh context by construction, no history, no
-// worker content.
 func TestDeepSeekJudge_FreshContextSingleCall(t *testing.T) {
 	var wire judgeWire
 	srv := recordingJudgeServer(t, &wire)

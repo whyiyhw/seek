@@ -1,12 +1,6 @@
-// search.go — the standalone Search API (POST /v1/tools/search), opened
-// 2026-10-17 with DeepSeek's tool-API family. Unlike chat, Search bills
-// PER SUCCESSFUL REQUEST (¥5 / 1,000 calls), never per token — pricing
-// lives in internal/pricing.SearchCost, not the ModelPricing table.
-//
-// The search itself runs entirely server-side on DeepSeek's in-house
-// engine; the only HTTP this client performs is to api.deepseek.com
-// with the same key / base URL as chat. That is why the websearch tool
-// needs no SSRF gate: there is no model-controlled URL to fetch.
+// Standalone Search API (POST /v1/tools/search), billed per successful
+// request. Search runs server-side with no model-controlled URL, so websearch
+// needs no SSRF gate.
 package deepseek
 
 import (
@@ -29,11 +23,7 @@ const (
 	SearchCountMax      = 50
 )
 
-// SearchRequest is the Search API body. OriQuestion / Localization /
-// NeedContent exist in the API but are deliberately not modelled: seek
-// never has a richer original question than the query itself, geo
-// localisation is not a seek concern, and need_content=true would balloon
-// every result by a full page of content the model can webfetch on demand.
+// SearchRequest is the Search API body.
 type SearchRequest struct {
 	// Query supports operators such as site:, -site: and quoted phrases.
 	Query string `json:"query"`
@@ -65,11 +55,8 @@ type SearchResponse struct {
 	Results []SearchResult `json:"results"`
 }
 
-// Search runs one standalone Search API call. Transient failures (5xx,
-// 429, transport) retry once via the same retryCall policy as Chat; other
-// 4xx are configuration errors (bad query length, auth) and fail fast.
-// Only a 2xx counts as billable — the caller's cost accounting must key
-// off this returning nil, not off "a request was attempted".
+// Search runs one Search API call, retrying transient failures once. Only a
+// nil error is billable.
 func (c *Client) Search(ctx context.Context, req *SearchRequest) (*SearchResponse, error) {
 	if req == nil {
 		return nil, errors.New("deepseek: nil search request")

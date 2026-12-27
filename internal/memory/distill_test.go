@@ -157,14 +157,8 @@ func TestParseCandidates_SingleObjectMissingNameReturnsNil(t *testing.T) {
 	}
 }
 
-// fakeChatClient wraps a canned ChatResponse so Distiller can be tested
-// without a real DeepSeek backend. Captures the request so tests can
-// assert on what was sent (model id, system prompt, etc.).
-//
-// When block is non-nil, Chat blocks on <-block before returning. This
-// lets concurrent tests (e.g. per-name dedup) hold the goroutine until
-// all enqueue calls are sequenced, preventing a fast synchronous Chat
-// from releasing the lock before the second call checks it.
+// A non-nil block makes Chat wait, so dedup tests can sequence enqueue calls
+// before the lock is released.
 type fakeChatClient struct {
 	lastReq *deepseek.ChatRequest
 	resp    *deepseek.ChatResponse

@@ -8,28 +8,12 @@ import (
 	"time"
 )
 
-// TrustPrompt is the interface main.go (TUI / CLI) implements to ask
-// the user whether to trust a project's hooks.toml. The contract is:
-// return true to approve (which records the sha into the trust store),
-// false to refuse. Refusing means the project hooks are dropped for
-// this session only — they'll be asked again next launch.
-//
-// Implementations:
-//   - TUI: bridges to internal/askuser picker (y/n/details).
-//   - CLI / piped stdin: prompts via stdin or auto-denies if not tty.
-//
-// PRD §3.5: trust 询问之前**不会**调用任何 `bash -c` — Gate guarantees this
-// by performing the sha256 + IsTrusted check BEFORE returning hooks to
-// the runner, and the prompt is the only path that can produce an
-// approval. There is no `bash` exec anywhere in this file.
+// TrustPrompt asks whether to trust a project's hooks.toml: true records the
+// sha, false drops project hooks for this session only.
 type TrustPrompt interface {
 	AskTrustHooks(req TrustRequest) bool
 }
 
-// TrustRequest is the read-only summary handed to the prompt. It
-// includes enough metadata for a helpful picker ("project at X
-// defines N hooks for events E1, E2, ...") without the prompt needing
-// to re-parse the file.
 type TrustRequest struct {
 	ProjectPath string
 	HookCount   int
@@ -43,25 +27,8 @@ type TrustRequest struct {
 	Path      string // absolute path to hooks.toml for "show me the file" UX
 }
 
-// Gate is the all-in-one loader for the wiring layer. Given a user
-// hooks path, a project hooks path, and a TrustStore + TrustPrompt
-// it:
-//
-//  1. Reads the user-level hooks.toml (no trust gate — see PRD §3.5).
-//  2. If the project-level hooks.toml exists:
-//     a. computes its sha256
-//     b. checks trust store; if not trusted, prompts the user
-//     c. on approval, records the sha and includes project hooks in
-//     the merged config; on refusal, omits them entirely
-//  3. Merges + validates (drops malformed hooks with a warning).
-//  4. Runs StaticCheck (`bash -n`) and marks failing hooks.
-//
-// Returns: (merged config, list of human-readable warnings).
-//
-// Warnings include the file-not-found-but-could-not-read cases,
-// validation failures, bash -n failures, and trust-refused notes. The
-// wiring layer prints them all to stderr at startup so the user gets
-// one consolidated view of what's wrong.
+// Gate loads and merges both hooks files. Project hooks are included only if
+// their sha256 is trusted or the user approves; the user file has no gate.
 func Gate(userPath, projectPath, projectAbsDir string, store *TrustStore, prompt TrustPrompt, syntax SyntaxChecker) (Config, []string) {
 	var warnings []string
 
@@ -97,12 +64,8 @@ func loadProjectGated(projectPath, projectAbsDir string, store *TrustStore, prom
 	if projectPath == "" {
 		return Config{}, nil, true
 	}
-	// Read the bytes ourselves so we can compute the sha BEFORE asking
-	// the toml parser to look at it. The PRD's anti-supply-chain
-	// guarantee ("trust 询问之前**不会**调用任何 `bash -c`") is upheld by
-	// the fact that this whole function path only reads bytes; no
-	// `bash` invocation happens here, only in StaticCheck after Gate
-	// has returned and the user has approved.
+	// Read the bytes and sha them before anything else: no `bash` may run
+	// before the user approves.
 	body, err := os.ReadFile(projectPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -182,11 +145,8 @@ func dropMalformed(c Config) Config {
 		}
 		return out
 	}
-	// Every event slice must be listed here — Validate walks Config.All
-	// (all events), so a slice missing below means malformed hooks from
-	// that event survive Gate. The P3 observer events were exactly such
-	// a gap until M-O3.2 wired pre_prompt_inject through and audited
-	// the function (pitfall logged in docs/pitfalls.md).
+	// Every event slice must be listed here: Validate walks Config.All, so a
+	// missing slice lets malformed hooks of that event survive Gate.
 	return Config{
 		PreTool:         drop(c.PreTool),
 		PostTool:        drop(c.PostTool),

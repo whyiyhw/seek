@@ -7,11 +7,7 @@ import (
 	"testing"
 )
 
-// TestMessageWire_TextOnly_Bytes pins the wire bytes of text-only
-// messages: they must stay byte-identical to the pre-vision encoding
-// (load-bearing for DeepSeek's prefix cache — the rendered prompt
-// tokens derive from these bytes — and for wire-compat with the old
-// client). Any change here needs a deliberate migration story.
+// Text-only wire bytes are load-bearing for DeepSeek's prefix cache.
 func TestMessageWire_TextOnly_Bytes(t *testing.T) {
 	cases := []struct {
 		msg  Message
@@ -48,10 +44,6 @@ func TestMessageWire_TextOnly_Bytes(t *testing.T) {
 	}
 }
 
-// TestMessage_SessionForm_Bytes pins the session/transcript form: the
-// default struct marshal keeps `content` a plain string (images ride
-// the sibling field), and text-only messages omit `images` entirely so
-// old JSONL lines stay byte-identical.
 func TestMessage_SessionForm_Bytes(t *testing.T) {
 	got, err := json.Marshal(Message{Role: RoleUser, Content: "hi"})
 	if err != nil {
@@ -104,7 +96,6 @@ func TestChatRequest_WireForm_Images(t *testing.T) {
 	if len(raw.Messages) != 2 {
 		t.Fatalf("want 2 messages, got %d", len(raw.Messages))
 	}
-	// System message: plain string content, untouched.
 	if !strings.Contains(string(raw.Messages[0]), `"content":"sys"`) {
 		t.Errorf("system message content changed: %s", raw.Messages[0])
 	}
@@ -236,10 +227,8 @@ func TestResolveImages(t *testing.T) {
 	}
 }
 
-// TestAssetMissingNote_Prefix pins the wire-format contract: every
-// degradation note belongs to the "[image: " family so one replay
-// styling rule covers all generations. Variants may only add content
-// AFTER the family prefix (AGENTS.md wire-format rule).
+// The "[image: " prefix is wire format: variants may only add content after
+// it.
 func TestAssetMissingNote_Prefix(t *testing.T) {
 	note := assetMissingNote("a.png", "boom")
 	if !strings.HasPrefix(note, "\n\n[image: a.png ") {

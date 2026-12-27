@@ -7,10 +7,6 @@ import (
 	"time"
 )
 
-// TestCheckCache_RoundTrip exercises the read-after-write happy path
-// using SEEK_HOME so we don't touch the real user home. The point is
-// to verify that the JSON layout survives a round trip — if a future
-// field rename silently nukes existing caches, this catches it.
 func TestCheckCache_RoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("SEEK_HOME", dir)

@@ -1,13 +1,9 @@
-// Package write implements the `write` tool: create or overwrite a file
-// on disk. Always overwrites; relies on the permission Policy to keep the
-// blast radius scoped to the project (PRD §4.7 — writes outside CWD
-// require --yolo).
+// Package write implements the `write` tool: create or overwrite a file on
+// disk. Always overwrites; relies on the permission Policy to keep the blast
+// radius scoped to the project (PRD §4.7 — writes outside CWD require --yolo).
 //
-// v3 (feature-checkpoint): if a Snapshotter is configured we snapshot
-// the prior content before writing and finalise after, feeding the
-// file-checkpoint subsystem. Snapshot failures are non-fatal — the
-// write still proceeds; the safety net just degrades for that one
-// file.
+// Snapshot failures are non-fatal — the write still proceeds; the safety net
+// just degrades for that one file.
 package write
 
 import (
@@ -24,12 +20,10 @@ import (
 	"github.com/whyiyhw/seek/internal/tools"
 )
 
-// Snapshotter is the optional dependency for file checkpoint. Wire
-// to *checkpoint.Manager in cmd/seek; tests usually leave it nil.
+// Snapshotter is the optional dependency for file checkpoint.
 //
-// The interface lives here rather than in internal/checkpoint to
-// avoid the import cycle and to make the tool's coupling explicit
-// at the call site.
+// The interface lives here rather than in internal/checkpoint to avoid the
+// import cycle and to make the tool's coupling explicit at the call site.
 type Snapshotter interface {
 	SnapshotFile(path, toolName, callID string) error
 	FinaliseSnapshot(path string, after []byte) error
@@ -60,19 +54,13 @@ type Tool struct {
 
 func New(p *permission.Policy) Tool { return Tool{policy: p} }
 
-// WithObserver enables the blind-overwrite guard: a write to an existing
-// file is refused unless `read` has seen its current contents in this
-// session.
+// WithObserver enables the blind-overwrite guard: a write to an existing file
+// is refused unless `read` has seen its current contents in this session.
 //
-// Why write needs this and edit does not: edit matches an exact
-// old_string with an expected occurrence count, so an edit built on a
-// stale or imagined view simply fails to apply. write is
-// os.WriteFile — full replacement, no matching — so nothing stops it
-// from discarding content the model never saw. The checkpoint
-// snapshotter makes that recoverable, but recovery needs a human to
-// notice, which is exactly what does not happen unattended.
-//
-// Optional: a nil observer leaves write's behaviour unchanged.
+// Why write needs this and edit does not: edit matches an exact old_string
+// with an expected occurrence count, so an edit built on a stale or imagined
+// view simply fails to apply. write is os.WriteFile — full replacement, no
+// matching — so nothing stops it from discarding content the model never saw.
 func (t Tool) WithObserver(s *fsobserve.Store) Tool {
 	t.observer = s
 	return t
@@ -85,19 +73,15 @@ func (t Tool) WithSnapshotter(s Snapshotter) Tool {
 	return t
 }
 
-// writeGuarded performs the write that the plan authorised, re-asserting
-// the plan's precondition at the syscall level.
+// The naive shape — check, then os.WriteFile — has a window between the two in
+// which the world can change, and the change that matters is exactly the one
+// the guard exists to catch: a file appearing at a path the model was told was
+// empty, or being replaced between the check and the write. The realistic
+// racer is not another goroutine, it is the user's editor, a running build, or
+// a `git checkout` in another terminal.
 //
-// The naive shape — check, then os.WriteFile — has a window between the
-// two in which the world can change, and the change that matters is
-// exactly the one the guard exists to catch: a file appearing at a path
-// the model was told was empty, or being replaced between the check and
-// the write. The realistic racer is not another goroutine, it is the
-// user's editor, a running build, or a `git checkout` in another
-// terminal.
-//
-// So the precondition is re-established by the operation itself, the way
-// dsh resolves its write intent inside the provider's locked region
+// So the precondition is re-established by the operation itself, the way dsh
+// resolves its write intent inside the provider's locked region
 // (packages/fs/fs-local/src/index.ts:178-187):
 //
 //   - target was absent  → O_CREATE|O_EXCL. The kernel guarantees we are
@@ -182,15 +166,14 @@ func (t Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 
 	clean := t.policy.Resolve(a.Path)
 
-	// Blind-overwrite guard. Refusing rather than warning is deliberate:
-	// a warning is appended to the result AFTER the file has already been
-	// replaced, which tells the model it may have destroyed something it
-	// cannot get back without a checkpoint restore. The refusal costs one
-	// `read` call; the warning costs the content.
+	// Refusing rather than warning is deliberate: a warning is appended to the
+	// result AFTER the file has already been replaced, which tells the model
+	// it may have destroyed something it cannot get back without a checkpoint
+	// restore.
 	//
-	// This is a tool error, which seek surfaces to the model as a tool
-	// result (not a fatal), so the model can act on it and retry — the
-	// same contract permission denials use.
+	// This is a tool error, which seek surfaces to the model as a tool result
+	// (not a fatal), so the model can act on it and retry — the same contract
+	// permission denials use.
 	plan := t.observer.Plan(clean)
 	if plan.Status != fsobserve.StatusOK {
 		return "", errors.New(fsobserve.Explain(plan.Status, clean))
@@ -199,10 +182,8 @@ func (t Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(clean), 0o755); err != nil {
 		return "", fmt.Errorf("write: mkdir: %w", err)
 	}
-	// File checkpoint: snapshot the prior content (if any) BEFORE
-	// writing. Per PRD §3.2 a snapshot failure does NOT block the
-	// write — Snapshotter.SnapshotFile is responsible for logging
-	// via its Sink.
+	// Per PRD §3.2 a snapshot failure does NOT block the write —
+	// Snapshotter.SnapshotFile is responsible for logging via its Sink.
 	if t.snap != nil {
 		_ = t.snap.SnapshotFile(clean, "write", "")
 	}

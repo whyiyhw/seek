@@ -1,14 +1,8 @@
-// Package titlesug derives a short human title for a stored conversation
-// with one cheap Flash-tier side-channel call. It is deliberately a
-// sibling of internal/suggester (next-reply prediction), not part of it:
-// the input window, prompt, output shape and lifecycle are all different,
-// and merging the two would force one prompt to evolve with the other.
+// Package titlesug derives a short human title for a stored conversation with
+// one cheap Flash-tier side-channel call.
 //
 // Design contract:
 //
-//   - Best-effort: Generate never returns an error. ctx cancel / timeout /
-//     API failure / refusal / junk output all collapse to "" — callers
-//     leave the derived first-user-line title in place.
 //   - Bounded: only the opening turns are sent (maxInputBytes), and the
 //     request carries a tight max_tokens cap. A 100K-token Pro transcript
 //     must not be replayed into a Flash call just to name it.
@@ -90,11 +84,9 @@ func Generate(ctx context.Context, client *deepseek.Client, history []deepseek.M
 	return cleanTitle(resp.Choices[0].Message.Content)
 }
 
-// openingTranscript flattens the first maxInputMessages non-tool text
-// messages into a single labelled block. Reasoning content and the
-// suggested-reply hint are stripped so no side-channel artifact reaches
-// the wire; tool calls/results are skipped (their arguments swamp the
-// intent with file paths and JSON).
+// Reasoning content and the suggested-reply hint are stripped so no
+// side-channel artifact reaches the wire; tool calls/results are skipped
+// (their arguments swamp the intent with file paths and JSON).
 func openingTranscript(history []deepseek.Message) string {
 	cleaned := deepseek.StripReasoningContent(history)
 	var b strings.Builder
@@ -137,10 +129,8 @@ func openingTranscript(history []deepseek.Message) string {
 	return strings.TrimSpace(b.String())
 }
 
-// cleanTitle normalises the raw model output into a single-line label.
-// The rules mirror session.oneLineTitle's output shape (first line,
-// trimmed, TitleMaxRunes cap) so a generated title and a derived one
-// can't drift into two display styles.
+// The rules mirror session.oneLineTitle so generated and derived titles look
+// alike.
 func cleanTitle(raw string) string {
 	var line string
 	for l := range strings.SplitSeq(raw, "\n") {

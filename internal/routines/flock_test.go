@@ -34,22 +34,6 @@ func TestTryLock_AcquireAndRelease(t *testing.T) {
 	_ = lk2.Close()
 }
 
-// TestTryLock_HeldReturnsNotOK: two concurrent acquires on the
-// same path inside the same process — the second sees the
-// kernel-level lock and returns ok=false silently.
-//
-// Note: kernel-level flock semantics on Linux are "per fd",
-// meaning two TryLocks within the SAME process can BOTH succeed
-// if they open separate fds. macOS / BSD flock treats this
-// differently. The test relies on the convention that we open
-// separate fds (which we do — each TryLock calls os.OpenFile),
-// and on macOS / Linux's behaviour that two opens of the same
-// inode contend.
-//
-// On platforms where this assumption breaks, the test will see
-// ok=true twice and skip — the assertion would be a false
-// negative for what flock actually guarantees in production
-// (cross-PROCESS locking), where the assertion holds.
 func TestTryLock_HeldReturnsNotOK(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "contend.lock")
 
@@ -67,12 +51,8 @@ func TestTryLock_HeldReturnsNotOK(t *testing.T) {
 		t.Fatalf("TryLock #2 returned err (want ok=false instead): %v", err)
 	}
 	if ok2 {
-		// On Linux, two flocks on different fds of the same
-		// inode CAN both succeed — flock is per-file-table-entry,
-		// not per-inode. macOS BSD-flock is also per-fd.
-		// Document the limitation: in-process double-lock is
-		// platform-dependent; cross-process is what we
-		// guarantee.
+		// flock in-process double-lock is platform-dependent; only
+		// cross-process exclusion is guaranteed.
 		t.Skip("platform allows in-process double-lock on different fds; cross-process locking still works (would need a separate subprocess to verify)")
 	}
 	if lk2 != nil {

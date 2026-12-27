@@ -9,12 +9,6 @@ import (
 	"testing"
 )
 
-// TestWebSearch_OptInViaConfig pins the 2026-12 decision that web_search
-// is default-off: on the deepseek lane (the only lane that can mount it)
-// the registry lacks it without config, gains it with `"web_search": true`,
-// and SEEK_NO_WEBSEARCH still wins over the config. The registry is read
-// off -tools' unknown-name error, which lists every mounted tool and exits
-// before any network call.
 func TestWebSearch_OptInViaConfig(t *testing.T) {
 	bin := buildSeekBin(t)
 	cases := []struct {

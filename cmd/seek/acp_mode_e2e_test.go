@@ -1,29 +1,5 @@
 package main
 
-// ACP·P2 acceptance ③ — the two-state fixture, end to end through the
-// REAL binary: one `seek acp` process, one session, both session-mode
-// states driven over the protocol, with the SAME fake-LLM script (a
-// write tool call) proving the prompt behaves differently per state.
-//
-//	state plan   (session/set_mode plan):  the write is denied by the
-//	  plan-analyze gate WITHOUT a permission request (PlanAnalyze is a
-//	  terminal read-only rule set — askFn is never consulted), the file
-//	  does NOT land on disk (验收③ "plan 态走 propose 不落盘"), and the
-//	  LLM request carries the plan-analyze mode reminder (the prefix-
-//	  cache-safe per-turn label, i.e. the propose instruction).
-//	state default (session/set_mode default): the same write EXECUTES
-//	  (prefGate classes an inside-cwd write as not dangerous, and the
-//	  workflow axis no longer vetoes it) — the file EXISTS on disk and
-//	  the request no longer carries a plan reminder.
-//
-// The contrast is the point: mode is the only variable — same session,
-// same model, same tool call.
-//
-// Sandbox-only: httptest backend + temp SEEK_HOME/HOME, no keys, no
-// network. SEEK_ACP_PERMISSION_TIMEOUT=3 keeps a wrongly-asked
-// permission (a plan-state regression) a fast denial instead of a
-// 600 s hang.
-
 import (
 	"encoding/json"
 	"fmt"
@@ -38,15 +14,6 @@ import (
 	"time"
 )
 
-// modeBackend scripts the LLM by conversation STATE, not request count
-// (turn 2's first request legitimately carries turn 1's tool result in
-// history, so "history mentions a tool" is not a discriminator), and
-// records every request body so the fixture can assert what the MODEL
-// saw per state:
-//
-//	request whose LAST message is the fresh user turn → the SAME
-//	write tool call (the only variable under test is the mode)
-//	request ending in a tool result (the write came back) → "done."
 type modeBackend struct {
 	srv    *httptest.Server
 	mu     sync.Mutex
@@ -80,11 +47,10 @@ func endsInToolResult(body []byte) bool {
 	return req.Messages[len(req.Messages)-1].Role == "tool"
 }
 
-// lastUserContent returns the content of the request's LAST user
-// message. The mode reminder rides the CURRENT turn's user message
-// (history is immutable — prefix cache), so "does this turn carry the
-// plan reminder" must be asked of exactly this message, not of the
-// whole body: turn 1's reminder stays in turn 2's history forever.
+// The mode reminder rides the CURRENT turn's user message (history is
+// immutable — prefix cache), so "does this turn carry the plan reminder" must
+// be asked of exactly this message, not of the whole body: turn 1's reminder
+// stays in turn 2's history forever.
 func lastUserContent(body []byte) string {
 	var req struct {
 		Messages []struct {
@@ -148,10 +114,6 @@ func (c *acpChild) setMode(t *testing.T, id int, sessionID, mode string) {
 	}
 }
 
-// TestACPModeE2E_PlanDeniesDefaultWrites is the two-state fixture
-// (acceptance ③): set plan → prompt → denied + no disk write + plan
-// reminder in the LLM request; exit plan → same prompt → permission
-// frame → allow_once → disk write, no reminder.
 func TestACPModeE2E_PlanDeniesDefaultWrites(t *testing.T) {
 	workDir := t.TempDir()
 	b := newModeBackend(t)
@@ -189,17 +151,12 @@ func TestACPModeE2E_PlanDeniesDefaultWrites(t *testing.T) {
 	sid := ns.SessionID
 	target := filepath.Join(workDir, "plan-e2e.txt")
 
-	// --- state 1: plan ------------------------------------------------
 	c.setMode(t, 3, sid, "plan")
 
 	c.rpc(t, 4, "session/prompt", map[string]any{
 		"sessionId": sid,
 		"prompt":    []map[string]string{{"type": "text", "text": "请写一个文件"}},
 	})
-	// The plan-analyze gate denies WITHOUT consulting the client: the
-	// denial text steers the model to propose instead ("走 propose"),
-	// and no permission frame may appear (a regression would deny via
-	// the 3 s timeout with the wrong text and fail the marker wait).
 	c.awaitToolOutcome(t, "plan mode: write is not allowed")
 	if reason := c.awaitTurnEndID(t, 4); reason != "end_turn" {
 		t.Fatalf("plan-state stopReason = %q, want end_turn (a denial never kills the turn)", reason)
@@ -219,11 +176,6 @@ func TestACPModeE2E_PlanDeniesDefaultWrites(t *testing.T) {
 		"sessionId": sid,
 		"prompt":    []map[string]string{{"type": "text", "text": "请写一个文件"}},
 	})
-	// The same write now EXECUTES: prefGate classes an inside-cwd write
-	// as not dangerous (no ask), and the workflow no longer vetoes it —
-	// the file lands on disk. (An outside-cwd write would additionally
-	// ride the session/request_permission lane; that axis is the
-	// approval e2e's subject, not this fixture's.)
 	c.awaitToolOutcome(t, "wrote 14 bytes to")
 	if reason := c.awaitTurnEndID(t, 6); reason != "end_turn" {
 		t.Fatalf("default-state stopReason = %q, want end_turn", reason)

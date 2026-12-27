@@ -1,26 +1,8 @@
 package modelcap
 
-// Lane menus: the curated "which model ids does this lane offer" table,
-// the inverse of LaneOf. It used to live inline in cmd/seek as
-// acpLaneModels (the ACP session/new dropdown's table); c_o4v4h7 needs
-// the SAME curation for the web settings panel's model dropdown, and a
-// second copy would drift the first time a lane gains a model — so the
-// table moved here, where the lane↔model mapping already lives, and
-// cmd/seek reads it back.
-//
-// The two subscription gateways' rows are NOT re-declared: they expand
-// pricing.OpenCodeGoModels / pricing.OpenDesignModels, the one menu
-// slice the ACP dropdown, the TUI picker and (now) the web panel all
-// render. A row this table cannot see does not exist for any surface.
-//
-// Ordering is deliberate and stable: it is the dropdown order — the
-// first-tier lanes in their historical order, then the subscription
-// gateways. cmd/seek's ACP dropdown has always appended rows in exactly
-// this order, and the web settings panel's model select relies on it.
-//
-// Credential presence (is this lane usable at all) is NOT here: it needs
-// the stored OpenCode login, and modelcap is kernel — every menu consumer
-// asks opencodeauth.LaneHasCredential, the single shared gate (v8 §9.9).
+// Order is the dropdown order, which surfaces rely on. Credential presence is
+// not here: modelcap is kernel, so consumers ask
+// opencodeauth.LaneHasCredential.
 
 import "github.com/whyiyhw/seek/internal/pricing"
 
@@ -52,10 +34,8 @@ func MenuOf(lane string) (Menu, bool) {
 	return Menu{}, false
 }
 
-// MenuRows expands a pricing catalogue into dropdown rows with the
-// "<id> (<suffix>)" label shape. Exported because a caller holding a
-// LIVE (refreshed) OpenCode catalogue needs rows built from it, not from
-// the compiled baseline this table carries.
+// Exported for callers building rows from a live (refreshed) catalogue instead
+// of the compiled baseline.
 func MenuRows(rows []pricing.LaneModel, suffix string) []MenuRow {
 	out := make([]MenuRow, 0, len(rows))
 	for _, m := range rows {
@@ -64,10 +44,8 @@ func MenuRows(rows []pricing.LaneModel, suffix string) []MenuRow {
 	return out
 }
 
-// laneMenus is the table. Keep model ids in lockstep with the TUI
-// picker's list (internal/tui commands.go knownModelsForProvider) and
-// pricing's constants when either changes — a menu must never offer an
-// id the lane cannot serve.
+// Keep ids in lockstep with the TUI's knownModelsForProvider and pricing: a
+// menu must never offer an id the lane cannot serve.
 var laneMenus = []Menu{
 	{"deepseek", LaneLabel("deepseek"), []MenuRow{
 		{"deepseek-flash", "deepseek-flash (V4.1-Flash)"},

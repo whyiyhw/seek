@@ -1,26 +1,5 @@
 package main
 
-// Card c_koutux acceptance ⑤, end to end through the REAL binary on the
-// OpenCode lane — the lane whose single HTTP/2 PROTOCOL_ERROR killed an
-// entire unattended round.
-//
-// A local OpenAI-compatible fake backend kills the FIRST attempt and
-// answers normally on the second. Two kill shapes, mirroring the two
-// defects the card fixed:
-//
-//	① open   — the socket dies before any status line (c.http.Do fails;
-//	            the open-phase retry must re-issue).
-//	② body   — SSE headers land, then the socket dies before a single
-//	            event (nothing visible, so pumpStream must re-open once).
-//
-// The round must survive (text + finish_reason=stop + agent_end, exit 0,
-// no `error` line), the server must see exactly 2 attempts, and
-// SEEK_LLM_TRACE=1 must print exactly one retry line — the operator-visible
-// record of a silent recovery.
-//
-// Sandbox-only: httptest backend + a temp SEEK_HOME/HOME, no key, no
-// network (--base-url points at loopback).
-
 import (
 	"bufio"
 	"encoding/json"

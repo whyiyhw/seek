@@ -5,22 +5,8 @@ import (
 	"testing"
 )
 
-// TestPlatformCoverage states, on EVERY platform, what this build can and
-// cannot confine — and skips LOUDLY where it can't (card c_5hdekz acceptance
-// ②: "Windows 明确 skip 且日志说明").
-//
-// Why a cross-platform file instead of a `//go:build windows` one: the two
-// real confinement tests live behind `//go:build darwin || linux` tags, so on
-// Windows they do not merely skip, they do not exist — a reader of `go test
-// ./...` output sees nothing at all about the sandbox and cannot tell
-// "unsupported here" from "untested everywhere". This test has no build tag,
-// so the exclusion is visible in the run itself, with the reason attached.
-//
-// It makes no claim that a backend IS present: on Linux the probe depends on
-// the kernel (and on whether the container's seccomp policy lets
-// landlock_create_ruleset through), so an unavailable backend is reported, not
-// failed. What it DOES pin is that a supported platform is not accidentally
-// wired shut — the shape a "silently unsupported" regression would take.
+// No build tag on purpose: unsupported platforms must be visible in the test
+// run; an unavailable backend is reported, not failed.
 func TestPlatformCoverage(t *testing.T) {
 	switch runtime.GOOS {
 	case "darwin":

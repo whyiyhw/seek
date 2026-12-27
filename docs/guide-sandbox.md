@@ -149,7 +149,7 @@ CLI flag 仍无（未来考虑 `seek sandbox check` / `--sandbox-mode`）。
 
 | 限制 | 说明 |
 |------|------|
-| **只挡写，不挡读（本卡范围）** | 当前两端都**不限制读与 exec**：`sandbox_darwin.go` 是 `(allow default)` + `(deny file-write*)`，`sandbox_linux.go` 的注释明写 reads/execs unrestricted。`~/.ssh`、`~/.aws/credentials` 仍可被无人值守的命令读走。**读侧是另一个工程**（c_5hdekz 单独立项）：SBPL 要加 `(deny file-read* (subpath "~/.ssh"))` 一族、并处理「allow default 在前、deny 在后」的覆盖顺序；Landlock 是允许表不是拒绝表，要改成 `LANDLOCK_ACCESS_FS_READ_FILE` 的白名单语义 |
+| **只挡写，不挡读（本卡范围）** | 当前两端都**不限制读与 exec**：`sandbox_darwin.go` 是 `(allow default)` + `(deny file-write*)`，`internal/sandbox/sandbox.go` 的包注释明写只管写、不管读和 exec。`~/.ssh`、`~/.aws/credentials` 仍可被无人值守的命令读走。**读侧是另一个工程**（c_5hdekz 单独立项）：SBPL 要加 `(deny file-read* (subpath "~/.ssh"))` 一族、并处理「allow default 在前、deny 在后」的覆盖顺序；Landlock 是允许表不是拒绝表，要改成 `LANDLOCK_ACCESS_FS_READ_FILE` 的白名单语义 |
 | **只管 bash 子进程** | 内核 jail 套的是 bash 起的子进程（`sandbox.Argv` 包住的 argv）——同一进程里的 `write` / `edit` / `apply_patch` 类工具根本不在它的作用域，yolo 下它们仍能写到 project root 之外。这是**整个沙箱特性**的边界，不是 yolo 接线引入的；把 in-process 工具也约束住需要另一套机制（策略层，而不是内核层） |
 | **yolo 会话派生的子代理按「子代理自己的姿态」判定** | `sandbox.enabled` 会传到 `agent` 工具派出的子代理（`bashSandboxYolo`，gate 读**子代理自己**的 policy）：yolo 会话派出的子代理继承 yolo，因此其 bash 也被 jail 到该子代理的 cwd（worktree）；ask/plan 姿态的子代理不受约束（那里有人在逐条批准）。autopilot 车道仍走原来的静态 worktree jail，两套不叠加 |
 | **Windows 不支持** | 没有等效的内核级原语，`sandbox.Available() == false`：autopilot 回退 worktree 隔离，`sandbox.enabled` 启动即失败（failIfUnavailable）。`internal/sandbox/platform_test.go` 在该平台显式 skip 并打印原因 |

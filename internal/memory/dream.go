@@ -13,21 +13,9 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// LCandidate is one user-trait candidate produced by `seek -dream`.
-// Distinct from Candidate (M-layer) — L candidates are CROSS-project
-// patterns describing the user, not project decisions.
-//
-// Sources holds the project IDs (or session IDs prefixed with "session:")
-// where the trait was observed. The N≥2 filter in PRD §6 ("evidence
-// from ≥2 different projects") is enforced after parse: anything with
-// fewer than 2 distinct project sources is dropped before write.
-//
-// FirstSeen and LastSeen are set by parseLMarkdown when reading existing
-// Pending entries from soul.md. Dream-reasoner output sets neither — they
-// are maintenance-only fields (M5.10 evaluatePending).
-//
-// JSON tags match thinking mode's output schema; FirstSeen/LastSeen are
-// omitempty so they don't leak into the dream API call.
+// Candidates with fewer than 2 distinct project sources are dropped before
+// write. FirstSeen/LastSeen are omitempty so they don't leak into the dream
+// API call.
 type LCandidate struct {
 	Trait     string    `json:"trait"`
 	Why       string    `json:"why"`
@@ -36,14 +24,8 @@ type LCandidate struct {
 	LastSeen  time.Time `json:"last_seen,omitempty"`
 }
 
-// DreamSystemPrompt frames the cross-project distillation task. The
-// project-fact vs user-trait distinction is PRD §6's load-bearing
-// requirement — without it thinking mode happily produces "this project
-// uses JSONL" as a "user trait", which is the wrong abstraction layer.
-//
-// The N≥2 explicit instruction lives here too so a single-source
-// reasoner output looks like thinking mode ignoring the rule rather
-// than something we have to filter silently downstream.
+// The project-fact vs user-trait distinction is load-bearing: without it
+// project facts come out as user traits.
 const DreamSystemPrompt = `You are a user-trait distillation engine ("dream mode").
 
 You will read cross-project memory entries (M layer) and recent session
@@ -85,20 +67,11 @@ candidates to fill a quota.
 Respond with ONLY a JSON array of objects matching the schema. No
 prose, no markdown fences, no commentary.`
 
-// DreamInput is what gets stuffed into thinking mode's user message.
-// Projects holds {id, entries[]} so thinking mode can attribute each
-// trait to specific projects. Sessions is optional context — recent
-// session message tails for cross-checking patterns the M layer
-// hasn't captured yet.
 type DreamInput struct {
 	Projects []DreamProject
 	Sessions []DreamSession
 }
 
-// DreamProject is a compact snapshot of one project's M entries —
-// just name + tagline + content per active (non-stale) entry. We don't
-// pass timestamps because thinking mode doesn't need to reason about
-// recency for trait extraction.
 type DreamProject struct {
 	ID      string
 	Entries []Entry
@@ -156,13 +129,6 @@ func BuildDreamUserMessage(in DreamInput) string {
 	return sb.String()
 }
 
-// ParseLCandidates extracts dream output with the same tolerance
-// ParseCandidates uses for /distill: code fences, single object,
-// leading prose.
-//
-// Filtering to ≥2 sources happens AFTER parse — see FilterByEvidence.
-// Keeping the steps separate lets callers preview the raw reasoner
-// output (useful when debugging "why no candidates").
 func ParseLCandidates(raw string) ([]LCandidate, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -192,11 +158,7 @@ func ParseLCandidates(raw string) ([]LCandidate, error) {
 	return out, nil
 }
 
-// FilterByEvidence drops candidates whose Sources list contains fewer
-// than minDistinctSources unique entries. Per PRD §6, minDistinctSources
-// = 2 for the L promotion path. Sources are normalised by trimming
-// whitespace and lowering case before dedup — different projects
-// referenced with mismatched casing don't count twice.
+// Sources are trimmed and lowercased before counting distinct ones.
 func FilterByEvidence(in []LCandidate, minDistinctSources int) []LCandidate {
 	out := in[:0]
 	for _, c := range in {
@@ -269,10 +231,8 @@ func (d *Dreamer) Dream(ctx context.Context, in DreamInput) ([]LCandidate, error
 	return FilterByEvidence(raw, minSrc), nil
 }
 
-// FormatLCandidatesMarkdown renders candidates as a markdown bullet
-// list compatible with Soul's "## Pending" section. Used both for
-// `seek -dream` stdout preview and for the file-write path so the
-// on-disk shape matches what the user previewed.
+// The output format matches Soul's "## Pending" section, both on disk and in
+// the preview.
 func FormatLCandidatesMarkdown(candidates []LCandidate) string {
 	if len(candidates) == 0 {
 		return ""

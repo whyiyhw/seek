@@ -1,26 +1,7 @@
 package skillcli
 
-// `seek skill drafts` — the drafts inbox review flow (feature-skill-
-// distill §6.2, card c_jvn3ky). One command surface, four verbs:
-//
-//	drafts                 list (name / source session / produced-at /
-//	                       funnel verdict)
-//	drafts show <name>     full SKILL.md + diff vs the nearest
-//	                       installed skill (same trigram metric L2 uses)
-//	drafts approve <name>  install through the EXISTING skillmgr.Install,
-//	                       then delete the draft (a reviewed draft must
-//	                       not re-enter the inbox)
-//	drafts reject <name>   delete the draft (rm stays as an alias)
-//
-// The human-review gate is unchanged in kind: before `approve` runs,
-// drafts live under ~/.seek/skills/.drafts/ where the loader never
-// looks (dot-dir skip is the load-bearing wall, pinned by tests in
-// skillmgr/draft_test.go and re-asserted end-to-end by the full-flow
-// test in drafts_test.go). approve is the only verb here that moves a
-// draft across that wall, and it does so by delegating to the same
-// skillmgr.Install `seek skill install` uses — scope selection follows
-// the existing convention: the sidecar's suggested_scope is the
-// default, --project / --user override it.
+// Drafts live under ~/.seek/skills/.drafts/, which the loader never reads;
+// approve is the only verb that moves one out, via skillmgr.Install.
 
 import (
 	"encoding/json"
@@ -155,8 +136,6 @@ func draftFunnel(trace []skillmgr.FilterTraceEntry) string {
 	return strings.Join(parts, " ")
 }
 
-// ---------- show ----------
-
 func cmdSkillDraftsShow(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("seek skill drafts show", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -227,8 +206,6 @@ same trigram-similarity metric the L2 dedup layer uses.`)
 	return nil
 }
 
-// ---------- approve ----------
-
 func cmdSkillDraftsApprove(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("seek skill drafts approve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -295,8 +272,6 @@ the manifest to pick the skill up.`)
 	fmt.Fprintln(stdout, "restart the session for the manifest to pick it up")
 	return nil
 }
-
-// ---------- reject / rm ----------
 
 func cmdSkillDraftsReject(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("seek skill drafts reject", flag.ContinueOnError)

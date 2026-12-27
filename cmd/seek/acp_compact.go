@@ -1,27 +1,8 @@
 package main
 
-// acp_compact.go — auto-compact on the ACP lane.
-//
-// Until this file the ACP lane never compacted (docs/guide-budget.md §2.5
-// said "the client owns that session"), so a long Zed / Paseo thread just
-// grew until the window ran out, whatever auto_compact said.
-//
-// Two decisions shape it (user decision 2026-12-17):
-//
-//   - IN PLACE, not fork. The editor keeps sending the sessionId it was
-//     handed, and on this lane that id IS the transcript id. A fork would
-//     move the conversation to an id the client never learns about, and
-//     session/load of the old id after a restart would bring the full,
-//     uncompacted history back. compact.InPlace keeps the id and moves the
-//     full history to a fresh archive id instead.
-//   - SYNCHRONOUS, inside the turn. The judgement runs after the turn's
-//     last save and before the termination frame, still holding the turn
-//     gate: the client sees the turn as busy while the summariser runs,
-//     session/cancel aborts it with the history untouched, and no next
-//     prompt can interleave with a half-rewritten history.
-//
-// The gates are the print lane's (compact_lane.go), one shape over: the
-// trigger is THIS prompt's last model turn's prompt+completion.
+// ACP auto-compact runs in place (the client keeps the sessionId, so no fork)
+// and synchronously while still holding the turn gate, so no next prompt can
+// interleave with a half-rewritten history.
 
 import (
 	"context"
@@ -43,12 +24,6 @@ func acpAutoCompactAt() func(model string) int {
 	return cfg.AutoCompactThreshold
 }
 
-// acpCompactMarker is the lane's compaction-marker channel state: whether
-// the client advertised `clientCapabilities.session.compaction` at
-// initialize — the schema's MUST gate for compaction_update (see
-// internal/acp/compaction.go) — plus the process-local counter minting one
-// compactionId per attempt. One per ACP server; nil in a test literal reads
-// as "not advertised".
 type acpCompactMarker struct {
 	mu         sync.Mutex
 	advertised bool
@@ -93,28 +68,9 @@ func (b *acpBackend) newCompactID(sessionID string) string {
 	return b.compactMarker.nextID(sessionID)
 }
 
-// compactNotice is the ONE place the lane tells the client a compaction
-// started / finished / failed / was cancelled. Two shapes, one gate:
-//
-//   - client advertised `session.compaction` → a protocol
-//     `compaction_update` keyed by compactID (in_progress → completed /
-//     failed / cancelled), which a client renders as its own compaction
-//     marker (the "正在压缩…" divider Paseo shows for Claude);
-//   - otherwise → a plain `agent_message_chunk` carrying its own messageId,
-//     i.e. a separate visible assistant message. NOT agent_thought_chunk:
-//     Paseo folds thought chunks into a reasoning item whose text is hidden
-//     as collapsed reasoning, so the notice vanished from the timeline; and
-//     a distinct messageId keeps the chunk from gluing onto the answer text.
-//
-// The wording carries one fact the frame cannot: compaction runs only AFTER
-// the turn's answer, so the turn is finished, not cut off ("the
-// conversation continues from a summary" read as "interrupted, it will
-// resume" — a Paseo user waited, then typed 继续 to restart an agent that
-// had finished 40 minutes earlier, 2026-12-18).
-//
-// status cancelled carries no text: a non-advertised client gets nothing
-// (the turn is ending cancelled), while an advertised one gets the terminal
-// status so a marker opened by in_progress does not spin forever.
+// The only place the client is told about compaction. Without
+// session.compaction it sends a visible message chunk with its own messageId,
+// not a thought chunk, which Paseo hides.
 func (b *acpBackend) compactNotice(sessionID, compactID, status, text string, sendU func(acp.SessionUpdate)) {
 	if compactID == "" {
 		return
@@ -243,11 +199,6 @@ func (b *acpBackend) armMidTurnCompact() {
 	})
 }
 
-// startMidTurnCompact answers agent.CompactStart: PreCompact fires before
-// the summary (as at the turn end), and the client is told the round goes on.
-//
-// A turn already cancelled gets neither: the agent has given up on this
-// attempt, so a hook and a "will continue" notice would both be false.
 // Returns the compaction id the end notice must close ("" when nothing was
 // announced — a turn already cancelled gets neither the hook nor a marker).
 func (b *acpBackend) startMidTurnCompact(ctx context.Context, sessionID string, e agent.CompactStart, sendU func(acp.SessionUpdate)) string {
@@ -265,17 +216,12 @@ func (b *acpBackend) startMidTurnCompact(ctx context.Context, sessionID string, 
 	return id
 }
 
-// handleMidTurnCommit answers agent.CompactCommit on the event goroutine —
-// the same goroutine saveTurn runs on, so the previous TurnEnd's save is
-// already done and the archive lands before the agent is reset. It returns
-// the archive id ("" when nothing changed).
-//
-// Atomic from the agent's point of view: a cancel seen BEFORE any write
-// acks the cancel and touches nothing; once compact.InPlaceMidTurn starts
-// it runs to the end, so the outcome is "fully compacted" or "untouched",
-// never half. Ack(nil) whenever the archive exists — the agent's history
-// was replaced even if the live file's save then failed (a warning; the
-// next saveTurn rewrites it), so the agent must not believe otherwise.
+// Atomic from the agent's point of view: a cancel seen BEFORE any write acks
+// the cancel and touches nothing; once compact.InPlaceMidTurn starts it runs
+// to the end, so the outcome is "fully compacted" or "untouched", never half.
+// Ack(nil) whenever the archive exists — the agent's history was replaced even
+// if the live file's save then failed (a warning; the next saveTurn rewrites
+// it), so the agent must not believe otherwise.
 func (b *acpBackend) handleMidTurnCommit(ctx context.Context, e agent.CompactCommit) string {
 	if err := ctx.Err(); err != nil {
 		e.Ack(err)
@@ -317,9 +263,6 @@ func (b *acpBackend) handleMidTurnCommit(ctx context.Context, e agent.CompactCom
 	return archive.ID
 }
 
-// endMidTurnCompact answers agent.CompactEnd: on success the meter drops at
-// once (an estimate — the next TurnEnd replaces it with the real reading)
-// and the client is told where the full history went.
 // A failure on a cancelled turn says nothing: the turn is ending, not
 // "continuing without compaction".
 func (b *acpBackend) endMidTurnCompact(ctx context.Context, sessionID, compactID, archiveID string, e agent.CompactEnd, sendU func(acp.SessionUpdate)) {

@@ -51,7 +51,6 @@ func initGitRepo(t *testing.T) string {
 	return dir
 }
 
-// requireGit skips the test if git is not available.
 func requireGit(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
@@ -167,10 +166,6 @@ func TestCmdWorktrees_RendersTable(t *testing.T) {
 	}
 }
 
-// fakeWorktreeGit is the scriptable git stub for /worktrees
-// tests. Mirrors the worktree package's own test fakeGit but
-// lives here so the TUI test file doesn't reach into another
-// package's private helpers.
 type fakeWorktreeGit struct {
 	queue []fakeWtGitResp
 }
@@ -223,10 +218,7 @@ func TestCmdAgents_NilManager(t *testing.T) {
 	}
 }
 
-// TestCmdAgents_EmptyList covers the steady-state happy path before
-// any subagent has been spawned in this project. NOT t.Parallel —
-// newCmdTestSubagentMgr uses t.Setenv to redirect ~/.seek, which is
-// mutually exclusive with parallel.
+// Not t.Parallel: newCmdTestSubagentMgr uses t.Setenv.
 func TestCmdAgents_EmptyList(t *testing.T) {
 	mgr, _ := newCmdTestSubagentMgr(t, nil)
 	m := emptyModel()
@@ -237,11 +229,7 @@ func TestCmdAgents_EmptyList(t *testing.T) {
 	}
 }
 
-// TestCmdAgents_RendersTable covers the populated case. Spawns
-// one subagent via a stub Runner that returns immediately, then
-// verifies all six column headers + the subagent's row content
-// land in the output. NOT t.Parallel for the same reason as
-// TestCmdAgents_EmptyList.
+// Not t.Parallel: newCmdTestSubagentMgr uses t.Setenv.
 func TestCmdAgents_RendersTable(t *testing.T) {
 	mgr, _ := newCmdTestSubagentMgr(t, func(ctx context.Context, j subagent.RunnerJob) (subagent.RunnerResult, error) {
 		return subagent.RunnerResult{
@@ -270,17 +258,11 @@ func TestCmdAgents_RendersTable(t *testing.T) {
 			t.Errorf("/agents output missing %q in:\n%s", frag, res.text)
 		}
 	}
-	// TURNS column was dropped (no data in event index — see
-	// commands.go cmdAgents doc). If anyone re-adds it without
-	// also threading Turns through the completed event payload,
-	// this assertion fires.
 	if strings.Contains(res.text, "TURNS") {
 		t.Errorf("/agents output contains stale TURNS column header — drop it or thread real data:\n%s", res.text)
 	}
-	// Column ordering: DESCRIPTION must come BEFORE TOKENS in the
-	// header (PRD §4.2). Catches an accidental column reorder that
-	// shoves description back to the right edge where it gets
-	// truncated.
+	// DESCRIPTION must come before TOKENS in the header, or the description is
+	// shoved to the right edge and truncated.
 	hi := strings.Index(res.text, "DESCRIPTION")
 	ti := strings.Index(res.text, "TOKENS")
 	if hi < 0 || ti < 0 || hi > ti {
@@ -288,17 +270,11 @@ func TestCmdAgents_RendersTable(t *testing.T) {
 	}
 }
 
-// TestCmdAgents_DefaultFiltersByCurrentSession pins the PRD §4.2
-// scope rule: /agents (no args) shows ONLY current-session
-// subagents, not the whole project's accumulated history. This is
-// the load-bearing fix for the "scroll-screen overflow when
-// project has 100+ historical subagents" UX bug.
 func TestCmdAgents_DefaultFiltersByCurrentSession(t *testing.T) {
 	mgr, parentSid := newCmdTestSubagentMgr(t, func(ctx context.Context, j subagent.RunnerJob) (subagent.RunnerResult, error) {
 		return subagent.RunnerResult{Summary: "ok", Turns: 1}, nil
 	})
 
-	// Spawn two from the "current" session...
 	*parentSid = "session-current"
 	for _, desc := range []string{"task A", "task B"} {
 		_ = mgr.Spawn(context.Background(), subagent.SpawnArgs{
@@ -376,8 +352,6 @@ func TestCmdAgents_UnknownArgErrors(t *testing.T) {
 		t.Errorf("expected 'unknown arg' for /agents --tail 10, got: %q", res.text)
 	}
 }
-
-// ----- P2-a typed-agent registry view (feature-orchestration.md D10) -----
 
 // newCmdTestAgentTypes loads a registry from explicit temp dirs —
 // UserAgentsDir is always pinned so the test never touches the real
@@ -493,7 +467,6 @@ func TestCmdAgents_EmptyCurrentPointsToAll(t *testing.T) {
 	mgr, parentSid := newCmdTestSubagentMgr(t, func(ctx context.Context, j subagent.RunnerJob) (subagent.RunnerResult, error) {
 		return subagent.RunnerResult{Summary: "ok", Turns: 1}, nil
 	})
-	// Only spawn under an "old" session.
 	*parentSid = "session-old"
 	_ = mgr.Spawn(context.Background(), subagent.SpawnArgs{Description: "old", Prompt: "p", Type: subagent.TypeExplore})
 
@@ -510,15 +483,8 @@ func TestCmdAgents_EmptyCurrentPointsToAll(t *testing.T) {
 	}
 }
 
-// newCmdTestSubagentMgr builds a Manager wired to the supplied
-// stub Runner. Sets SEEK_HOME to a tempdir so the index file
-// lands isolated. runner == nil → a Runner that should never
-// be invoked (callers using this path don't Spawn).
-//
-// Returns the Manager plus a pointer to the parent-SID variable
-// the closure reads — tests that need to spawn under multiple
-// parent SIDs (e.g. session-filter coverage) write to *parentSid
-// between Spawn calls.
+// runner == nil installs a Runner that must never be invoked. Tests write
+// *parentSid to change the parent session between Spawn calls.
 func newCmdTestSubagentMgr(t *testing.T, runner subagent.Runner) (*subagent.Manager, *string) {
 	t.Helper()
 	home := t.TempDir()
@@ -644,12 +610,6 @@ func TestHelp_WithArg_ShowsTopic(t *testing.T) {
 	}
 }
 
-// TestClearAliasesNew locks the unified-semantics decision: /clear
-// and /new dispatch to the same handler, so their cmdResults are
-// indistinguishable. Hooks fire identically; both request a screen
-// clear; both emit the "previous session saved" notice. The
-// "blank-screen only" use case lives on Ctrl+L (see
-// TestHandleKey_CtrlL_RequestsClearScreen in update_test.go).
 func TestClearAliasesNew(t *testing.T) {
 	t.Parallel()
 
@@ -676,10 +636,6 @@ func TestClearAliasesNew(t *testing.T) {
 	}
 }
 
-// TestClearWithoutRebuildHook_SurfacesError mirrors TestNew_NoHook's
-// behaviour now that /clear shares the /new handler. emptyModel()
-// doesn't wire RebuildAgent, so the handler must surface the
-// unsupported-state notice rather than silently no-op.
 func TestClearWithoutRebuildHook_SurfacesError(t *testing.T) {
 	t.Parallel()
 	m := emptyModel() // no RebuildAgent
@@ -700,11 +656,7 @@ func TestExit_SetsQuit(t *testing.T) {
 	}
 }
 
-// TestKnownModelsForProvider_OpenCode pins the TUI half of the Go lane's
-// menu: the picker reads pricing.OpenCodeGoModels, so the row count and
-// the ids must match the catalogue ACP's dropdown renders — a model must
-// never be selectable in one surface and missing from the other. The
-// width assertion restates the picker's row budget: 32-col id column +
+// The width assertion is the picker's row budget: 32-col id column +
 // description + " (current)" inside a ~100-col terminal.
 func TestKnownModelsForProvider_OpenCode(t *testing.T) {
 	t.Parallel()
@@ -722,16 +674,11 @@ func TestKnownModelsForProvider_OpenCode(t *testing.T) {
 	}
 }
 
-// TestModelChoices_LiveCatalogue pins the dynamic path: when cmd/seek
-// injected a catalogue getter, the picker renders that (it can carry ids
-// a refresh discovered) instead of the compiled table — and it re-reads
-// on every /model, so a refresh is visible without reopening the session.
 func TestModelChoices_LiveCatalogue(t *testing.T) {
 	t.Parallel()
 	m := emptyModel()
 	m.opts.ProviderName = "OpenCode"
 
-	// No getter → compiled baseline (pricing.OpenCodeGoModels).
 	if got := m.modelChoices(); len(got) != len(pricing.OpenCodeGoModels) {
 		t.Fatalf("compiled rows = %d, want %d", len(got), len(pricing.OpenCodeGoModels))
 	}
@@ -829,11 +776,6 @@ func TestModel_Refresh(t *testing.T) {
 
 func TestModel_NoArg_OpensPicker(t *testing.T) {
 	t.Parallel()
-	// Behaviour change: `/model` with no args opens the model picker
-	// for curated providers (emptyModel has ProviderName="" → DeepSeek
-	// path → curated list). Full picker behaviour (preselect, accept,
-	// Esc) is covered in update_test.go's TestCmdModel_NoArgsOpensPicker
-	// and TestHandleKey_ModelPicker_*.
 	m := emptyModel()
 	res := runHandler(t, m, "/model")
 	if !m.modelPickerOpen {
@@ -903,10 +845,6 @@ func TestUpgrade_AcceptsKnownFlags(t *testing.T) {
 	}
 }
 
-// TestEffort_WithArg_SetsAndFiresHook covers the three accepted levels
-// plus the "off"/"none" aliases. Each must (a) update opts.Effort to
-// the wire value, (b) fire SetEffort with the same value, and (c) emit
-// a transition Println so the user sees the change.
 func TestEffort_WithArg_SetsAndFiresHook(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -973,10 +911,6 @@ func TestEffort_NoArg_OpensPicker(t *testing.T) {
 	}
 }
 
-// TestEffort_DescriptionHasPickerHint ensures the /effort description
-// mentions the picker — same as /model. Without this the
-// usage text reads as if only manual typing is supported (see
-// picker-over-typed-input memory entry).
 func TestEffort_DescriptionHasPickerHint(t *testing.T) {
 	t.Parallel()
 	for _, c := range allCommands() {
@@ -990,11 +924,6 @@ func TestEffort_DescriptionHasPickerHint(t *testing.T) {
 	t.Fatal("/effort not found in allCommands()")
 }
 
-// TestEffort_PickerPreselectsCurrent pins the affordance that Enter
-// without arrow-key motion is a safe no-op — the picker lands on the
-// row matching the current setting. Without this a user opening
-// /effort to inspect their state could accidentally flip to "off" by
-// pressing Enter.
 func TestEffort_PickerPreselectsCurrent(t *testing.T) {
 	t.Parallel()
 	cases := map[string]int{
@@ -1051,11 +980,6 @@ func TestPlan_TogglesAndFiresHook(t *testing.T) {
 	}
 }
 
-// TestPlan_TogglesSetsAndClearsSubstate pins the v2 contract: /plan
-// entry seeds substate to "analyze" (default state of the plan-mode
-// state machine, PRD §2.1); /plan off clears it so a stale value
-// doesn't leak into the next session's status bar or into a future
-// re-entry that should default to analyze.
 func TestPlan_TogglesSetsAndClearsSubstate(t *testing.T) {
 	t.Parallel()
 	m := emptyModel()
@@ -1188,7 +1112,6 @@ func TestNew_SessionCreatedAndSaved(t *testing.T) {
 
 	res := runHandler(t, m, "/new")
 
-	// Old session should be on disk.
 	if _, err := store.Load(old.ID); err != nil {
 		t.Errorf("old session not saved after /new: %v", err)
 	}
@@ -1206,7 +1129,6 @@ func TestNew_SessionCreatedAndSaved(t *testing.T) {
 	if _, err := store.Load(m.opts.Session.ID); err != nil {
 		t.Errorf("new session not saved: %v", err)
 	}
-	// Counters should be reset.
 	if m.turns != 0 || m.toolCalls != 0 {
 		t.Errorf("counters not reset after /new: turns=%d tools=%d", m.turns, m.toolCalls)
 	}
@@ -1415,11 +1337,6 @@ func TestSkillCLI_UnknownVerbSurfaces(t *testing.T) {
 
 func TestSkillCLI_WhitespaceSplitsArgs(t *testing.T) {
 	t.Parallel()
-	// Verifies the args parser does the right thing for the
-	// vanilla case (subcommand + flag + value). We trip a known
-	// error path (uninstall a non-existent skill) and confirm the
-	// name we passed shows up in the message — proves the tokens
-	// reached skillcli intact.
 	m := emptyModel()
 	res := runHandler(t, m, "/skill uninstall does-not-exist")
 	if !strings.Contains(res.text, "does-not-exist") {
@@ -1486,10 +1403,6 @@ func TestCompact_KicksOffAsyncSummariseAndPostsDoneMsg(t *testing.T) {
 		t.Errorf("summary not folded into history: %q", hist[1].Content)
 	}
 
-	// The summariser's usage is counted (cost honesty) and then sealed:
-	// after /compact the tracker must NOT keep reporting the
-	// summariser's full-history prompt as the current context — ctx%
-	// re-bases on the first post-compact turn.
 	if got := m.opts.Tracker.Last().PromptTokens; got != 0 {
 		t.Errorf("tracker.Last().PromptTokens after compact = %d, want 0 (sealed)", got)
 	}
@@ -1539,7 +1452,6 @@ func TestCompact_ForkPreservesFullHistory(t *testing.T) {
 	m.opts.Session = snap
 	m.opts.Store = store
 
-	// Run compact.
 	res := runHandler(t, m, "/compact")
 	done := res.extra().(compactDoneMsg)
 	if done.err != nil {
@@ -1551,7 +1463,6 @@ func TestCompact_ForkPreservesFullHistory(t *testing.T) {
 		t.Error("expected at least one cmd from handleCompactDone")
 	}
 
-	// Child session should now be active with ParentID → snapshot.
 	child := m.opts.Session
 	if child.ID == snap.ID {
 		t.Fatal("session ID should have changed after compact fork")
@@ -1576,13 +1487,10 @@ func TestCompact_ForkPreservesFullHistory(t *testing.T) {
 		t.Errorf("snapshot messages = %d, want 5", len(loaded.Messages))
 	}
 
-	// Counters reset to 0 after fork.
 	if m.turns != 0 || m.toolCalls != 0 {
 		t.Errorf("turns/toolCalls should reset after fork, got %d/%d", m.turns, m.toolCalls)
 	}
 }
-
-// --- Git utility function tests -----------------------------------------
 
 func TestCurrentGitBranch(t *testing.T) {
 	t.Parallel()
@@ -1614,7 +1522,6 @@ func TestGatherChangedFiles_WithChanges(t *testing.T) {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	// Create an untracked file and a modified (then committed) file.
 	git("commit", "--allow-empty", "-m", "base")
 	os.WriteFile(dir+"/newfile.go", []byte("untracked\n"), 0o644)
 	os.WriteFile(dir+"/modified.go", []byte("v1\n"), 0o644)
@@ -1765,8 +1672,6 @@ func TestReviewChoices_NonGitDir(t *testing.T) {
 	}
 }
 
-// --- review prompt tests ------------------------------------------------
-
 func TestCodeReviewPrompt_WorkingTreeIncludesChanges(t *testing.T) {
 	t.Parallel()
 	prompt := codeReviewPrompt("quick", false, false,
@@ -1906,8 +1811,6 @@ func TestCodeReview_UnknownFlagError(t *testing.T) {
 	}
 }
 
-// --- Helper behaviour (timeout sanity) ----------------------------------
-
 func TestCurrentGitBranch_Timeout(t *testing.T) {
 	// Not parallel: tests that a cancelled context returns "" immediately.
 	ctx, cancel := context.WithTimeout(context.Background(), -1*time.Nanosecond)
@@ -1919,17 +1822,6 @@ func TestCurrentGitBranch_Timeout(t *testing.T) {
 	}
 }
 
-// --- /skills --used ------------------------------------------------------
-//
-// Coverage targets PRD v2 §4.3 (the .stats.jsonl session-id filter) and
-// the small UX rules: pre-existing /skills (no args) must keep working,
-// --used with a session that has no calls says so explicitly, and
-// counts are sorted by count desc.
-
-// writeStatsJSONL puts a synthetic .stats.jsonl under $SEEK_HOME for
-// cmdSkillsUsed to read. Each line is one skillstats.Entry shape; the
-// caller controls which session_id values appear so the filter rule
-// can be exercised.
 func writeStatsJSONL(t *testing.T, lines []string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -2019,11 +1911,6 @@ func TestCmdSkillsUsed_NoSessionSaysSo(t *testing.T) {
 		t.Errorf("expected helpful 'needs a session' message, got:\n%s", res.text)
 	}
 }
-
-// --- /skill use --------------------------------------------------------
-//
-// Semantics: bare name fires immediately (no arm); name + extra fires
-// immediately with a task. Error cases are tested below.
 
 // withSkills attaches a Set containing the named skills (with minimal
 // metadata) so cmdSkillUse can validate them.
@@ -2131,13 +2018,8 @@ func TestCmdDiagnose_EphemeralSession(t *testing.T) {
 	}
 }
 
-// ----------------------------------------------------------------------
-// /lang — view-layer language switch (docs/prd/feature-i18n.md).
-// These tests deliberately avoid t.Parallel: cmdLang swaps the
-// process-wide i18n default, and a parallel neighbour asserting
-// English render text would flake. Cleanup restores English so the
-// rest of the package stays hermetic.
-// ----------------------------------------------------------------------
+// These tests must not use t.Parallel: cmdLang swaps the process-wide i18n
+// default.
 
 func TestCmdLang_NoArgsReportsStatus(t *testing.T) {
 	t.Cleanup(func() { i18n.SetDefault(nil) })

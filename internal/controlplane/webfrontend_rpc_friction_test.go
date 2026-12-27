@@ -1,14 +1,5 @@
 package controlplane
 
-// The stats/friction httptest round trip (card c_2i6sm6 acceptance):
-// the method answering through THIS package's real POST /rpc surface —
-// token auth + JSON-RPC envelope + registry dispatch — with the Stats
-// family registered onto the frontend's registry the way servecli
-// assembles it. No transport logic is re-implemented here; the
-// method-level numbers and the §3.5 sid rows are asserted in
-// internal/rpc/methods/stats_friction_test.go. All sandbox: a temp
-// SEEK_HOME fixture, nothing touches ~/.seek/sessions.
-
 import (
 	"encoding/json"
 	"errors"

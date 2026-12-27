@@ -1,17 +1,5 @@
 package main
 
-// c_to53xf acceptance, at the seam where the judgement actually lives.
-//
-// These tests drive endCompact.maybeCompactAtProcessEnd directly — the
-// function runJSON/runPrint call after their event loop and before agent_end.
-// The binary-level end-to-end (real flags, real child process, JSONL on
-// stdout) lives in compact_e2e_test.go.
-//
-// Why the direct seam matters as much as the e2e: every "must NOT compact"
-// gate here is a real failure mode (a --no-save run destroying its only
-// history, a cancelled run rewriting state, a child resumed from a summary
-// pair immediately re-summarising itself).
-
 import (
 	"context"
 	"errors"
@@ -97,11 +85,8 @@ func (f *compactFixture) run() (*session.Session, compactReport, error) {
 	return f.ec.maybeCompactAtProcessEnd(f.ctx, f.ag, f.tk, f.model, f.sess, f.store)
 }
 
-// chatBackend is a fake non-streaming Chat endpoint — what Summarise hits.
-// n counts requests so a test can prove the summariser was NOT called; status
-// 400 scripts a hard failure; hang makes the handler SLEEP (a stalled
-// upstream) for hangFor before answering nothing. The sleep is finite on
-// purpose: an infinite handler would also hang httptest's Close.
+// The sleep is finite on purpose: an infinite handler would also hang
+// httptest's Close.
 type chatBackend struct {
 	*httptest.Server
 	n       *atomic.Int32

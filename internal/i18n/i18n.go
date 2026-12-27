@@ -1,27 +1,6 @@
-// Package i18n is seek's view-layer message catalogue: a stdlib-only
-// map-per-language bundle with an English terminal fallback. It exists
-// so human-facing prose (banner notices, hints, slash-command
-// feedback) can render in the user's language without pulling in
-// gotext / x-text machinery.
-//
-// Scope boundary (docs/prd/feature-i18n.md §1.2):
-//
-//   - LOCALISED: view-layer prose — strings rendered by the TUI for
-//     the human to read.
-//   - NOT LOCALISED: anything the LLM sees (tool results, agent error
-//     text fed back into the conversation — DeepSeek's prefix cache
-//     keys on exact bytes, and mid-session language switches must not
-//     churn that surface), and the status bar (deliberately ASCII for
-//     width-oracle determinism — see statusbar.go's foldStatusBar
-//     note). Slash-command descriptions in the menu stay English in
-//     v1.
-//
-// Session discipline: the language is resolved ONCE per process at
-// startup (cmd/seek, right after the first config.Load) and stored as
-// the package default — mirroring sysprompt.Header.Date, never
-// recomputed per turn. The one sanctioned mutation is /lang, which
-// swaps the default bundle at runtime; only view-layer strings read
-// it, so the LLM prompt prefix stays byte-stable.
+// Package i18n is seek's view-layer message catalogue. LLM-visible strings and
+// the status bar stay English: the prefix cache keys on exact bytes, so only
+// view-layer strings may read /lang.
 package i18n
 
 import (
@@ -39,11 +18,6 @@ const (
 	LangZh = "zh"
 )
 
-// Normalize folds a locale tag ("zh_CN.UTF-8", "zh-Hans", "EN_us")
-// down to a supported language code, or "" when the language has no
-// catalogue. Region / script / encoding suffixes are stripped before
-// lookup so the common environment formats resolve without a mapping
-// table.
 func Normalize(tag string) string {
 	tag = strings.ToLower(strings.TrimSpace(tag))
 	if tag == "" {
@@ -61,16 +35,6 @@ func Normalize(tag string) string {
 	return ""
 }
 
-// Resolve picks the session language. Precedence (high → low):
-//
-//  1. SEEK_LANG        — per-launch override, beats everything on disk
-//  2. configLang       — `language` in ~/.seek/config.json (set by /lang)
-//  3. LC_ALL, then LANG — the shell's own locale, so a zh_CN terminal
-//     gets zh with zero configuration
-//  4. English          — the source language; always the resting state
-//
-// configLang is whatever config.Load produced ("" when unset or the
-// file is missing) — callers don't pre-normalise.
 func Resolve(configLang string) string {
 	if code := Normalize(os.Getenv("SEEK_LANG")); code != "" {
 		return code
@@ -108,12 +72,9 @@ func New(lang string) *Bundle {
 // Lang reports the bundle's resolved language code.
 func (b *Bundle) Lang() string { return b.lang }
 
-// T looks key up in the bundle's catalogue, then in English, then
-// gives up and returns the key itself — a missing entry degrades to a
-// visible (if ugly) label instead of an empty string, so a catalogue
-// bug can't blank out the UI. With args, the located string is
-// treated as a fmt format string; placeholders are positional %s/%d
-// and must stay stable across translations.
+// A missing key falls back to English, then the key itself; with args the
+// string is a fmt format, whose placeholders must stay stable across
+// translations.
 func (b *Bundle) T(key string, args ...any) string {
 	s, ok := b.msgs[key]
 	if !ok {
@@ -128,10 +89,7 @@ func (b *Bundle) T(key string, args ...any) string {
 	return s
 }
 
-// defaultBundle is the process-wide bundle every view-layer call site
-// reads via the package-level T. Swapped only by cmd/seek at startup
-// and by /lang at runtime; atomic so the swap is race-clean under
-// -race even mid-render.
+// Atomic so the /lang swap is race-free mid-render.
 var defaultBundle atomic.Pointer[Bundle]
 
 func init() {
@@ -148,7 +106,6 @@ func SetDefault(b *Bundle) {
 	defaultBundle.Store(b)
 }
 
-// Default returns the process-wide bundle.
 func Default() *Bundle { return defaultBundle.Load() }
 
 // T translates key through the process-wide bundle. See Bundle.T.

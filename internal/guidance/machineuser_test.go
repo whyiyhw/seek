@@ -7,10 +7,8 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// Every rule's advice, on both lanes, must read back as a machine turn:
-// pkg/agent recognizes guidance by these openings (no marker on the
-// wire). A new rule or a reworded one fails here, not in a distill run
-// that records the hint as a user preference (card c_eegyfs).
+// pkg/agent recognizes guidance by these openings (no marker on the wire), so
+// a new or reworded rule must read back as a machine turn.
 func TestAdvice_RecognizedAsMachineUserMessage(t *testing.T) {
 	t.Parallel()
 	same := func(g *Guide) string {

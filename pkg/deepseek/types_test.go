@@ -17,14 +17,8 @@ func textOnlyRequest() ChatRequest {
 	}
 }
 
-// TestChatRequest_TextOnlyBytesUnchanged is the prefix-cache guard for
-// SC1 (safety_check, docs/prd/archive/feature-deepseek-app-api.md §5): adding an
-// optional request field must NOT perturb the marshalled bytes of an
-// ordinary text-only request. Key order here comes from ChatRequest's
-// custom MarshalJSON (vision.go), which forces `messages` last — the
-// pinned string is the exact pre-SC1 shape, so a field that forgot
-// `omitempty` fails this test instead of silently costing cache misses
-// on every turn.
+// Key order comes from ChatRequest's MarshalJSON (vision.go), which forces
+// `messages` last.
 func TestChatRequest_TextOnlyBytesUnchanged(t *testing.T) {
 	t.Parallel()
 	got, err := json.Marshal(textOnlyRequest())

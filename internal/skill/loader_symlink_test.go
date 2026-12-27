@@ -1,16 +1,5 @@
 package skill
 
-// loader_symlink_test.go — symlinked skill slots (card c_conoes).
-//
-// `ln -s <real-dir> ~/.seek/skills/<name>` is how one copy is shared
-// across ~/.claude, ~/.agents and ~/.seek. DirEntry.IsDir() reports the
-// LINK's own mode (never a directory), so before the fix such a link fell
-// through to the ".md"-suffix branch, failed it, and disappeared with no
-// warning — the skill existed on disk and nowhere else. The three cases
-// below are the three outcomes a user can hit: a linked PACKAGE, a linked
-// single file, and a dangling link (a real mistake, which earns a warning
-// instead of another silence).
-
 import (
 	"os"
 	"path/filepath"

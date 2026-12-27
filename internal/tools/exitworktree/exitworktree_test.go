@@ -9,10 +9,6 @@ import (
 	"github.com/whyiyhw/seek/internal/worktree"
 )
 
-// TestFormatResult covers the three Status branches plus the
-// unknown-status defensive fallback. Tests the wire format
-// without needing a Manager — formatResult is a function for
-// exactly this reason.
 func TestFormatResult(t *testing.T) {
 	cases := []struct {
 		name string
@@ -55,10 +51,8 @@ func TestFormatResult(t *testing.T) {
 	}
 }
 
-// TestFormatResult_PrefixContract pins the canonical bracketed
-// prefix for each Status — these are the wire-format contract.
-// If a future change moves the prefix bytes around, the test
-// fires and the diff makes the intent auditable.
+// TestFormatResult_PrefixContract pins the canonical bracketed prefix for each
+// Status — these are the wire-format contract.
 func TestFormatResult_PrefixContract(t *testing.T) {
 	cases := map[string]string{
 		"cleaned":   "[worktree: cleaned]",
@@ -114,10 +108,6 @@ func TestNew_PanicsOnNil(t *testing.T) {
 	_ = New(nil)
 }
 
-// newTool builds a tool wired to a Manager whose GitRunner always
-// errors — most exit_worktree tests exercise paths that don't
-// reach git (arg parsing) or expect wire-format failure. Tests
-// that need a specific Manager behaviour script their own.
 func newTool(t *testing.T) *Tool {
 	t.Helper()
 	t.Setenv("SEEK_HOME", t.TempDir())

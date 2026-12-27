@@ -1,18 +1,5 @@
-// visioninput.go — the submit-time router for natively-attached
-// images (feature-vision D3/D4, docs/prd/archive/feature-vision.md).
-//
-// One instance is shared by all three input entries (TUI submit,
-// print/-p/pipe, ACP paste) so the capability decision and the marker
-// text are identical wherever an image enters. Behaviour:
-//
-//   - active model is a vision model → the image is copied into the
-//     project assets store (copy-at-submit, D5) and attached as an
-//     Asset-only ImagePart; the send path materialises the data URL.
-//   - any other model → an in-band note suggesting /model, and the
-//     image is NOT sent (the API would 400).
-//   - every failure mode (unreadable file, oversize, store failure) is
-//     an in-band note — the router NEVER errors and never blocks the
-//     prompt (never-error philosophy inherited from the 柱 Q pipeline).
+// The router shared by TUI, print/pipe and ACP for natively attached images.
+// It never errors or blocks the prompt: every failure is an in-band note.
 package main
 
 import (
@@ -45,10 +32,6 @@ func newVisionRouter(projectAbs string) visionRouter {
 	return visionRouter{assetsDir: dir}
 }
 
-// route scans text for stat-gated image-file references and decides
-// each one's fate. The original text is preserved; one marker block is
-// appended per image (mirrors the 柱 Q injection shape so replay
-// styling covers both generations).
 func (r visionRouter) route(model, text string) (string, []deepseek.ImagePart) {
 	refs := imgrefs.Detect(text)
 	if len(refs) == 0 {
@@ -101,21 +84,13 @@ func (r visionRouter) routeBytes(model, display string, data []byte, ext string)
 	return attachMarker(display, data), deepseek.ImagePart{Asset: asset}
 }
 
-// switchModelNote is the in-band note for an image that reached the
-// router on a model with no image capability. It deliberately names no
-// model id: the suggestion used to hard-code "deepseek-flash", which is
-// only a valid id on the DeepSeek lane — on every other lane /model
-// lists that lane's own ids. The "[image: " family prefix and the
-// "当前模型不支持图片输入" phrase are wire format (replay styling +
-// tests) and stay put.
+// switchModelNote names no model id, since ids differ per lane. The "[image: "
+// prefix and the "当前模型不支持图片输入" phrase are wire format.
 func switchModelNote(name string) string {
 	return fmt.Sprintf("[image: %s — 当前模型不支持图片输入，用 /model 选一个支持视觉的模型]", name)
 }
 
-// attachMarker is the transcript self-description for a natively
-// attached image: dimensions when a stdlib decoder can read the header
-// (webp degrades to size-only), plus a human size. Family prefix
-// "[image: " is wire format — pinned by TestVisionMarker_Family.
+// Family prefix "[image: " is wire format — pinned by TestVisionMarker_Family.
 func attachMarker(name string, data []byte) string {
 	dims := ""
 	if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && cfg.Width > 0 && cfg.Height > 0 {

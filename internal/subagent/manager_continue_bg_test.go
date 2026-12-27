@@ -1,13 +1,5 @@
 package subagent
 
-// Background-continuation tests (P1-b × P1-a composition, card
-// c_u4ugnu): ContinueBackground's handle/notice contract, background
-// runs being continuable (by a FRESH Manager — the resume rebuild),
-// the shared capacity gate, and the orphan answer for runs that died
-// with the process. New file by design: manager_continue_test.go
-// (sync continuation) and background_test.go (background spawn) stay
-// byte-untouched.
-
 import (
 	"context"
 	"fmt"
@@ -23,12 +15,8 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// managerOverProject builds a Manager WITH SessionCtx over an
-// existing project dir, WITHOUT touching SEEK_HOME again (the caller
-// sets the home once — a second Setenv would point at a different
-// index and break the cross-Manager rebuild tests). This is the
-// "process restart" constructor: same home + project on disk, zero
-// memory carry-over.
+// Does not set SEEK_HOME: a second Setenv would point at a different index and
+// break the cross-Manager tests.
 func managerOverProject(t *testing.T, runner Runner, projectDir string) (*Manager, context.CancelFunc) {
 	t.Helper()
 	policy, err := permission.New(projectDir, permission.PrefYolo)
@@ -56,10 +44,8 @@ func managerOverProject(t *testing.T, runner Runner, projectDir string) (*Manage
 }
 
 // gatedTranscriptRunner gates CONTINUATIONS only (jobs seeded with
-// PriorMessages): they block on release until signalled, while fresh
-// spawns complete immediately. This lets one test's sync seed spawn
-// finish while its background continuation is observably in flight.
-// release == nil never blocks.
+// PriorMessages): they block on release until signalled, while fresh spawns
+// complete immediately.
 func gatedTranscriptRunner(release <-chan struct{}) Runner {
 	return func(ctx context.Context, job RunnerJob) (RunnerResult, error) {
 		if release != nil && len(job.PriorMessages) > 0 {
@@ -73,11 +59,6 @@ func gatedTranscriptRunner(release <-chan struct{}) Runner {
 	}
 }
 
-// writeTranscriptAndSummarise is the error-returning core of
-// manager_continue_test.go's transcriptRunner: persist prior + this
-// run's exchange as transcript.jsonl, return the summary. It mirrors
-// the one production-Runner behaviour continuation depends on
-// (transcript persisted on success, self-contained growth).
 func writeTranscriptAndSummarise(_ context.Context, job RunnerJob) (RunnerResult, error) {
 	msgs := make([]deepseek.Message, 0, len(job.PriorMessages)+2)
 	msgs = append(msgs, job.PriorMessages...)
@@ -98,10 +79,6 @@ func writeTranscriptAndSummarise(_ context.Context, job RunnerJob) (RunnerResult
 	}, nil
 }
 
-// TestContinueBackground_HandleAndNotice is the composition spine:
-// a completed run is continued IN BACKGROUND — the tool gets the
-// background-started handle at once, the terminal notice carries the
-// lineage footer, and the wake channel fires (TUI feedback path).
 func TestContinueBackground_HandleAndNotice(t *testing.T) {
 	release := make(chan struct{})
 	mgr, _ := newBackgroundManager(t, gatedTranscriptRunner(release))
@@ -234,11 +211,6 @@ func TestContinueBackground_HandleAndNotice(t *testing.T) {
 	}
 }
 
-// TestContinueBackground_FreshManagerContinuesBackgroundRun: a run
-// that executed via SpawnBackground is continuable by a brand-new
-// Manager over the same home + project — the process-death/resume
-// rebuild. Background and sync runs write the same event kinds, so
-// the continuation entry point cannot and does not distinguish them.
 func TestContinueBackground_FreshManagerContinuesBackgroundRun(t *testing.T) {
 	release := make(chan struct{})
 	close(release) // complete immediately
@@ -286,12 +258,6 @@ func TestContinueBackground_FreshManagerContinuesBackgroundRun(t *testing.T) {
 	}
 }
 
-// TestContinueBackground_OrphanedRunIsNotResurrectable: a background
-// run whose process died mid-flight leaves exactly this on disk — a
-// `started` event with no terminal. The next process's OrphanRecover
-// folds it to orphaned, and continuing it fails with unknown_session
-// NAMING the status: the resume rebuild reports dead children
-// honestly instead of resurrecting them.
 func TestContinueBackground_OrphanedRunIsNotResurrectable(t *testing.T) {
 	mgr, _ := newBackgroundManager(t, gatedTranscriptRunner(nil))
 	deadSid := "20260101-000000-deadbeefdeadbeef"
@@ -355,10 +321,6 @@ func TestContinueBackground_SessionCtxRequired(t *testing.T) {
 // run — over-capacity continuations fail with too_many_subagents.
 func TestContinueBackground_SharedCapacityGate(t *testing.T) {
 	release := make(chan struct{})
-	// Holders use the always-blocking runner (background_test.go's
-	// blockingRunner): fresh spawns that stay in flight until released,
-	// keeping the pool occupied while the gated runner's continuations
-	// would run.
 	mgr, _ := newBackgroundManager(t, blockingRunner(release))
 	// Fill the pool (default 3) with in-flight background spawns…
 	for i := 0; i < 3; i++ {

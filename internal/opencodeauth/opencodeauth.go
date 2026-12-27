@@ -1,16 +1,8 @@
-// Package opencodeauth obtains and stores OpenCode Console credentials
-// through the browser device-authorization flow.
+// Package opencodeauth obtains and stores OpenCode Console credentials through
+// the browser device-authorization flow.
 //
-// Why this exists: the OpenCode Go lane's credential is a string the user
-// used to copy out of a browser tab. The Console publishes an OAuth
-// authorization server (.well-known/oauth-authorization-server) whose
-// device grant lets a terminal client say "open this URL, approve" and
-// receive a 30-day bearer token plus a refresh token — no copy-paste, and
-// the consent page shows the client's registered name instead of
-// "Unknown client" (which is what an unregistered client_id renders as).
-//
-// Contracts this package is built on (verified against the live service
-// on 2026-11-19, each one necessary):
+// Contracts this package is built on (verified against the live service on
+// 2026-11-19, each one necessary):
 //
 //   - Dynamic registration (POST /auth/oauth/register) accepts only
 //     authorization_code + refresh_token. A device client is therefore
@@ -27,11 +19,6 @@
 //     Console API, but the gateway refuses it with 403 "Workspace
 //     selection is required" unless x-org-id names a workspace. That id
 //     comes from GET /api/user/workspaces with the same bearer.
-//
-// Credentials live in $SEEK_HOME/opencode-auth.json, mode 0600, separate
-// from config.json: they are short-lived machine credentials, not user
-// configuration, and `seek auth opencode --logout` must be able to delete
-// them without touching the rest of the config.
 package opencodeauth
 
 import (
@@ -175,13 +162,8 @@ func (c *Client) sleep(ctx context.Context, d time.Duration) error {
 // UA rides along so server logs can tell which binary registered it.
 func UserAgent() string { return "seek/" + buildVersion() }
 
-// ClientName is what the consent page renders. Registering under this
-// name is what turns "Unknown client" into "seek/0.12.0".
-//
-// It is deliberately SHORTER than the UA: build info on a local build is
-// a pseudo-version like "v0.12.1-0.20261119065534-cb27b90d2979+dirty",
-// which is unreadable in a browser dialog. Keep major.minor.patch; fall
-// back to "dev" when the version isn't a release tag (or isn't set).
+// Deliberately shorter than the UA: pseudo-versions are unreadable in a
+// browser consent dialog.
 func ClientName() string { return "seek/" + shortVersion(buildVersion()) }
 
 func buildVersion() string {
@@ -215,8 +197,6 @@ func shortVersion(v string) string {
 	return "v" + strings.Join(segs[:3], ".")
 }
 
-// --- HTTP plumbing ---
-
 type apiError struct {
 	Status  int
 	Tag     string // _tag: failure class ("OAuthRegistrationError")
@@ -247,10 +227,8 @@ func (e *apiError) Error() string {
 	return fmt.Sprintf("opencode auth: http %d", e.Status)
 }
 
-// isPending reports the "user hasn't approved yet" answer from the device
-// token endpoint. The service has returned both an empty body and an
-// authorization_pending error for this state, so both are treated as
-// pending.
+// The service returns either an empty body or authorization_pending while the
+// user hasn't approved.
 func isPending(e error) bool {
 	var ae *apiError
 	if !errors.As(e, &ae) {
@@ -329,8 +307,6 @@ func parseAPIError(status int, raw []byte) error {
 	return &apiError{Status: status, Tag: env.Tag, Code: env.Code, Message: msg}
 }
 
-// --- flows ---
-
 type tokenResponse struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
@@ -381,10 +357,7 @@ type deviceCodeResponse struct {
 	Interval                int    `json:"interval"`
 }
 
-// Login runs the whole device flow: register (once) → device code →
-// print/open the approval URL → poll → org discovery → return the
-// credentials. It does not persist anything; the caller decides where
-// and whether to save.
+// Persists nothing; the caller decides.
 func (c *Client) Login(ctx context.Context, cred Credentials) (Credentials, error) {
 	cred, err := c.EnsureClient(ctx, cred)
 	if err != nil {
@@ -409,11 +382,8 @@ func (c *Client) Login(ctx context.Context, cred Credentials) (Credentials, erro
 		url = ConsoleOrigin + url
 	}
 	fmt.Fprintf(c.out(), "\n  Open this in your browser to approve seek (%s):\n\n    %s\n\n", dev.UserCode, url)
-	// The console's device page renders a HARD-CODED client_id allowlist
-	// (opencode-cli / -console-cli / -desktop / -ios) and prints "Unknown
-	// client" for everyone else — it never reads the DCR client_name we
-	// register. Say so before the user opens the page, otherwise a
-	// correct login looks broken.
+	// The console's approval page hard-codes a client_id allowlist and shows
+	// "Unknown client" for others; warn first or a correct login looks broken.
 	fmt.Fprintf(c.out(), "  Note: the approval page will call us an \"unknown client\" — that page only\n"+
 		"        names OpenCode's own clients (%s). Approve it; the code above is ours.\n\n", dev.UserCode)
 	if c.OpenBrowser != nil {
@@ -465,11 +435,7 @@ func (c *Client) Login(ctx context.Context, cred Credentials) (Credentials, erro
 	}
 }
 
-// fillOrg discovers the workspace the token can bill. A single workspace
-// is chosen silently; several are a hard error rather than a guess —
-// billing the wrong team is not something to infer. A caller-supplied
-// OrgID (the --org flag) is validated against the account's list so a
-// typo fails here instead of as a 403 at inference time.
+// Several workspaces are an error, not a guess: never bill the wrong team.
 func (c *Client) fillOrg(ctx context.Context, cred *Credentials) error {
 	list, err := c.Workspaces(ctx, cred.AccessToken)
 	if err != nil {
@@ -558,21 +524,12 @@ func (c *Client) Revoke(ctx context.Context, cred Credentials) error {
 	return firstErr
 }
 
-// refreshMu serialises Token within a process. Two goroutines that both
-// see an expiring token would otherwise refresh with the same refresh
-// token; the console treats a reused refresh token as theft and revokes
-// the whole family, which is unrecoverable without a fresh browser login.
-// (Found live: the catalogue refresh goroutine and the first prompt both
-// refreshed at startup and killed the family.)
+// The console treats a reused refresh token as theft and revokes the whole
+// family, so concurrent refreshes must be serialised.
 var refreshMu sync.Mutex
 
-// Token returns a usable access token + the org header value, refreshing
-// and persisting when the stored token is near expiry.
-//
-// Two layers of serialisation: refreshMu for goroutines in this process,
-// and a lock file for other seek processes (TUI + `seek -p` + ACP
-// commonly run side by side). The credentials are re-read after both
-// locks are taken, so a refresh completed elsewhere is simply used.
+// Serialised by refreshMu within the process and a lock file across processes;
+// credentials are re-read after both locks.
 func Token(ctx context.Context, c *Client) (token, orgID string, err error) {
 	refreshMu.Lock()
 	defer refreshMu.Unlock()
@@ -607,8 +564,6 @@ func Token(ctx context.Context, c *Client) (token, orgID string, err error) {
 
 // ErrNoCredentials is returned when no OAuth login exists on this machine.
 var ErrNoCredentials = errors.New("opencode auth: not logged in (run `seek auth opencode`)")
-
-// --- storage ---
 
 // Path returns $SEEK_HOME/opencode-auth.json.
 func Path() (string, error) {
@@ -668,20 +623,14 @@ func Clear() error {
 	return nil
 }
 
-// --- cross-process refresh lock ---
-
 const (
 	lockWait      = 15 * time.Second
 	lockStale     = 60 * time.Second
 	lockPollEvery = 100 * time.Millisecond
 )
 
-// lockCredentials takes an exclusive advisory lock next to the credential
-// file. O_CREATE|O_EXCL is the one primitive every platform seek ships on
-// has; a lock older than lockStale is assumed to be from a killed process
-// and is stolen. The timeout is generous because the section it guards is
-// a single HTTPS round trip, and failing to refresh would log the user
-// out.
+// O_CREATE|O_EXCL is portable; a lock older than lockStale is assumed dead and
+// stolen.
 func lockCredentials() (func(), error) {
 	p, err := Path()
 	if err != nil {
@@ -708,8 +657,6 @@ func lockCredentials() (func(), error) {
 		time.Sleep(lockPollEvery)
 	}
 }
-
-// --- helpers ---
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)

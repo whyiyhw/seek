@@ -83,11 +83,6 @@ func TestAskBatch_UsesBatchCallbackWhenSet(t *testing.T) {
 	}
 }
 
-// TestAskBatch_FallsBackToV1LoopWhenNoBatchCallback is the
-// load-bearing backward-compat pin: any caller that wired only
-// SetAskFn (e.g. propose tool) still gets functional multi-
-// question behavior — the v1 callback fires once per question
-// in sequence.
 func TestAskBatch_FallsBackToV1LoopWhenNoBatchCallback(t *testing.T) {
 	var v1Calls int
 	p := New(ModeAsk)
@@ -113,11 +108,6 @@ func TestAskBatch_FallsBackToV1LoopWhenNoBatchCallback(t *testing.T) {
 	}
 }
 
-// TestAskBatch_MidBatchCancelStopsLoop is the cancel-semantic
-// pin: when Q_i returns Cancelled, Q_(i+1..N) are NOT asked and
-// get Answer{Cancelled: true} placeholders. Prevents the v1-
-// fallback path from accidentally asking every question even
-// after the user gave up.
 func TestAskBatch_MidBatchCancelStopsLoop(t *testing.T) {
 	var asked []string
 	p := New(ModeAsk)
@@ -149,11 +139,6 @@ func TestAskBatch_MidBatchCancelStopsLoop(t *testing.T) {
 	}
 }
 
-// TestAskBatch_DefensivePadOnShortCallbackReturn covers a TUI
-// bug class: the batch callback returns fewer answers than
-// questions (off-by-one in render code etc.). AskBatch pads
-// with Cancelled placeholders rather than letting the
-// downstream tool layer index-out-of-range.
 func TestAskBatch_DefensivePadOnShortCallbackReturn(t *testing.T) {
 	p := New(ModeAsk)
 	p.SetAskBatchFn(func(_ Batch) []Answer {

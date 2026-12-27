@@ -10,33 +10,9 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// Compact-overflow rescue (card c_idisqf; docs/pitfalls.md § "Grep tool
-// with broad pattern can deadlock").
-//
-// /compact's summariser call sends the FULL history plus a summariser
-// prompt. Once that history overflows the model's context window the
-// API rejects the rescue request itself — the one call that was supposed
-// to shrink the session is the one that cannot fit, and every further
-// prompt 400s the same way: a hard deadlock with no in-app recovery.
-//
-// The rescue is a DEGRADATION, entered only when the request provably
-// does not fit (estimate over budget, or the API said so):
-//
-//   - The normal path is byte-identical to the pre-rescue shape — the
-//     fitting request is never touched (prefix-cache discipline;
-//     TestSummarise_NormalPath_BytesUnchanged guards it).
-//   - Stage 1 caps oversized message BODIES in place (keep-head +
-//     marker). Truncating content cannot break tool_call/result pairing
-//     the way dropping a lone tool result would (an orphaned tool
-//     message is a second kind of 400).
-//   - Stage 2 drops the OLDEST messages — never the system prompt,
-//     never the summariser turn — skipping forward past tool results
-//     whose parent assistant message went with the dropped side (same
-//     orphan rule; it may over-drop the tail of a multi-tool batch —
-//     one extra tool result lost beats an invalid request). Keeping the
-//     TAIL is the selection: a compact briefing's job is to let work
-//     CONTINUE, and the live task state lives in recent turns — the
-//     ancient turns are what the summary was going to compress anyway.
+// If the history overflows the context window, the /compact request itself is
+// rejected; the rescue caps oversized bodies, then drops the oldest messages.
+// A request that fits stays byte-identical (prefix cache).
 
 const (
 	// rescueBodyCap is the per-message content cap stage 1 applies. 8 KiB
@@ -44,11 +20,9 @@ const (
 	// notice, and keeps a couple hundred messages inside a 128K window.
 	rescueBodyCap = 8 << 10
 
-	// rescueOutputReserve is subtracted from the window for the summary
-	// itself. The summariser asks for ≤ ~400 words ≈ 600 tokens; 4096
-	// covers it plus wire overhead with margin. Some APIs also validate
-	// input + max_tokens ≤ window, so the reserve never goes below the
-	// request's own max_tokens (rescueBudget applies that).
+	// Reserved from the window for the summary; rescueBudget never reserves
+	// less than max_tokens, since some APIs validate input + max_tokens ≤
+	// window.
 	rescueOutputReserve = 4096
 )
 
@@ -57,13 +31,9 @@ const (
 // hallucinating continuity over the elided messages.
 const rescueNote = "\n\n[Context rescue: the conversation above is INCOMPLETE — the oldest messages were dropped and oversized bodies truncated to fit the context window. Start the briefing with one line stating how far back it reaches.]"
 
-// rescueBudget returns the input-token budget for a summariser request
-// on the given model: the model's window minus a reserve for the
-// summary output (never below the request's own max_tokens, which the
-// caller passes in). Unknown models get budget.Default — conservative
-// for a 1M-context model (it trims a summary's oldest material
-// needlessly) but correct for a small one, and the reactive retry covers
-// the opposite error.
+// rescueBudget returns the input-token budget for a summariser request: the
+// model's window minus a reserve for the output (budget.Default for unknown
+// models).
 func rescueBudget(model string, maxTokens int) int {
 	reserve := rescueOutputReserve
 	if maxTokens > reserve {
@@ -76,11 +46,8 @@ func rescueBudget(model string, maxTokens int) int {
 	return b
 }
 
-// msgTokens estimates one message's token cost: ASCII ≈ 4 bytes/token,
-// non-ASCII (CJK and friends) ≈ 1 token per rune. The CJK rate is
-// deliberately conservative — real tokenizers give ~0.6-0.7 tokens per
-// Han rune — so mixed-language histories err HIGH and the rescue fires
-// early rather than never. The 8 covers role/separator/id overhead.
+// ASCII ≈ 4 bytes/token, non-ASCII ≈ 1 token per rune, deliberately high so
+// the rescue fires early rather than never; the 8 is per-message overhead.
 func msgTokens(m deepseek.Message) int {
 	n := 8
 	for _, tc := range m.ToolCalls {
@@ -117,17 +84,13 @@ type rescueStats struct {
 	truncated int  // oversized bodies capped (stage 1)
 }
 
-// rescueTruncMarker terminates a stage-1 capped body. Constant (no
-// byte count inside) so HasSuffix gives exact idempotence: a second
-// trim pass — the reactive retry re-trims an already-capped slice —
-// skips capped bodies instead of shaving the marker off.
+// No byte count in the marker, so a HasSuffix check lets a second trim pass
+// skip already-capped bodies.
 const rescueTruncMarker = "\n…[compact rescue: truncated]"
 
 // trimForRescue returns msgs untouched when estimateTokens already fits
-// budgetTokens (the normal path — callers rely on this for byte
-// stability). Otherwise it returns a TRIMMED COPY: stage 1 caps
-// oversized bodies, stage 2 drops the oldest messages until the
-// remaining suffix fits. The input slice is never mutated.
+// budgetTokens (the normal path — callers rely on this for byte stability).
+// The input slice is never mutated.
 func trimForRescue(msgs []deepseek.Message, budgetTokens int) ([]deepseek.Message, rescueStats) {
 	var stats rescueStats
 	if estimateTokens(msgs) <= budgetTokens {
@@ -154,10 +117,8 @@ func trimForRescue(msgs []deepseek.Message, budgetTokens int) ([]deepseek.Messag
 		return out, stats
 	}
 
-	// Stage 2 — drop oldest. head is the undroppable prefix (system
-	// messages); the loop never selects a cut at len(out)-1, so the
-	// summariser turn survives. suffixCosts[i] = estimate(out[i:]) makes
-	// cut selection a single O(n) backward pass.
+	// head is the undroppable system prefix; the cut is never at len(out)-1,
+	// so the summariser turn survives.
 	head := 0
 	for head < len(out) && out[head].Role == deepseek.RoleSystem {
 		head++
@@ -188,11 +149,6 @@ func trimForRescue(msgs []deepseek.Message, budgetTokens int) ([]deepseek.Messag
 	return kept, stats
 }
 
-// prepareSummariseMessages applies the rescue to a summariser request's
-// message slice (history with the summariser prompt already appended)
-// at the given token budget, appending the elision note to the prompt
-// when trimming fired. Callers derive the budget via rescueBudget (and
-// halve it for the reactive retry).
 func prepareSummariseMessages(msgs []deepseek.Message, budgetTokens int) []deepseek.Message {
 	trimmed, stats := trimForRescue(msgs, budgetTokens)
 	if !stats.active {
@@ -205,12 +161,8 @@ func prepareSummariseMessages(msgs []deepseek.Message, budgetTokens int) []deeps
 	return out
 }
 
-// isContextOverflowError reports whether err looks like the API's
-// "your input does not fit the window" rejection. Matching is loose on
-// purpose: it only gates a single trimmed retry, so a false positive
-// costs one already-necessary call, and providers word the message
-// differently enough that a strict match would miss real ones. 5xx are
-// excluded outright — trimming cannot fix an upstream outage.
+// Matching is loose on purpose: it only gates one trimmed retry, and providers
+// word the error differently. 5xx are excluded.
 func isContextOverflowError(err error) bool {
 	if err == nil {
 		return false

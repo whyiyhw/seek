@@ -1,27 +1,8 @@
 package acp
 
-// Session modes — the ACP schema's native channel for "what ceremony is
-// this session in" (agentclientprotocol.com/protocol/session-modes).
-// seek maps its plan-mode workflow onto it (ACP·P2, backlog ④):
-// mode "plan" == WorkflowPlanAnalyze, mode "default" == WorkflowNone
-// or WorkflowPlanExecute (a propose approval; the agent announces the
-// switch itself — docs/design/acp-plan-execute.md).
-//
-// Wire shape (per the schema, not invented):
-//
-//   - session/new / session/load results carry `modes:
-//     SessionModeState | null` — the CAPABILITY half. A null/absent
-//     field means "no mode support"; a non-null one advertises the
-//     available modes and names the current one.
-//   - `session/set_mode {sessionId, modeId}` is the SWITCH half;
-//     modeId MUST be one of the advertised availableModes.
-//   - After a mode change the agent emits a session/update with
-//     update type `current_mode_update` carrying the new
-//     currentModeId, so clients never have to infer state.
-//
-// The schema notes dedicated session-mode methods may eventually be
-// deprecated in favour of session config options; until that
-// materialises set_mode is the spec'd path and what seek implements.
+// Session modes: "plan" is WorkflowPlanAnalyze, "default" is WorkflowNone or
+// WorkflowPlanExecute. modeId must be an advertised mode, and each change is
+// announced with `current_mode_update`.
 
 // Mode ids seek serves. Wire vocabulary shared by the transport (tests
 // assert on these literals) and the cmd/seek backend (which owns the
@@ -57,21 +38,16 @@ type SetModeParams struct {
 	ModeID    string `json:"modeId"`
 }
 
-// CurrentModeUpdate is the session/update variant sent after the current
-// mode changes (schema: CurrentModeUpdate) — including as confirmation
-// of a honoured session/set_mode, whose response itself carries no mode
-// information (only _meta).
+// CurrentModeUpdate is sent after a mode change, including to confirm
+// session/set_mode, whose response carries no mode information.
 type CurrentModeUpdate struct {
 	SessionUpdate string `json:"sessionUpdate"` // always "current_mode_update"
 	CurrentModeID string `json:"currentModeId"`
 }
 
-// ModeSwitcher is the OPTIONAL backend half of session/set_mode
-// (AGENTS.md: extend by sibling interface, not by widening Backend —
-// every existing fake keeps compiling; a backend without it gets the
-// standard -32601, the same answer an agent that never heard of modes
-// would give). Like SetConfigOption, it is only invoked between turns;
-// implementations may flip shared policy state without locks.
+// ModeSwitcher is the optional backend half of session/set_mode; without it
+// the server answers -32601. Only invoked between turns, so implementations
+// need no locks.
 type ModeSwitcher interface {
 	SetMode(p SetModeParams) error
 }

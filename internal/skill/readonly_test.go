@@ -9,11 +9,9 @@ import (
 	"time"
 )
 
-// readonly_test.go pins the skill loader's red line at the package
-// boundary (mirror of internal/agenttypes/readonly_test.go): Load only
-// reads. Anything that writes under ~/.seek/skills/ belongs to
-// internal/skillmgr / internal/skillstats, and the AST guard in
-// internal/guards (UserTreeWrites) enforces that statically.
+// Anything that writes under ~/.seek/skills/ belongs to internal/skillmgr /
+// internal/skillstats, and the AST guard in internal/guards (UserTreeWrites)
+// enforces that statically.
 
 func snapshotTree(t *testing.T, root string) map[string][2]int64 {
 	t.Helper()

@@ -1,13 +1,5 @@
-// reply.go — parsing the model's verdict reply.
-//
-// The prompt (prompt.go) asks for one bare JSON object; the 2026-11-24
-// baseline (PRD §8.1-1) measured 100% compliance, which is exactly why
-// ResponseFormat stays unwired (PRD §4 D4). Tolerance is therefore
-// deliberately narrow — surround prose / ```json fences, case-insensitive
-// verdict token, and a last-ditch regex sweep for a quoted verdict. A
-// reply that survives none of those is NOT guessed at: it becomes the
-// row's error, because a made-up verdict silently corrupts the caller's
-// keep/drop piles while a visible error costs one retry.
+// A reply that fails the narrow tolerances becomes the row's error, never a
+// guess: a made-up verdict silently corrupts keep/drop piles.
 package judge
 
 import (
@@ -30,10 +22,8 @@ type Reply struct {
 // no usable verdict token (PRD §3.3's example row wording).
 var errMalformedVerdict = errors.New("model returned malformed verdict")
 
-// verdictToken catches a verdict that survived as text but not as JSON —
-// e.g. the model wrapped the object in a code fence that lost a brace,
-// or answered "VERDICT: KEEP". Anchored to the `verdict` key so a
-// rubric word inside a reason can never be mistaken for the verdict.
+// Anchored to the `verdict` key so a rubric word inside a reason is never
+// mistaken for the verdict.
 var verdictToken = regexp.MustCompile(`"verdict"\s*:\s*"([A-Za-z]+)"`)
 
 // looseVerdict catches the shape without quotes: `verdict: keep`.
@@ -73,10 +63,8 @@ func parseReply(content string) (Reply, error) {
 	}
 
 	if v := regexVerdict(content); v != "" {
-		// The verdict survived as text but the reasons did not decode.
-		// Deliberately do NOT synthesise reasons: the "short sentences"
-		// contract is what makes reasons auditable, and a fabricated
-		// reason is worse than a visible error.
+		// Never synthesise reasons: a fabricated reason is worse than a
+		// visible error.
 		return Reply{}, fmt.Errorf("%w: reply had verdict %q but no decodable reasons", errMalformedVerdict, v)
 	}
 	return Reply{}, fmt.Errorf("%w: %s", errMalformedVerdict, excerpt(content))

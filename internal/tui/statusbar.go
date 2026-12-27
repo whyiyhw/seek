@@ -23,16 +23,11 @@ type StatusSnapshot struct {
 	Effort string
 	Yolo   bool
 	Plan   bool
-	// PlanSubstate is "analyze" / "execute" / "" — only meaningful
-	// when Plan=true. Empty substate renders the original "PLAN"
-	// badge (back-compat with sessions / callers that pre-date the
-	// substate split). See PRD docs/prd/archive/feature-plan-mode.md §2.6.
+	// "analyze" / "execute" / "" (plain "PLAN" badge); only meaningful when
+	// Plan=true.
 	PlanSubstate string
-	// PlanStepsTotal and PlanStepsDone drive the "N/M" counter on
-	// the PLAN:EXEC badge. Zero values suppress the counter — the
-	// badge falls back to the bare label until the `plan` tool has
-	// produced any state. PlanStepsDone counts both completed and
-	// skipped steps (both flavours of "no more work here").
+	// Zero suppresses the "N/M" counter; PlanStepsDone counts completed and
+	// skipped steps.
 	PlanStepsTotal int
 	PlanStepsDone  int
 	Tier           pricing.Tier
@@ -49,11 +44,10 @@ type StatusSnapshot struct {
 	StreamElapsed    time.Duration
 	StreamDeltaBytes int
 
-	// LastUsage is the most recent completed turn's usage. Used by
-	// formatBudget so the context-window indicator shows the size of the
-	// CURRENT context (last turn's prompt tokens), not the cumulative sum
-	// of all turns' prompt tokens which grows quadratically and is
-	// meaningless as a context-limit signal.
+	// Used by formatBudget so the context-window indicator shows the size of
+	// the CURRENT context (last turn's prompt tokens), not the cumulative sum
+	// of all turns' prompt tokens which grows quadratically and is meaningless
+	// as a context-limit signal.
 	LastUsage deepseek.Usage
 
 	// AutoCompactAt is the configured auto-compact trigger in tokens for
@@ -63,13 +57,8 @@ type StatusSnapshot struct {
 	// sit far above (or below) the user's own trigger.
 	AutoCompactAt int
 
-	// CumulativeCost is the session's total dollar cost, with each
-	// turn priced at the (model, tier) that were active when it ran.
-	// The status bar reads this directly rather than recomputing via
-	// pricing.Cost(s.Model, s.Tier, s.Usage) — that derivation broke
-	// when the user switched models mid-session because the cumulative
-	// usage would silently re-price at the new model's rate. See
-	// internal/cache.Tracker.CumulativeCost.
+	// Each turn is priced at the model and tier active when it ran;
+	// recomputing from cumulative Usage would re-price after a model switch.
 	CumulativeCost float64
 
 	// UpgradeAvailable is the tag of a newer release (e.g. "v0.2.0") found
@@ -77,33 +66,13 @@ type StatusSnapshot struct {
 	// skipped — in which case no segment is rendered.
 	UpgradeAvailable string
 
-	// SubagentsActive is the count of in-flight subagents at render
-	// time (v5 柱 G; PRD docs/prd/archive/feature-subagent.md §4.3).
-	// Zero suppresses the badge so idle sessions show nothing —
-	// the indicator's job is to remind the user "something is
-	// happening in the background", and zero count means nothing
-	// is happening.
 	SubagentsActive int
 
-	// SubagentsDone is the count of background subagents that
-	// reached a terminal state whose completion notice is still
-	// waiting in the Manager's inbox (feature-orchestration PRD
-	// §4.1 D2 / M-O1.2 TUI half). This is the badge's visible
-	// state migration: "agents N" (在跑) → "bg done M" (已完成,
-	// awaiting ingest) → nothing once the Notifier drains the
-	// inbox at the next Prompt. Zero suppresses the badge — same
-	// absence-communicates rule as SubagentsActive.
+	// Background subagents finished but whose completion notice is still in
+	// the Manager's inbox; zero suppresses the badge.
 	SubagentsDone int
 
-	// CronsRegistered is the count of registered cron jobs at
-	// render time (v5 柱 H; PRD docs/prd/archive/feature-routines.md
-	// §4.3). Zero suppresses the badge — registering a job is
-	// a one-time action; the indicator's job is to remind the
-	// user "I have N background routines configured" when the
-	// list is non-trivial. Mirrors the SubagentsActive pattern
-	// but counts REGISTERED (durable state) rather than ACTIVE
-	// (transient state) — cron jobs aren't "running right now"
-	// from the TUI's vantage point; they fire async via tick.
+	// Counts registered jobs, not running ones; zero suppresses the badge.
 	CronsRegistered int
 
 	// GoalActive + GoalTurns/GoalMaxTurns drive the "goal N/M" badge while a
@@ -113,12 +82,10 @@ type StatusSnapshot struct {
 	GoalMaxTurns int
 }
 
-// statusSegment is one rendered status-bar chunk plus its drop priority.
 // Lower prio = more important; prioPin (0) is never dropped. Under width
-// pressure RenderStatusBar sheds the highest-prio (least important)
-// segments first, so the bar stays single-line in a narrow pane (tmux
-// split, side-by-side editor terminal) instead of wrapping or clipping
-// mid-badge.
+// pressure RenderStatusBar sheds the highest-prio (least important) segments
+// first, so the bar stays single-line in a narrow pane (tmux split,
+// side-by-side editor terminal) instead of wrapping or clipping mid-badge.
 type statusSegment struct {
 	text string
 	prio int
@@ -131,11 +98,10 @@ const (
 	prioLow  = 3 // wordmark, tier, effort, upgrade, crons, normal ctx
 )
 
-// cacheOkRatio is the hit-ratio floor for the cache segment's green
-// tint. Green means "the prefix cache is healthy"; below the floor the
-// number stays uncoloured rather than alarming — early-session ratios
-// are legitimately low (a fresh session's first turn is ~0% and climbs
-// as the prefix warms), so a warning tint would fire on every start.
+// Green means "the prefix cache is healthy"; below the floor the number stays
+// uncoloured rather than alarming — early-session ratios are legitimately low
+// (a fresh session's first turn is ~0% and climbs as the prefix warms), so a
+// warning tint would fire on every start.
 const cacheOkRatio = 0.80
 
 // cacheTinted decides the cache segment's colour: green only at or
@@ -183,28 +149,22 @@ func joinSegments(segs []statusSegment) string {
 	return strings.Join(parts, "  ")
 }
 
-// foldStatusBar drops least-important segments until both sides plus a
-// minimum gap fit within width. prioPin segments are never dropped, so a
-// pathologically narrow pane still shows identity + mode + stream state
-// (overflowing if it must) rather than silently hiding a YOLO/PLAN
-// badge. Ties drop the right side (metrics) before the left, and later
-// segments before earlier ones, keeping the most important context
-// anchored at each end.
+// prioPin segments are never dropped, so a pathologically narrow pane still
+// shows identity + mode + stream state (overflowing if it must) rather than
+// silently hiding a YOLO/PLAN badge.
 //
-// The fits() check reserves a 2-col SAFETY MARGIN on top of minGap:
-// lipgloss and the terminal can disagree by 1–2 cols on ambiguous-width
-// glyphs. The worst offenders (☀️ U+2600+VS16, ⤴ U+2934, ⏰/🎯/🌙) have
-// been removed from the bar entirely — segments are ASCII-labelled now —
-// but ○ U+25CB / ● U+25CF / · U+00B7 remain (spinner, separators) and
-// are ambiguous-width on CJK-locale terminals, so the margin stays as
-// defense in depth for those and for any glyph a future segment adds. A bar
-// that "just fits" by lipgloss's count soft-wraps on the real terminal,
-// desyncing bubbletea's frame line-count: the next repaint's cursor-up
-// comes up short and the previous frame's top block ghosts into
-// scrollback (observed as the welcome banner duplicating after a /model
-// switch — the longer vision-exp model id pushed the bar into exactly
-// this boundary band). Dropping one more low-prio segment near the
-// boundary is invisible; wrapping the bar is not.
+// The fits() check reserves a 2-col SAFETY MARGIN on top of minGap: lipgloss
+// and the terminal can disagree by 1–2 cols on ambiguous-width glyphs. The
+// worst offenders (☀️ U+2600+VS16, ⤴ U+2934, ⏰/🎯/🌙) have been removed from
+// the bar entirely — segments are ASCII-labelled now — but ○ U+25CB / ● U+25CF
+// / · U+00B7 remain (spinner, separators) and are ambiguous-width on
+// CJK-locale terminals, so the margin stays as defense in depth for those and
+// for any glyph a future segment adds. A bar that "just fits" by lipgloss's
+// count soft-wraps on the real terminal, desyncing bubbletea's frame
+// line-count: the next repaint's cursor-up comes up short and the previous
+// frame's top block ghosts into scrollback (observed as the welcome banner
+// duplicating after a /model switch — the longer vision-exp model id pushed
+// the bar into exactly this boundary band).
 func foldStatusBar(left, right []statusSegment, width int) ([]statusSegment, []statusSegment) {
 	const minGap = 2
 	const widthSafety = 2
@@ -246,13 +206,6 @@ func leftSegments(s StatusSnapshot) []statusSegment {
 	if s.Yolo {
 		out = append(out, statusSegment{lipgloss.NewStyle().Foreground(colourBannerFg).Background(colourToolErr).Bold(true).Padding(0, 1).Render("YOLO"), prioPin})
 	} else if s.Plan {
-		// Substate decides the badge text + background:
-		//   ""        → "PLAN" (legacy / no-substate callers)
-		//   "analyze" → "PLAN:ANALYZE" green — read-only exploration
-		//   "execute" → "PLAN:EXEC"    orange — writes unlocked; user
-		//                                       should be visually
-		//                                       warned the permission
-		//                                       gate is now Ask not Plan
 		label := "PLAN"
 		bg := colourOk
 		switch s.PlanSubstate {
@@ -267,11 +220,10 @@ func leftSegments(s StatusSnapshot) []statusSegment {
 		}
 		out = append(out, statusSegment{lipgloss.NewStyle().Foreground(colourBannerFg).Background(bg).Bold(true).Padding(0, 1).Render(label), prioPin})
 	}
-	// /goal badge: "goal N/M" while a goal loop is running (M-goal.2).
-	// Text-only (no 🎯): the badge's tinted background already carries
-	// the signal, and emoji in the bar are width-oracle hazards (see
-	// foldStatusBar's note) — the bar must contain only glyphs lipgloss
-	// and the terminal measure identically.
+	// Text-only (no 🎯): the badge's tinted background already carries the
+	// signal, and emoji in the bar are width-oracle hazards (see
+	// foldStatusBar's note) — the bar must contain only glyphs lipgloss and
+	// the terminal measure identically.
 	if s.GoalActive {
 		label := "goal"
 		if s.GoalMaxTurns > 0 {
@@ -279,26 +231,14 @@ func leftSegments(s StatusSnapshot) []statusSegment {
 		}
 		out = append(out, statusSegment{lipgloss.NewStyle().Foreground(colourBannerFg).Background(colourTool).Bold(true).Padding(0, 1).Render(label), prioHigh})
 	}
-	// Effort badge: "high" is muted (the user opted in but it's the
-	// cheaper of the two escalations); "max" is tinted to make the
-	// cost premium visible at a glance, mirroring how a /compact
-	// warning escalates on the right side.
 	switch s.Effort {
 	case "low":
-		// Reachable only via `seek --effort low` (the TUI picker stays
-		// off|high|max): the cheapest reasoning rung, which batch callers
-		// pin. Muted like "high" — it is the CHEAP end, so it must not
-		// read as a cost warning.
 		out = append(out, statusSegment{styleMuted.Render("effort:low"), prioLow})
 	case "high":
 		out = append(out, statusSegment{styleMuted.Render("effort:high"), prioLow})
 	case "max":
 		out = append(out, statusSegment{lipgloss.NewStyle().Foreground(colourTool).Bold(true).Render("effort:max"), prioLow})
 	}
-	// Activity: rendered only while it is true. Idle is the resting
-	// state — "nothing is happening" is communicated by the segment's
-	// absence; the ● appearing IS the signal. (The always-on "○ idle"
-	// spent 8 columns restating the default.)
 	if s.Streaming {
 		out = append(out, statusSegment{styleMuted.Render(streamingStatusLabel(s)), prioPin})
 	}
@@ -343,10 +283,6 @@ func formatTokenEst(bytes int) string {
 }
 
 func rightSegments(s StatusSnapshot) []statusSegment {
-	// No turn/tool counters here: they are retrospective session stats,
-	// not instrumentation ("what do I do about it now?"). They live in
-	// /diagnose and the exit summary; the bar keeps only metrics the
-	// user acts on.
 	var out []statusSegment
 
 	cache := fmt.Sprintf("cache %s", deepseek.FormatHitRatio(s.Usage))
@@ -360,36 +296,19 @@ func rightSegments(s StatusSnapshot) []statusSegment {
 	out = append(out, statusSegment{formatBudget(s), ctxPrio(s)})
 	out = append(out, statusSegment{formatTier(s), prioLow})
 
-	// Subagent badge: only shown while at least one subagent is
-	// active. Tinted ok-colour to signal "background work is
-	// progressing" rather than alarm — the badge is informational,
-	// not a warning. Label-first "agents N" (no ⤴ glyph): U+2934 is
-	// East-Asian-ambiguous and gets emoji presentation in many fonts,
-	// so lipgloss and the terminal disagree on its width — exactly the
-	// soft-wrap class foldStatusBar's safety margin exists to absorb.
-	// Plain ASCII removes the hazard instead of budgeting for it.
+	// Label-first "agents N" (no ⤴ glyph): U+2934 is East-Asian-ambiguous and
+	// gets emoji presentation in many fonts, so lipgloss and the terminal
+	// disagree on its width — exactly the soft-wrap class foldStatusBar's
+	// safety margin exists to absorb. Plain ASCII removes the hazard instead
+	// of budgeting for it.
 	if s.SubagentsActive > 0 {
 		badge := fmt.Sprintf("agents %d", s.SubagentsActive)
 		out = append(out, statusSegment{lipgloss.NewStyle().Foreground(colourOk).Render(badge), prioMed})
 	}
-	// Background-done badge: a background subagent finished but its
-	// notice hasn't been ingested yet — "bg done M" appears the
-	// moment the wake fires and disappears at the next Prompt (the
-	// Notifier drains the inbox). Amber rather than the agents
-	// badge's ok-green: this state asks for an action ("send any
-	// message to ingest"), which is informational-attention, not
-	// background-work-progressing. Label-first ASCII, same width-
-	// oracle rule as the agents badge.
 	if s.SubagentsDone > 0 {
 		badge := fmt.Sprintf("bg done %d", s.SubagentsDone)
 		out = append(out, statusSegment{lipgloss.NewStyle().Foreground(colourTool).Render(badge), prioMed})
 	}
-	// Cron badge: shown while at least one cron job is
-	// registered. Counts REGISTERED jobs not active runs — the
-	// signal is "I have N routines configured" so the user
-	// remembers what's running unattended. Label-first "cron N",
-	// same ASCII-only rule as the agent badge. Same muted
-	// ok-colour as the agent badge.
 	if s.CronsRegistered > 0 {
 		badge := fmt.Sprintf("cron %d", s.CronsRegistered)
 		out = append(out, statusSegment{lipgloss.NewStyle().Foreground(colourOk).Render(badge), prioLow})
@@ -397,11 +316,6 @@ func rightSegments(s StatusSnapshot) []statusSegment {
 	return out
 }
 
-// ctxPrio escalates the context-window segment's keep-priority with
-// severity: a critical "/compact soon" warning is pinned (never folded
-// away), a warn-level nudge stays high, and steady-state ctx% is low —
-// the first metric to go when space is tight, since the colour tint
-// already carries any urgency.
 func ctxPrio(s StatusSnapshot) int {
 	used := s.LastUsage.PromptTokens + s.LastUsage.CompletionTokens
 	switch budget.ClassifyAt(s.Model, used, s.AutoCompactAt) {
@@ -414,15 +328,6 @@ func ctxPrio(s StatusSnapshot) int {
 	}
 }
 
-// formatBudget renders the context-window utilisation. Stays muted in
-// the safe zone; tints amber above the warn point; tints red above the
-// critical point with a `/compact` nudge.
-//
-// The critical point is the configured auto-compact trigger when one is
-// set (s.AutoCompactAt), otherwise budget.CriticalFraction (75%). In
-// the auto-compact case the nudge is redundant — the turn-end will
-// compact by itself — so the label says "auto-compact" instead of
-// telling the user to type a command that is already queued.
 func formatBudget(s StatusSnapshot) string {
 	// Use the last turn's prompt tokens, not the cumulative sum.
 	// Cumulative grows quadratically (each turn re-sends the full history)
@@ -430,19 +335,11 @@ func formatBudget(s StatusSnapshot) string {
 	used := s.LastUsage.PromptTokens + s.LastUsage.CompletionTokens
 	frac := budget.Fraction(s.Model, used)
 	pct := int(frac * 100)
-	// Pure-percent label: the percentage is the only actionable signal
-	// (colour tints + the /compact nudge cover urgency), and the
-	// model's context limit is a static value that doesn't change
-	// turn-to-turn. The raw token counts were noise in the steady
-	// state.
 	label := fmt.Sprintf("ctx %d%%", pct)
 
 	switch budget.ClassifyAt(s.Model, used, s.AutoCompactAt) {
 	// "!" not "⚠": U+26A0 is East-Asian-ambiguous and often gets emoji
-	// presentation — a width-oracle hazard in the bar (foldStatusBar's
-	// note). The colour tint + bold carry the urgency; the glyph only
-	// needs to mark "attention", which ASCII does at a deterministic
-	// one cell.
+	// presentation — a width-oracle hazard in the bar (foldStatusBar's note).
 	case budget.SeverityCritical:
 		nudge := " — /compact soon"
 		if s.AutoCompactAt > 0 {
@@ -456,21 +353,15 @@ func formatBudget(s StatusSnapshot) string {
 	}
 }
 
-// formatTier renders the pricing-tier segment. Text-only: the old
-// ☀️/🌙 glyphs were the bar's worst width-oracle offenders (☀️ =
-// U+2600+VS16 measures 1, renders 2 on most terminals — the direct
-// cause of the soft-wrap/banner-ghost pitfall). The off-peak badge's
-// tinted background and the plain countdown text carry the same
-// information at a deterministic width.
+// Text-only: the old ☀️/🌙 glyphs were the bar's worst width-oracle offenders
+// (☀️ = U+2600+VS16 measures 1, renders 2 on most terminals — the direct cause
+// of the soft-wrap/banner-ghost pitfall).
 func formatTier(s StatusSnapshot) string {
 	label := pricing.TierLabel(s.Tier)
 	if s.Tier == pricing.TierOffPeak {
 		return styleStatusOffPeak.Render(label)
 	}
-	// Standard tier: show countdown to off-peak. Parentheses, not a
-	// "·"-chain or "→" — the arrow is U+2192, East-Asian-ambiguous,
-	// and "peak (off-peak in 35m)" reads as one fact (when it flips)
-	// rather than two stapled together.
+	// Parentheses, not "·" or "→": the arrow is East-Asian-ambiguous width.
 	dur := untilTransition(s.NextAt, s.Now)
 	if dur <= 0 {
 		return label

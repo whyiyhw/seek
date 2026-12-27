@@ -22,11 +22,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/llm/compatible"
 )
 
-// fakeLane is an httptest stand-in for one provider lane's backend.
-// It captures the `model` and tool-function names of every chat
-// request it serves, then replies with a canned SSE stream — so a
-// single test can assert BOTH routing (which backend / which model
-// id) and the D8 tool filter (which tools the child was offered).
 type fakeLane struct {
 	srv *httptest.Server
 
@@ -85,13 +80,8 @@ func (s stubParentTool) Execute(context.Context, json.RawMessage) (string, error
 	return "stub", nil
 }
 
-// deepSeekSSE / glmSSE are single-turn replies in each lane's wire
-// format. Usage blocks are deliberately DIFFERENT shapes and numbers:
-// DeepSeek reports hit/miss split directly; the GLM lane reports
-// prompt_tokens + cached_tokens detail (mapped to hit/miss by
-// runTurnLLM). Distinct numbers make a cross-lane pricing mixup
-// (e.g. GLM usage priced at DeepSeek-Flash fallback rates) fail the
-// exact-cost assertion below.
+// The two usage blocks differ in shape and numbers on purpose, so cross-lane
+// mispricing fails the exact-cost assertion.
 const deepSeekSSE = "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"DeepSeek says hi.\"}}]}\n\n" +
 	"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":8000,\"completion_tokens\":100,\"total_tokens\":8100,\"prompt_cache_hit_tokens\":7500,\"prompt_cache_miss_tokens\":500}}\n\n" +
 	"data: [DONE]\n\n"
@@ -100,11 +90,6 @@ const glmSSE = "data: {\"choices\":[{\"delta\":{\"content\":\"GLM says hi.\"},\"
 	"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":9000,\"completion_tokens\":200,\"prompt_tokens_details\":{\"cached_tokens\":6000}}}\n\n" +
 	"data: [DONE]\n\n"
 
-// TestBuildSubagentRunner_MixedFleetCostRollup is the P1-c acceptance
-// test for cost aggregation: one parent tracker adopts two children —
-// one inheriting the parent's DeepSeek lane, one explicitly routed to
-// GLM — and CumulativeCost() must equal each child's usage priced at
-// its OWN model's card (httptest fake backends, zero real keys).
 func TestBuildSubagentRunner_MixedFleetCostRollup(t *testing.T) {
 	dsLane := newFakeLane(t, deepSeekSSE)
 	glmLane := newFakeLane(t, glmSSE)
@@ -175,11 +160,8 @@ func TestBuildSubagentRunner_MixedFleetCostRollup(t *testing.T) {
 		t.Errorf("glm lane tools = %v, want [read]", glmTools)
 	}
 
-	// Cost aggregation: each child priced at its own card. The
-	// runner records with pricing.CurrentTier(time.Now()); GLM is
-	// flat-rate (NoOffPeakDiscount) so only the DeepSeek leg depends
-	// on the tier — accept either tier to stay deterministic at the
-	// peak/off-peak boundary.
+	// Accept either pricing tier to stay deterministic at the peak/off-peak
+	// boundary.
 	dsUsage := deepseek.Usage{PromptTokens: 8000, CompletionTokens: 100,
 		PromptCacheHitTokens: 7500, PromptCacheMissTokens: 500}
 	glmUsage := deepseek.Usage{PromptTokens: 9000, CompletionTokens: 200,
@@ -198,10 +180,6 @@ func TestBuildSubagentRunner_MixedFleetCostRollup(t *testing.T) {
 	}
 }
 
-// TestBuildSubagentRunner_RouteWithoutKeyFails: a lane name that
-// resolves in the routing table (Manager validation passed) but has
-// no backend in the route table fails the spawn with a structured
-// error — never a silent fallback to the parent's lane.
 func TestBuildSubagentRunner_RouteWithoutKeyFails(t *testing.T) {
 	runner := buildSubagentRunner(subagentRunnerOpts{
 		client:    deepseek.New(deepseek.WithAPIKey("test")),
@@ -238,12 +216,6 @@ const openDesignSSE = "data: {\"choices\":[{\"delta\":{\"content\":\"OpenDesign 
 	"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":7000,\"completion_tokens\":150}}\n\n" +
 	"data: [DONE]\n\n"
 
-// TestBuildSubagentRoutes_OpenDesign is c_dxrjjl's acceptance ②, routing
-// half: the OpenDesign lane must appear in the subagent table (so an
-// explicit provider="opendesign" spawn is routable at all — before this
-// card it died as `unknown provider`), and its endpoint must resolve
-// through the same providers.opendesign.base_url override the startup lane
-// honours (a proxied parent must not leave its children on the pinned host).
 func TestBuildSubagentRoutes_OpenDesign(t *testing.T) {
 	t.Setenv("OPENDESIGN_API_KEY", "sk-amr-k")
 	t.Setenv("OPENDESIGN_BASE_URL", "")
@@ -277,10 +249,6 @@ func TestBuildSubagentRoutes_OpenDesign(t *testing.T) {
 	}
 }
 
-// TestBuildSubagentRunner_OpenDesignSpawn is acceptance ②'s runner half:
-// a spawn routed to provider=opendesign reaches the (fake) gateway with
-// the eco model id and returns its reply — the exact path butler's
-// verification children wanted. Zero real keys, zero network.
 func TestBuildSubagentRunner_OpenDesignSpawn(t *testing.T) {
 	const eco = "deepseek-v4.1-flash-eco"
 	gateway := newFakeLane(t, openDesignSSE)

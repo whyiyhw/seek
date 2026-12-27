@@ -10,16 +10,6 @@ import (
 	"testing"
 )
 
-// setup creates:
-//
-//	root/
-//	  a.go      "package main\n\nfunc Foo() {}\nfunc Bar() {}\n"
-//	  b.go      "package main\n\nfunc Baz() { Foo() }\n"
-//	  sub/
-//	    c.go    "package sub\n\nfunc Foo() {}\n"
-//	  .hidden/
-//	    d.go    "package hidden\n\nfunc Foo() {}\n"
-//	  data.bin  "\x00\x01\x02" (binary — should be skipped)
 func setup(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
@@ -96,7 +86,6 @@ func TestGrep_Directory_SkipsBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// binary file should be silently skipped even though it contains "binary"
 	if strings.Contains(out, "data.bin") {
 		t.Errorf("binary file should be skipped: %s", out)
 	}
@@ -113,10 +102,9 @@ func TestGrep_Glob_DoubleStarGoFiles(t *testing.T) {
 	}
 }
 
-// TestGrep_DotPath_WalksCwd pins `"path": "."` — the most natural way to say
-// "search everything here". WalkDir reports the walk ROOT with its literal
-// name, so for "." the root's Name() IS "." and the hidden-entry filter
-// SkipDir'd the root itself: every such search silently returned "no matches".
+// WalkDir reports the walk ROOT with its literal name, so for "." the root's
+// Name() IS "." and the hidden-entry filter SkipDir'd the root itself: every
+// such search silently returned "no matches".
 func TestGrep_DotPath_WalksCwd(t *testing.T) {
 	root := setup(t)
 	t.Chdir(root)
@@ -134,10 +122,6 @@ func TestGrep_DotPath_WalksCwd(t *testing.T) {
 	}
 }
 
-// TestGrep_Glob_DoubleStarTrailing: a pattern ENDING in ** (e.g. "dir/**")
-// leaves an empty suffix, and the old `suffix[0]` separator-strip indexed it —
-// panic: index out of range. The grep tool runs in-process with no recover, so
-// that crash takes the whole host down.
 func TestGrep_Glob_DoubleStarTrailing(t *testing.T) {
 	root := setup(t)
 	out, err := run(t, Args{Pattern: "func Foo", Path: filepath.Join(root, "**")})
@@ -215,7 +199,6 @@ func TestGrep_ZeroContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// With 0 context, adjacent Bar line should not appear.
 	if strings.Contains(out, "func Bar") {
 		t.Errorf("context=0 should not show adjacent lines: %s", out)
 	}
@@ -321,16 +304,8 @@ func TestGrep_MatchLineMarkedWithArrow(t *testing.T) {
 	}
 }
 
-// TestGrep_TruncatesLongLines pins per-line truncation. Source lines
-// over maxLineChars (e.g. minified JS / generated declarations) get
-// clipped with a "…(truncated)" sentinel so a single match can't blow
-// the output budget on its own.
 func TestGrep_TruncatesLongLines(t *testing.T) {
 	root := t.TempDir()
-	// Build a single-line file > maxLineChars where the pattern appears
-	// once near the front. The full source line has length
-	// maxLineChars*3, so the formatted match line would be huge
-	// without truncation.
 	longLine := "ALPHA " + strings.Repeat("x", maxLineChars*3) + " ZETA"
 	if err := os.WriteFile(filepath.Join(root, "big.txt"), []byte(longLine+"\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -351,10 +326,6 @@ func TestGrep_TruncatesLongLines(t *testing.T) {
 	}
 }
 
-// TestGrep_HardBytesCap pins the safety belt at the output level.
-// A pathological pattern that would otherwise return tens of KiB of
-// matches gets clipped at maxOutputBytes with a notice telling the
-// model how to refine.
 func TestGrep_HardBytesCap(t *testing.T) {
 	root := t.TempDir()
 	// Build many files each containing the pattern + verbose context
@@ -394,13 +365,6 @@ func tail(s string, n int) string {
 	}
 	return "…" + s[len(s)-n:]
 }
-
-// --- 2026-11-22 argument extension ------------------------------------
-//
-// These five arguments exist because the 40-session baseline reached for
-// bash 2,104 times to express things the tool could not: --include
-// (11.3%), -v (9.6%), -c (9.7%), -l (4.4%), asymmetric -A/-B (10.3%).
-// One test per argument, each pinning the shape the shell form produced.
 
 func TestGrep_IncludeFiltersByExtension(t *testing.T) {
 	root := setup(t)
@@ -578,10 +542,6 @@ func TestGrep_BeforeAfterOverrideContextLines(t *testing.T) {
 	}
 }
 
-// TestGrep_SchemaIsStableBytes pins the prefix-cache invariant: the
-// schema is a package-level constant, so two calls must produce
-// identical bytes. It also fails loudly if a future edit swaps the
-// constant for a builder.
 func TestGrep_SchemaIsStableBytes(t *testing.T) {
 	a := string(newTool(t).Schema())
 	b := string(newTool(t).Schema())

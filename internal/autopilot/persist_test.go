@@ -35,10 +35,8 @@ func ledgerReport() Report {
 	}
 }
 
-// TestLine_FieldCompleteness: acceptance ① — the persisted row carries
-// every required key with the right values. Checked against the raw
-// JSON map (not the struct) so a missing json tag or an omitempty
-// cannot hide behind Go's zero values.
+// Checked against the raw JSON map so a missing tag or an omitempty cannot
+// hide behind zero values.
 func TestLine_FieldCompleteness(t *testing.T) {
 	ts := time.Date(2026, 11, 24, 10, 30, 0, 0, time.UTC)
 	body, err := json.Marshal(ledgerReport().Line("deepseek-chat", ts))
@@ -158,10 +156,6 @@ func TestAppendReportLine_RoundTrip(t *testing.T) {
 	}
 }
 
-// TestAppendReportLine_UnwritableNoPanic: acceptance ② — a failing
-// write path returns an error instead of panicking. Two shapes: a
-// ledger path that is a DIRECTORY (open fails) and a parent that is a
-// FILE (MkdirAll fails).
 func TestAppendReportLine_UnwritableNoPanic(t *testing.T) {
 	dir := t.TempDir()
 
@@ -182,11 +176,6 @@ func TestAppendReportLine_UnwritableNoPanic(t *testing.T) {
 	}
 }
 
-// TestAppendReportLine_Concurrent: acceptance ③ — concurrent appends
-// produce exactly N×M complete lines, every line valid JSON, no torn
-// halves. The guarantee is the O_APPEND single-Write discipline plus
-// the in-process appendLock (cross-process interleave falls to the
-// kernel's write serialisation — see AppendReportLine's comment).
 func TestAppendReportLine_Concurrent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "autopilot", "reports.jsonl")
 	const workers, each = 8, 16
@@ -261,13 +250,6 @@ func TestLine_CapsBoundRowSize(t *testing.T) {
 	}
 }
 
-// TestLine_JudgeErrCapDoesNotStopDeltaFold pins a real bug the first
-// review pass found: JudgeError cap and git-Δ fold share one loop, so
-// an early `break` at the cap also stopped folding files/insertions/
-// deletions for every remaining outcome — the row then under-reports
-// its own footprint while `tasks` stays truthful. Unreachable at the
-// default Caps.MaxTasks=8 (the 9th judge error is out of range), so
-// the cap and the fold must be exercised independently.
 func TestLine_JudgeErrCapDoesNotStopDeltaFold(t *testing.T) {
 	const n = capJudgeErrs + 2 // every outcome has a judge error AND Δ
 	rep := Report{Goal: "g"}

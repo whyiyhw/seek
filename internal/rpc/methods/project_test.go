@@ -1,10 +1,5 @@
 package methods
 
-// Project method set tests (W4.3 acceptance): list/get over the
-// shared assetEnv fixture — session bucketing (forks skipped, orphan
-// hashes invisible), optional AGENTS.md/hooks paths appearing only
-// when the file exists, the §3.5 error table.
-
 import (
 	"context"
 	"encoding/json"
@@ -76,7 +71,6 @@ func TestProjectGet(t *testing.T) {
 	if got.FirstSeen.IsZero() || got.LastSeen.IsZero() {
 		t.Errorf("manifest timestamps lost: %+v", got)
 	}
-	// alpha has AGENTS.md on disk, no hooks.toml.
 	if got.AgentsMDPath != filepath.Join(env.alphaRoot, "AGENTS.md") {
 		t.Errorf("agents_md_path = %q, want alpha's AGENTS.md", got.AgentsMDPath)
 	}
@@ -93,10 +87,6 @@ func TestProjectGet(t *testing.T) {
 		t.Errorf("beta optional paths = %q %q, want absent", beta.AgentsMDPath, beta.HooksTOMLPath)
 	}
 
-	// A project whose recorded root is a SUBDIRECTORY of a working tree
-	// must report the file a session started there would inject — the
-	// repo root's AGENTS.md — not "" from a bare Stat at its own root.
-	// (The old code answered "" here while the prompt carried the file.)
 	subRoot := filepath.Join(env.betaRoot, "src")
 	if err := os.MkdirAll(filepath.Join(env.betaRoot, ".git"), 0o755); err != nil {
 		t.Fatal(err)

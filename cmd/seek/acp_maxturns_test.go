@@ -1,16 +1,5 @@
 package main
 
-// acp_maxturns.go — unit + real-binary tests:
-//
-//   - acpMaxTurnsFromEnv parses positive integers, ignores garbage;
-//   - one `seek acp` child with SEEK_ACP_MAX_TURNS=2 against a backend that
-//     answers every request with a tool call: the round stops after 2
-//     model turns with response stopReason max_turn_requests, the
-//     _seek_turn_stop frame says max_turns (right before the response),
-//     and a visible agent_message_chunk notice with its own messageId
-//     precedes the frame so a UI that folds max_turn_requests into
-//     "turn completed" still shows the human why it stopped.
-
 import (
 	"encoding/json"
 	"fmt"

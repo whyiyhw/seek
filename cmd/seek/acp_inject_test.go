@@ -1,18 +1,5 @@
 package main
 
-// Mid-turn prompt injection over ACP (cards c_n3hdal + c_c26s26). The
-// engine half has existed since pkg/agent/inject.go (QueueUserMessage +
-// the two drain sites); this file owns the ACP half: the spec-legal
-// answer for a session/prompt that arrives while that session already
-// has a turn in flight.
-//
-// Split of responsibility, which the tests below are built around:
-//   - internal/acp's transport decides INJECT-or-REJECT (never queue
-//     silently) and deletes only its own turn registration;
-//   - acpBackend.PromptDuringTurn decides whether this particular prompt
-//     can be injected (right session, text only, caps OK) and emits the
-//     FrameStopInjected termination frame.
-
 import (
 	"context"
 	"io"
@@ -133,12 +120,6 @@ func stopFrames(ups []acp.SessionUpdate) []acp.TurnStopUpdate {
 	return out
 }
 
-// TestACPBackend_PromptDuringTurn_InjectsIntoRunningTurn is the card's
-// headline acceptance: while A's turn is genuinely running (the upstream
-// is held open), a second prompt for the SAME session must (a) be
-// answered immediately with end_turn, (b) carry a FrameStopInjected
-// termination frame, and (c) put its text into A's transcript — delivered
-// at the running turn's settle point, not as a second round.
 func TestACPBackend_PromptDuringTurn_InjectsIntoRunningTurn(t *testing.T) {
 	srv := newBlockingSSE(t)
 	b := injectBackend(t, srv.srv.URL)
@@ -194,7 +175,7 @@ func TestACPBackend_PromptDuringTurn_InjectsIntoRunningTurn(t *testing.T) {
 	if len(frames) != 1 || frames[0].StopReason != acp.FrameStopInjected {
 		t.Fatalf("injection frames = %+v, want exactly one %q", frames, acp.FrameStopInjected)
 	}
-	// Resource blocks inject too (c_u2urne): once rendered they ARE text
+	// Resource blocks inject too: once rendered they ARE text
 	// — the same "@path" reference / <context> block a full turn shows —
 	// so neither a reject nor a drop is warranted.
 	if _, err := b.PromptDuringTurn(context.Background(), acp.PromptParams{
@@ -245,11 +226,6 @@ func TestACPBackend_PromptDuringTurn_InjectsIntoRunningTurn(t *testing.T) {
 	}
 }
 
-// TestACPBackend_PromptDuringTurn_RejectsCrossSession: the agent is a
-// process-level singleton and the shared machine runs one turn at a time,
-// so injecting B's text into A's turn would silently misroute it into A's
-// conversation. The backend must refuse, which makes the transport fall
-// through to its between-turns rejection.
 func TestACPBackend_PromptDuringTurn_RejectsCrossSession(t *testing.T) {
 	srv := newBlockingSSE(t)
 	b := injectBackend(t, srv.srv.URL)
@@ -292,11 +268,6 @@ func TestACPBackend_PromptDuringTurn_RejectsCrossSession(t *testing.T) {
 	wg.Wait()
 }
 
-// TestACPBackend_PromptDuringTurn_RejectsImageAndDocument pins the two
-// payload classes that HAVE no injection channel: an image block routes
-// through a vision lane and a document reference needs an upload
-// round-trip, so accepting only the prose would tell the model to look at
-// something it never received.
 func TestACPBackend_PromptDuringTurn_RejectsImageAndDocument(t *testing.T) {
 	srv := newBlockingSSE(t)
 	b := injectBackend(t, srv.srv.URL)
@@ -374,10 +345,6 @@ func TestACPBackend_PromptDuringTurn_RejectsImageAndDocument(t *testing.T) {
 	wg.Wait()
 }
 
-// TestACPBackend_PromptDuringTurn_NoRoundRunning: with no turn in
-// flight the agent's injectActive flag is false and QueueUserMessage
-// reports so — the backend turns that into an error rather than a
-// false success.
 func TestACPBackend_PromptDuringTurn_NoRoundRunning(t *testing.T) {
 	b := injectBackend(t, newBlockingSSE(t).srv.URL)
 	ns, nsErr := b.NewSession(acp.NewSessionParams{Cwd: multiDir(t)})
@@ -392,12 +359,6 @@ func TestACPBackend_PromptDuringTurn_NoRoundRunning(t *testing.T) {
 	}
 }
 
-// TestACPBackend_PromptDuringTurn_InjectedThenOriginalStillEnds is the
-// card's second named acceptance, split out from the headline test so a
-// regression names itself: the running turn must end EXACTLY as it
-// would have without the injection — same response stopReason, same
-// single termination frame in its own stream, and no injected text
-// surfacing as a second round's receipt.
 func TestACPBackend_PromptDuringTurn_InjectedThenOriginalStillEnds(t *testing.T) {
 	srv := newBlockingSSE(t)
 	b := injectBackend(t, srv.srv.URL)
@@ -465,15 +426,6 @@ func TestACPBackend_PromptDuringTurn_InjectedThenOriginalStillEnds(t *testing.T)
 	}
 }
 
-// TestACPBackend_PromptDuringTurn_CapExceeded_FallsBackToQueue pins the
-// cap edge. The card named this test before c_n3hdal landed; the
-// "fall back to the queue" wording is now historical — c_n3hdal made
-// silent queueing illegal, so the fall-back is the transport's
-// between-turns rejection (its own test:
-// TestServer_DuplicatePrompt_DecliningInjectorStillRejects). What this
-// test owns is the backend half: over the per-turn count cap or the
-// 8 KiB per-message cap the injector declines, emits NO injected frame,
-// and leaves both the history and the running turn untouched.
 func TestACPBackend_PromptDuringTurn_CapExceeded_FallsBackToQueue(t *testing.T) {
 	srv := newBlockingSSE(t)
 	b := injectBackend(t, srv.srv.URL)

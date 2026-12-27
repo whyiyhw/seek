@@ -1,29 +1,5 @@
 package controlplane
 
-// W1.4 streaming tests (card c_qcmul4 acceptance; feature-web-frontend
-// §2.4/§2.5, §8 streaming entries): the full wire through REAL
-// components — WebFrontend (httptest) + Router + Executor over the
-// re-exec stub seek (web_stream / web_hang modes, executor_test.go) —
-// zero real API keys. Pins:
-//
-//   - the §2.5 family in strict order with ONE run id per run:
-//     delta → delta → tool(start) → tool(end,ok) → usage → reply
-//     close-out carrying run + session_id; a second run mints a fresh
-//     id; command replies never carry a run;
-//   - live delivery: the stub writes its two deltas 150ms apart — a
-//     dump-at-exit stream would deliver them back-to-back;
-//   - server-side pricing: usage.cost_usd matches internal/pricing
-//     (tier table in TestWeb_TurnCostUSDTiers, hand-checked card here);
-//   - /cancel: the stream closes with the 已中断 replies instead of
-//     hanging, no delta after the kill, exactly one closing reply
-//     carries the live run id;
-//   - the §10 proxy posture: X-Accel-Buffering: no on /events.
-//
-// The c_qucxtu baseline family (webfrontend_test.go) and the W1.3
-// family (webfrontend_conv_test.go) stay green alongside — their
-// default-event reply frames are byte-identical by construction (no
-// live run on their convs).
-
 import (
 	"bufio"
 	"context"
@@ -39,12 +15,8 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// newStreamE2E wires the W1.4 path end to end: the web frontend's
-// handler via httptest, a real Router (store at the frontend's own
-// StorePath, same handle contract as servecli) and the stub-seek
-// Executor, with a per-message goroutine pump mirroring Serve's
-// dispatch shape — /cancel MUST run while the prompt's Handle is still
-// blocked inside the executor, so the pump may not serialise.
+// The pump must not serialise: /cancel has to run while the prompt's Handle is
+// still blocked inside the executor.
 func newStreamE2E(t *testing.T, stubMode string) (*WebFrontend, *httptest.Server, string) {
 	t.Helper()
 	fe, in, tok := newTestWeb(t)
@@ -103,12 +75,6 @@ func openSSEFrames(t *testing.T, srv *httptest.Server, tok string) (<-chan wireF
 	return tap, resp
 }
 
-// TestWeb_EventsSubscribedWhenHeadersArrive: the client's GET returns
-// on the handler's first Flush, so by then the hub must hold the
-// subscriber. The handler used to flush first and subscribe after; a
-// frame broadcast in that window was silently dropped (the one-per-run
-// ubuntu CI flake across the openSSEFrames tests). The probe checks AT
-// the flush, so the old order fails every time, not once per race.
 func TestWeb_EventsSubscribedWhenHeadersArrive(t *testing.T) {
 	fe, _, tok := newTestWeb(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -178,17 +144,11 @@ func postMsg(t *testing.T, srv *httptest.Server, tok, text string) {
 	}
 }
 
-// mustMarshalText JSON-encodes s as a string value.
 func mustMarshalText(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
 
-// TestWeb_StreamE2EEventFamily: the §8 streaming entry — stub seek
-// batches lines with wall-clock gaps; SSE delivers the delta/tool/
-// usage family in order, live, under one server-minted run id, and the
-// Send close-out reply replaces the bubble with the authoritative text
-// + session_id.
 func TestWeb_StreamE2EEventFamily(t *testing.T) {
 	fe, srv, tok := newStreamE2E(t, "web_stream")
 	tap, resp := openSSEFrames(t, srv, tok)
@@ -251,10 +211,8 @@ func TestWeb_StreamE2EEventFamily(t *testing.T) {
 		t.Errorf("tool end must not forward the result: %s", te.data)
 	}
 
-	// Usage: server-side $ — token fields verbatim, cost matching the
-	// embedded card at whichever tier the event's instant fell in
-	// (both accepted: a tier boundary crossed between emit and check
-	// would otherwise flake once a day).
+	// Either price tier is accepted: a tier boundary crossed between emit and
+	// check would otherwise flake.
 	ufr := wantFrame(t, tap, "usage", `"prompt":1000`, `"completion":200`, `"cache_hit":800`, `"run":"`+run+`"`)
 	var u webUsageEvent
 	if err := json.Unmarshal([]byte(ufr.data), &u); err != nil {
@@ -305,12 +263,9 @@ func TestWeb_StreamE2EEventFamily(t *testing.T) {
 	}
 }
 
-// TestWeb_StreamCancelClosesRun: the §8 /cancel entry — kill mid-run
-// and the stream CLOSES (both 已中断 replies arrive promptly; no delta
-// after the kill; no hang). Exactly one closing reply carries the live
-// run id: the /cancel ack and the run's terminal reply race (the ack
-// pops the run table first in practice, but the order is not a
-// contract — clients are run-idempotent per §2.4).
+// Exactly one closing reply carries the live run id: the /cancel ack and the
+// run's terminal reply race (the ack pops the run table first in practice, but
+// the order is not a contract — clients are run-idempotent per §2.4).
 func TestWeb_StreamCancelClosesRun(t *testing.T) {
 	fe, srv, tok := newStreamE2E(t, "web_hang")
 	tap, resp := openSSEFrames(t, srv, tok)
@@ -368,11 +323,6 @@ func TestWeb_StreamCancelClosesRun(t *testing.T) {
 	}
 }
 
-// TestWeb_TurnCostUSDTiers pins the server-side pricing helper on
-// fixed instants (the tier clock is the only time-dependent input):
-// DeepSeek off-peak is exactly half of peak, GLM is tier-invariant,
-// unknown models fall back to the flash card, and a cache-hit count
-// above prompt tokens cannot price negative.
 func TestWeb_TurnCostUSDTiers(t *testing.T) {
 	// 2026-11-16 is a Monday: 10:00 Shanghai sits in the morning peak
 	// window, 20:00 is off-peak.
@@ -409,10 +359,6 @@ func TestWeb_TurnCostUSDTiers(t *testing.T) {
 	}
 }
 
-// TestRunEvent_DecodesAgentStartModel pins the W1.4 hop: RunEvent
-// mirrors jsonLine's agent_start.model (W0.3) — SendStream's pricing
-// key rides it — and stays zero-value-compatible with model-less
-// lines.
 func TestRunEvent_DecodesAgentStartModel(t *testing.T) {
 	ev, ok := parseRunEvent(`{"type":"agent_start","model":"deepseek-flash"}`)
 	if !ok || ev.Type != "agent_start" || ev.Model != "deepseek-flash" {
@@ -424,10 +370,6 @@ func TestRunEvent_DecodesAgentStartModel(t *testing.T) {
 	}
 }
 
-// floatEq compares floats at 1e-12 absolute — costs here are ~1e-4
-// scale, so this is a ~1e-8 relative bound: enough to accept equal
-// math with different operation order, tight enough to catch any real
-// rate or mapping error.
 func floatEq(a, b float64) bool {
 	return math.Abs(a-b) < 1e-12
 }

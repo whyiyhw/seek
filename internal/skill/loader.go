@@ -47,9 +47,9 @@ type sourceDir struct {
 //  2. ~/.seek/skills/           — user-level (or $SEEK_HOME/skills)
 //  3. embedded builtin/*.md     — shipped with the binary
 //
-// First writer wins on name collision, so project skills override
-// user skills, which override built-ins. Bad files are recorded in
-// stats.Errors and skipped — they don't block startup.
+// First writer wins on name collision, so project skills override user skills,
+// which override built-ins. Bad files are recorded in stats.Errors and skipped
+// — they don't block startup.
 func Load(opts LoadOptions) (*Set, LoadStats, error) {
 	stats := LoadStats{BySource: map[string]int{}}
 
@@ -118,15 +118,8 @@ func loadFromDir(set *Set, dir, label string) (int, []error) {
 		if strings.HasPrefix(name, ".") {
 			continue
 		}
-		// Symlinks (card c_conoes): a skill installed as `ln -s real/dir
-		// ~/.seek/skills/name` is how people keep one copy across
-		// ~/.claude, ~/.agents and ~/.seek. DirEntry.IsDir() is FALSE for
-		// a symlink (it reports the LINK's own mode), so before this the
-		// link fell through to the ".md"-suffix branch, failed it, and
-		// vanished with no warning at all — a silent "my skill doesn't
-		// exist". Follow the link once and decide on the target's mode.
-		// A dangling link is a real user mistake, so it earns a warning
-		// instead of another silence.
+		// DirEntry.IsDir() is false for a symlink, so follow the link and
+		// decide on the target's mode; a dangling link gets a warning.
 		entryDir := e.IsDir()
 		if e.Type()&fs.ModeSymlink != 0 {
 			ti, terr := os.Stat(filepath.Join(dir, name))
@@ -170,10 +163,9 @@ func loadFromDir(set *Set, dir, label string) (int, []error) {
 	return added, errs
 }
 
-// loadPackage reads a directory-package skill (PRD v2 §4.1). Returns
-// (nil, warnings) when the directory doesn't contain a SKILL.md /
-// skill.md — that's not fatal, the caller skips and surfaces the
-// warning via LoadStats.
+// Returns (nil, warnings) when the directory doesn't contain a SKILL.md /
+// skill.md — that's not fatal, the caller skips and surfaces the warning via
+// LoadStats.
 //
 // Resolution rules:
 //   - SKILL.md (uppercase) is the canonical Anthropic Agent Skills
@@ -193,11 +185,8 @@ func loadPackage(dir string) (*Skill, []error) {
 	var entry string
 	switch {
 	case hasUpper && hasLower:
-		// "Both present" is usually ONE file on a case-INSENSITIVE filesystem
-		// (macOS APFS, NTFS): SKILL.md and skill.md resolve to the same inode.
-		// Warning there would fire for every skill on every Mac — and since
-		// `seek skill list` now echoes load warnings (card c_conoes) that would
-		// bury the real ones. Same inode → one file, no warning.
+		// On case-insensitive filesystems SKILL.md and skill.md are one file;
+		// same inode means no warning.
 		entry = upper
 		if !sameFile(upper, lower) {
 			warnings = append(warnings, fmt.Errorf(

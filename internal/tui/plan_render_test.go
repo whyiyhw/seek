@@ -7,10 +7,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/agent"
 )
 
-// TestRenderPlanTaskList_AllStates asserts the four status markers
-// render with the right glyphs. The model's narration is the source
-// of truth for step status, so getting the wrong marker would lie
-// about completion.
 func TestRenderPlanTaskList_AllStates(t *testing.T) {
 	SetTheme("dark")
 	steps := []agent.PlanStep{
@@ -44,10 +40,6 @@ func TestRenderPlanTaskList_EmptyReturnsEmpty(t *testing.T) {
 	}
 }
 
-// TestApplyAgentEvent_PlanStepUpdated covers the TUI-side event
-// handler: receiving PlanStepUpdated mirrors Steps + CurrentIdx into
-// Options without committing a scrollback line (avoids spamming
-// history on every step change).
 func TestApplyAgentEvent_PlanStepUpdated(t *testing.T) {
 	SetTheme("dark")
 	m := renderTestModel(t)

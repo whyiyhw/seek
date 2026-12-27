@@ -36,13 +36,6 @@ func TestEnterInsertsNewlineDuringPaste(t *testing.T) {
 	}
 }
 
-// TestEnterInsertsNewlineDuringPaste_GatedOff pins the Windows Terminal /
-// IME regression: outside legacy conhost the guard must NEVER fire, even
-// when Enter arrives right after runes. Windows Terminal forwards the
-// IME-commit Enter (text + Enter in one dispatch), so a firing guard turns
-// every Chinese/Japanese/Korean message into a stray newline instead of a
-// send. Conhost is safe because it suppresses keys during active IME
-// composition instead of forwarding them.
 func TestEnterInsertsNewlineDuringPaste_GatedOff(t *testing.T) {
 	m := Model{lastInputRunesAt: time.Now()} // zero-value legacyConhostInput
 	if m.enterInsertsNewlineDuringPaste() {

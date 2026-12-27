@@ -70,12 +70,6 @@ func findTurnDone(t *testing.T, events []llm.Event) llm.TurnDone {
 	return llm.TurnDone{}
 }
 
-// TestChatStream_ReasoningDelta pins the second-tier chain-of-thought
-// channel: both wire spellings (`reasoning_content` from DeepSeek/GLM and
-// `reasoning` from the OpenDesign gateway) must reach the caller as
-// llm.ReasoningDelta, in stream order, and count as "something was
-// emitted" (so a reasoning-only turn is not misread as an empty body and
-// retried).
 func TestChatStream_ReasoningDelta(t *testing.T) {
 	srv := sseServer(t, []string{
 		`{"choices":[{"delta":{"reasoning_content":"Let me "},"finish_reason":null}]}`,
@@ -234,13 +228,6 @@ func TestChatStream_MultipleToolCalls(t *testing.T) {
 	}
 }
 
-// TestChatStream_SparseToolCallIndices: the `index` field is a stream
-// cursor, NOT a promise that the set is contiguous 0..n-1. A gateway
-// that coalesces or drops one delta (or renumbers after an internal
-// retry) leaves a hole. The assembler used `if a == nil { break }`,
-// which silently discarded every call AFTER the hole — nothing was
-// emitted, so the turn looked like an empty completion and (pre
-// c_lh6tlq) killed the session on the second-tier lanes.
 func TestChatStream_SparseToolCallIndices(t *testing.T) {
 	srv := sseServer(t, []string{
 		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"a","arguments":"{}"}}]},"finish_reason":null}]}`,
@@ -264,7 +251,6 @@ func TestChatStream_SparseToolCallIndices(t *testing.T) {
 	if len(tcds) != 2 {
 		t.Fatalf("got %d ToolCallDone, want 2 (a hole at index 1 must not drop index 2): %+v", len(tcds), tcds)
 	}
-	// Emitted in ascending index order, not map order.
 	if tcds[0].ID != "c1" || tcds[1].ID != "c3" {
 		t.Errorf("calls = %q,%q, want c1,c3 (ascending index order)", tcds[0].ID, tcds[1].ID)
 	}
@@ -334,11 +320,6 @@ func TestChatStream_UsageInFinalChunk(t *testing.T) {
 	}
 }
 
-// TestChatStream_UsageCachedTokens pins the GLM-lane cache mapping:
-// prompt_tokens_details.cached_tokens rides the final usage chunk and
-// must surface on TurnDone.CachedInputTokens so runTurnLLM can split
-// the prompt into hit/miss buckets. A usage block without the detail
-// object yields 0 (no cache information).
 func TestChatStream_UsageCachedTokens(t *testing.T) {
 	srv := sseServer(t, []string{
 		`{"choices":[{"delta":{"content":"hi"},"finish_reason":null}]}`,
@@ -393,12 +374,6 @@ func recordingServer(t *testing.T) (*httptest.Server, *[]*http.Request) {
 	return srv, &got
 }
 
-// TestChatStream_IdentifiesAsSeek pins the OpenCode Go lane's client
-// contract, first half: every request carries a non-empty User-Agent
-// that names seek (a generic or absent UA degrades Go-plan requests to
-// per-token billing; the openai client is where all OpenAI-compatible
-// lanes — openai / glm / compatible / opencode — send from, so the
-// header rides them all).
 func TestChatStream_IdentifiesAsSeek(t *testing.T) {
 	srv, reqs := recordingServer(t)
 	if _, err := NewCompatible("k", srv.URL).ChatStream(context.Background(), llm.ChatRequest{}); err != nil {
@@ -416,13 +391,6 @@ func TestChatStream_IdentifiesAsSeek(t *testing.T) {
 	}
 }
 
-// TestChatStream_SessionHeaderStableWithinConversation pins the
-// contract's second half: the same conversation's requests carry the
-// same x-opencode-session value (stable per-session routing / prompt-
-// cache affinity), a different conversation's carry a different one,
-// and requests without a SessionID (deepseek lane, --no-save, older
-// callers) send NO header — byte-identical to the pre-opencode wire
-// shape, so the header can never surprise a strict gateway.
 func TestChatStream_SessionHeaderStableWithinConversation(t *testing.T) {
 	srv, reqs := recordingServer(t)
 	c := NewCompatible("k", srv.URL)
@@ -454,11 +422,6 @@ func TestChatStream_SessionHeaderStableWithinConversation(t *testing.T) {
 	}
 }
 
-// TestChatStream_ImagesArrayForm: an image-bearing message must reach the
-// wire as array-form content — one text block plus one image_url block
-// per attachment — while a text-only message keeps the plain-string form
-// byte-for-byte (the OpenCode Go lane and every OpenAI-compatible lane
-// depend on both halves).
 func TestChatStream_ImagesArrayForm(t *testing.T) {
 	var body []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -551,13 +514,6 @@ func TestChatStream_ImagesOnlyNoText(t *testing.T) {
 	}
 }
 
-// TestChatStream_FilesArrayForm: a document attachment reaches the wire
-// as a type:"file" content part — {"file":{"filename":…,"file_data":
-// "data:application/pdf;base64,…"}} per OpenAI's file-inputs guide
-// (PDF only) — while text-only messages keep the plain-string content
-// byte-for-byte. The compatible adapter (GLM lane) shares this
-// encoding; a lane that lacks the part type fails loudly at the
-// gateway, which is the modelcap gate's job to prevent upstream.
 func TestChatStream_FilesArrayForm(t *testing.T) {
 	var body []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -647,13 +603,6 @@ func TestChatStream_FilesOnlyNoText(t *testing.T) {
 	}
 }
 
-// TestChatStream_TextOnlyWireBytes pins the exact request body of a
-// text-only conversation — the prefix-cache contract. Adding the Files
-// field must not have moved a single byte here: these goldens were
-// captured from this branch's base (which predates the file-passthrough
-// change) and the adapters' output was diffed against it byte-for-byte.
-// Any drift means the whole prompt prefix misses cache on every lane,
-// which costs ~10× the tokens of a hit.
 func TestChatStream_TextOnlyWireBytes(t *testing.T) {
 	cases := []struct {
 		name string
@@ -719,15 +668,6 @@ func TestChatStream_TextOnlyWireBytes(t *testing.T) {
 	}
 }
 
-// TestChatStream_TemperatureWire pins the temperature knob's two states
-// on the OpenAI-compatible wire (card c_trrsn7):
-//
-//   - nil → the key is ABSENT. Byte-identity matters more than the field
-//     itself: every existing caller streams this body on every turn, and
-//     an added `"temperature":null` would miss the prefix cache (~10×
-//     input price) for users who never asked for the knob.
-//   - explicit 0 → the key is PRESENT with 0. This is the value the judge
-//     lane pins, and the one a non-pointer field would lose to omitempty.
 func TestChatStream_TemperatureWire(t *testing.T) {
 	zero := 0.0
 	half := 0.5
@@ -746,10 +686,8 @@ func TestChatStream_TemperatureWire(t *testing.T) {
 			name: "explicit zero → key present",
 			req: llm.ChatRequest{Model: "m", Messages: []llm.Message{{Role: "user", Content: "hi"}},
 				Temperature: &zero},
-			// Temperature is the LAST field in openAIRequest, so a
-			// non-nil value appends the key and never reorders the
-			// existing body — the cache contract for every caller that
-			// does not set the knob.
+			// Temperature is the last field, so setting it only appends a key
+			// (prefix cache).
 			want: `{"model":"m","messages":[{"role":"user","content":"hi"}],"stream":true,` +
 				`"stream_options":{"include_usage":true},"temperature":0}`,
 		},
@@ -780,14 +718,6 @@ func TestChatStream_TemperatureWire(t *testing.T) {
 	}
 }
 
-// TestChatStream_ReasoningEffortWire pins the reasoning_effort knob on
-// the OpenAI-compatible wire (the OpenCode Go lane's opt-in):
-//
-//   - client not opted in → the key is ABSENT even when the request
-//     carries an effort (OpenAI / GLM / OpenDesign bytes untouched);
-//   - opted in, empty → ABSENT (byte-identical to the pre-knob body);
-//   - opted in, "high" → the key is APPENDED after temperature, never
-//     reordering the existing keys.
 func TestChatStream_ReasoningEffortWire(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -841,17 +771,8 @@ func TestChatStream_ReasoningEffortWire(t *testing.T) {
 	}
 }
 
-// --- retry / mid-stream-break coverage (card c_koutux) -----------------
-//
-// The transport shapes below are the ones an HTTP/2 stream reset
-// actually produces against a Go client:
-//   - no response at all (connection closed before the status line) →
-//     c.http.Do returns an error (the OPEN-phase failure);
-//   - headers + a partial body, then the socket dies → the body read
-//     fails with "unexpected EOF" AFTER whatever already arrived (the
-//     mid-stream break).
-// Both are produced by hijacking the connection and closing it, which is
-// as close to a peer RST as httptest can get.
+// Hijacking and closing the connection reproduces an HTTP/2 reset: before the
+// status line it fails the open, after a partial body it fails the read.
 
 // abortBeforeHeaders closes the connection without writing a status
 // line, so the client's Do() fails with a transport error.
@@ -907,11 +828,6 @@ const stopThenDone = "data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"},\"f
 	"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
 	"data: [DONE]\n\n"
 
-// TestChatStream_OpenFailure_RetriedOnce: the FIRST attempt dies before
-// a status line (the HTTP/2 PROTOCOL_ERROR shape that killed unattended
-// rounds), the second streams normally. One retry must make it
-// invisible: two attempts on the wire, a complete event stream, no
-// ErrorEvent.
 func TestChatStream_OpenFailure_RetriedOnce(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -945,11 +861,6 @@ func TestChatStream_OpenFailure_RetriedOnce(t *testing.T) {
 	}
 }
 
-// TestChatStream_OpenFailure_Exhausted: every attempt dies before a
-// status line. The error must be annotated with the attempt count so an
-// operator can tell "one blip, retried" from "endpoint stayed down".
-// The ceiling is the ladder's (retry.Default: five) — card c_46gjsq
-// raised it from two because a single gateway hiccup used to be fatal.
 func TestChatStream_OpenFailure_Exhausted(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1017,11 +928,6 @@ func TestChatStream_RetryStatus(t *testing.T) {
 	}
 }
 
-// TestChatStream_BreakAfterFirstDelta_NotReopened: once a character
-// reached the caller the stream is committed. The break must NOT trigger
-// a re-open (that would duplicate visible text), and the truncation must
-// be visible as the "stream_error:" sentinel finish rather than a
-// silently empty turn — the bug that made a real transport error vanish.
 func TestChatStream_BreakAfterFirstDelta_NotReopened(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1053,11 +959,6 @@ func TestChatStream_BreakAfterFirstDelta_NotReopened(t *testing.T) {
 	}
 }
 
-// TestChatStream_BreakMidToolCall_SentinelAndCalls: the shape agent.go's
-// canRetry predicate needs — the stream died while tool calls were
-// streaming. The assembled calls must be emitted (so runTurnLLM sees
-// ToolCalls > 0) and the finish must carry the sentinel prefix, or a
-// retry at the agent layer is impossible and the turn dies.
 func TestChatStream_BreakMidToolCall_SentinelAndCalls(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1128,12 +1029,6 @@ func TestChatStream_ReopenWhenBodyBreaksBeforeAnyEvent(t *testing.T) {
 	}
 }
 
-// TestChatStream_ReopenExhausted_BreakBeforeAnyEvent: every attempt's body
-// breaks before any event. Nothing reached the caller, so the break is
-// reported as the stream_error: sentinel on TurnDone (the DeepSeek lane's
-// shape) — never as a silently empty finish, and never as an ErrorEvent
-// (which would end the agent's whole round instead of letting its
-// empty-with-odd-finish self-heal book a placeholder and continue).
 func TestChatStream_ReopenExhausted_BreakBeforeAnyEvent(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1166,10 +1061,6 @@ func TestChatStream_ReopenExhausted_BreakBeforeAnyEvent(t *testing.T) {
 	}
 }
 
-// TestChatStream_EmptyBody_CappedAtTwo: a gateway that answers 200 and
-// then says nothing is worth one more try, not a full ladder — every
-// attempt re-bills the whole prompt. The ceiling is the Empty class's
-// (two), so a silent upstream costs two prompts instead of five.
 func TestChatStream_EmptyBody_CappedAtTwo(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1197,13 +1088,6 @@ func TestChatStream_EmptyBody_CappedAtTwo(t *testing.T) {
 	}
 }
 
-// TestChatStream_SharedBudgetAcrossPhases is the regression test for the
-// nested-budget bug: the read phase used to get its OWN one-retry budget
-// inside the open phase's, so the real ceiling was attempts² and the
-// "(after N attempts)" annotation under-reported it. Here attempt 1 dies
-// BEFORE the status line (open failure, Fast) and every later attempt
-// streams a clean empty body (read failure, Empty). The two phases must
-// draw from ONE pool: 2 POSTs, annotated "after 2 attempts".
 func TestChatStream_SharedBudgetAcrossPhases(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1231,10 +1115,6 @@ func TestChatStream_SharedBudgetAcrossPhases(t *testing.T) {
 	}
 }
 
-// TestChatStream_RetryAfterHonoured: a 429 that names its own wait is
-// obeyed — the second attempt lands after the named second, not after the
-// ladder's 500ms. Rate limiters are the one case where the upstream knows
-// better than the client.
 func TestChatStream_RetryAfterHonoured(t *testing.T) {
 	var (
 		hits atomic.Int32
@@ -1278,10 +1158,6 @@ func TestChatStream_RetryAfterHonoured(t *testing.T) {
 	}
 }
 
-// TestChatStream_RetryAfterOverMax_GivesUp: when the upstream asks for
-// longer than one wait may cost, the lane surfaces the limit instead of
-// holding the turn. This is what keeps "Retry-After: 60" from turning a
-// 429 into a minute-long hang.
 func TestChatStream_RetryAfterOverMax_GivesUp(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1308,10 +1184,6 @@ func TestChatStream_RetryAfterOverMax_GivesUp(t *testing.T) {
 	}
 }
 
-// TestChatStream_RetryBodyByteIdentical pins the prefix-cache contract on
-// the retry path: the second attempt must re-send exactly the bytes the
-// first one did. Re-marshalling, or reusing a consumed reader, would
-// shift bytes and miss the gateway's prompt cache on every retried turn.
 func TestChatStream_RetryBodyByteIdentical(t *testing.T) {
 	var (
 		hits   atomic.Int32
@@ -1356,11 +1228,6 @@ func TestChatStream_RetryBodyByteIdentical(t *testing.T) {
 	}
 }
 
-// TestChatStream_410_ModelDeprecated: a subscription gateway's
-// "this id is retired" answer arrives as a TYPED error, not a
-// "status 410: {raw json}" string. The replacement the vendor names must
-// survive the parse — it is what pkg/agent migrates the session onto —
-// and 410 must never be retried (the same id would answer 410 again).
 func TestChatStream_410_ModelDeprecated(t *testing.T) {
 	const body = `{"type":"error","error":{"type":"ModelDeprecated",` +
 		`"message":"Model longcat-2.5-free has been deprecated. Use longcat-2.5 instead."},` +

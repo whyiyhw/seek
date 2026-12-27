@@ -1,27 +1,5 @@
-// Package subagent is the orchestrator for v5 柱 G subagents — child
-// LLM contexts spawned by the parent agent via the `agent` tool.
-//
-// The package is intentionally split from the `agent` tool itself
-// (which lives at internal/tools/agent, landing in a follow-up
-// commit): Manager + Runner here, tool schema + Execute there. This
-// mirrors the bash / memory / propose pattern where the orchestrating
-// state machine and the tool surface are separate.
-//
-// See docs/prd/archive/feature-subagent.md for the full design — in
-// particular §3 (data model + signatures) and §5 (integration with
-// permission / cache / hooks / plan-mode).
-//
-// Lifecycle in one paragraph: the parent agent calls the `agent` tool,
-// which calls Manager.Spawn. Manager spawns a child permission.Policy
-// via Policy.Spawn (monotonic-only restriction), creates a child
-// cache.Tracker which the parent AdoptChild's so costs roll up,
-// composes the child's system prompt via sysprompt.ComposeSubagent,
-// emits a `started` event to the project subagents.jsonl index, then
-// runs the injected Runner with the child Policy/Tracker/system
-// prompt. On Runner return (success, failure, cancellation, kill)
-// Manager emits the terminal event and returns a Result whose
-// Summary field is the wire-format string the `agent` tool returns
-// as its tool result.
+// Package subagent is the orchestrator for v5 柱 G subagents — child LLM
+// contexts spawned by the parent agent via the `agent` tool.
 package subagent
 
 import (
@@ -31,12 +9,10 @@ import (
 	"time"
 )
 
-// Type is the discriminator over the three built-in subagent
-// templates. Wire-format string (used in subagents.jsonl events and
-// the LLM-side `agent` tool schema's `subagent_type` enum) is the
-// underlying string value, so additions must extend the schema enum
-// in lock-step. See templates.go for each Type's tool subset,
-// permission Restriction, and system-prompt Extra clause.
+// Type is the discriminator over the three built-in subagent templates.
+// Wire-format string (used in subagents.jsonl events and the LLM-side `agent`
+// tool schema's `subagent_type` enum) is the underlying string value, so
+// additions must extend the schema enum in lock-step.
 type Type string
 
 const (
@@ -52,22 +28,13 @@ const (
 	// parallel investigation that must not mutate the workspace.
 	TypeExplore Type = "explore"
 
-	// TypePlan is the plan-analyze subagent type — full tool subset
-	// (minus agent / ask_user) but forced into WorkflowPlanAnalyze
-	// so the subagent can propose changes via the propose tool
-	// without executing them. Useful for parallel planning of
-	// independent slices of a larger change.
+	// TypePlan is the plan-analyze subagent type — full tool subset (minus
+	// agent / ask_user) but forced into WorkflowPlanAnalyze so the subagent
+	// can propose changes via the propose tool without executing them.
 	TypePlan Type = "plan"
 )
 
 // IsValid reports whether t is one of the three built-in templates.
-// Used by Manager.Spawn to reject unknown types before doing any
-// work; the LLM-side `agent` tool schema's enum is the first line of
-// defense but this guards against future programmer error too.
-//
-// Delegates to the templates table (adapted from
-// agenttypes.Builtins since P2-a) so validity and the table cannot
-// drift apart the way a hardcoded switch could.
 func (t Type) IsValid() bool {
 	_, ok := templates[t]
 	return ok
@@ -89,32 +56,27 @@ const (
 	// are recorded in the `completed` event. Terminal.
 	StatusCompleted Status = "completed"
 
-	// StatusFailed — runner returned an error other than ctx
-	// cancellation by an explicit Kill, OR the spawn was rejected
-	// before the runner started (too_many_subagents, invalid args,
-	// Policy.Spawn rejection). The Reason field on the `failed`
-	// event carries the specific cause. Terminal.
+	// StatusFailed — runner returned an error other than ctx cancellation by
+	// an explicit Kill, OR the spawn was rejected before the runner started
+	// (too_many_subagents, invalid args, Policy.Spawn rejection). The Reason
+	// field on the `failed` event carries the specific cause.
 	StatusFailed Status = "failed"
 
-	// StatusKilled — Manager.Kill was called for this sub_sid;
-	// runner's ctx was cancelled and it returned a ctx.Canceled
-	// error. Distinguished from StatusFailed reason=canceled
-	// (parent's turn cancelled out from under us) so the UI can
-	// show "killed by user" vs "interrupted by parent". Terminal.
+	// StatusKilled — Manager.Kill was called for this sub_sid; runner's ctx
+	// was cancelled and it returned a ctx.Canceled error. Distinguished from
+	// StatusFailed reason=canceled (parent's turn cancelled out from under us)
+	// so the UI can show "killed by user" vs "interrupted by parent".
 	StatusKilled Status = "killed"
 
-	// StatusOrphaned — seek startup scan found a `started` event
-	// with no terminal counterpart, meaning the seek process that
-	// owned this subagent crashed before it could write a final
-	// event. Auto-emitted on first startup that encounters the
-	// dangling started. Terminal.
+	// StatusOrphaned — seek startup scan found a `started` event with no
+	// terminal counterpart, meaning the seek process that owned this subagent
+	// crashed before it could write a final event.
 	StatusOrphaned Status = "orphaned"
 
-	// StatusPromoted — `seek subagent resume <sub-sid>` was used to
-	// turn this subagent's transcript into a new top-level session.
-	// The promoted event closes out the parent → subagent
-	// relationship while leaving the transcript intact for the new
-	// root session to consume. Terminal.
+	// StatusPromoted — `seek subagent resume <sub-sid>` was used to turn this
+	// subagent's transcript into a new top-level session. The promoted event
+	// closes out the parent → subagent relationship while leaving the
+	// transcript intact for the new root session to consume.
 	StatusPromoted Status = "promoted"
 )
 
@@ -129,15 +91,12 @@ func (s Status) IsTerminal() bool {
 }
 
 // Tokens is the per-subagent token usage rolled up at terminal time.
-// Mirrors the relevant fields of deepseek.Usage in narrower form
-// (we only need the three buckets users actually look at; the full
-// Usage stays inside the child cache.Tracker).
 //
 // Cost is intentionally NOT stored here. cost is recomputed from
-// parent.Tracker.CumulativeCost() (which transitively includes the
-// child Tracker via AdoptChild) at render time. Persisting cost
-// would couple the on-disk schema to the pricing table version —
-// see docs/prd/archive/feature-subagent.md §3.4 "Cost 不入索引".
+// parent.Tracker.CumulativeCost() (which transitively includes the child
+// Tracker via AdoptChild) at render time. Persisting cost would couple the
+// on-disk schema to the pricing table version — see
+// docs/prd/archive/feature-subagent.md §3.4 "Cost 不入索引".
 type Tokens struct {
 	Prompt     int `json:"prompt"`
 	Completion int `json:"completion"`
@@ -158,19 +117,16 @@ type Subagent struct {
 	Type         Type   `json:"type"`
 	Description  string `json:"description"`
 	WorktreePath string `json:"worktree_path,omitempty"`
-	// ResumedFrom is non-empty when this run is a CONTINUATION of a
-	// prior subagent (Manager.Continue): it carries the prior run's
-	// sub-sid. Continuations allocate a fresh sub_sid per run (one
-	// sub_sid = one lifecycle, preserving the fold contract above);
-	// resumed_from is the lineage link between them. Seeded from the
-	// `started` event's resumed_from field.
+	// ResumedFrom is non-empty when this run is a CONTINUATION of a prior
+	// subagent (Manager.Continue): it carries the prior run's sub-sid.
+	// Continuations allocate a fresh sub_sid per run (one sub_sid = one
+	// lifecycle, preserving the fold contract above); resumed_from is the
+	// lineage link between them.
 	ResumedFrom string    `json:"resumed_from,omitempty"`
 	StartedAt   time.Time `json:"started_at"`
-	// Background marks a SpawnBackground spawn (feature-orchestration
-	// PRD §4.1 D1): the child runs detached under the session ctx and
-	// its result arrives as a notification instead of the calling
-	// turn's tool result. Seeded from the `started` event's
-	// background marker so /agents can present "在跑/终态" per mode.
+	// Background marks a SpawnBackground spawn (feature-orchestration PRD §4.1
+	// D1): the child runs detached under the session ctx and its result
+	// arrives as a notification instead of the calling turn's tool result.
 	Background bool `json:"background,omitempty"`
 	// Notified marks that the completion notice for a background
 	// spawn was ingested into the parent session (the `notified`
@@ -196,15 +152,11 @@ type Subagent struct {
 	Cause string `json:"cause,omitempty"`
 }
 
-// Result is what Manager.Spawn returns. Summary is ALWAYS a
-// well-formed wire-format string per docs/prd/archive/feature-subagent.md
-// §3.2 — success path produces "[agent: completed] ..." and any
-// failure path produces "[agent: failed reason=...] ...". The
-// caller (the `agent` tool's Execute) returns Summary verbatim as
-// the tool result with no further wrapping.
-//
-// Status mirrors the index event so the caller can decide whether
-// to do anything post-hoc (almost always: just return Summary).
+// Result is what Manager.Spawn returns. Summary is ALWAYS a well-formed
+// wire-format string per docs/prd/archive/feature-subagent.md §3.2 — success
+// path produces "[agent: completed] ..." and any failure path produces
+// "[agent: failed reason=...] ...". The caller (the `agent` tool's Execute)
+// returns Summary verbatim as the tool result with no further wrapping.
 type Result struct {
 	SubSid  string
 	Summary string
@@ -214,18 +166,15 @@ type Result struct {
 
 // newSubSid returns a fresh subagent ID in the same shape as
 // session.generateID — sortable timestamp + 16 random hex chars
-// ("20260121-103045-a1b2c3d4e5f6a7b8"). Independent ID space from
-// session IDs per docs/prd/archive/feature-subagent.md §3.3; collisions
-// across the two spaces are harmless because each lives in its own
-// directory tree.
+// ("20260121-103045-a1b2c3d4e5f6a7b8").
 //
 // 64 bits of suffix entropy — the same widening NewRunID and
-// session.generateID got; a 24-bit (6 hex) suffix birthday-collides
-// at same-second scale (CI recorded it for run IDs at 500 draws).
+// session.generateID got; a 24-bit (6 hex) suffix birthday-collides at
+// same-second scale (CI recorded it for run IDs at 500 draws).
 //
-// On entropy exhaustion falls back to nanosecond-precision hex so
-// IDs never collide from a zero-valued random buffer (same fallback
-// the session generator uses).
+// On entropy exhaustion falls back to nanosecond-precision hex so IDs never
+// collide from a zero-valued random buffer (same fallback the session
+// generator uses).
 func newSubSid(now time.Time) string {
 	var rnd [8]byte
 	if _, err := rand.Read(rnd[:]); err != nil {

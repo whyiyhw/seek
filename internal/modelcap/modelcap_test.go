@@ -2,10 +2,8 @@ package modelcap
 
 import "testing"
 
-// TestVision_Static pins the compiled table. The retired DeepSeek ids —
-// including the old -Exp vision build — are plain unknowns, and no id
-// is ever matched by substring: a pattern would silently drift into a
-// 400 the next time a vendor rotates a suffix.
+// No substring matching: a pattern would drift into a 400 when a vendor
+// rotates a suffix.
 func TestVision_Static(t *testing.T) {
 	cases := map[string]bool{
 		"deepseek-flash":               true, // deepseek.ModelV41Flash
@@ -55,7 +53,6 @@ func TestVision_GrantPromotes(t *testing.T) {
 	if Vision("") {
 		t.Error("empty id must never be vision")
 	}
-	// SetVision(nil) clears the grants entirely.
 	SetVision(nil)
 	if Vision("kimi-k3") {
 		t.Error("cleared grants must not survive")

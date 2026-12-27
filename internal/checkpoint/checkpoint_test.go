@@ -103,8 +103,6 @@ func newTestManager(t *testing.T, sink Sink) *Manager {
 	return m
 }
 
-// ----- Git checkpoint tests -----
-
 // TestGit_OnePerTurn verifies acceptance #1: only one git checkpoint
 // per turn even when multiple destructive actions fire; the next
 // turn produces a second.
@@ -113,8 +111,6 @@ func TestGit_OnePerTurn(t *testing.T) {
 	m := newTestManager(t, sink)
 
 	g := &fakeGit{}
-	// Turn 1: rev-parse → true, then for every checkpoint write
-	// queue: rev-parse HEAD, symbolic-ref, stash create, update-ref.
 	g.queue("true\n", "", nil)     // rev-parse --is-inside-work-tree
 	g.queue("abc1234\n", "", nil)  // rev-parse HEAD
 	g.queue("main\n", "", nil)     // symbolic-ref
@@ -265,8 +261,6 @@ func TestGit_RestoreDirtyRefuses(t *testing.T) {
 		t.Errorf("expected dirty-tree error, got %v", err)
 	}
 }
-
-// ----- File checkpoint tests -----
 
 // TestFile_BlobDedup verifies acceptance #4: identical content
 // shares a single blob even across multiple edits.
@@ -586,9 +580,7 @@ func TestPermissionHook(t *testing.T) {
 	pol.Check(permission.Action{Kind: permission.KindWrite, Path: "x"})
 	pol.Check(permission.Action{Kind: permission.KindEdit, Path: "y"})
 	pol.Check(permission.Action{Kind: permission.KindBash, Command: "rm -rf /"})
-	// Read-only bash → no fire.
 	pol.Check(permission.Action{Kind: permission.KindBash, ReadOnly: true, Command: "go vet ./..."})
-	// Read → no fire.
 	pol.Check(permission.Action{Kind: permission.KindRead, Path: "x"})
 
 	if len(fired) != 3 {
@@ -596,10 +588,6 @@ func TestPermissionHook(t *testing.T) {
 	}
 }
 
-// Sanity: ensure hashBytes is the SHA-256 the rest of the world
-// expects. Belt + braces: if a refactor accidentally swaps in a
-// different hash function, the blob store layout breaks across
-// versions.
 func TestSHASanity(t *testing.T) {
 	want := hex.EncodeToString(func() []byte { s := sha256.Sum256([]byte("hello")); return s[:] }())
 	if got := hashBytes([]byte("hello")); got != want {

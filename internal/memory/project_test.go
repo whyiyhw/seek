@@ -46,7 +46,6 @@ func TestLoadOrCreate_FreshProject_WritesManifestAndPointer(t *testing.T) {
 		t.Errorf("Manifest.ProjectID = %q, want %q", p.Manifest.ProjectID, p.ID)
 	}
 
-	// Pointer file written under the project's .seek/.
 	pointer := filepath.Join(cwd, ".seek", "project-id")
 	data, err := os.ReadFile(pointer)
 	if err != nil {
@@ -56,7 +55,6 @@ func TestLoadOrCreate_FreshProject_WritesManifestAndPointer(t *testing.T) {
 		t.Errorf("pointer content = %q, want %q", data, p.ID)
 	}
 
-	// No entries on a fresh project.
 	if got := p.Entries(); len(got) != 0 {
 		t.Errorf("fresh project should have 0 entries, got %d", len(got))
 	}
@@ -102,10 +100,8 @@ func TestLoadOrCreate_RecoversAfterDirectoryMove(t *testing.T) {
 		t.Fatalf("Add: %v", err)
 	}
 
-	// Simulate a project move: copy the .seek/project-id pointer into a
-	// new directory, then load from there. The old absolute path's
-	// hash won't match, but the pointer file MUST steer us to the
-	// same on-disk M.
+	// The new path's hash won't match, so the pointer file must steer to the
+	// same M.
 	newCwd := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(newCwd, ".seek"), 0o755); err != nil {
 		t.Fatalf("setup new cwd: %v", err)
@@ -129,7 +125,6 @@ func TestLoadOrCreate_RecoversAfterDirectoryMove(t *testing.T) {
 		t.Errorf("moved project should still have the anchor entry")
 	}
 
-	// AbsPath in the manifest should now reflect the new location.
 	if moved.Manifest.AbsPath == first.Manifest.AbsPath {
 		t.Errorf("AbsPath should update to the new location, still %q", moved.Manifest.AbsPath)
 	}
@@ -367,8 +362,6 @@ func errorsContains(err, target error) bool {
 	}
 	return false
 }
-
-// ----- M5.11: auto_sourced flexibility tests -----
 
 func TestAdd_AutoSourcedObserveCountIncrement(t *testing.T) {
 	cwd, _ := withMemoryEnv(t)

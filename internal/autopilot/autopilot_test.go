@@ -190,11 +190,6 @@ func TestDriver_Timeout(t *testing.T) {
 	}
 }
 
-// TestDriver_AggregatesEvidence: the report totals sum the per-outcome
-// evidence fields across all four outcome states — done-with-diff,
-// done-clean, failed, canceled. This is the fake-Fleet view (the
-// production field FILLING is covered by the managerFleet tests in
-// fleet_test.go); what's under test here is the Driver's aggregation.
 func TestDriver_AggregatesEvidence(t *testing.T) {
 	fleet := &fakeFleet{run: func(ctx context.Context, tk Task) Outcome {
 		switch tk.ID {

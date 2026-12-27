@@ -23,11 +23,8 @@ func (f *fakeHistory) Reset(h []deepseek.Message) {
 	f.msgs = append([]deepseek.Message(nil), h...)
 }
 
-// blockStore makes every Store.Save fail for the same reason on all three
-// CI OSes: the store dir is moved aside and a regular FILE takes its path,
-// so SaveTo's MkdirAll errors. (chmod 0500 does not stop writes on Windows —
-// docs/pitfalls/testing/injecting-filesystem-failure-for-cross-os-tests-….)
-// restore puts the real dir back so the test can inspect what landed.
+// A regular file in place of the store dir makes Save fail on all OSes; chmod
+// does not stop writes on Windows.
 func blockStore(t *testing.T, dir string) (restore func()) {
 	t.Helper()
 	aside := dir + ".aside"

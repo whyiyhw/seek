@@ -9,27 +9,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// Tests in this file pin two bugs the v0.3.x review found but were
-// still unfixed when we got here:
-//
-//   - cmdSetup runs mid-stream (sweep finding 3) — every other modal-
-//     opening command checks m.streaming; cmdSetup was missing the gate.
-//   - resume turn-count reconstruction sums ToolCalls across ALL message
-//     roles (B6) — only assistant turns can carry tool_calls; counting
-//     a RoleUser/RoleTool/RoleSystem message's tool_calls inflates the
-//     status-bar count for malformed sessions.
-//
-// Pair (RED test, then GREEN fix) — these tests should fail against
-// the pre-fix code, pass after the fix. They stay around as the
-// regression dam.
-
-// TestCmdSetup_RefusesMidStream pins the contract: cmdSetup must
-// refuse with a "wait for current turn" notice when m.streaming is
-// true, mirroring cmdNew/cmdBranch/cmdCompact/cmdUpgrade/cmdDistill.
-// Without this guard the picker opens mid-stream, the user lands in
-// setupKeyEntry, and an Esc-cancel hijack (already guarded in
-// handleStreamEnd, see streamend_test.go) becomes one of several
-// stacked surprises.
 func TestCmdSetup_RefusesMidStream(t *testing.T) {
 	t.Parallel()
 
@@ -48,10 +27,6 @@ func TestCmdSetup_RefusesMidStream(t *testing.T) {
 	}
 }
 
-// TestCmdSetup_OpensPickerWhenNotStreaming is the positive control:
-// cmdSetup outside a stream still opens the provider picker as
-// designed. Without this, the guard above could regress into "always
-// refuse" and we'd miss it.
 func TestCmdSetup_OpensPickerWhenNotStreaming(t *testing.T) {
 	t.Parallel()
 
@@ -67,12 +42,7 @@ func TestCmdSetup_OpensPickerWhenNotStreaming(t *testing.T) {
 	}
 }
 
-// TestNew_TurnCountIgnoresNonAssistantToolCalls pins review finding
-// B6: a session whose user/tool/system messages somehow carry a
-// non-empty ToolCalls slice must NOT inflate m.toolCalls. Only
-// RoleAssistant messages can legitimately carry tool_calls (DeepSeek
-// API contract). Counting other roles' synthetic ToolCalls is a
-// defensive miss that the original loop did unconditionally.
+// Only assistant messages can carry tool_calls (DeepSeek API contract).
 func TestNew_TurnCountIgnoresNonAssistantToolCalls(t *testing.T) {
 	t.Parallel()
 
@@ -101,7 +71,6 @@ func TestNew_TurnCountIgnoresNonAssistantToolCalls(t *testing.T) {
 		Session: sess,
 	})
 
-	// Only the RoleAssistant's 2 tool calls should count.
 	if m.toolCalls != 2 {
 		t.Errorf("toolCalls = %d, want 2 (only RoleAssistant's tool_calls should count; the RoleUser and RoleTool synthetic entries are malformed input)",
 			m.toolCalls)
@@ -111,10 +80,6 @@ func TestNew_TurnCountIgnoresNonAssistantToolCalls(t *testing.T) {
 	}
 }
 
-// TestNew_TurnCountCountsRealAssistantToolCalls is the positive
-// control: a well-formed session with multiple assistant turns and
-// their tool_calls is summed correctly. Without this, the role filter
-// could regress into "filter everything" and tests would still pass.
 func TestNew_TurnCountCountsRealAssistantToolCalls(t *testing.T) {
 	t.Parallel()
 

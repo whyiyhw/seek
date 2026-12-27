@@ -8,11 +8,8 @@ import (
 	"time"
 )
 
-// TestTick_OutputSurvivesFastExit: the run summary is the child's stdout
-// even when the child exits immediately. The old StdoutPipe code called
-// cmd.Wait before the reader drained, and Wait closes the read end at
-// exit — macOS CI saw the body fall back to "completed in …". Repeated
-// because the loss was a race; with os/exec owning the copy it is gone.
+// Repeated because the loss was a race: calling cmd.Wait before the reader
+// drained StdoutPipe lost output.
 func TestTick_OutputSurvivesFastExit(t *testing.T) {
 	skipIfWindows(t)
 	for i := range 30 {
@@ -34,10 +31,7 @@ func TestTick_OutputSurvivesFastExit(t *testing.T) {
 	}
 }
 
-// TestTick_GrandchildHoldingPipeStillCompletes: a backgrounded grandchild
-// inherits stdout and keeps the pipe open after the run exits. Wait must
-// not hang on it (outputDrainDelay bounds the drain), and the run is
-// still "completed" with its output — exec.ErrWaitDelay is not a failure.
+// outputDrainDelay bounds the drain; exec.ErrWaitDelay is not a failure.
 func TestTick_GrandchildHoldingPipeStillCompletes(t *testing.T) {
 	skipIfWindows(t)
 	old := outputDrainDelay

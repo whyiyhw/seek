@@ -37,19 +37,16 @@ func pasteFoldMarker(lineCount int) string {
 	return fmt.Sprintf("📋 pasted %d lines — press Enter to send", lineCount)
 }
 
-// enterInsertsNewlineDuringPaste reports whether an Enter key should insert
-// a newline instead of submitting. Terminals that lack bracketed paste
-// (notably legacy Windows conhost) deliver each pasted line as character
-// payloads immediately followed by Enter (\r).
+// Terminals that lack bracketed paste (notably legacy Windows conhost) deliver
+// each pasted line as character payloads immediately followed by Enter (\r).
 //
-// The guard is deliberately scoped to legacy conhost (see
-// legacyConhostInput): everywhere else the same "Enter within pasteEnterGap
-// of typed characters" signature is produced by Windows Terminal forwarding
-// the IME-commit Enter key (text + Enter in one dispatch), so firing there
-// turns every Chinese/Japanese/Korean message into a stray newline instead
-// of a
-// send. Conhost is safe because it suppresses keys during active IME
-// composition instead of forwarding them.
+// The guard is deliberately scoped to legacy conhost (see legacyConhostInput):
+// everywhere else the same "Enter within pasteEnterGap of typed characters"
+// signature is produced by Windows Terminal forwarding the IME-commit Enter
+// key (text + Enter in one dispatch), so firing there turns every
+// Chinese/Japanese/Korean message into a stray newline instead of a send.
+// Conhost is safe because it suppresses keys during active IME composition
+// instead of forwarding them.
 func (m Model) enterInsertsNewlineDuringPaste() bool {
 	if !m.legacyConhostInput {
 		return false
@@ -67,10 +64,9 @@ func (m Model) enterInsertsNewlineDuringPaste() bool {
 //	SEEK_LEGACY_CONHOST_INPUT=0   force it off
 const legacyConhostInputEnvOverride = "SEEK_LEGACY_CONHOST_INPUT"
 
-// detectLegacyConhostInput decides once (at Model construction) whether the
-// Enter→newline paste guard may fire. True only on a legacy Windows console
-// host — the only environment that BOTH lacks bracketed paste (guard needed)
-// AND suppresses IME-commit keys (guard safe).
+// True only on a legacy Windows console host — the only environment that BOTH
+// lacks bracketed paste (guard needed) AND suppresses IME-commit keys (guard
+// safe).
 //
 // SEEK_LEGACY_CONHOST_INPUT overrides detection: "1"/"true"/"on" force the
 // guard on, "0"/"false"/"off" force it off, anything else falls back to
@@ -88,9 +84,8 @@ func detectLegacyConhostInput() bool {
 	return legacyConhostInputFor(runtime.GOOS)
 }
 
-// legacyConhostInputFor is the GOOS + env-var detection, split out so tests
-// can exercise the windows branch on any host. Terminal emulators on Windows
-// identify themselves via env vars; legacy conhost sets none of them:
+// Terminal emulators on Windows identify themselves via env vars; legacy
+// conhost sets none of them:
 //
 //   - Windows Terminal sets WT_SESSION
 //   - VS Code, WezTerm, mintty, Hyper, Alacritty set TERM_PROGRAM
@@ -127,10 +122,6 @@ func (m Model) insertPasteText(text string) Model {
 // submit so the vision router attaches the bytes natively.
 const imagePasteMarker = "📋 image — press Enter to send"
 
-// resolvePasteInInput replaces pending fold markers with their bodies just
-// before submit: the text-paste marker → the full pasted text; the image
-// marker → `@<temp PNG path>` (M-imgpaste.2) so ExpandInput / the vision
-// router attaches it. No-op when nothing is pending.
 func (m *Model) resolvePasteInInput() {
 	if m.pastedContent == "" && m.pastedImagePath == "" {
 		return
@@ -152,12 +143,7 @@ func (m *Model) resolvePasteInInput() {
 	m.input.SetValue(val)
 }
 
-// tryClipboardPaste handles Ctrl+V / Ctrl+Shift+V. M-imgpaste.2: if the
-// clipboard holds an image (and a grabber is wired), grab it to a temp PNG
-// and insert a fold marker that resolves to `@<path>` on submit — the
-// vision router attaches the bytes natively. Otherwise fall back to text
-// paste. A slow/hanging grabber is bounded by a short timeout so the UI
-// never wedges.
+// A slow/hanging grabber is bounded by a short timeout so the UI never wedges.
 func (m Model) tryClipboardPaste() (Model, bool) {
 	if m.opts.GrabImage != nil {
 		base := m.opts.Ctx

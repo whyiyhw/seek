@@ -1,67 +1,8 @@
 package servecli
 
-// settings/set — the config WRITE face behind the web settings panel
-// (card c_rek5gq; the panel UI is its own card). The read half
-// (`settings/get`) and the method table live in
-// internal/controlplane/webfrontend_settings.go; THIS file owns the
-// whitelist, the per-value validation and the file write, because
-// controlplane deliberately never reads or writes config.json. servecli
-// injects it at frontend construction (SetSettingsWriter), the same
-// pre-Run setter shape as SetSettings.
-//
-// THE ONE INVARIANT (also stated in the frontend file): the write must
-// not eat unknown keys. `config.Load` unmarshals into config.Config, so
-// every key this version has no field for — a user's hand-written knob,
-// a key a later version wrote — is invisible to it and would vanish on
-// a Load→Save round-trip. So the write rides config.UpdateRaw: the file
-// is read as map[string]json.RawMessage, only whitelisted keys (and
-// only their own sub-keys inside `serve` / `auto_compact`) are
-// touched, and everything else is written back verbatim. The atomic
-// tmp+rename at 0600 is config.Save's own body — not a second
-// implementation.
-//
-// Effect classification (what the page's hints are built on):
-//
-//	live    default_provider / model / temperature / auto_compact —
-//	        the `seek -p` child the plane spawns for each message
-//	        re-reads config.json at startup, so the next message
-//	        already sees it.
-//	restart serve.max_concurrency / serve.yolo / serve.web_addr /
-//	        serve.projects — the RUNNING `seek serve` read these once
-//	        at startup.
-//
-// auto_compact — a correction future readers will otherwise mis-fix: this
-// key was ALREADY in the live group (c_rek5gq) and card c_to53xf did NOT
-// move it here; there was never a "tui_only" group in the code, only a
-// behavioural claim in docs/guide-budget.md §2.5 that held until that card.
-// The trigger used to be judged at a turn end only the interactive TUI has,
-// so a web conversation honoured the write (`live` was true about the WRITE)
-// and never fired it (`live` was false about the EFFECT). The print/json
-// lane now has the equivalent judgement point (process end — the answer is
-// already out, the last turn is final), and `seek -p … --json` IS what serve
-// spawns, so the existing classification became true for auto_compact too.
-// Nothing here changed to achieve that. ACP compacts too, in place at a
-// completed turn's end (cmd/seek/acp_compact.go), but it reads config once
-// at lane start, so for an already-running `seek acp` a write here is a
-// restart-class change (docs/guide-budget.md §2.5).
-//
-// `live` is real, not a promise: the planner does NOT hoist config
-// `model` / `temperature` onto the child argv (c_rek5gq rework). The old
-// executor carried the serve process's startup snapshot as --model /
-// --temperature, which shadowed any later write until a serve restart —
-// the classification said "next message" while the flag said "startup".
-// The only argv-level model knob left is the per-binding composer chip
-// (ExecRequest.Model), which is a different thing: it OVERRIDES, it does
-// not snapshot.
-//
-// Accepted semantic consequence of losing the config flag: `-resume` on
-// a conversation that has a saved model keeps that model — cmd/seek's
-// ladder is flag > loaded session.Model > config.model > lane default,
-// and no flag is passed. So the panel's "model" row is precisely the
-// **default for NEW conversations**; an existing conversation's model is
-// switched by the composer's chip (a binding-level --model). Stated in
-// webfrontend_settings.go's live-group comment and in the config key
-// table (docs/guide-config.md) so the page's wording cannot overpromise.
+// The write must not eat unknown keys: config.Load→Save would drop them, so
+// config.UpdateRaw touches only whitelisted keys and writes the rest back
+// verbatim.
 
 import (
 	"encoding/json"
@@ -76,11 +17,8 @@ import (
 	"github.com/whyiyhw/seek/internal/rpc"
 )
 
-// settingsWriteKeys is THE whitelist (wire format: a key outside this
-// list is -32602 and named back to the caller, never silently ignored).
-// Params are FLAT with dots for nesting — {"model":"x",
-// "auto_compact.at_tokens":350000, "serve.max_concurrency":6} — so the
-// whole call is one object the caller can build without nesting rules.
+// settingsWriteKeys is THE whitelist (wire format: a key outside this list is
+// -32602 and named back to the caller, never silently ignored).
 var settingsWriteKeys = []string{
 	"auto_compact.at_fraction",
 	"auto_compact.at_tokens",
@@ -93,28 +31,24 @@ var settingsWriteKeys = []string{
 	"temperature",
 }
 
-// settingsLiveKeys / settingsRestartKeys are the reply's two groups.
-// Kept next to the whitelist so a key added above cannot silently
-// belong to neither: TestSettingsSet_LiveRestartGroups pins the
-// partition against settingsWriteKeys.
+// Kept next to the whitelist so a key added above cannot silently belong to
+// neither: TestSettingsSet_LiveRestartGroups pins the partition against
+// settingsWriteKeys.
 var (
 	settingsLiveKeys    = []string{"auto_compact.at_fraction", "auto_compact.at_tokens", "default_provider", "model", "temperature"}
 	settingsRestartKeys = []string{"serve.max_concurrency", "serve.projects", "serve.web_addr", "serve.yolo"}
 )
 
-// settingsWriter implements controlplane.SettingsWriter. Stateless —
-// everything it needs (the file path) resolves at call time from the
-// same env ladder config.Path uses, which is what lets one wiring serve
+// Stateless — everything it needs (the file path) resolves at call time from
+// the same env ladder config.Path uses, which is what lets one wiring serve
 // the real ~/.seek and a test's SEEK_HOME.
 type settingsWriter struct{}
 
 // newSettingsWriter is the constructor servecli hands to the frontend.
 func newSettingsWriter() controlplane.SettingsWriter { return settingsWriter{} }
 
-// maxServeConcurrency mirrors the executor's sane ceiling for the
-// config knob. The executor itself accepts anything > 0 (that was the
-// hand-edit contract); the WRITE face is where a bound belongs, because
-// this is the surface a mis-typed number reaches.
+// The executor accepts any value > 0; the bound belongs on the write face,
+// where a mistyped number arrives.
 const maxServeConcurrency = 16
 
 // The auto_compact floor is config's own (config.MinAutoCompactTokens) —
@@ -122,10 +56,9 @@ const maxServeConcurrency = 16
 // alias is also what lets a reader see the dependency in one grep.
 const minSettingsAutoCompactTokens = config.MinAutoCompactTokens
 
-// WriteSettings validates, writes and classifies one settings/set call.
-// Validation runs BEFORE the write, and the write itself aborts on any
-// error inside its callback, so a rejected call leaves the file
-// byte-for-byte untouched (acceptance b/c).
+// Validation runs BEFORE the write, and the write itself aborts on any error
+// inside its callback, so a rejected call leaves the file byte-for-byte
+// untouched (acceptance b/c).
 func (settingsWriter) WriteSettings(params json.RawMessage) (controlplane.SettingsWriteResult, error) {
 	out := controlplane.SettingsWriteResult{
 		Applied: []string{},
@@ -238,17 +171,13 @@ func planSetting(key string, raw json.RawMessage) (func(map[string]json.RawMessa
 		if clear || strings.TrimSpace(s) == "" {
 			return editTop(key, nil), nil
 		}
-		// No model-id validation: freeform ids are a lane's own
-		// namespace (the ACP gate's documented escape hatch), and a
-		// wrong id is the child's error to report, not a shape error
-		// here.
+		// No model-id validation: freeform ids are the lane's namespace and a
+		// wrong one is the child's error to report.
 		return editTop(key, mustMarshalJSON(strings.TrimSpace(s))), nil
 
 	case "temperature":
-		// "Empty" is the clear spelling, in both forms a caller may send:
-		// JSON null (the protocol's own "unset") and the empty string (what
-		// a blanked text input posts). Clearing means NO temperature key on
-		// the wire — the prefix-cache contract — not a 0.
+		// null and "" both clear: no temperature key on the wire (prefix
+		// cache), not 0.
 		if isJSONNull(raw) || strings.TrimSpace(string(raw)) == `""` {
 			return editTop("temperature", nil), nil
 		}

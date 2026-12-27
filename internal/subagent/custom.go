@@ -11,37 +11,23 @@ import (
 
 // custom.go is the P2-b D13 gate: it adapts a file-defined agent type
 // (agenttypes.Definition, loaded read-only at session start) into the
-// spawn-time Template, enforcing everything that can only be checked
-// against LIVE spawn context (feature-orchestration.md §5 D13):
+// spawn-time Template, enforcing everything that can only be checked against
+// LIVE spawn context (feature-orchestration.md §5 D13):
 //
-//   - tools ⊆ parent registry ∩ non-forbidden (`agent`/`ask_user`
-//     never — the nesting/picker red lines hold for custom types too);
-//   - workflow tighten-only: "plan-analyze" is the one legal value,
-//     "plan-execute" or any loosening is a config error — the hard
-//     door stays permission.Policy.Spawn's Restriction monotonicity;
-//     the frontmatter is just one more source for it;
-//   - provider/model validity via ResolveRoute (routing only; the D8
-//     deepseek-only filter was retired with the think tool on
-//     2026-11-22 — no tool is lane-exclusive today, reintroduce a
-//     provider filter in the Runner if that ever changes again).
-//
-// The gate re-validates shapes agenttypes.Parse already rejects for
-// files on purpose: the Set can also be populated by hand (tests) or
-// by future sources, and a safety gate must not trust its feeders.
+// The gate re-validates shapes agenttypes.Parse already rejects for files on
+// purpose: the Set can also be populated by hand (tests) or by future sources,
+// and a safety gate must not trust its feeders.
 
-// ValidateCustomType checks a custom Definition against the parent
-// tool registry and the routing table, returning a clear error for
-// every illegal shape (D13's full list — the table-driven suite in
-// custom_test.go pins each message):
+// ValidateCustomType checks a custom Definition against the parent tool
+// registry and the routing table, returning a clear error for every illegal
+// shape (D13's full list — the table-driven suite in custom_test.go pins each
+// message):
 //
-//	no name / workflow loosening (plan-execute…) / forbidden tools
-//	(agent, ask_user) / unknown tool names / unknown provider or model
-//
-// The host calls it once at startup (after the parent registry is
-// final) to print warnings; Manager.resolveType calls the spawn-side
-// twin ResolveCustomType per spawn. Unknown tool NAMES are reported
-// here as config errors — at spawn the type degrades to the
-// general-purpose toolset instead (see ResolveCustomType).
+// The host calls it once at startup (after the parent registry is final) to
+// print warnings; Manager.resolveType calls the spawn-side twin
+// ResolveCustomType per spawn. Unknown tool NAMES are reported here as config
+// errors — at spawn the type degrades to the general-purpose toolset instead
+// (see ResolveCustomType).
 func ValidateCustomType(def *agenttypes.Definition, parentToolNames []string) error {
 	if err := customTypeShapeErr(def); err != nil {
 		return err
@@ -77,10 +63,9 @@ func ResolveCustomType(def *agenttypes.Definition, parentToolNames []string) (Te
 	if err := customTypeShapeErr(def); err != nil {
 		return Template{}, err
 	}
-	// Provider validity is a property of the FILE, not the call: a
-	// def declaring provider "claude" is a config error even when the
-	// spawn's per-call params would shadow it. ResolveRoute owns the
-	// table (no second source of truth); "" / "" inherits the parent.
+	// Provider validity is a property of the FILE, not the call: a def
+	// declaring provider "claude" is a config error even when the spawn's
+	// per-call params would shadow it.
 	if def.Provider != "" || def.Model != "" {
 		if _, err := ResolveRoute(def.Provider, def.Model); err != nil {
 			return Template{}, err
@@ -93,10 +78,8 @@ func ResolveCustomType(def *agenttypes.Definition, parentToolNames []string) (Te
 	return tmpl, nil
 }
 
-// customTypeShapeErr validates the shape fields that don't depend on
-// spawn context: name presence, workflow tighten-only, forbidden
-// tools. Shared by ValidateCustomType and ResolveCustomType so the
-// warning path and the spawn gate can never disagree.
+// Shared by ValidateCustomType and ResolveCustomType so the warning path and
+// the spawn gate can never disagree.
 func customTypeShapeErr(def *agenttypes.Definition) error {
 	if def == nil || def.Name == "" {
 		return fmt.Errorf("no name: definition has neither frontmatter name nor filename stem")
@@ -132,10 +115,9 @@ func unknownTools(tools, parentToolNames []string) []string {
 	return unknown
 }
 
-// defToTemplate adapts one Definition into the spawn-time Template.
-// Shared with the built-in table (builtinsToTemplates loops it) so a
-// custom type and a built-in of the same declaration adapt
-// identically — they cannot drift apart.
+// Shared with the built-in table (builtinsToTemplates loops it) so a custom
+// type and a built-in of the same declaration adapt identically — they cannot
+// drift apart.
 func defToTemplate(def *agenttypes.Definition) Template {
 	t := Template{
 		Type:      Type(def.Name),

@@ -34,15 +34,9 @@ import (
 	"github.com/whyiyhw/seek/internal/upgrade"
 )
 
-// cmdResult captures the effect of a slash command. The text (if any)
-// is Println'd to scrollback; quit/clear translate to bubbletea Cmds.
-// Returning a struct rather than mutating m.history directly lets the
-// command logic stay pure and trivially testable in inline mode where
-// there is no in-process history buffer.
-//
-// `extra` carries arbitrary follow-up tea.Cmds — used by handlers like
-// /compact that kick off an async LLM call and want a tea.Msg routed
-// back into Update() when it finishes.
+// Returning a struct rather than mutating m.history directly lets the command
+// logic stay pure and trivially testable in inline mode where there is no
+// in-process history buffer.
 type cmdResult struct {
 	text  string
 	quit  bool
@@ -56,9 +50,8 @@ type command struct {
 	description string
 	// subcommands, when non-empty, drives generic "/<cmd> <verb>" Tab
 	// completion (a second-level verb picker) — see updateCommandMenu's
-	// generic branch. Leave nil for commands that take freeform args or
-	// own a bespoke picker (/model, /effort, /skill). Mirrors the verbs
-	// the handler's CLI accepts.
+	// generic branch. Leave nil for commands that take freeform args or own a
+	// bespoke picker (/model, /effort, /skill).
 	subcommands []modelChoice
 	handler     func(m *Model, args string) cmdResult
 }
@@ -157,11 +150,10 @@ func dispatchCommand(m *Model, input string) (handled bool, cmd tea.Cmd) {
 }
 
 func resultToCmd(r cmdResult) tea.Cmd {
-	// r.text is committed to history by dispatchCommand BEFORE this is
-	// called — bubbletea tea.Println is no longer used for committed
-	// content under alt-screen mode (where it would land in the unseen
-	// main screen and only flush on exit). Only clear/quit/extra remain
-	// as actual bubbletea commands.
+	// r.text is committed to history by dispatchCommand BEFORE this is called
+	// — bubbletea tea.Println is no longer used for committed content under
+	// alt-screen mode (where it would land in the unseen main screen and only
+	// flush on exit).
 	var cmds []tea.Cmd
 	if r.clear {
 		cmds = append(cmds, tea.ClearScreen)
@@ -205,20 +197,12 @@ func cmdHelp(m *Model, args string) cmdResult {
 	return cmdResult{}
 }
 
-// cmdKeys opens the help overlay scoped to the keys section. Mirrors
-// `/help keys` but is a first-class command so users with custom
-// keybindings have a shortcut that bypasses the topic picker.
-// PRD docs/prd/archive/feature-tui-ergonomics.md §5.2.
 func cmdKeys(m *Model, _ string) cmdResult {
 	m.helpOverlayOpen = true
 	m.helpContent = buildHelpTopic(m.keymap(), "keys")
 	return cmdResult{}
 }
 
-// buildHelpTopic returns the help overlay content for the given topic.
-// Falls back to the combined view for unknown topics. km is the active
-// keymap — passed in (rather than read from a global) so /help reflects
-// the user's live customisations from ~/.seek/keybindings.toml.
 func buildHelpTopic(km *keymap.KeyMap, topic string) string {
 	var sb strings.Builder
 	switch topic {
@@ -257,10 +241,6 @@ func buildHelpCommandsSection() string {
 	return sb.String()
 }
 
-// buildHelpKeysSection renders the live keymap (action → key) into the
-// help overlay. The table is sourced from km.Snapshot() so users see
-// their actual bindings (including any ~/.seek/keybindings.toml
-// overrides), not a stale hard-coded list. PRD §4.5.
 func buildHelpKeysSection(km *keymap.KeyMap) string {
 	var sb strings.Builder
 	sb.WriteString(styleStatusOffPeak.Render(" Keys "))
@@ -299,12 +279,9 @@ func buildHelpAboutSection() string {
 	return sb.String()
 }
 
-// cmdNew is also bound to /clear — both names invoke the same
-// reset-then-blank behavior. This matches the dominant AI-CLI
-// convention (Claude Code, etc.) where /clear means "start over",
-// not the shell's "wipe visible terminal". The pure-blank use case
-// is still available via Ctrl+L (see update_key.go), which calls
-// tea.ClearScreen without touching session / agent / counters.
+// cmdNew is also bound to /clear — both names invoke the same reset-then-blank
+// behavior. This matches the dominant AI-CLI convention (Claude Code, etc.)
+// where /clear means "start over", not the shell's "wipe visible terminal".
 func cmdNew(m *Model, _ string) cmdResult {
 	if m.streaming {
 		return cmdResult{text: styleMuted.Render("/new: wait for the current turn to finish")}
@@ -339,11 +316,10 @@ func cmdNew(m *Model, _ string) cmdResult {
 	m.opts.Tracker = cache.New()
 	m.opts.Agent = newAgent
 
-	// Reload skills so /skills shows any newly installed skills.
 	// RebuildAgent already reloads skills for the system prompt, but
 	// opts.Skills is a separate reference that cmdSkills reads from.
-	// SkillsDisabled (seek --isolated) skips the reload — see that
-	// field's doc; the host already keeps RebuildAgent from reloading.
+	// SkillsDisabled (seek --isolated) skips the reload — see that field's
+	// doc; the host already keeps RebuildAgent from reloading.
 	if m.opts.CWD != "" && !m.opts.SkillsDisabled {
 		if reloaded, _, lerr := skill.Load(skill.LoadOptions{ProjectDir: m.opts.CWD}); lerr == nil && reloaded != nil {
 			m.opts.Skills = reloaded
@@ -351,67 +327,44 @@ func cmdNew(m *Model, _ string) cmdResult {
 	}
 
 	m.resetSessionCounters()
-	// Conversation-scoped resets — UNIQUE to /clear because /clear is
-	// "fresh conversation", not "same conversation, different storage"
-	// (which is what /compact and /branch are). See resetSessionCounters'
-	// doc for the split.
 	m.opts.PlanSubstate = ""
 	// A brand-new session + a fresh tracker mean the exit summary's
 	// totals no longer include prior runs — drop the resume marker.
 	m.resumed = false
-	// Clear prompt-recall state. Two reasons: (1) the welcome banner's
-	// gate in View() is `turns==0 && len(promptHistory)==0`, so leaving
-	// prior prompts here would hide the fresh-conversation banner; (2)
-	// up-arrow recall belongs to the conversation that produced it —
-	// "fresh conversation" is the documented contract of /clear.
+	// Two reasons: (1) the welcome banner's gate in View() is `turns==0 &&
+	// len(promptHistory)==0`, so leaving prior prompts here would hide the
+	// fresh-conversation banner; (2) up-arrow recall belongs to the
+	// conversation that produced it — "fresh conversation" is the documented
+	// contract of /clear.
 	m.promptHistory = nil
 	m.historyIdx = -1
 	m.savedDraft = ""
 	return cmdResult{clear: true, text: styleMuted.Render("new conversation — previous session saved")}
 }
 
-// modelChoice is one row in the /model picker — wire-name + human
-// description. Kept here (not in pricing/budget) because this is a
-// UI concern: the picker wants a curated list, not the full pricing
-// table.
 type modelChoice struct {
 	id          string
 	description string
 }
 
-// knownModelsForProvider returns the picker candidates for the active
-// provider. Empty list means "no curated list for this provider" —
-// callers should fall back to the freeform `/model <id>` form (used
-// for --provider=compatible where the model id is whatever the
-// endpoint declares).
-//
-// We deliberately hard-code these here rather than syncing with
-// internal/pricing / internal/budget — those tables index by model id
-// for cost / context-window lookups, but the picker wants a curated,
-// ordered, human-labelled list. Decoupling lets each table evolve
-// at its own pace.
+// Empty list means "no curated list for this provider" — callers should fall
+// back to the freeform `/model <id>` form (used for --provider=compatible
+// where the model id is whatever the endpoint declares).
 func knownModelsForProvider(providerName string) []modelChoice {
 	switch strings.ToLower(providerName) {
 	case "", "deepseek":
-		// The retired deepseek-chat / deepseek-reasoner aliases were
-		// removed server-side on 2026-07-24; V4.1 Flash (2026-09-10)
-		// absorbed the legacy flash ids — the server routes
-		// deepseek-v4-flash and deepseek-v4-flash-vision-exp to
-		// V4.1 Flash and bills them at Flash prices. Rows for routed
-		// ids would mislead exactly the way the old reasoner row did,
-		// so the picker surfaces only the real target.
-		// deepseek-v4-pro is NOT in that routed set since 2026-11:
-		// it is its own model again (DeepSeek-V4-Pro-0813) with its
-		// own pricing card in internal/pricing (see ModelV4Pro);
-		// freeform `/model deepseek-v4-pro` works and bills at its
-		// own rates. Whether the picker should surface a Pro row is
-		// a separate UX call, not a routing fact.
+		// Rows for routed ids would mislead exactly the way the old reasoner
+		// row did, so the picker surfaces only the real target.
+		// deepseek-v4-pro is NOT in that routed set since 2026-11: it is its
+		// own model again (DeepSeek-V4-Pro-0813) with its own pricing card in
+		// internal/pricing (see ModelV4Pro); freeform `/model deepseek-v4-pro`
+		// works and bills at its own rates.
 		//
-		// Description kept short deliberately: the picker row must
-		// fit a ~100-col terminal even with the " (current)" suffix
-		// — an overlong row soft-wraps and desyncs bubbletea's
-		// frame count (same failure class as the status-bar wrap;
-		// see foldStatusBar's safety margin note).
+		// Description kept short deliberately: the picker row must fit a
+		// ~100-col terminal even with the " (current)" suffix — an overlong
+		// row soft-wraps and desyncs bubbletea's frame count (same failure
+		// class as the status-bar wrap; see foldStatusBar's safety margin
+		// note).
 		return []modelChoice{
 			{"deepseek-flash", "DeepSeek V4.1-Flash — chat+tools+vision (default)"},
 		}
@@ -431,25 +384,17 @@ func knownModelsForProvider(providerName string) []modelChoice {
 			{"gemini-1.5-pro", "Gemini 1.5 Pro — large context (2M)"},
 		}
 	case "opencode":
-		// Compiled baseline. When cmd/seek wired a live catalogue
-		// (Options.OpenCodeModels), modelChoices uses that instead — this
-		// branch is the offline/no-wiring fallback, rendered from the
-		// same pricing.OpenCodeGoModels slice ACP's dropdown uses, so a
-		// model can't be selectable in one surface and absent from the
-		// other. Descriptions there are written to the picker's width
-		// budget: 32-col id column + label must fit ~100 cols with the
-		// " (current)" suffix.
+		// When cmd/seek wired a live catalogue (Options.OpenCodeModels),
+		// modelChoices uses that instead — this branch is the
+		// offline/no-wiring fallback, rendered from the same
+		// pricing.OpenCodeGoModels slice ACP's dropdown uses, so a model can't
+		// be selectable in one surface and absent from the other.
 		models := make([]modelChoice, 0, len(pricing.OpenCodeGoModels))
 		for _, m := range pricing.OpenCodeGoModels {
 			models = append(models, modelChoice{m.ID, m.Label})
 		}
 		return models
 	case "opendesign":
-		// Same one-slice-N-surfaces rule as the Go lane: the compiled
-		// baseline IS the whole menu here — the OpenDesign gateway has no
-		// live-catalogue refresh wired (its /v1/models needs the key and
-		// the list churns far more slowly than the Go pool's), so this
-		// branch and ACP's dropdown both render pricing.OpenDesignModels.
 		models := make([]modelChoice, 0, len(pricing.OpenDesignModels))
 		for _, m := range pricing.OpenDesignModels {
 			models = append(models, modelChoice{m.ID, m.Label})
@@ -460,10 +405,6 @@ func knownModelsForProvider(providerName string) []modelChoice {
 	}
 }
 
-// modelChoices resolves the picker's rows for the active provider: the
-// live OpenCode catalogue when cmd/seek injected one (it may carry ids a
-// refresh discovered, and drops ids the vendor removed), else the
-// compiled table.
 func (m *Model) modelChoices() []modelChoice {
 	if m.opts.OpenCodeModels != nil && strings.EqualFold(m.opts.ProviderName, "opencode") {
 		if rows := m.opts.OpenCodeModels(); len(rows) > 0 {
@@ -550,11 +491,6 @@ func (m *Model) applyModelChoice(idx int) {
 	m.modelPickerSelected = 0
 	m.pickerPurpose = ""
 
-	// Generic verb completion ("/memory list ", "/hooks trust "): the
-	// command name rides in the purpose suffix. Completion-style insert
-	// (no dispatch) with a trailing space so the user keeps composing
-	// args, mirroring the skill-verb flow below. Re-run the menu so the
-	// new value's trailing-space state is recomputed (picker closes).
 	if name, ok := strings.CutPrefix(purpose, subcmdPurposePrefix); ok {
 		m.input.SetValue(name + " " + choice.id + " ")
 		m.updateCommandMenu()
@@ -591,63 +527,26 @@ func (m *Model) applyModelChoice(idx int) {
 		if m.opts.Agent != nil {
 			m.opts.Agent.SetModel(choice.id)
 		}
-		// Clear the textarea — the user got to the picker by typing
-		// "/model " or "/model<Enter>", and after accept the leftover
-		// "/model " would otherwise sit there until they backspace it
-		// or submit it as garbage to the agent.
 		m.input.Reset()
 
 	case "skill-verb":
-		// Completion-style insert (no command dispatch): replace the
-		// textarea contents with `/skill <verb> ` so the user keeps
-		// composing. The trailing space matters — for verb `use` it
-		// re-triggers updateCommandMenu which immediately opens the
-		// skill-name picker, giving the user a seamless two-step
-		// completion without any extra keystrokes.
+		// The trailing space matters — for verb `use` it re-triggers
+		// updateCommandMenu which immediately opens the skill-name picker,
+		// giving the user a seamless two-step completion without any extra
+		// keystrokes.
 		m.input.SetValue("/skill " + choice.id + " ")
-		// Re-run the menu state machine so the inserted text immediately
-		// drives the next picker (use→name handoff). Without this the
-		// user would see "/skill use " sitting in the textarea with no
-		// dropdown until the next keystroke.
 		m.updateCommandMenu()
 
 	case "skill-name":
-		// Completion-style insert: `/skill use <name> ` with trailing
-		// space. The space puts the cursor in the inline-task position
-		// so the user can type a task immediately — the common follow-
-		// up gesture. submit() runs TrimSpace before dispatch, so
-		// Enter-to-arm still works without the user manually removing
-		// the trailing whitespace.
-		//
-		// We do NOT need to call updateCommandMenu here: applyModelChoice
-		// already cleared modelPickerOpen above (line ~439), and the
-		// trailing space means the NEXT updateCommandMenu invocation
-		// (on the next keystroke) will see `tail` containing a space and
-		// route to the "user past name → close picker" branch —
-		// preventing the "picker re-opens on the same row" loop that
-		// the no-space version was working around.
 		m.input.SetValue("/skill use " + choice.id + " ")
 
 	case "help-topic":
-		// Selected a help topic from /help picker. Build the overlay
-		// content for the chosen topic and open the dismissable help
-		// overlay. Mirrors how /model picker accepts into a direct
-		// action (model switch).
 		m.helpOverlayOpen = true
 		m.helpContent = buildHelpTopic(m.keymap(), choice.id)
 		m.input.Reset()
 	}
 }
 
-// skillVerbChoices is the curated picker shown after the user types
-// `/skill ` (with a trailing space). Mirrors the subcommands accepted
-// by skillcli.Run plus the TUI-only `use` verb. Order is "the verbs
-// you'll reach for most often" first — list/status above the heavier
-// install/update operations.
-//
-// Descriptions stay short so the picker fits without wrapping; the
-// inline status line in the picker pane is the right depth-of-detail
-// for "which verb does what". Anything richer belongs in /skill help.
 func skillVerbChoices() []modelChoice {
 	return []modelChoice{
 		{"use", "use <name> [task] — arm next message, or fire immediately with a task"},
@@ -661,15 +560,9 @@ func skillVerbChoices() []modelChoice {
 	}
 }
 
-// skillNameChoices returns one picker row per loaded skill — name +
-// (truncated) description. Used by the second-level picker when the
-// user has typed `/skill use ` and is choosing which skill to arm /
-// fire. Returns nil when no skills are loaded so the caller can fall
-// through to "no candidates → don't open".
-//
-// The description is collapsed to one line and clipped: the picker
-// row is single-line per established convention, and a multi-line
-// skill description would push the rest of the picker off-screen.
+// The description is collapsed to one line and clipped: the picker row is
+// single-line per established convention, and a multi-line skill description
+// would push the rest of the picker off-screen.
 func skillNameChoices(set *skill.Set) []modelChoice {
 	if set == nil || set.Len() == 0 {
 		return nil
@@ -685,13 +578,6 @@ func skillNameChoices(set *skill.Set) []modelChoice {
 	return out
 }
 
-// filterChoicesByPrefix narrows a curated picker to entries whose id
-// has the given (lower-cased) prefix. Empty prefix returns the input
-// unchanged. Used by the /skill <verb> and /skill use <name> pickers
-// so typing past the trigger space narrows candidates instead of
-// stranding the user with a fixed list — the existing /model picker
-// doesn't filter, but verb / skill-name lists are short and curated
-// enough that the IDE-style narrowing feels right here.
 func filterChoicesByPrefix(choices []modelChoice, prefix string) []modelChoice {
 	if prefix == "" {
 		return choices
@@ -706,12 +592,11 @@ func filterChoicesByPrefix(choices []modelChoice, prefix string) []modelChoice {
 	return out
 }
 
-// effortChoices is the curated picker for /effort. Order matters: the
-// picker preselects the row matching the current setting, so listing
-// "off" first means a fresh session lands on the safe default rather
-// than on an expensive level. We deliberately omit "low" / "medium" —
-// they are not part of DeepSeek's documented V4 levels and the user
-// settled on the three-rung surface in design discussion.
+// Order matters: the picker preselects the row matching the current setting,
+// so listing "off" first means a fresh session lands on the safe default
+// rather than on an expensive level. We deliberately omit "low" / "medium" —
+// they are not part of DeepSeek's documented V4 levels and the user settled on
+// the three-rung surface in design discussion.
 func effortChoices() []modelChoice {
 	return []modelChoice{
 		{"off", "off — no override; uses the model's default thinking behaviour"},
@@ -720,10 +605,6 @@ func effortChoices() []modelChoice {
 	}
 }
 
-// applyEffortChoice writes the new /effort value through SetEffort and
-// updates the live agent so the next prompt picks up the change. Pulled
-// out of cmdEffort so both the arg-path and picker-path land here with
-// identical semantics (mirrors applyModelChoice).
 func (m *Model) applyEffortChoice(value string) {
 	prev := m.opts.Effort
 	m.opts.Effort = value
@@ -734,17 +615,11 @@ func (m *Model) applyEffortChoice(value string) {
 		m.opts.Agent.SetEffort(value)
 	}
 	if m.opts.Session != nil {
-		// Persist to the in-memory session immediately. The on-disk
-		// header is rewritten by the next persistSession (auto-save
-		// after the next TurnEnd, or /branch / /new). Updating Session
-		// here keeps the Save call cheap and keeps SetEffort callers
-		// from needing to know about Store at all.
+		// Persist to the in-memory session immediately. The on-disk header is
+		// rewritten by the next persistSession (auto-save after the next
+		// TurnEnd, or /branch / /new).
 		m.opts.Session.Effort = value
 	}
-	// Refresh the placeholder hint — when effort flips between off and
-	// non-off, the right-hand "effort:" indicator in the textarea help
-	// line should reflect reality without waiting for the next render
-	// trigger from a keystroke.
 	m.refreshPlaceholder()
 	_ = prev // reserved for a future "/effort: high → max" Println
 }
@@ -754,10 +629,9 @@ func cmdEffort(m *Model, args string) cmdResult {
 		return cmdResult{text: styleMuted.Render("/effort unavailable in this build (SetEffort hook not wired)")}
 	}
 
-	// Arg path: accept "off" | "high" | "max" verbatim, reject anything
-	// else with a usage hint. "off" is normalised to "" on the wire so
-	// the JSONL header drops the field via omitempty when no override
-	// is active — keeps resumed sessions byte-clean.
+	// "off" is normalised to "" on the wire so the JSONL header drops the
+	// field via omitempty when no override is active — keeps resumed sessions
+	// byte-clean.
 	if args != "" {
 		var value string
 		switch strings.ToLower(args) {
@@ -806,11 +680,9 @@ func displayEffort(v string) string {
 	return v
 }
 
-// setupProviderChoices returns the provider list shown by /setup. We
-// pull it from cmd/seek's wizard table indirectly — but tui can't
-// import cmd/seek, so this list lives here and stays in sync via
-// code review. The four provider names match config.KeyFor's
-// canonical IDs.
+// We pull it from cmd/seek's wizard table indirectly — but tui can't import
+// cmd/seek, so this list lives here and stays in sync via code review. The
+// four provider names match config.KeyFor's canonical IDs.
 func setupProviderChoices() []modelChoice {
 	return []modelChoice{
 		{"deepseek", "DeepSeek — full feature set (recommended)"},
@@ -821,13 +693,10 @@ func setupProviderChoices() []modelChoice {
 }
 
 func cmdSetup(m *Model, _ string) cmdResult {
-	// Refuse mid-stream — same gate as every other modal-opening
-	// command (/clear, /branch, /compact, /upgrade, /distill). Without
-	// this guard the picker opens during a live turn and the user
-	// lands in setupKeyEntry while agent events keep firing in the
-	// background; combined with the handleStreamEnd hijack class
-	// (see streamend_test.go) this is how a chat prompt ends up
-	// saved as an API key in config.json.
+	// Without this guard the picker opens during a live turn and the user
+	// lands in setupKeyEntry while agent events keep firing in the background;
+	// combined with the handleStreamEnd hijack class (see streamend_test.go)
+	// this is how a chat prompt ends up saved as an API key in config.json.
 	if m.streaming {
 		return cmdResult{text: styleMuted.Render("/setup: wait for the current turn to finish")}
 	}
@@ -853,13 +722,10 @@ func cmdSetup(m *Model, _ string) cmdResult {
 	return cmdResult{text: styleMuted.Render("setup: choose a provider (Tab/Enter to accept · Esc to cancel)")}
 }
 
-// cmdLang shows or switches the view-layer language. No args reports
-// the active language; `/lang <en|zh>` swaps the process-wide i18n
-// bundle and persists the choice to ~/.seek/config.json so the next
-// launch starts in it. Persisting is best-effort — a read-only HOME
-// downgrades to an in-session-only switch with a warning rather than
-// failing the command. LLM-visible text and the status bar are
-// deliberately out of scope (docs/prd/feature-i18n.md §1.2).
+// Persisting is best-effort — a read-only HOME downgrades to an
+// in-session-only switch with a warning rather than failing the command.
+// LLM-visible text and the status bar are deliberately out of scope
+// (docs/prd/feature-i18n.md §1.2).
 func cmdLang(m *Model, args string) cmdResult {
 	if args == "" {
 		return cmdResult{text: styleMuted.Render(i18n.T("lang.status", i18n.Lang()))}
@@ -883,12 +749,6 @@ func cmdLang(m *Model, args string) cmdResult {
 // finishSetup is called by handleKey when the user presses Enter on
 // the key-entry textarea. Saves the key to ~/.seek/config.json (perms
 // 0600) and clears setup state. Returns a Println for the scrollback.
-//
-// Errors surface as muted/error text via the returned tea.Cmd. Verify
-// step is deliberately skipped here (the standalone wizard validates
-// with a ping; doing the same here would need a tea.Cmd and async
-// state — a follow-up if real users find post-setup typo'd keys
-// painful enough).
 func (m *Model) finishSetup(key string) tea.Cmd {
 	provider := m.setupProvider
 	m.setupKeyEntry = false
@@ -996,10 +856,8 @@ func cmdDiagnose(m *Model, _ string) cmdResult {
 func cmdYolo(m *Model, _ string) cmdResult {
 	wasPlan := m.opts.Plan
 	m.opts.Yolo = !m.opts.Yolo
-	// Yolo and Plan are mutually exclusive — toggle off Plan when
-	// entering yolo so the permission policy and status bar badge
-	// are consistent. Fire the opposing callback so side effects
-	// (policy, mode label) are symmetric with cycleMode.
+	// Yolo and Plan are mutually exclusive — toggle off Plan when entering
+	// yolo so the permission policy and status bar badge are consistent.
 	if m.opts.Yolo {
 		m.opts.Plan = false
 		if wasPlan && m.opts.SetPlan != nil {
@@ -1022,10 +880,8 @@ func cmdYolo(m *Model, _ string) cmdResult {
 func cmdPlan(m *Model, _ string) cmdResult {
 	wasYolo := m.opts.Yolo
 	m.opts.Plan = !m.opts.Plan
-	// Plan and Yolo are mutually exclusive — toggle off Yolo when
-	// entering plan so the permission policy and status bar badge
-	// are consistent. Fire the opposing callback so side effects
-	// (policy, mode label) are symmetric with cycleMode.
+	// Plan and Yolo are mutually exclusive — toggle off Yolo when entering
+	// plan so the permission policy and status bar badge are consistent.
 	if m.opts.Plan {
 		m.opts.Yolo = false
 		// Entering /plan always starts in the analyze substate; the
@@ -1036,17 +892,9 @@ func cmdPlan(m *Model, _ string) cmdResult {
 			m.opts.SetYolo(false)
 		}
 	} else {
-		// Leaving /plan clears the substate so the status bar stops
-		// rendering "PLAN:..." and any stale substate doesn't leak
-		// into the next /plan entry. Also drop the task list — it's
-		// scoped to the active plan workflow.
 		m.opts.PlanSubstate = ""
 		m.opts.PlanSteps = nil
 		m.opts.PlanCurrentIdx = -1
-		// Revoke any in-flight batch pre-approval so the gate closes
-		// cleanly on /plan-off. policy.SetMode in cmd/seek's SetPlan
-		// callback also clears the flag, but doing it here too keeps
-		// the TUI honest if the host wiring ever changes.
 		if m.opts.RevokePlanPreApproval != nil {
 			m.opts.RevokePlanPreApproval()
 		}
@@ -1062,18 +910,16 @@ func cmdPlan(m *Model, _ string) cmdResult {
 	return cmdResult{text: styleMuted.Render("plan " + state)}
 }
 
-// cmdReview is the shorthand for /code-review at the default (quick)
-// effort with no flags. Its entire arg is treated as a branch name so a
-// branch literally called "quick"/"thorough"/etc. still diffs correctly
-// (only /code-review parses the leading token as an effort level).
+// Its entire arg is treated as a branch name so a branch literally called
+// "quick"/"thorough"/etc. still diffs correctly (only /code-review parses the
+// leading token as an effort level).
 func cmdReview(m *Model, args string) cmdResult {
 	return m.startCodeReview("quick", false, false, strings.TrimSpace(args))
 }
 
-// cmdCodeReview parses [low|medium|high|max] [--fix] [--comment] [branch]
-// and starts a review. Parse errors are surfaced as tool-result text so
-// the user can correct the invocation — we never silently default a
-// misspelled effort or swallow an unknown flag.
+// Parse errors are surfaced as tool-result text so the user can correct the
+// invocation — we never silently default a misspelled effort or swallow an
+// unknown flag.
 func cmdCodeReview(m *Model, args string) cmdResult {
 	effort, fix, comment, branch, err := parseCodeReviewArgs(args)
 	if err != nil {
@@ -1082,14 +928,10 @@ func cmdCodeReview(m *Model, args string) cmdResult {
 	return m.startCodeReview(effort, fix, comment, branch)
 }
 
-// normalizeEffort folds an effort token into one of the two canonical
-// levels (quick | thorough), or returns "" if the token isn't an effort
-// word. The legacy 4-level vocabulary (low/medium/high/max) is accepted
-// as an alias: a 2026-05 eval (eval/cases/code-review-effort-*) found
-// DeepSeek doesn't reliably separate four prompt-framing levels — within-
-// run variance swamped the signal — so the feature collapsed to two. Old
-// invocations and the model's Claude-Code-trained low/medium/high
-// vocabulary still map cleanly, so we don't error on them.
+// The legacy 4-level vocabulary (low/medium/high/max) is accepted as an alias:
+// a 2026-05 eval (eval/cases/code-review-effort-*) found DeepSeek doesn't
+// reliably separate four prompt-framing levels — within-run variance swamped
+// the signal — so the feature collapsed to two.
 func normalizeEffort(tok string) string {
 	switch tok {
 	case "quick", "low", "medium":
@@ -1100,12 +942,10 @@ func normalizeEffort(tok string) string {
 	return ""
 }
 
-// parseCodeReviewArgs splits /code-review arguments into effort + flags +
-// branch. effort defaults to "quick". The first standalone effort token
-// (quick|thorough, or a legacy low|medium|high|max alias) sets the level;
-// --fix / --comment are the flags; the first remaining token is the
-// branch. A second effort token, a second branch token, or an unknown
-// --flag is an error.
+// The first standalone effort token (quick|thorough, or a legacy
+// low|medium|high|max alias) sets the level; --fix / --comment are the flags;
+// the first remaining token is the branch. A second effort token, a second
+// branch token, or an unknown --flag is an error.
 func parseCodeReviewArgs(args string) (effort string, fix, comment bool, branch string, err error) {
 	effort = "quick"
 	effortSet := false
@@ -1132,17 +972,9 @@ func parseCodeReviewArgs(args string) (effort string, fix, comment bool, branch 
 	return effort, fix, comment, branch, nil
 }
 
-// startCodeReview is the shared core behind /review and /code-review. It
-// stashes effort+flags on the model (so the picker / branch-entry paths
-// can rebuild the prompt) and either opens the branch picker, runs a
-// working-tree review, or diffs against the named branch.
-//
-// We do NOT force plan mode — the prompt instructs read-only review
-// unless --fix is set, in which case the model proposes fixes through
-// the existing plan-mode gate (still per-call y/N). Keeping the current
-// permission mode lets the model use bash for git diff/log in ModeAsk
-// (with approval) or ModeYolo, which is far more efficient than grep/read
-// over every changed file. An explicit /plan toggle is respected.
+// We do NOT force plan mode — the prompt instructs read-only review unless
+// --fix is set, in which case the model proposes fixes through the existing
+// plan-mode gate (still per-call y/N).
 func (m *Model) startCodeReview(effort string, fix, comment bool, branch string) cmdResult {
 	m.reviewEffort, m.reviewFix, m.reviewComment = effort, fix, comment
 
@@ -1184,14 +1016,9 @@ func (m *Model) startCodeReview(effort string, fix, comment bool, branch string)
 	return cmdResult{text: styleErr.Render("no diff found between current branch and " + branch)}
 }
 
-// reviewChoices builds the picker options for /review.
-// The first option is "Review working tree changes" (if there are any).
-// Then the list of local branches to diff against, followed by
-// "Type a branch name…" for manual entry.
-//
-// Each git invocation is wrapped with a short timeout (2 s) to prevent
-// a hung git process from freezing the TUI. If any command times out
-// the function returns nil and the caller falls back gracefully.
+// Each git invocation is wrapped with a short timeout (2 s) to prevent a hung
+// git process from freezing the TUI. If any command times out the function
+// returns nil and the caller falls back gracefully.
 func reviewChoices(cwd string) []modelChoice {
 	if cwd == "" {
 		return nil
@@ -1250,16 +1077,9 @@ func reviewChoices(cwd string) []modelChoice {
 	return choices
 }
 
-// codeReviewPrompt builds the prompt that /code-review (and its /review
-// alias) submits. scope is a one-line description of what to review
-// ("Review the current git working-tree changes." etc.); context is the
-// changed-files summary or full diff to append, or "" when none.
-//
-// The "use the code-review skill" instruction lives inline here:
-// programmatic submissions must bake the trigger into the prompt text
-// because they bypass the user-typed submit path. The skill body carries
-// the methodology; this prompt carries the chosen effort framing + flags
-// so the model applies the right precision/recall.
+// The "use the code-review skill" instruction lives inline here: programmatic
+// submissions must bake the trigger into the prompt text because they bypass
+// the user-typed submit path.
 func codeReviewPrompt(effort string, fix, comment bool, scope, context string) string {
 	var b strings.Builder
 	b.WriteString(`Please use the "code-review" skill for this task.` + "\n\n")
@@ -1297,19 +1117,12 @@ func codeReviewPrompt(effort string, fix, comment bool, scope, context string) s
 	return b.String()
 }
 
-// gatherChangedFiles runs git status --porcelain and collects a diff-stat
-// summary for the combined changes from HEAD. Returns a compact summary
-// string, or false when git isn't available / cwd is empty / the directory
-// isn't a git repo — callers should fall back to a generic prompt.
+// Returns a compact summary string, or false when git isn't available / cwd is
+// empty / the directory isn't a git repo — callers should fall back to a
+// generic prompt.
 //
-// For the rare case where changes are fully staged and the working tree
-// has been reverted (git diff HEAD --stat is empty but staged changes
-// exist), the function falls back to git diff --cached --stat.
-//
-// NOTE: git status and diff are separate invocations, so there is a
-// TOCTOU race — the working tree could change between calls. This is
-// acceptable for an interactive /review command where the user isn't
-// simultaneously editing files.
+// NOTE: git status and diff are separate invocations, so there is a TOCTOU
+// race — the working tree could change between calls.
 func gatherChangedFiles(cwd string) (string, bool) {
 	if cwd == "" {
 		return "", false
@@ -1336,11 +1149,6 @@ func gatherChangedFiles(cwd string) (string, bool) {
 	// HEAD (includes both staged and unstaged).
 	stat, statOk := gitCmd("diff", "HEAD", "--stat")
 	if !statOk {
-		// Fallback: staged-only changes when working tree was
-		// reverted to match HEAD (git diff HEAD is empty but
-		// git diff --cached shows the staged work).
-		// If both fail, stat stays empty — we still return the
-		// status summary.
 		stat, _ = gitCmd("diff", "--cached", "--stat")
 	}
 
@@ -1367,21 +1175,12 @@ func currentGitBranch(ctx context.Context, cwd string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// maxDiffBytes is the maximum inline diff size for branch-review
-// prompts. Diffs larger than this are summarised as a stat only,
-// and the model is told to fetch individual file diffs via bash.
-// 15 KiB ≈ 4–5K tokens, leaving room for system prompt + analysis
-// in a long session (especially for models with 32K-64K context).
+// maxDiffBytes is the maximum inline diff size for branch-review prompts.
+// Diffs larger than this are summarised as a stat only, and the model is told
+// to fetch individual file diffs via bash.
 const maxDiffBytes = 15000
 
-// gatherBranchDiff runs a git diff target...HEAD in cwd and returns a
-// compact stat summary plus (if under maxDiffBytes) the full diff.
 // The bool is false on error or empty diff.
-//
-// The stat is obtained from a dedicated git diff --stat invocation
-// (accurate even for binary files, renames, and other edge cases).
-// Large diffs (>maxDiffBytes) truncate the inline diff to the stat
-// summary only, preventing token-limit blowups.
 //
 // target must not start with "-" to prevent flag injection.
 func gatherBranchDiff(cwd, target string) (string, bool) {
@@ -1431,10 +1230,8 @@ func gatherBranchDiff(cwd, target string) (string, bool) {
 	return sb.String(), true
 }
 
-// steerStream stashes text as a pending steer and cancels the current
-// stream so streamEndMsg can submit it. Sets userCanceled=false so the
-// cancellation is treated as a steer, not a user-initiated stop.
-// Shared helper used by cmdReview and the Alt+Enter path in update.go.
+// Sets userCanceled=false so the cancellation is treated as a steer, not a
+// user-initiated stop.
 func steerStream(m *Model, text string) {
 	m.pendingSteerText = text
 	m.traceEvent(uitrace.EventSteer, "", len(text))
@@ -1444,10 +1241,9 @@ func steerStream(m *Model, text string) {
 	}
 }
 
-// tryMidTurnInject offers text to the agent's turn-boundary injection
-// queue (pkg/agent/inject.go). Returns true when the agent took it —
-// the text will land after the current tool batch, inside the SAME
-// round, with no cancellation and no extra user turn.
+// Returns true when the agent took it — the text will land after the current
+// tool batch, inside the SAME round, with no cancellation and no extra user
+// turn.
 //
 // Returns false for every "can't" case, all of which are the caller's
 // cue to fall back to the pre-injection behaviour:
@@ -1457,10 +1253,10 @@ func steerStream(m *Model, text string) {
 //   - a cap would be exceeded (message too big, or too many already
 //     queued for this turn).
 //
-// On success the pending text is recorded in injectedPreview so the
-// queue hint can show it until agent.InjectedMessage confirms the
-// commit. The text is NOT put in queuedText: it is already accepted,
-// and leaving it there would re-send it at stream end.
+// On success the pending text is recorded in injectedPreview so the queue hint
+// can show it until agent.InjectedMessage confirms the commit. The text is NOT
+// put in queuedText: it is already accepted, and leaving it there would
+// re-send it at stream end.
 func (m *Model) tryMidTurnInject(text string) bool {
 	inj, ok := m.opts.Agent.(midTurnInjector)
 	if !ok || !inj.QueueUserMessage(text) {
@@ -1471,13 +1267,9 @@ func (m *Model) tryMidTurnInject(text string) bool {
 	return true
 }
 
-// submitOrSteer submits a prompt directly (if not streaming) or stashes
-// it as a steer text (if streaming). Shared helper used by cmdReview and
-// any future one-shot commands that need to submit text.
-//
-// Streaming + an injectable agent delivers at the next boundary instead
-// of cancelling the round (see tryMidTurnInject); the steer path stays
-// the fallback so the command still works everywhere.
+// Streaming + an injectable agent delivers at the next boundary instead of
+// cancelling the round (see tryMidTurnInject); the steer path stays the
+// fallback so the command still works everywhere.
 func submitOrSteer(m *Model, prompt string) cmdResult {
 	if m.streaming {
 		if m.tryMidTurnInject(prompt) {
@@ -1513,9 +1305,6 @@ func cmdSteer(m *Model, args string) cmdResult {
 	}
 }
 
-// handleReviewPick processes a selection from the /review picker and
-// returns the (possibly updated) model and a tea.Cmd. Called from
-// handleKey when pickerPurpose == "review".
 func (m Model) handleReviewPick() (Model, tea.Cmd) {
 	idx := m.modelPickerSelected
 	if idx < 0 || idx >= len(m.modelPickerFiltered) {
@@ -1569,27 +1358,14 @@ func cmdQuit(m *Model, _ string) cmdResult {
 	return cmdResult{quit: true}
 }
 
-// cmdSkillCLI mirrors the `seek skill ...` CLI (PRD v2 §5.2) inside
-// the TUI. Args are whitespace-split into a tokens slice and handed
-// to skillcli.Run with buffered IO; the captured stdout / stderr are
-// rendered as scrollback text.
+// Limitation (documented): args are whitespace-split.
 //
-// Limitation (documented): args are whitespace-split. Skill names
-// can't contain spaces (kebab-case regex enforces that), and install
-// sources with spaces in the path are rare. If a user hits one,
-// they can drop to the real CLI — same dispatcher, same behaviour.
-//
-// Long operations (git clone, HTTPS download) block the TUI for the
-// duration of the call. Acceptable because the user deliberately
-// typed /skill install — for any v3 polish round we can promote to
-// a tea.Cmd with a spinner, but keeping it synchronous in v2 keeps
-// the implementation honest about what the dispatcher does.
+// Long operations (git clone, HTTPS download) block the TUI for the duration
+// of the call.
 func cmdSkillCLI(m *Model, args string) cmdResult {
 	tokens := strings.Fields(args)
-	// `use` is TUI-only — the CLI dispatcher has no concept of an
-	// in-session conversation to apply a skill to. Intercept before
-	// delegating to skillcli.Run so the user gets the arm/fire
-	// behaviour from /skill use instead of an unknown-verb error.
+	// Intercept before delegating to skillcli.Run so the user gets the
+	// arm/fire behaviour from /skill use instead of an unknown-verb error.
 	if len(tokens) >= 1 && tokens[0] == "use" {
 		return cmdSkillUse(m, tokens[1:])
 	}
@@ -1614,19 +1390,6 @@ func cmdSkillCLI(m *Model, args string) cmdResult {
 	return cmdResult{text: b.String()}
 }
 
-// cmdSkillUse is the TUI-only `use` verb. Two modes, distinguished by
-// whether the user typed extra text after the name:
-//
-//   - `/skill use <name>`          → fire immediately with no extra task.
-//     Submits "Please use the X skill" so the model calls the Skill tool,
-//     fetches the body, and follows its instructions.
-//   - `/skill use <name> <task>`   → fire immediately with inline task.
-//     Wraps the task and submits as if the user had typed it.
-//
-// Validation:
-//   - No skills loaded → error.
-//   - Unknown name      → error with the list of loaded names so the
-//     user can fix a typo without another round-trip.
 func cmdSkillUse(m *Model, tokens []string) cmdResult {
 	if len(tokens) == 0 {
 		return cmdResult{text: styleErr.Render("/skill use: missing skill name (try /skill list)")}
@@ -1656,19 +1419,8 @@ func cmdSkillUse(m *Model, tokens []string) cmdResult {
 	return submitOrSteer(m, skill.UsePrompt(name, ""))
 }
 
-// cmdMemoryCLI mirrors the `seek memory ...` CLI inside the TUI. Same
-// wiring as cmdSkillCLI: whitespace-split args, buffered IO, rendered as
-// scrollback.
-//
-// Limitation (documented): args are whitespace-split via strings.Fields,
-// so values containing spaces (e.g. -tagline "hello world") are split into
-// separate tokens. The underlying CLI's FlagSet only sees the first token,
-// causing unexpected parse errors. This matches the identical limitation
-// in cmdSkillCLI — both use the same dispatcher pattern.
-// cmdHooksCLI mirrors `seek hooks ...` inside the TUI. Default verb
-// (no args) is `list` for consistency with the PRD §4.2 UX
-// requirement that /hooks be equivalent to `seek hooks list` for the
-// bare command. All other verbs are forwarded verbatim.
+// cmdHooksCLI mirrors `seek hooks ...`; no args means `list`. Args are split
+// on whitespace, so values containing spaces break.
 func cmdHooksCLI(_ *Model, args string) cmdResult {
 	tokens := strings.Fields(args)
 	if len(tokens) == 0 {
@@ -1718,17 +1470,8 @@ func cmdMemoryCLI(_ *Model, args string) cmdResult {
 	return cmdResult{text: b.String()}
 }
 
-// cmdSkills prints the loaded skill inventory grouped by source. The
-// model already sees the manifest in its system prompt, so this command
-// exists for humans who want to verify what got loaded.
-//
-// With --used, switches to "which skills were actually called in this
-// session", aggregated from ~/.seek/skills/.stats.jsonl filtered by the
-// current Session.ID. This is the in-session counterpart to `seek skill
-// stats` (which aggregates across all sessions).
-//
-// Kept alongside /skill (mirror of CLI list) because /skills is the
-// pre-v2 muscle memory; deleting it would break existing user habits.
+// Kept alongside /skill (mirror of CLI list) because /skills is the pre-v2
+// muscle memory; deleting it would break existing user habits.
 func cmdSkills(m *Model, args string) cmdResult {
 	if strings.TrimSpace(args) == "--used" {
 		return cmdSkillsUsed(m)
@@ -1745,10 +1488,8 @@ func cmdSkills(m *Model, args string) cmdResult {
 	return cmdResult{text: strings.TrimRight(b.String(), "\n")}
 }
 
-// cmdSkillsUsed renders the per-skill call count for the current session.
-// Data comes from .stats.jsonl filtered by Session.ID. Returns a muted
-// "no skills called yet" line when this session hasn't invoked any skill,
-// so the user can tell "session id mismatch" apart from "stats file
+// Returns a muted "no skills called yet" line when this session hasn't invoked
+// any skill, so the user can tell "session id mismatch" apart from "stats file
 // missing" by reading the message.
 func cmdSkillsUsed(m *Model) cmdResult {
 	if m.opts.Session == nil {
@@ -1805,14 +1546,11 @@ func cmdSkillsUsed(m *Model) cmdResult {
 	return cmdResult{text: strings.TrimRight(b.String(), "\n")}
 }
 
-// cmdBranch forks the active session: a new session is created with
-// ParentID = current.ID and an independent copy of the message history,
-// then the TUI switches m.opts.Session to the fork so all future
-// auto-saves write to the new file. The parent file is flushed first
-// so it captures everything up to the fork point.
+// The parent file is flushed first so it captures everything up to the fork
+// point.
 //
-// Pure metadata operation — the agent's in-memory history is unchanged
-// (it already holds the messages we want on the fork).
+// Pure metadata operation — the agent's in-memory history is unchanged (it
+// already holds the messages we want on the fork).
 func cmdBranch(m *Model, _ string) cmdResult {
 	if m.opts.Session == nil || m.opts.Store == nil {
 		return cmdResult{text: styleMuted.Render("/branch unavailable — session persistence is off (--no-save)")}
@@ -1846,10 +1584,9 @@ func cmdBranch(m *Model, _ string) cmdResult {
 		parent.ID, child.ID, m.opts.Store.Dir()))}
 }
 
-// cmdCompact kicks off the summariser. The actual LLM call runs in the
-// returned tea.Cmd so the UI stays responsive; when it finishes it
-// posts a compactDoneMsg that Update() handles by swapping the agent's
-// history in via Reset().
+// The actual LLM call runs in the returned tea.Cmd so the UI stays responsive;
+// when it finishes it posts a compactDoneMsg that Update() handles by swapping
+// the agent's history in via Reset().
 func cmdCompact(m *Model, _ string) cmdResult {
 	if m.streaming {
 		return cmdResult{text: styleMuted.Render("/compact: wait for the current turn to finish")}
@@ -1874,13 +1611,8 @@ func cmdCompact(m *Model, _ string) cmdResult {
 	}
 }
 
-// cmdUpgrade triggers the same self-replace flow as `seek -upgrade`
-// from inside the TUI. The actual download runs in a tea.Cmd so the
-// UI stays responsive; when it finishes an upgradeDoneMsg is routed
-// back into Update().
-//
-// Args: --force allows upgrading from a dev build; --dry-run stops
-// after checksum verification. Unknown flags get a usage hint.
+// cmdUpgrade triggers the same self-replace flow as `seek -upgrade` from
+// inside the TUI.
 func cmdUpgrade(m *Model, args string) cmdResult {
 	if m.streaming {
 		return cmdResult{text: styleMuted.Render("/upgrade: wait for the current turn to finish")}
@@ -1907,13 +1639,9 @@ func cmdUpgrade(m *Model, args string) cmdResult {
 	}
 }
 
-// startUpgradeCmd builds the tea.Cmd that runs upgrade.Run in the
-// background. We use context.Background() rather than m.opts.Ctx
-// because cancelling here on Ctrl+C is awkward — most of the work
-// is a single HTTP body read and an atomic rename, neither of which
-// benefits from cancellation. If the user really wants to stop, they
-// can Ctrl+C-quit the TUI; the temp file will be cleaned up on
-// Run's defer.
+// We use context.Background() rather than m.opts.Ctx because cancelling here
+// on Ctrl+C is awkward — most of the work is a single HTTP body read and an
+// atomic rename, neither of which benefits from cancellation.
 func startUpgradeCmd(force, dryRun bool) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -1947,10 +1675,9 @@ func startUpgradeCmd(force, dryRun bool) tea.Cmd {
 	}
 }
 
-// handleUpgradeDone renders the result of /upgrade as a one-line
-// status into scrollback. On a successful install we add a "restart
-// seek to run v…" nudge — the running process still has the OLD
-// binary mapped, only the next launch picks up the new one.
+// On a successful install we add a "restart seek to run v…" nudge — the
+// running process still has the OLD binary mapped, only the next launch picks
+// up the new one.
 func (m *Model) handleUpgradeDone(msg upgradeDoneMsg) []tea.Cmd {
 	var line string
 	switch {
@@ -2045,19 +1772,12 @@ func startCompactCmd(m *Model, trigger string) tea.Cmd {
 	}
 }
 
-// cmdDistill runs the reasoner pass that extracts ≤3 project-level
-// decisions from the current session and surfaces them for y/n/e
-// review (PRD §6), and — when the skill segment is available and the
-// session passes the L0 mechanical gate — a parallel skill-draft pass
-// whose candidates chain into the same review flow (feature-skill-
-// distill M-SD1). Refuses to run mid-stream — the reasoner needs the
-// full settled history, not a half-streamed turn. Refuses on
-// unavailable memory (--no-save, project load failure) so the user
-// gets a clear message instead of a silent no-op.
+// Refuses to run mid-stream — the reasoner needs the full settled history, not
+// a half-streamed turn.
 //
-// --dry-run (card c_oh2dl3) previews only the skill segment: the full
-// funnel runs, the report shows every layer's verdict plus truncated
-// draft previews, and nothing is written anywhere.
+// --dry-run previews only the skill segment: the full funnel runs, the report
+// shows every layer's verdict plus truncated draft previews, and nothing is
+// written anywhere.
 func cmdDistill(m *Model, args string) cmdResult {
 	dryRun := false
 	for _, a := range strings.Fields(args) {
@@ -2088,12 +1808,10 @@ func cmdDistill(m *Model, args string) cmdResult {
 		return cmdDistillDryRun(m)
 	}
 
-	// L0 mechanical gate for the skill segment (PRD §4): procedural
-	// knowledge needs a tool-heavy session to exist in. A session that
-	// fails the gate silently skips the skill pass — the M pass runs
-	// exactly as before; a muted note explains what was skipped and
-	// why, because "nothing happened" is indistinguishable from
-	// "broken" without it.
+	// A session that fails the gate silently skips the skill pass — the M pass
+	// runs exactly as before; a muted note explains what was skipped and why,
+	// because "nothing happened" is indistinguishable from "broken" without
+	// it.
 	skillPass := tea.Cmd(nil)
 	if m.opts.SkillDistiller != nil && m.opts.Skills != nil {
 		gate := skilldistill.MechanicalGate(msgs)
@@ -2122,16 +1840,10 @@ func cmdDistill(m *Model, args string) cmdResult {
 	return cmdResult{extra: tea.Batch(mPass, skillPass)}
 }
 
-// cmdDistillDryRun is the /distill --dry-run path (card c_oh2dl3):
-// run the full skill funnel — L0 gate, L1 extraction (with its prompt
-// dedup), evidence verification, L2 — and report what it WOULD
-// produce, without opening any review modal and without touching
-// .drafts/ (or anything else). The M pass is deliberately skipped: it
-// has no draft artifact to preview (its output is the review modal
-// itself), and a dry run that could still save memory on 'y' wouldn't
-// be dry. Prechecks (streaming, memory availability, short session)
-// are shared with the real run so a dry run previews exactly the
-// state a real run would see.
+// cmdDistillDryRun is the /distill --dry-run path: run the full skill funnel —
+// L0 gate, L1 extraction (with its prompt dedup), evidence verification, L2 —
+// and report what it WOULD produce, without opening any review modal and
+// without touching .drafts/ (or anything else).
 func cmdDistillDryRun(m *Model) cmdResult {
 	if m.opts.SkillDistiller == nil || m.opts.Skills == nil {
 		return cmdResult{text: styleMuted.Render(
@@ -2153,11 +1865,7 @@ func cmdDistillDryRun(m *Model) cmdResult {
 	}
 }
 
-// startDistillCmd runs the reasoner round-trip in a tea.Cmd. The 90s
-// timeout matches reasoner latency observed in benchmark runs —
-// distillation is bounded compute (one round-trip, no tool loop) so a
-// minute-and-a-half should be plenty. Parent ctx cancellation
-// (SIGINT) propagates so Ctrl+C still kills the call.
+// Parent ctx cancellation (SIGINT) propagates so Ctrl+C still kills the call.
 func startDistillCmd(m *Model) tea.Cmd {
 	distiller := m.opts.Distiller
 	history := m.opts.Agent.Messages()
@@ -2173,12 +1881,8 @@ func startDistillCmd(m *Model) tea.Cmd {
 	}
 }
 
-// ----- v3 checkpoint slash commands (feature-checkpoint.md §4.2) -----
-//
-// Each command is a thin wrapper around the Manager — the same code
-// the CLI calls. We deliberately bypass internal/checkpointcli here:
-// it sits behind a flag.FlagSet that would intercept "--session" and
-// fight TUI conventions. The mapped semantics are identical.
+// We deliberately bypass internal/checkpointcli here: it sits behind a
+// flag.FlagSet that would intercept "--session" and fight TUI conventions.
 
 func cmdCheckpoints(m *Model, _ string) cmdResult {
 	if m.opts.Checkpoint == nil {
@@ -2321,25 +2025,14 @@ func truncateForCheckpoint(s string, n int) string {
 	return s[:n-1] + "…"
 }
 
-// ----- v5 柱 G subagent slash command (feature-subagent.md §4.2) -----
-//
-// M11.0 ships a read-only text-table view, same pattern as
-// /checkpoints. The fuller picker (Enter for detail / `k` to kill
-// active subagents / live refresh as events arrive) is in
-// feature-subagent.md §9 "v0.6.x dot" and lands after the M11.1
-// worktree work — by then there'll be more state worth navigating.
-
 func cmdAgents(m *Model, args string) cmdResult {
-	// Arg parsing. --all (or -a) widens the filter to the whole
-	// project; default scope is the current session only (PRD §4.2
-	// "当前 session 已 spawn 的子"). subagents.jsonl is project-
-	// scoped on disk and accumulates across sessions, so an
-	// unfiltered dump grows unbounded over a project's lifetime.
-	// `types` (P2-a) switches to the agent-type registry view — kept
-	// as a sub-view of /agents because types and spawns are two
-	// angles on the same feature surface. Dispatch happens BEFORE the
-	// Subagents nil-gate: the registry is loaded independently of the
-	// spawn Manager (it exists even in --no-save sessions).
+	// --all (or -a) widens the filter to the whole project; default scope is
+	// the current session only (PRD §4.2 "当前 session 已 spawn 的子").
+	// subagents.jsonl is project-scoped on disk and accumulates across
+	// sessions, so an unfiltered dump grows unbounded over a project's
+	// lifetime. Dispatch happens BEFORE the Subagents nil-gate: the registry
+	// is loaded independently of the spawn Manager (it exists even in
+	// --no-save sessions).
 	showAll := false
 	for tok := range strings.FieldsSeq(args) {
 		switch tok {
@@ -2356,11 +2049,9 @@ func cmdAgents(m *Model, args string) cmdResult {
 		return cmdResult{text: styleMuted.Render("/agents: unavailable (--no-save or session not initialised)")}
 	}
 
-	// Resolve the current session ID for the default filter. If
-	// Session is nil (defensive — Subagents wiring in cmd/seek
-	// already requires activeSession), fall back to --all behaviour
-	// so the user still sees something rather than a confusing
-	// "no subagents" message.
+	// If Session is nil (defensive — Subagents wiring in cmd/seek already
+	// requires activeSession), fall back to --all behaviour so the user still
+	// sees something rather than a confusing "no subagents" message.
 	currentSid := ""
 	if m.opts.Session != nil {
 		currentSid = m.opts.Session.ID
@@ -2387,34 +2078,9 @@ func cmdAgents(m *Model, args string) cmdResult {
 		return cmdResult{text: agentTypesHint(m, styleMuted.Render("no subagents in this project yet — the model spawns them via the `agent` tool"))}
 	}
 
-	// Column order matches PRD §4.2 — description goes right after
-	// status so the user reads "what did this subagent do" without
-	// having to scan past numeric noise. Tokens lives at the right
-	// edge where number columns conventionally sit. SHORT (random
-	// sub-sid suffix) is more readable than the full 22-char
-	// timestamped ID and matches the wire-format footer shown in
-	// tool results.
-	//
-	// TURNS column intentionally dropped: the event index
-	// (subagents.jsonl) carries Tokens on the completed event but
-	// not a turn count — the turn number lives in the wire-format
-	// footer the tool result already echoes. Faking "-" for every
-	// row burns a 5-char column for zero signal. If we later want
-	// turns surfaced here, add a Turns int field to the completed
-	// event payload + Subagent struct (see feature-subagent.md
-	// §3.4 schema) rather than re-introducing a placeholder.
-	//
-	// MODE column (feature-orchestration PRD §4.1 D2, M-O1.2 TUI
-	// half): "-" for sync spawns, "bg" for background spawns, "bg✓"
-	// once the completion notice was ingested into the parent
-	// session (the `notified` index event). This is the panel's
-	// answer to "Track via /agents" from the background-started
-	// tool result: which children run detached, their terminal
-	// state, and whether the parent has ingested the result yet.
-	//
-	// Widths: SUB-SID(8) TYPE(11) MODE(4) STATUS(10) DESCRIPTION(50)
-	// TOKENS(right). Total fits a typical 100-col TUI comfortably
-	// even with longer descriptions.
+	// TURNS column intentionally dropped: the event index (subagents.jsonl)
+	// carries Tokens on the completed event but not a turn count — the turn
+	// number lives in the wire-format footer the tool result already echoes.
 	var b strings.Builder
 
 	// Scope banner — tells the user whether they're looking at
@@ -2440,10 +2106,8 @@ func cmdAgents(m *Model, args string) cmdResult {
 	return cmdResult{text: agentTypesHint(m, strings.TrimRight(b.String(), "\n"))}
 }
 
-// subagentModeLabel renders the /agents MODE cell: sync "-", bg
-// "bg", bg-with-ingested-notice "bg✓". The ✓ is fine in scrollback
-// (tool-result lines already use it); the status-bar-only
-// width-oracle rule doesn't apply to panel text.
+// The ✓ is fine in scrollback (tool-result lines already use it); the
+// status-bar-only width-oracle rule doesn't apply to panel text.
 func subagentModeLabel(s subagent.Subagent) string {
 	switch {
 	case s.Background && s.Notified:
@@ -2455,9 +2119,7 @@ func subagentModeLabel(s subagent.Subagent) string {
 	}
 }
 
-// agentTypesHint appends the custom-types pointer line to a default
-// /agents view — but ONLY when custom (non-builtin) types exist. With
-// no agents directories the default view is byte-identical to the
+// With no agents directories the default view is byte-identical to the
 // pre-P2-a output (feature-orchestration P2-a acceptance #3).
 func agentTypesHint(m *Model, base string) string {
 	if m.opts.AgentTypes == nil || m.opts.AgentTypes.CustomCount() == 0 {
@@ -2468,11 +2130,6 @@ func agentTypesHint(m *Model, base string) string {
 		m.opts.AgentTypes.CustomCount()))
 }
 
-// cmdAgentTypes renders the typed-agent registry: every type the
-// session knows, project-defined first (insertion order), then user,
-// then config overrides, then the three built-ins
-// (feature-orchestration.md P2-a/P2-c / D10-D12). Human-facing
-// counterpart of the `agent` tool schema's dynamic enum (M-O2.2).
 func cmdAgentTypes(m *Model) cmdResult {
 	if m.opts.AgentTypes == nil {
 		return cmdResult{text: styleMuted.Render("/agents types: unavailable (--no-save or session not initialised)")}
@@ -2512,11 +2169,9 @@ func cmdAgentTypes(m *Model) cmdResult {
 	return cmdResult{text: strings.TrimRight(b.String(), "\n")}
 }
 
-// shortSubSid mirrors internal/subagent.shortSid — the random
-// suffix after the last hyphen — but is duplicated here so the TUI
-// doesn't import a private helper. If the wire-format owner
-// promotes shortSid to a package-level export, replace this with
-// the direct call.
+// shortSubSid mirrors internal/subagent.shortSid — the random suffix after the
+// last hyphen — but is duplicated here so the TUI doesn't import a private
+// helper.
 func shortSubSid(subSid string) string {
 	if i := strings.LastIndex(subSid, "-"); i >= 0 && i < len(subSid)-1 {
 		return subSid[i+1:]
@@ -2524,15 +2179,11 @@ func shortSubSid(subSid string) string {
 	return subSid
 }
 
-// ----- v5 柱 G M11.1 worktree slash command -----
-//
-// Reads from disk (Manager.ListFromDisk) so worktrees from prior
-// seek sessions show up too. The `git worktree list --porcelain`
-// roundtrip is bounded (one shell-out per /worktrees invocation,
-// no per-row Status to keep the latency low) — change-count is
-// LEFT OUT here for the same reason: running git status N times
-// would block the TUI on large projects. The user can drill into
-// a specific worktree via `cd <path>; git status`.
+// Reads from disk (Manager.ListFromDisk) so worktrees from prior seek sessions
+// show up too. The `git worktree list --porcelain` roundtrip is bounded (one
+// shell-out per /worktrees invocation, no per-row Status to keep the latency
+// low) — change-count is LEFT OUT here for the same reason: running git status
+// N times would block the TUI on large projects.
 
 func cmdWorktrees(m *Model, _ string) cmdResult {
 	if m.opts.Worktrees == nil {
@@ -2552,10 +2203,6 @@ func cmdWorktrees(m *Model, _ string) cmdResult {
 	sort.Slice(wts, func(i, j int) bool { return wts[i].ID > wts[j].ID })
 
 	var b strings.Builder
-	// Column widths:
-	//   WT-ID (22)  BRANCH (30, truncate)  PATH (rest, truncate)
-	// PATH last so it can absorb arbitrary terminal width without
-	// the layout cracking.
 	fmt.Fprintf(&b, "%-22s %-30s %s\n", "WT-ID", "BRANCH", "PATH")
 	for _, w := range wts {
 		fmt.Fprintf(&b, "%-22s %-30s %s\n",

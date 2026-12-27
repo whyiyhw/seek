@@ -7,13 +7,8 @@ import (
 	"testing"
 )
 
-// heavyDeps must never be linked into ./cmd/seek again (c_izrhl3). Each
-// cost megabytes for little: text/template / html/template make the
-// linker keep every exported method of every reachable type (~2.4MB),
-// chroma embeds 279 lexer definitions (~2.4MB + 13ms init), bluemonday
-// pulls a CSS parser. internal/glamour is the trimmed fork of
-// charm.land/glamour/v2 that dropped them; importing upstream glamour
-// would bring them all back.
+// heavyDeps must never be linked into ./cmd/seek: each costs megabytes. Use
+// internal/glamour, not upstream glamour, which would bring them back.
 var heavyDeps = []string{
 	"text/template",
 	"html/template",

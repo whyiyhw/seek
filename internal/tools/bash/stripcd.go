@@ -1,16 +1,5 @@
-// stripcd.go — drop a redundant `cd <session cwd> && ` prefix before
-// the command reaches the shell.
-//
-// The measurement that motivated it (2026-11-22, 40 sessions / 5,015
-// bash calls): 18.6% of bash calls opened with `cd `, and 322 of them
-// (6.4% of all bash) cd'd into the SESSION'S OWN working directory —
-// exactly what the tool contract already guarantees, since cmd.Dir is
-// pinned to policy.CWD(). The system prompt says "DO NOT prepend cd",
-// and it says it in the prompt prefix where it is free; the model does
-// it anyway. Two hand-written teaching mechanisms (the success-path
-// advisory and the plan-analyze denial hint) had measured compliance
-// rates of 18.6% and 20.6% respectively — i.e. the reminder does not
-// work, so remove the need for it instead.
+// stripcd.go — drop a redundant `cd <session cwd> && ` prefix before the
+// command reaches the shell.
 //
 // Scope, deliberately narrow:
 //
@@ -24,12 +13,6 @@
 //   - Only the EXECUTED string. The header echo keeps the original
 //     command verbatim: the model wrote it, the transcript must show
 //     what it wrote, and a test asserts the echo.
-//
-// What this does NOT do: it does not rewrite the model's command text
-// anywhere the model can read it back. There is no "your command was
-// rewritten" message in the result beyond the header marker, because a
-// rewrite notice is itself transcript bytes on every later request, and
-// the only consumer of the rewrite is the shell.
 
 package bash
 
@@ -84,10 +67,8 @@ func cutCDPrefix(s string) (string, bool) {
 	return s[len("cd"):], true
 }
 
-// cutFirstWord takes the first whitespace-delimited run and returns it
-// plus the remainder. Quote-aware for the common `cd "a b" && …` form;
-// an unterminated quote means "not a shape we understand" and the
-// caller leaves the command alone.
+// Quote-aware for the common `cd "a b" && …` form; an unterminated quote means
+// "not a shape we understand" and the caller leaves the command alone.
 func cutFirstWord(s string) (word, rest string, ok bool) {
 	s = strings.TrimLeft(s, " \t")
 	if s == "" {
@@ -116,13 +97,10 @@ func unquoteShellWord(w string) string {
 	return w
 }
 
-// sameDir reports whether path denotes the same directory as cwd.
-//
-// Deliberately conservative: absolute paths and `.`/`./` resolve; a
-// relative path other than `.` does NOT (resolving it would mean
-// guessing at symlinks and at the shell's own cwd semantics, and a wrong
-// guess executes the command somewhere the model did not intend).
-// Windows compares case-insensitively.
+// Deliberately conservative: absolute paths and `.`/`./` resolve; a relative
+// path other than `.` does NOT (resolving it would mean guessing at symlinks
+// and at the shell's own cwd semantics, and a wrong guess executes the command
+// somewhere the model did not intend).
 func sameDir(path, cwd string) bool {
 	if path == "" {
 		return false

@@ -1,18 +1,4 @@
 // acp_replay.go — the transcript replayer behind session/load.
-//
-// ACP's `session/load` contract is not just "accept a session id": the
-// agent must "stream the entire conversation history back to the client
-// via notifications" before the response resolves. Clients (paseo,
-// Zed) render exactly the updates a live turn would have produced, so
-// the replay has to speak the SAME update vocabulary — user/assistant
-// message chunks plus tool_call / tool_call_update pairs — rather than
-// inventing a summary shape of its own.
-//
-// The function below is pure but for one injected read: messages in,
-// updates out, and stored read-vision images loaded through the loader
-// the caller passes (nil = none). That keeps the interesting part (which
-// role maps to which update, how tool results pair back to their calls)
-// table-testable without a live client or an agent.
 package main
 
 import (
@@ -22,9 +8,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// acpReplayUpdates converts a session's stored messages into the
-// session/update sequence a client would have received live.
-//
 // Mapping (deliberately narrow — the transcript carries more state than a
 // client can render):
 //
@@ -34,23 +17,13 @@ import (
 //   - user          → user_message_chunk with the text as stored. Marker
 //     blocks ("[image: …", "[file: …") ride along as plain text: the
 //     client's job is to show what was said, not to re-attach bytes.
-//   - assistant     → agent_thought_chunk for ReasoningContent, then
-//     agent_message_chunk for Content, then one tool_call per ToolCall
-//     with status completed — by definition anything in a saved
-//     transcript already ran.
-//   - tool          → tool_call_update for that CallID carrying the
-//     kind-shaped rawOutput (acpToolOutput); the call itself was
-//     announced by the preceding assistant message. A result the user
-//     cancelled mid-run replays as status failed (its header carries
-//     bash.CancelledAnnotation) — the same pair the live path sends
-//     (c_ypfwjz).
 //   - read-vision image message (machine-appended user) → no user bubble;
 //     one content-only tool_call_update per call it names, carrying the
 //     image — the same update the live turn sent (acp_toolimage.go).
 //
-// Empty content is skipped rather than emitted as an empty chunk: some
-// clients create a new message bubble per chunk, and an empty one
-// renders as a blank row.
+// Empty content is skipped rather than emitted as an empty chunk: some clients
+// create a new message bubble per chunk, and an empty one renders as a blank
+// row.
 func acpReplayUpdates(sessionID string, msgs []deepseek.Message, cwd string, loadImage deepseek.ImageLoader) []acp.SessionUpdate {
 	var out []acp.SessionUpdate
 	// toolNames maps a CallID to the tool name, so the closing
@@ -69,9 +42,8 @@ func acpReplayUpdates(sessionID string, msgs []deepseek.Message, cwd string, loa
 
 		case deepseek.RoleUser:
 			// A machine-written user message (read-vision image,
-			// auto-continue, guidance, injected context …) is not the
-			// human: the live ACP turn never showed it as theirs either.
-			// A read-vision image goes back onto its tool card instead.
+			// auto-continue, guidance, injected context …) is not the human:
+			// the live ACP turn never showed it as theirs either.
 			if agent.IsToolImageMessage(m) {
 				out = append(out, acpReplayToolImages(sessionID, m, loadImage)...)
 				continue
@@ -124,12 +96,8 @@ func acpReplayUpdates(sessionID string, msgs []deepseek.Message, cwd string, loa
 				"toolCallId":    m.ToolCallID,
 				"status":        "completed",
 			}
-			// A call the user cancelled while it ran is in the transcript
-			// too, and its result header says so (bash.CancelledAnnotation,
-			// c_ypfwjz). Replaying it as completed would restage exactly
-			// the misreading the live path no longer sends, so the same
-			// status mapping applies: failed, with the annotation riding
-			// rawOutput.
+			// Replay a call the user cancelled mid-run as failed, the same
+			// status the live turn sent.
 			if bash.CancelledResult(m.Content) {
 				u["status"] = "failed"
 			}

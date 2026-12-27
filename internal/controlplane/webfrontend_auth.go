@@ -1,20 +1,5 @@
 package controlplane
 
-// W1.2 auth evolution (feature-web-frontend §5.1–5.3, card c_w5lidm):
-// the token's three credential forms, the write-surface CSRF bar, and
-// the Host allowlist. Token generation / 0600 / constant-time compare
-// stay in webfrontend.go untouched — this file only ADDS:
-//
-//   - authKind: the cookie as a third credential (?token= and Bearer
-//     keep working verbatim for the curl/script face, §5.1);
-//   - the /?token= first-hop 303 exchange (handlePage) that mints the
-//     HttpOnly cookie and scrubs the URL;
-//   - writeGate: a cookie alone must not cross the write surface
-//     (§5.2) — POST /msg additionally needs a same-origin Origin
-//     header (browsers always attach one to POSTs) or X-Seek-Token;
-//   - gateHost/hostAllowed: the DNS-rebinding defense (§5.3), wrapped
-//     around EVERY route — depth only, the token is the real gate.
-
 import (
 	"crypto/subtle"
 	"net"
@@ -22,12 +7,10 @@ import (
 	"strings"
 )
 
-// webTokenCookie is the HttpOnly session cookie minted by the /?token=
-// first-hop exchange. Host-only (no Domain attribute): it rides the
-// exact host the browser opened, so a tailnet forward and a loopback
-// open keep separate sessions. Session-scoped (no Max-Age/Expires):
-// it dies with the browser, token rotation is "delete the file +
-// restart" either way (§5.1).
+// Host-only (no Domain attribute): it rides the exact host the browser opened,
+// so a tailnet forward and a loopback open keep separate sessions.
+// Session-scoped (no Max-Age/Expires): it dies with the browser, token
+// rotation is "delete the file + restart" either way.
 const webTokenCookie = "seek_web_token"
 
 // webTokenHeader is §5.2's second write-gate key: a header only the
@@ -35,10 +18,8 @@ const webTokenCookie = "seek_web_token"
 // without a CORS preflight this server never approves).
 const webTokenHeader = "X-Seek-Token"
 
-// authCred names which credential satisfied the token check — the
-// write surface cares (§5.2): param/bearer requests already BEAR the
-// token, so they are their own CSRF defense; only cookie requests
-// need the extra Origin/X-Seek-Token bar.
+// Param and bearer requests carry the token themselves; only cookie requests
+// need the extra Origin / X-Seek-Token check (CSRF).
 type authCred int
 
 const (
@@ -47,11 +28,9 @@ const (
 	credCookie                 // the W1.2 HttpOnly cookie (browser face)
 )
 
-// authKind authenticates r, reporting WHICH credential passed.
-// Precedence: query param, Bearer, cookie — a present-but-wrong
-// credential never falls through to a later form (same shape the MVP's
-// auth had for query-over-Bearer). Comparison is constant-time on
-// every branch.
+// Precedence: query param, Bearer, cookie — a present-but-wrong credential
+// never falls through to a later form (same shape the MVP's auth had for
+// query-over-Bearer). Comparison is constant-time on every branch.
 func (f *WebFrontend) authKind(r *http.Request) authCred {
 	tok, err := f.ensureToken()
 	if err != nil {
@@ -123,11 +102,11 @@ func (f *WebFrontend) writeGate(r *http.Request) bool {
 	return strings.EqualFold(origin, scheme+"://"+r.Host)
 }
 
-// hostAllowed is the §5.3 allowlist: the Host header's host part must
-// be "localhost" (case-insensitive) or an IP literal in the loopback /
-// tailnet-CGNAT families — the same audience checkWebAddr gates the
-// bind to. Deviations from the PRD's literal set {bind 地址,
-// localhost[:port], 127.0.0.1[:port]}, deliberately:
+// hostAllowed is the §5.3 allowlist: the Host header's host part must be
+// "localhost" (case-insensitive) or an IP literal in the loopback /
+// tailnet-CGNAT families — the same audience checkWebAddr gates the bind to.
+// Deviations from the PRD's literal set {bind 地址, localhost[:port],
+// 127.0.0.1[:port]}, deliberately:
 //
 //   - host part only, never the port: the port is simply where the
 //     client reached this listener; matching it would 403 the
@@ -139,8 +118,6 @@ func (f *WebFrontend) writeGate(r *http.Request) bool {
 //     IP literal cannot be rebound, so widening among literals keeps
 //     the defense exactly where the threat is (names like
 //     attacker.com, and 127.0.0.1.evil.com is a name, not a literal).
-//
-// §5.3's own framing applies: this is depth, the token is the gate.
 func hostAllowed(host string) bool {
 	h := host
 	if hp, _, err := net.SplitHostPort(host); err == nil {

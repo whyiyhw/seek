@@ -1,11 +1,5 @@
 package tui
 
-// The `s` convert-to-skill fast lane of the ⚡ review
-// (feature-memory-skill-bridge §3, M-B2). These tests drive the modal
-// state machine directly — key → state, async msg → state — with a
-// fake reasoner client, and assert the on-disk contract of `y`:
-// <project>/.seek/skills/<name>/SKILL.md, no .install.json, no M write.
-
 import (
 	"context"
 	"fmt"
@@ -22,10 +16,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// convertFakeClient stands in for the reasoner: canned body, call
-// counter (the same-name tests assert the call is never paid), and
-// ctx-awareness so a cancelled parent ctx surfaces as an error exactly
-// like the real client would.
 type convertFakeClient struct {
 	calls int
 	resp  string
@@ -104,8 +94,6 @@ func firstLine(t *testing.T, cmd tea.Cmd) string {
 	return lines[0]
 }
 
-// ---------- entry state ----------
-
 func TestDistillConvert_SFlipsToConvertingWithSpinner(t *testing.T) {
 	m, _, _ := setupConvertModel(t, &convertFakeClient{resp: `{"description": "When reading sessions, follow the JSONL layout."}`}, nil)
 	m = openReview(m, convertCands())
@@ -132,8 +120,6 @@ func TestDistillConvert_SFlipsToConvertingWithSpinner(t *testing.T) {
 		}
 	}
 }
-
-// ---------- cross-layer same-name refusal (§2.3 / §10 #3) ----------
 
 // The loader's Set is the merged project>user>builtin cascade; a name
 // owned by ANY layer must refuse `s` before the reasoner is paid.
@@ -182,8 +168,6 @@ func TestDistillConvert_SameNameRefusedEveryLayer(t *testing.T) {
 	}
 }
 
-// ---------- no distiller ----------
-
 func TestDistillConvert_NoDistillerDegradesToLine(t *testing.T) {
 	t.Setenv("SEEK_HOME", t.TempDir())
 	cwd := t.TempDir()
@@ -200,8 +184,6 @@ func TestDistillConvert_NoDistillerDegradesToLine(t *testing.T) {
 		t.Errorf("line = %q", line)
 	}
 }
-
-// ---------- result routing ----------
 
 func TestDistillConvert_ErrorDegradesNotTerminates(t *testing.T) {
 	for _, tc := range []struct {
@@ -290,8 +272,6 @@ func TestDistillConvert_PassOpensPreviewGreyCarriesNote(t *testing.T) {
 	}
 }
 
-// ---------- preview: n back / q quit ----------
-
 func TestDistillConvert_NBacksOutYStillSavesM(t *testing.T) {
 	m, p, _ := setupConvertModel(t, &convertFakeClient{}, nil)
 	m = openReview(m, convertCands())
@@ -323,8 +303,6 @@ func TestDistillConvert_QAtPreviewQuits(t *testing.T) {
 		t.Fatal("q at preview must quit the review")
 	}
 }
-
-// ---------- y: the on-disk contract ----------
 
 func TestDistillConvert_YInstallsProjectSkill(t *testing.T) {
 	fake := &convertFakeClient{resp: `{"description": "When reading or writing sessions, follow the JSONL layout before acting."}`}
@@ -423,8 +401,6 @@ func TestDistillConvert_ExitSummaryCountsSkilled(t *testing.T) {
 	}
 }
 
-// ---------- write failure degrades, review survives ----------
-
 func TestDistillConvert_WriteFailureDoesNotTerminate(t *testing.T) {
 	m, p, cwd := setupConvertModel(t, &convertFakeClient{}, nil)
 	m = openReview(m, convertCands())
@@ -444,7 +420,6 @@ func TestDistillConvert_WriteFailureDoesNotTerminate(t *testing.T) {
 	if mm.distillSkilled != 0 || mm.distillDropped != 1 {
 		t.Errorf("failed install counts dropped: skilled=%d dropped=%d", mm.distillSkilled, mm.distillDropped)
 	}
-	// The second candidate is still reviewable.
 	out2, _ := mm.handleDistillKey(keyRune('y'))
 	m2 := out2.(Model)
 	if m2.distillSaved != 1 {
@@ -454,8 +429,6 @@ func TestDistillConvert_WriteFailureDoesNotTerminate(t *testing.T) {
 		t.Errorf("second candidate should be in M")
 	}
 }
-
-// ---------- stale-result guard ----------
 
 // q during the in-flight conversion closes the review; the late result
 // must be dropped — INCLUDING when a fresh review has since reopened at
@@ -476,7 +449,6 @@ func TestDistillConvert_QDuringConvertDropsLateResult(t *testing.T) {
 		t.Fatal("q during convert must abort the review")
 	}
 
-	// Late result arrives for the closed review: ignored.
 	m.handleDistillConvertDone(distillConvertDoneMsg{idx: 0, cand: skilldistill.SkillCandidate{Name: "jsonl-sessions"}, l2: skilldistill.L2Result{Verdict: skilldistill.L2Pass}})
 	if m.distillConverted != nil {
 		t.Fatal("late result for a closed review must be dropped")
@@ -491,13 +463,8 @@ func TestDistillConvert_QDuringConvertDropsLateResult(t *testing.T) {
 	}
 }
 
-// ---------- n during converting: retreat + generation orphan (§11) ----------
-
-// §11 "`n` 随时可退" includes the converting state: n must return to
-// the candidate prompt (y/n/e/s live again) and orphan the in-flight
-// call. The orphaning is what the generation counter is for — after a
-// same-idx refire the OLD result must stay stale; idx + converting
-// alone would re-admit it as if it were the refire's.
+// The generation counter keeps the OLD result stale after a same-idx refire;
+// idx + converting alone would re-admit it.
 func TestDistillConvert_NDuringConvertingBacksOutOrphansResult(t *testing.T) {
 	fake := &convertFakeClient{resp: `{"description": "When X, do Y."}`}
 	m, _, _ := setupConvertModel(t, fake, nil)
@@ -543,13 +510,6 @@ func TestDistillConvert_NDuringConvertingBacksOutOrphansResult(t *testing.T) {
 	}
 }
 
-// ---------- pay-once cache: s again on the same idx does not re-pay ----------
-
-// 2026-11-19 拍板: 「转换只付一次」= per-candidate idx cache. A completed
-// (err==nil) round-trip files its outcome; a later `s` on the same
-// candidate replays it — preview for PASS/GREY, the rejection line for
-// REJECT — with zero further reasoner calls. Errors are NOT cached:
-// their messages say "retry with s" and a retry must be able to re-pay.
 func TestDistillConvert_SecondSOnSameIdxReplaysFromCache(t *testing.T) {
 	t.Run("pass replays preview without a second call", func(t *testing.T) {
 		fake := &convertFakeClient{resp: `{"description": "When reading or writing sessions, follow the JSONL layout."}`}
@@ -659,8 +619,6 @@ func TestDistillConvert_SecondSOnSameIdxReplaysFromCache(t *testing.T) {
 		}
 	})
 }
-
-// ---------- ctx propagation (90s bound rides on opts.Ctx) ----------
 
 func TestDistillConvert_CmdRespectsCancelledParentCtx(t *testing.T) {
 	fake := &convertFakeClient{resp: `{"description": "d"}`}

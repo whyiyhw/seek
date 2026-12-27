@@ -1,18 +1,5 @@
 package guidance
 
-// Behavioural tests for the deterministic rules. The failures that would
-// actually hurt:
-//
-//  1. A rule fires on healthy work (read twelve different files) — a
-//     false positive costs tokens on every later request.
-//  2. A rule never fires on the shape it exists for — the feature is
-//     decoration.
-//  3. Rate limits don't hold: the measured lesson is that a nudge nobody
-//     acts on, repeated, is the most expensive text in the transcript.
-//  4. The same turn is advised twice (the loop can consult at two
-//     boundaries in one iteration) — that halves every threshold.
-//  5. A legitimate retry after an edit stays counted as a loop forever.
-
 import (
 	"errors"
 	"strings"
@@ -109,10 +96,8 @@ func TestRetryLoopKeyIsCanonicalArgs(t *testing.T) {
 func TestSuccessResetsTheRun(t *testing.T) {
 	t.Parallel()
 	g := New()
-	// fail, fail, success, fail, fail → the run never reaches 3, and the
-	// successful call must also clear that call's failure memory.
-	// Prose on every turn isolates the failure-run counter from the
-	// silence rule (a 4-turn silent streak would fire on its own).
+	// Prose on every turn isolates the failure-run counter from the silence
+	// rule.
 	g.Advise(turn(0, 20, call("bash", `{"command":"go build"}`, true)))
 	g.Advise(turn(1, 20, call("bash", `{"command":"go build"}`, true)))
 	g.Advise(turn(2, 20, call("bash", `{"command":"go build"}`, false)))
@@ -149,11 +134,6 @@ func TestFailureRunAcrossDifferentTools(t *testing.T) {
 	}
 }
 
-// TestFailureRunWordingFollowsAskTools pins the c_agq2v4 split: the
-// failure-run advice offers ask_user as the escape hatch only on a lane
-// whose registry carries it. A headless lane (no picker) gets the prose
-// form — naming an unmounted tool sends the model at an "unknown tool"
-// wall, which costs a turn and teaches it nothing.
 func TestFailureRunWordingFollowsAskTools(t *testing.T) {
 	t.Parallel()
 	drive := func(g *Guide) string {
@@ -195,7 +175,6 @@ func TestFailureRunResetsAfterFiring(t *testing.T) {
 
 func TestIsFailureSeesBothShapes(t *testing.T) {
 	t.Parallel()
-	// Exec error.
 	if !isFailure(agent.ToolBrief{Name: "bash", Err: errors.New("boom")}) {
 		t.Error("exec error not treated as failure")
 	}

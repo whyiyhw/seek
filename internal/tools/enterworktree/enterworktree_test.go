@@ -11,10 +11,6 @@ import (
 	"github.com/whyiyhw/seek/internal/worktree"
 )
 
-// fakeGit is a scriptable git runner mirroring the one in
-// worktree_test.go; duplicated here because gitRunner-style
-// scripted-response stubs are package-local by convention. Tool
-// tests only need a few scripted responses each.
 type fakeGit struct {
 	mu    sync.Mutex
 	queue []resp

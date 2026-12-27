@@ -24,10 +24,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/retry"
 )
 
-// recordingHook implements every hook interface the agent loop fires.
-// Each callback appends a tag to events; tests assert on the full slice
-// to verify ordering. Behavioural knobs (prependMsg / denyTool /
-// rewriteArgs) are opt-in so each test configures only what it needs.
 type recordingHook struct {
 	mu          sync.Mutex
 	events      []string
@@ -143,10 +139,6 @@ func TestAgent_HooksFireInExpectedOrder(t *testing.T) {
 
 	drainPrompt(ag, "what's in hello.txt?")
 
-	// Turn 0: assistant emits a read tool call → PreToolUse + PostToolUse fire
-	//          inside that turn; PostTurn reports tools=1.
-	// Turn 1: assistant emits text only → PostTurn reports tools=0, then
-	//          the round settles and the Stop observer fires once.
 	want := []string{
 		"pre_prompt:what's in hello.txt?",
 		"pre_turn:0",
@@ -206,10 +198,8 @@ func TestAgent_PrePrompt_HistorySnapshotIsReadOnly(t *testing.T) {
 	drainPrompt(ag, "first")
 	firstLen := len(ag.Messages())
 
-	// On the second prompt, the hook's History snapshot should reflect
-	// the post-first-prompt state. The agent must pass a COPY, not the
-	// live slice — mutation by the hook would orphan tool_call_ids and
-	// poison subsequent turns.
+	// The hook must get a copy of History: mutating the live slice would
+	// orphan tool_call_ids.
 	rec2 := &recordingHook{}
 	reg2 := hooks.NewRegistry()
 	reg2.Register(rec2)
@@ -324,14 +314,8 @@ func TestAgent_PreToolUse_ArgsRewriteReachesTool(t *testing.T) {
 	}
 }
 
-// TestAgent_NilHooksRunsCleanly: "no hooks" comes in three shapes since
-// Config.Hooks became the kernel-side agenthook.Hooks interface (v8 U3):
-// a nil interface (zero Config — resolved to noHooks), a non-nil
-// interface holding a typed-nil *hooks.Registry (what cmd/seek passes
-// when wiring produced no registry — dispatched as-is, nil-receiver
-// safe), and an empty registry. All three must run a full tool round
-// without panicking and put byte-identical requests on the wire — the
-// prefix cache must not be able to tell which shape a session used.
+// A nil interface, a typed-nil *hooks.Registry and an empty registry must send
+// byte-identical requests (prefix cache).
 func TestAgent_NilHooksRunsCleanly(t *testing.T) {
 	var typedNil *hooks.Registry
 	shapes := []struct {
@@ -388,10 +372,6 @@ func TestAgent_NilHooksRunsCleanly(t *testing.T) {
 	}
 }
 
-// TestNoHooks_MatchesNilRegistry pins noHooks to the nil *hooks.Registry
-// it replaces: every return value equal, so the nil-interface path is the
-// old nil-pointer path. If Registry's nil behaviour ever changes, this
-// fails instead of the two "no hooks" shapes silently diverging.
 func TestNoHooks_MatchesNilRegistry(t *testing.T) {
 	ctx := context.Background()
 	var nilReg *hooks.Registry
@@ -444,13 +424,6 @@ func recordingTwoTurnBackend(t *testing.T) (bodies func() [][]byte, srv *httptes
 	}, srv
 }
 
-// ---- P3-a Stop trigger wiring (feature-orchestration D15) ----
-
-// TestAgent_Stop_FiresOnceOnNaturalAnswer: a plain text round fires
-// exactly one Stop event, with the settled turn count and the model's
-// own finish reason — and it lands BEFORE the event channel closes, so
-// a caller draining `for ev := range ch` can assert on hook state with
-// no synchronisation.
 func TestAgent_Stop_FiresOnceOnNaturalAnswer(t *testing.T) {
 	rec := &recordingHook{}
 	ag, cleanup := newHookedAgent(t, rec, "ok")
@@ -473,10 +446,6 @@ func TestAgent_Stop_FiresOnceOnNaturalAnswer(t *testing.T) {
 	}
 }
 
-// TestAgent_Stop_CanceledRoundStillReports: an Esc-cancelled round
-// reports finish=canceled. The observer must still fire — an
-// interrupted round is an outcome, not an absence of one — which is
-// what the context.WithoutCancel in the dispatch guarantees.
 func TestAgent_Stop_CanceledRoundStillReports(t *testing.T) {
 	block := make(chan struct{})
 	defer close(block)
@@ -552,10 +521,6 @@ func quickRetries() deepseek.Option {
 	return deepseek.WithRetryPolicy(p)
 }
 
-// TestAgent_Stop_FatalErrorReportsError: a failing backend still
-// produces exactly one Stop with finish=error (the round settled —
-// badly). Canceled-vs-error are distinct vocabulary on purpose: a hook
-// author distinguishes "user hit Esc" from "the request blew up".
 func TestAgent_Stop_FatalErrorReportsError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -591,10 +556,6 @@ func TestAgent_Stop_FatalErrorReportsError(t *testing.T) {
 	}
 }
 
-// TestAgent_Stop_MaxTurnsExhausted: a model that keeps emitting tool
-// calls until the turn budget runs out settles with finish=max_turns —
-// the default the defer seeds, which is the point of seeding it rather
-// than defaulting to "".
 func TestAgent_Stop_MaxTurnsExhausted(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

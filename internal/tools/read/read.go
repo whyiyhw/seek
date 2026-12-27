@@ -19,11 +19,10 @@ import (
 	"github.com/whyiyhw/seek/internal/tools"
 )
 
-// schemaBytes is the JSON Schema for the `read` tool's arguments. Frozen
-// as a package-level []byte so the wire bytes are byte-identical every
-// turn (PRD §4.8.1 — any mutation kills DeepSeek's prefix cache). The
-// limit maximum mirrors defaultMaxLimit; a configured limit lower than
-// the schema maximum is enforced at runtime with a clear error.
+// Frozen as a package-level []byte so the wire bytes are byte-identical every
+// turn (PRD §4.8.1 — any mutation kills DeepSeek's prefix cache). The limit
+// maximum mirrors defaultMaxLimit; a configured limit lower than the schema
+// maximum is enforced at runtime with a clear error.
 var schemaBytes = []byte(`{
   "type": "object",
   "properties": {
@@ -52,13 +51,9 @@ const (
 	// `maximum`. Values above it are rejected with a clear error rather
 	// than scanning a pathologically large line count.
 	maxOffset = 1000000
-	// defaultWholeReadBytes: regular files at or below this size are
-	// emitted whole in one call when the caller omitted limit (an explicit
-	// limit is honored — see the whole := line in Execute; offset still
-	// applies). 32 KiB is the measured sweet spot from the
-	// read-tool A/B eval (docs/test-plan-read-tool.md §7.0/§7.2 — 16 KiB
-	// left case C cost 0.3% short of the H1 gate; 64 KiB cost more than
-	// 32 KiB because the model wrote longer answers).
+	// defaultWholeReadBytes: regular files at or below this size are emitted
+	// whole in one call when the caller omitted limit (an explicit limit is
+	// honored — see the whole := line in Execute; offset still applies).
 	defaultWholeReadBytes = 32 * 1024
 	// maxLineBytes caps an individual emitted line; longer lines are
 	// elided in-band with a marker instead of failing the read.
@@ -78,7 +73,6 @@ type Tool struct {
 	wholeReadBytes int
 }
 
-// New returns a read tool gated by the given permission policy.
 func New(p *permission.Policy) Tool {
 	return Tool{policy: p, maxLimit: defaultMaxLimit, wholeReadBytes: defaultWholeReadBytes}
 }
@@ -96,13 +90,12 @@ func (t Tool) WithLimits(maxLimit, wholeReadBytes int) Tool {
 	return t
 }
 
-// WithObserver records a successful FULL, UN-ELIDED read in s, which is
-// what lets the `write` tool refuse a blind whole-file overwrite later.
-// A partial read (offset > 1, or a limit that truncated the file) does
-// NOT vouch for the whole file, and neither does a whole-file read whose
-// output was elided (an over-long line, or the result-level middle cut)
-// — that records an elided note so the refusal names the real recovery.
-// Optional: a nil observer leaves read's behaviour unchanged.
+// WithObserver records a successful FULL, UN-ELIDED read in s, which is what
+// lets the `write` tool refuse a blind whole-file overwrite later. A partial
+// read (offset > 1, or a limit that truncated the file) does NOT vouch for the
+// whole file, and neither does a whole-file read whose output was elided (an
+// over-long line, or the result-level middle cut) — that records an elided
+// note so the refusal names the real recovery.
 func (t Tool) WithObserver(s *fsobserve.Store) Tool {
 	t.observer = s
 	return t
@@ -130,18 +123,13 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 	if a.Offset > maxOffset {
 		return "", fmt.Errorf("read: offset=%d exceeds maximum (%d). Use a smaller 1-based line number.", a.Offset, maxOffset)
 	}
-	// Default limit to maxLimit if omitted (omitempty drops 0 from JSON,
-	// so Go zero-value is 0). Reject values above the configured maximum
-	// — the schema's maximum should catch this, but if the model ignores
-	// it, error clearly.
-	//
 	// limitGiven remembers whether the caller ASKED for a window: the
 	// whole-read fast path below only applies when limit was omitted. An
-	// explicit limit (the per-turn workflow reminder says limit≤50) must
-	// be honored or the model's own windowing instruction is silently
-	// discarded — measured 2026-12-18/19: 532 of 1,115 reads (48%) got
-	// more lines than they asked for, 3.56 MB (48% of all read output)
-	// beyond the requested window.
+	// explicit limit (the per-turn workflow reminder says limit≤50) must be
+	// honored or the model's own windowing instruction is silently discarded —
+	// measured 2026-12-18/19: 532 of 1,115 reads (48%) got more lines than
+	// they asked for, 3.56 MB (48% of all read output) beyond the requested
+	// window.
 	limitGiven := a.Limit > 0
 	if a.Limit == 0 {
 		a.Limit = t.maxLimit
@@ -169,12 +157,6 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 		return "", fmt.Errorf("read: stat: %w", err)
 	}
 	if info.IsDir() {
-		// Match Claude Code's "Read does what I mean": rather than
-		// erroring and forcing the model to retry with list_dir, do
-		// the obvious thing and return a shallow listing. list_dir is
-		// still the right answer when the caller needs recursion or
-		// hidden files, but the default behaviour is the one that
-		// avoids an extra LLM round-trip.
 		f.Close()
 		return listDirShallow(clean)
 	}
@@ -191,11 +173,9 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 	}
 
 	r := bufio.NewReaderSize(f, 64*1024)
-	// A binary file (image, archive, UTF-16) gets one descriptive line
-	// instead of raw bytes, whatever offset/limit say. The model has not
-	// seen its bytes and re-reading cannot change that, so the write
-	// guard gets the elided note, not an observation.
-	// Sniff before binaryNotice consumes the header reader.
+	// The model has not seen its bytes and re-reading cannot change that, so
+	// the write guard gets the elided note, not an observation. Sniff before
+	// binaryNotice consumes the header reader.
 	head, _ := r.Peek(16)
 	isImage := imgfit.Sniff(head) != ""
 	if notice, ok := binaryNotice(r, clean, info.Size()); ok {
@@ -282,12 +262,9 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 	return outStr, nil
 }
 
-// readLine reads the next line from r, newline stripped. Returns the
-// kept bytes, the number of bytes elided (0 when the line fits), and
-// io.EOF when no line remains. Over-long lines are truncated in-band
-// (head kept, remainder drained and counted) instead of failing the
-// whole read — bufio.Scanner's token-too-long would otherwise turn a
-// minified bundle into a hard error.
+// Over-long lines are truncated in-band (head kept, remainder drained and
+// counted) instead of failing the whole read — bufio.Scanner's token-too-long
+// would otherwise turn a minified bundle into a hard error.
 func readLine(r *bufio.Reader, maxKeep int) (line []byte, elided int, err error) {
 	kept := make([]byte, 0, 256)
 	consumed := 0
@@ -319,12 +296,10 @@ func readLine(r *bufio.Reader, maxKeep int) (line []byte, elided int, err error)
 	}
 }
 
-// trimNL strips one trailing newline plus the CR that preceded it
-// (Scanner.Text semantics — bufio's ScanLines drops the \r of a CRLF
-// pair). Without the CR half, every line of a CRLF working tree would
-// carry an invisible \r into the model's context — tokeniser noise the
-// model cannot see to reproduce, and a behaviour change from the
-// Scanner era this file used to keep.
+// Without the CR half, every line of a CRLF working tree would carry an
+// invisible \r into the model's context — tokeniser noise the model cannot see
+// to reproduce, and a behaviour change from the Scanner era this file used to
+// keep.
 func trimNL(b []byte) []byte {
 	if n := len(b); n > 0 && b[n-1] == '\n' {
 		b = b[:n-1]
@@ -344,11 +319,9 @@ func normEOF(err error) error {
 	return err
 }
 
-// listDirShallow is the directory fallback for Read. Same shape as
-// list_dir at depth=1: skips dotfiles (use list_dir with show_hidden
-// if you want them), dirs-before-files alphabetical order, file sizes
-// in bytes. Output ends with a one-line nudge so the model knows that
-// list_dir is the right tool for deeper exploration.
+// Same shape as list_dir at depth=1: skips dotfiles (use list_dir with
+// show_hidden if you want them), dirs-before-files alphabetical order, file
+// sizes in bytes.
 func listDirShallow(dir string) (string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {

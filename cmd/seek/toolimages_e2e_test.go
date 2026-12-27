@@ -26,11 +26,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// End to end on the butler lane (docs/prd/feature-read-vision.md §9 E2E,
-// against a fake backend): `seek -p --json` reads ./red.png → a tool_image
-// line, tool_end unchanged, the image on the next request; the session is
-// saved as JSONL, reloaded, and the resumed request re-sends the same
-// image bytes from the asset library even after the file on disk is gone.
 func TestE2E_ReadVision_JSONLaneAndResume(t *testing.T) {
 	t.Setenv("SEEK_HOME", t.TempDir())
 	proj := t.TempDir()

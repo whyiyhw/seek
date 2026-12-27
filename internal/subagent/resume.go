@@ -1,34 +1,25 @@
 package subagent
 
-// Resume 回灌 (feature-orchestration PRD §4.1 D3, milestone M-O1.3):
-// when a parent session is -resume'd, background children that reached
-// a terminal state in a PRIOR process — without their completion
-// notice ever being ingested into the parent transcript — get that
-// notice rehydrated from disk and delivered on the first turn.
+// Everything is rebuilt from the event source, zero in-memory carry-over (the
+// P1-b event-sourcing posture): the fold of subagents.jsonl selects the
+// candidates, the child's transcript tail supplies the summary, and delivery
+// rides the SAME surfaces as live notices — the Manager's inbox + the Notifier
+// Prepend + the `notified` consumption marker.
 //
-// Everything is rebuilt from the event source, zero in-memory
-// carry-over (the P1-b event-sourcing posture): the fold of
-// subagents.jsonl selects the candidates, the child's transcript
-// tail supplies the summary, and delivery rides the SAME surfaces as
-// live notices — the Manager's inbox + the Notifier Prepend + the
-// `notified` consumption marker. No new delivery path exists, so the
-// live and resumed paths cannot drift apart.
-//
-// Consumption marking is what makes the whole thing idempotent: the
-// Notifier appends a `notified` event per delivered notice, the fold
-// reads it back as Notified=true, and a repeated resume folds past
-// the same row without re-enqueuing it (验收: 重复 resume 不重注).
+// Consumption marking is what makes the whole thing idempotent: the Notifier
+// appends a `notified` event per delivered notice, the fold reads it back as
+// Notified=true, and a repeated resume folds past the same row without
+// re-enqueuing it (验收: 重复 resume 不重注).
 
 import (
 	"sort"
 )
 
-// recoverNotices folds the project index and returns the pending
-// notice queue for parentSid's background children that reached a
-// terminal state without a `notified` marker — the D3 resume-backfill
-// selection, as a pure reader over the event source + child
-// transcripts (no Manager, no writes; the Manager wrapper below owns
-// enqueueing).
+// recoverNotices folds the project index and returns the pending notice queue
+// for parentSid's background children that reached a terminal state without a
+// `notified` marker — the D3 resume-backfill selection, as a pure reader over
+// the event source + child transcripts (no Manager, no writes; the Manager
+// wrapper below owns enqueueing).
 //
 // Selection rules (PRD D3):
 //
@@ -50,22 +41,16 @@ import (
 //     killed / promoted are skipped — user-visible terminal actions
 //     with no delivery debt.
 //
-// Notices come back in terminal-time FIFO (EndedAt ascending), the
-// D2 multi-completion ordering, so the first turn after resume reads
-// oldest-finished-first. Caller enqueues them onto the inbox in this
-// order.
+// Notices come back in terminal-time FIFO (EndedAt ascending), the D2
+// multi-completion ordering, so the first turn after resume reads
+// oldest-finished-first.
 func recoverNotices(projectAbsPath, parentSid string) ([]BackgroundNotice, error) {
 	folded, err := ListProject(projectAbsPath, ListFilter{ParentSid: parentSid})
 	if err != nil {
 		return nil, err
 	}
-	// Select first, order second: terminal-time FIFO (EndedAt
-	// ascending, the D2 multi-completion ordering — oldest finished
-	// reads first on the resumed turn). EndedAt is always set for
-	// terminal states (the fold takes it from the terminal event's
-	// TS); stable sort keeps fold order (StartedAt desc) for equal
-	// timestamps so the result is deterministic on hand-crafted
-	// fixtures too.
+	// Stable sort keeps fold order for equal EndedAt, so the result is
+	// deterministic.
 	var picked []Subagent
 	for _, s := range folded {
 		if !s.Background || s.Notified {
@@ -85,10 +70,6 @@ func recoverNotices(projectAbsPath, parentSid string) ([]BackgroundNotice, error
 		case StatusCompleted:
 			summary, rerr := LastAssistant(projectAbsPath, s.ParentSid, s.SubSid)
 			if rerr != nil || summary == "" {
-				// Real I/O errors degrade the same as a missing file:
-				// the record is there, the summary is not recoverable.
-				// (LastAssistant's read is already tolerance-first —
-				// a hard error here means the path itself is broken.)
 				out = append(out, BackgroundNotice{
 					SubSid:      s.SubSid,
 					Description: s.Description,
@@ -126,26 +107,13 @@ func recoverNotices(projectAbsPath, parentSid string) ([]BackgroundNotice, error
 	return out, nil
 }
 
-// RecoverNotices rehydrates the resume-backfill queue onto the
-// Manager's notice inbox: fold the index for THIS parent session's
-// background children that are terminal-but-un-notified, enqueue
-// their notices (summary or status note per D3), and let the normal
-// delivery path take over — the Notifier's next OnPrePrompt (the
-// first Prompt after resume) prepends them as <context> messages and
-// appends the `notified` marker per notice.
+// Call ONCE at resume assembly (cmd/seek wires it right after OrphanRecover,
+// so crash residue is folded to orphaned BEFORE this scan — orphaned rows then
+// take the status-note path). Calling it on a fresh session is a harmless
+// no-op: the ParentSid filter finds nothing.
 //
-// Call ONCE at resume assembly (cmd/seek wires it right after
-// OrphanRecover, so crash residue is folded to orphaned BEFORE this
-// scan — orphaned rows then take the status-note path). Calling it
-// on a fresh session is a harmless no-op: the ParentSid filter finds
-// nothing. Repeated calls after delivery are equally no-ops — the
-// `notified` events the fold reads back are the idempotency marker.
-//
-// Returns how many notices were enqueued (0 = nothing pending) and
-// the first index-read error, if any. A non-zero count surfaces in
-// cmd/seek as a stderr hint ("N background notices pending — they
-// will be delivered on your next message"); the TUI's bg-done badge
-// (M-O1.2) shows the pending state in the meantime.
+// Returns how many notices were enqueued (0 = nothing pending) and the first
+// index-read error, if any.
 func (m *Manager) RecoverNotices() (int, error) {
 	parentSid := m.opts.ParentSidFn()
 	if parentSid == "" {

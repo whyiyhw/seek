@@ -1,17 +1,5 @@
 package main
 
-// Real-binary acceptance for c_skczdu (the autopilot lane's permission
-// posture + the two arg shapes), on a fake OpenAI-compatible backend:
-// no keys, no network, temp HOME/SEEK_HOME, a throwaway git repo.
-//
-// Why the REAL binary and not just the unit table: the bug this card
-// fixes lived in the WIRING between flag.Parse, initialPref, and the
-// subagent manager. autopilot_lane_test.go pins the pure functions
-// (autopilotInvocation, initialPreference, Policy.Spawn); this file
-// pins that main actually reaches them — a table passing while
-// `autopilotMode := autopilotLane` were unwired would still ship the
-// original bug.
-
 import (
 	"bytes"
 	"context"
@@ -36,11 +24,9 @@ const (
 	judgeRoleMarker     = "independent verifier"
 )
 
-// autopilotBackend scripts the three roles autopilot asks of one
-// chat surface: decompose, worker, judge. A worker with an empty
-// command answers "DONE" straight away; otherwise its FIRST turn (no
-// tool result in the conversation yet) issues one bash call, and the
-// turn after the tool result ends the task.
+// A worker with an empty command answers "DONE" straight away; otherwise its
+// FIRST turn (no tool result in the conversation yet) issues one bash call,
+// and the turn after the tool result ends the task.
 type autopilotBackend struct {
 	srv           *httptest.Server
 	workerCommand string
@@ -132,10 +118,6 @@ func (b *autopilotBackend) requestCount() int {
 	return len(b.bodies)
 }
 
-// toolResults returns every role="tool" message content the backend saw
-// — i.e. what the workers' tools actually answered. That is the only
-// place a denied bash surfaces on this lane (the report prints
-// outcomes, not tool transcripts).
 func (b *autopilotBackend) toolResults() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -241,11 +223,6 @@ func autopilotGitRepo(t *testing.T) string {
 	return dir
 }
 
-// Acceptance ① at the binary level: the lane elevates pref by ITSELF —
-// no `--yolo` on the command line — so a scheduled/cron invocation gets
-// working workers, and the worker's bash really executes inside its
-// worktree (the marker file is the proof; a PrefDeny gate would answer
-// `bash is gated` and leave no file).
 func TestAutopilotLaneE2E_WorkerBashRunsWithoutYoloFlag(t *testing.T) {
 	home := t.TempDir()
 	repo := autopilotGitRepo(t)
@@ -279,10 +256,6 @@ func TestAutopilotLaneE2E_WorkerBashRunsWithoutYoloFlag(t *testing.T) {
 	}
 }
 
-// Acceptance ② at the binary level: elevating the pref must NOT loosen
-// the no-remote guard. The worker asks for the one operation the lane
-// may never perform; the tool result the model sees must carry the
-// autopilot-lane refusal.
 func TestAutopilotLaneE2E_NoRemoteGuardStillRefuses(t *testing.T) {
 	home := t.TempDir()
 	repo := autopilotGitRepo(t)
@@ -366,10 +339,9 @@ func TestAutopilotFlagShapesE2E(t *testing.T) {
 	}
 }
 
-// The cron billing gate is keyed off the RESOLVED lane (flag.Args()),
-// not argv[1] — otherwise `seek --yolo autopilot run` (now a valid
-// shape) would bypass the v8 §9.1 metered-key gate that c_kdblc4
-// installed. Refusal must land before any request.
+// The cron billing gate is keyed off the RESOLVED lane (flag.Args()), not
+// argv[1] — otherwise `seek --yolo autopilot run` (now a valid shape) would
+// bypass the v8 §9.1 metered-key gate that c_kdblc4 installed.
 func TestAutopilotCronGate_E2EFiresOnFlagLedShape(t *testing.T) {
 	home := t.TempDir()
 	b := newAutopilotBackend(t, "")

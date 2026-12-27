@@ -83,14 +83,9 @@ func TestDetect_ImageExtIsNotDocRef(t *testing.T) {
 	}
 }
 
-// TestDetectRefs_RichPrefix: "@rich:report.pdf" upgrades the upload
-// purpose (D-F1); the prefix is stat-gated like everything else, and
-// plain + rich forms of the same file in one message dedup to the
-// first occurrence's flag.
 func TestDetectRefs_RichPrefix(t *testing.T) {
 	doc := writeDoc(t, "report.pdf")
 
-	// Plain form → Rich=false.
 	refs := DetectRefs("read " + doc)
 	if len(refs) != 1 || refs[0].Path != doc || refs[0].Rich {
 		t.Fatalf("plain: %+v", refs)
@@ -125,10 +120,6 @@ func TestDetectRefs_RichPrefix(t *testing.T) {
 		t.Fatalf("rich-first: %+v", refs)
 	}
 
-	// A file literally named "rich:x.pdf" (relative token, the whole
-	// token IS the path) keeps working: the prefix only binds when the
-	// remainder stats as a document — which here it doesn't, so the
-	// token itself is tried verbatim.
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "rich:x.pdf"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
@@ -147,8 +138,6 @@ func TestDetectRefs_RichPrefix(t *testing.T) {
 	}
 }
 
-// TestDetect_DetectRefsAgreement: Detect is the projection of
-// DetectRefs — same order, same paths.
 func TestDetect_DetectRefsAgreement(t *testing.T) {
 	a := writeDoc(t, "a.pdf")
 	b := writeDoc(t, "b.docx")

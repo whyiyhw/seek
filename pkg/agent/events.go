@@ -15,43 +15,25 @@ type AgentEnd struct {
 	Usage     deepseek.Usage
 	Turns     int
 	ToolCalls int
-	// Finish is the upstream finish_reason of the FINAL completed turn
-	// ("stop" / "length" / "max_tokens" / "refusal" / "content_filter"
-	// / …; lane-normalised vocabulary, never the "stream_error:" /
-	// "decode_error:" prefixes), or one of the seek-side round-level
-	// classifications below (FinishTokenBudget, FinishWallClock,
-	// FinishMaxTurns) when the loop stopped on a bound rather than on a
-	// model answer. It is the typed signal consumers use
-	// to classify HOW the conversation ended — the ACP backend maps it
-	// onto the protocol's stopReason (max_tokens for the
-	// finish_reason=length family) instead of string-matching notice
-	// text. Empty when the prompt was cancelled mid-turn (the turn
-	// never completed, so there is no honest finish to report).
+	// Finish is the final turn's upstream finish_reason (without
+	// "stream_error:"/"decode_error:" prefixes) or FinishTokenBudget,
+	// FinishWallClock or FinishMaxTurns; empty when cancelled mid-turn.
 	Finish string
 }
 
 // TurnStart begins a single LLM call iteration. Turns are zero-indexed.
 type TurnStart struct{ Index int }
 
-// FinishEmptyResponse is the seek-side turn classification for a turn
-// where the upstream returned no content at all (reasoning-only or
-// completely empty). It is NOT an upstream finish_reason — the wire
-// reason was "stop" — but the turn's assistant content is the in-band
-// emptyResponseMarker placeholder, not an answer (card c_jxwsfz). Wire
-// format: `--json` surfaces it as turn_end.finish_reason so programmatic
-// consumers branch on a value instead of matching the Chinese marker
-// text.
+// FinishEmptyResponse marks a turn with no content, booked as the placeholder
+// marker; it is not an upstream finish_reason. `--json` surfaces it as
+// turn_end.finish_reason.
 const FinishEmptyResponse = "empty_response"
 
-// seek-side round-level finish classifications (AgentEnd.Finish only —
-// never a TurnEnd value, since a turn that settles is an upstream
-// event). Each marks a PLANNED stop at a turn boundary, not an error:
-// no ErrorEvent fires, the transcript is legal and saved, and sending
-// another prompt continues the conversation.
+// Round-level finish values (AgentEnd only): planned stops at a turn boundary,
+// not errors; the transcript stays legal and a new prompt continues.
 
 // FinishTokenBudget: the round's cumulative usage reached
-// Config.MaxTotalTokens. Vocabulary follows internal/goal's StopBudget
-// ("token_budget"). Wire format: `--json` surfaces it as
+// Config.MaxTotalTokens. Wire format: `--json` surfaces it as
 // agent_end.finish_reason.
 const FinishTokenBudget = "token_budget"
 
@@ -60,12 +42,7 @@ const FinishTokenBudget = "token_budget"
 // boundary saw the deadline passed).
 const FinishWallClock = "wall_clock"
 
-// FinishMaxTurns: the round exhausted Config.MaxTurns without the model
-// settling on a final answer (every iteration ended in a tool round or a
-// continuation). Same vocabulary the Stop hook already reported
-// ("max_turns"); AgentEnd.Finish used to leak the last tool turn's
-// upstream "tool_calls" here, which made a cut round look like a
-// finished one on every surface that classified by Finish.
+// FinishMaxTurns: Config.MaxTurns ran out without a final answer.
 const FinishMaxTurns = "max_turns"
 
 // TurnEnd terminates a turn after the LLM response (and any tool calls)
@@ -74,12 +51,8 @@ type TurnEnd struct {
 	Index     int
 	Usage     deepseek.Usage
 	ToolCalls int
-	// Finish classifies how THIS turn ended. Normally the upstream
-	// finish_reason ("stop" / "tool_calls" / "length" / "refusal" …,
-	// same vocabulary as AgentEnd.Finish); FinishEmptyResponse when the
-	// upstream produced no content and the turn was booked with the
-	// in-band placeholder marker. Consumers that only need the run's
-	// overall outcome keep reading AgentEnd.Finish.
+	// Finish classifies how this turn ended: the upstream finish_reason, or
+	// FinishEmptyResponse when there was no content.
 	Finish string
 }
 
@@ -104,12 +77,9 @@ type ToolExecStart struct {
 	Args   string // raw JSON the LLM produced
 }
 
-// ToolDelta is an intermediate output chunk from a long-running
-// streaming tool. The CallID and Name match
-// the surrounding ToolExecStart/ToolExecEnd pair so the TUI can route
-// deltas to the right live region. Reasoning=true means the delta is
-// chain-of-thought (foldable); false means it's the tool's actual
-// answer text.
+// ToolDelta is an intermediate output chunk from a long-running streaming
+// tool. Reasoning=true means the delta is chain-of-thought (foldable); false
+// means it's the tool's actual answer text.
 type ToolDelta struct {
 	CallID    string
 	Name      string
@@ -124,21 +94,14 @@ type ToolExecEnd struct {
 	Name   string
 	Result string
 	Err    error
-	// Args mirrors ToolExecStart.Args (raw JSON the LLM produced).
-	// Consumers that only see the end event — the ACP mapping, which
-	// builds tool_call_update content (e.g. edit's diff block) from the
-	// args — need it without re-plumbing the start event through.
+	// Args mirrors ToolExecStart.Args (raw JSON), for consumers that only see
+	// the end event.
 	Args string
 }
 
-// ToolImageAttached reports the verdict on one image a tool offered
-// (read on an image file; docs/prd/feature-read-vision.md §4.2). It fires
-// after the batch is adjudicated in call order, before the batch's tool
-// MessageStart events. Attached=true: the image rides the user message
-// appended after the batch, stored as Asset. Attached=false: Reason says
-// why (non-vision model, limits, decode failure) — the same text the
-// model sees in the tool result's status line. ToolExecEnd is unchanged
-// and still carries only the tool's own text.
+// ToolImageAttached reports whether one image a tool offered was attached
+// (Reason says why not); it fires after the batch is adjudicated, before its
+// tool MessageStart events.
 type ToolImageAttached struct {
 	CallID, Name, Path string
 	Asset              string
@@ -153,44 +116,17 @@ type ToolImageAttached struct {
 // still be closed after the event is delivered.
 type ErrorEvent struct{ Err error }
 
-// ModelMigrated reports that the provider retired the model this turn was
-// issued on and the agent re-issued the SAME turn on the id the provider
-// named as its replacement (llm.ModelDeprecatedError). It is an advisory
-// notice, not an error: the round continues uninterrupted, and the only
-// consumer-visible effect is that every later request in this session
-// carries the new id.
-//
-// Consumers SHOULD update the surfaced model (TUI status bar / picker,
-// ACP configOptions) so the user is not looking at a stale selection —
-// the agent's own Model() already returns the new id by the time this
-// event is emitted, and the session header is rewritten from it at the
-// next save.
-//
-// Reason is the provider's own wording ("" when it sent none) — display
-// only, never parsed.
+// ModelMigrated reports that the provider retired the model and the same turn
+// was re-issued on the replacement id, which Model() already returns. Reason
+// is display only, never parsed.
 type ModelMigrated struct {
 	From   string
 	To     string
 	Reason string
 }
 
-// InjectedMessage reports that a user message queued via
-// Agent.QueueUserMessage was committed to history at a turn boundary —
-// i.e. between two LLM calls of the SAME Prompt round, not at its end.
-//
-// Consumers use it to show the user their text actually landed mid-round
-// (the TUI prints one `↪ inserted` line), and to distinguish an injected
-// turn boundary from the ordinary queue/steer path, which fires only
-// after the whole round returns.
-//
-// Index is the turn the message was inserted BEFORE: the next LLM call
-// will be turn Index. Message is the committed message verbatim (its
-// Content already carries the mode reminder suffix, like every other
-// user turn).
-//
-// Source says who authored it (InjectedSourceUser or
-// InjectedSourceGuidance) — wire format for the TUI's rendering and for
-// a trace report splitting human break-ins from machine hints.
+// InjectedMessage reports that a queued user message was committed between two
+// LLM calls of the same Prompt; Index is the turn it was inserted before.
 const (
 	// InjectedSourceUser is text the human queued mid-round.
 	InjectedSourceUser = "user"
@@ -212,14 +148,9 @@ type InjectedMessage struct {
 	Rule string
 }
 
-// PlanProposalApproved fires when the propose tool returns and the user
-// picked "approve". TUI consumers MUST switch permission policy to
-// ModeAsk and update the mode reminder label to "plan-execute".
-// Steps is the proposal verbatim (the same slice the model passed to
-// propose.Tool); v2 panel rendering will subscribe to this event to
-// render the approved scope.
-//
-// See docs/prd/archive/feature-plan-mode.md §2.3 for the broader contract.
+// PlanProposalApproved fires when the user approves a proposal; consumers MUST
+// switch the permission policy to ModeAsk and the mode label to
+// "plan-execute".
 type PlanProposalApproved struct {
 	Steps []string
 }
@@ -237,33 +168,25 @@ type PlanProposalAdjustRequested struct {
 // (permission → ModeAsk, mode label → "").
 type PlanProposalCancelled struct{}
 
-// PlanStep is one row of the live plan task list. Status values match
-// the `plan` tool's Status constants verbatim ("pending" / "in_progress"
-// / "completed" / "skipped"); the string form keeps the agent event
-// layer free of an import on internal/tools/plan.
+// PlanStep is one row of the live plan task list; Status matches the `plan`
+// tool's Status constants.
 type PlanStep struct {
 	Text   string
 	Status string
 }
 
-// PlanStepUpdated fires whenever the `plan` tool mutates the live task
-// list (on Seed after propose-approval, or on each start/complete/skip
-// call). TUI consumers should mirror Steps + CurrentIdx into their
-// model and re-render. CurrentIdx is the 0-based index of the step
-// currently in_progress, or -1 when no step is active.
+// PlanStepUpdated fires whenever the `plan` tool mutates the live task list
+// (on Seed after propose-approval, or on each start/complete/skip call).
+// CurrentIdx is the 0-based index of the step currently in_progress, or -1
+// when no step is active.
 type PlanStepUpdated struct {
 	Steps      []PlanStep
 	CurrentIdx int
 }
 
-// CompactStart: a mid-turn compaction is starting (midturn.go). Used is
-// the reading that fired it (or, on the overflow fallback, the estimate
-// of the rejected history); At is the effective trigger.
-//
-// The lane MUST call Ready once it has done its pre-summary work (the
-// PreCompact hook): the out channel is buffered, so without this handshake
-// the summariser request could race ahead of the hook. The round waits for
-// Ready (or ctx) before summarising.
+// CompactStart: a mid-turn compaction is starting. The lane MUST call Ready
+// after its pre-summary work (the PreCompact hook); the round waits for it (or
+// ctx) before summarising.
 type CompactStart struct {
 	Used  int
 	At    int
@@ -293,10 +216,8 @@ type CompactCommit struct {
 	// Request is what the human asked for in this round: the prompt plus
 	// anything injected while it ran.
 	Request string
-	// Images and Files are the prompt's own attachments. The prompt's
-	// user message is summarised away (and the summary is text-only), so
-	// the lane puts them on the continuation turn — a "match this
-	// screenshot" task must still see the screenshot after compaction.
+	// Images and Files are the prompt's own attachments; the summary is
+	// text-only, so the lane puts them on the continuation turn.
 	Images []deepseek.ImagePart
 	Files  []deepseek.FilePart
 	// TailFrom indexes Messages() at the last tool round's assistant

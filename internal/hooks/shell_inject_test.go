@@ -1,19 +1,5 @@
 package hooks
 
-// pre_prompt_inject dispatch coverage (feature-hooks-injection §3.4 +
-// §4.5, milestone M-O3.2). The contracts under test:
-//
-//   - authorized stdout becomes exactly one user-role Prepend message
-//     per hook, wrapped in <context type="hook" name="...">, FIFO in
-//     declaration order (project before user — Merge order);
-//   - the face NEVER rewrites UserText (D17 veto) and NEVER errors —
-//     the deny paths below all block the INJECTION, not the turn;
-//   - max_bytes hard-truncation + " [truncated]" wire marker + audit
-//     row carrying injected_bytes (post-truncation byte count) and a
-//     truncation reason;
-//   - failure family (non-zero exit / timeout / static skip / empty
-//     stdout): stdout dropped, hook skipped, next hook still runs.
-
 import (
 	"context"
 	"strings"
@@ -59,7 +45,7 @@ func TestPrePromptInject_StdoutBecomesContextPrepend(t *testing.T) {
 	if m.Content != want {
 		t.Errorf("content = %q\nwant      %q", m.Content, want)
 	}
-	// Session readers must not take hook output for the human (c_eegyfs).
+	// Session readers must not take hook output for the human.
 	if k := agent.MachineUserKind(m); k != agent.MachineContext {
 		t.Errorf("hook block kind = %q, want %q", k, agent.MachineContext)
 	}
@@ -281,10 +267,6 @@ func TestPrePromptInject_EnvCarriesEvent(t *testing.T) {
 	}
 }
 
-// The face registers into the PrePrompt slot only, and lands BEHIND an
-// in-process hook registered earlier — the "in-process hooks 之后"
-// ordering main.go relies on (memory snapshot / background notices
-// first, shell context after).
 func TestPrePromptInject_RegistryOrderAfterInProcess(t *testing.T) {
 	reg := NewRegistry()
 	inProcess := &fixedPrependHook{content: "<context source=\"memory.soul\">\nsnapshot\n</context>"}

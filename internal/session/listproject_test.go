@@ -8,10 +8,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// TestListProject covers the M-SD2 read path: bucketing by CWD→
-// project ID, oldest-first order, and the fork skip (ParentID set →
-// excluded so downstream recurrence counting can't count one
-// conversation twice).
 func TestListProject(t *testing.T) {
 	// No t.Parallel() — newStoreIn uses t.Setenv.
 	store := newStoreIn(t)

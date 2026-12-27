@@ -18,24 +18,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// json_empty_test.go pins the machine-checkable empty-completion signal
-// in the `-p --json` stream (card c_jxwsfz). Background: when the
-// upstream burns its whole budget on reasoning and returns no content,
-// seek self-heals by booking the in-band placeholder marker
-// ("[empty: …]") as the assistant text — and the ONLY thing a program
-// consumer could see before this change was that marker arriving as an
-// ordinary text_delta, with exit 0. A consumer joining deltas therefore
-// reported the marker as the answer.
-//
-// The contract fix: turn_end carries finish_reason, and the placeholder
-// turn reports the seek-side value "empty_response" instead of the
-// upstream "stop". Human-readable behaviour is unchanged — the marker
-// still streams as a delta (the TUI commits deltas).
-
-// captureRunJSONStdout runs fn with os.Stdout redirected into a pipe and
-// returns the decoded JSONL lines. Every line is asserted to be valid
-// standalone JSON here, so acceptance ③ ("never a half line") is checked
-// by every caller without repeating the loop.
 func captureRunJSONStdout(t *testing.T, fn func() error) []jsonLine {
 	t.Helper()
 	lines, err := captureRunJSON(t, fn)

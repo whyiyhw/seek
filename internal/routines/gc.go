@@ -11,17 +11,7 @@ import (
 	"time"
 )
 
-// Default GC bounds — chosen so a default-config install never
-// fills the disk and never silently discards diagnostically-useful
-// history. The two-axis bound (keep-recent OR max-age) lets a busy
-// user (many runs/day) keep more than 30 days IF count < KeepRecent,
-// and lets a quiet user (one run/week) drop ancient runs even when
-// count is well under KeepRecent. Either trigger is sufficient.
 const (
-	// DefaultRunsKeepRecent: a power-user running @every 5m for a
-	// week produces ~2k runs; 100 covers ~8 hours at that pace,
-	// which is what an operator typically wants to grep. Older
-	// runs are still on disk via age-cap if needed.
 	DefaultRunsKeepRecent = 100
 
 	// DefaultRunsMaxAge: 30 days. Long enough for monthly
@@ -29,10 +19,6 @@ const (
 	// job (~43k runs/month) won't quietly fill 100MB+ of JSONL.
 	DefaultRunsMaxAge = 30 * 24 * time.Hour
 
-	// DefaultMalformedKeepRecent: malformed-trigger forensics are
-	// usually "what did the producer send" debugging — 20 recent
-	// payloads is plenty. Operators rarely review malformed files
-	// older than a session.
 	DefaultMalformedKeepRecent = 20
 
 	// DefaultMalformedMaxAge: 14 days. Short by design — a
@@ -49,28 +35,8 @@ type gcEntry struct {
 	mtime time.Time
 }
 
-// gcByAgeAndCount enforces a two-axis retention policy on dir:
-// keep the keepRecent most-recent entries; additionally drop any
-// entry older than now-maxAge. Operates only on plain files whose
-// name ends in suffix — other entries (subdirs, symlinks, lock
-// files in a shared directory) are skipped.
-//
-// Returns the count of files actually removed plus a (possibly
-// empty) joined error of per-file failures. A failure on one file
-// does NOT abort the sweep — partial cleanup is better than no
-// cleanup, and the caller (Tick) logs errors but doesn't fail.
-//
-// keepRecent <= 0 disables the count axis (only age applies).
-// maxAge == 0 disables the age axis (only count applies). Setting
-// both to disabled is a no-op (returns 0, nil) — callers wanting
-// to disable GC entirely should not call this function.
-//
-// Concurrency: caller must hold tick.lock (or otherwise guarantee
-// no concurrent writer is producing new files in dir mid-sweep).
-// Without that, a freshly-created file could be tagged as
-// "older than the keepRecent cutoff" and deleted milliseconds
-// after the writer closed it. Tick holds tick.lock; trigger
-// processing runs inside that same lock.
+// Per-file failures don't abort the sweep. Caller must hold tick.lock, or a
+// freshly written file could be deleted.
 func gcByAgeAndCount(dir, suffix string, keepRecent int, maxAge time.Duration, now time.Time) (int, error) {
 	if keepRecent <= 0 && maxAge <= 0 {
 		return 0, nil
@@ -126,11 +92,8 @@ func gcByAgeAndCount(dir, suffix string, keepRecent int, maxAge time.Duration, n
 		if a.mtime.Before(b.mtime) {
 			return 1
 		}
-		// Same mtime (1-second filesystem resolution can collide
-		// on a fast tick): tiebreak by name DESC so the
-		// lexicographically-greater (later id) wins. Run IDs
-		// embed a timestamp so this approximates "newer first"
-		// for files that share mtime.
+		// Same mtime (coarse filesystem clock): the greater name is kept,
+		// since run IDs embed a timestamp.
 		if a.name > b.name {
 			return -1
 		}
@@ -174,11 +137,7 @@ func gcByAgeAndCount(dir, suffix string, keepRecent int, maxAge time.Duration, n
 	return removed, nil
 }
 
-// GCRunsOptions controls the runs/<id>.jsonl sweep. Zero values
-// mean "use the package default"; pass -1 to KeepRecent to disable
-// the count axis (age-only). Pass 0 to MaxAge to disable the age
-// axis (count-only). Disabling both via SetDefault zero is a
-// caller error — call GCRuns only when you intend to GC.
+// Zero means the package default; KeepRecent -1 disables the count axis.
 type GCRunsOptions struct {
 	Dir        string        // required
 	KeepRecent int           // 0 → DefaultRunsKeepRecent; -1 → disabled
@@ -186,17 +145,8 @@ type GCRunsOptions struct {
 	Now        time.Time     // 0 → time.Now()
 }
 
-// GCRuns deletes old runs/<run-id>.jsonl files per the two-axis
-// policy in gcByAgeAndCount. Filters by `.jsonl` suffix so
-// per-job `<name>.lock` files (live advisory locks in the same
-// directory) are NEVER touched — deleting a held lock would not
-// unlock anything but would re-create it under whoever holds it
-// next, and deleting an unheld lock file is harmless but
-// pointless.
-//
-// Best-effort: returns the count of files actually removed plus
-// an error summarising per-file failures. The caller (Tick) is
-// expected to log + continue.
+// The `.jsonl` suffix filter is what keeps live `<name>.lock` files in the
+// same directory untouched.
 func GCRuns(opts GCRunsOptions) (int, error) {
 	if opts.Dir == "" {
 		return 0, errors.New("routines: GCRuns: Dir required")
@@ -231,10 +181,6 @@ type GCMalformedOptions struct {
 	Now        time.Time
 }
 
-// GCMalformedTriggers deletes quarantined trigger files older
-// than the bound. Smaller defaults than runs/ because malformed
-// payloads are forensic, not historical — a 2-week-old malformed
-// payload nobody investigated isn't going to be investigated.
 func GCMalformedTriggers(opts GCMalformedOptions) (int, error) {
 	if opts.Dir == "" {
 		return 0, errors.New("routines: GCMalformedTriggers: Dir required")

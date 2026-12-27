@@ -1,10 +1,5 @@
 package skillcli
 
-// `seek skill create` — scaffold a new skill package. Lives in its
-// own file because the templating + non-interactive guard is
-// substantial and doesn't share much with the install/uninstall/
-// update wrappers.
-
 import (
 	"flag"
 	"fmt"
@@ -43,13 +38,7 @@ Flags:`)
 		project     = fs.Bool("project", false, "scaffold into <cwd>/.seek/skills/ (team-shared via git) instead of ~/.seek/skills/")
 		into        = fs.String("into", "", "explicit parent directory; wins over --project")
 	)
-	// Peel <name> off the front so users can write the natural
-	// `create my-skill --description "..."` order. Go's flag.Parse
-	// stops at the first non-flag arg, so without this we'd require
-	// the inverted `create --description "..." my-skill` ordering —
-	// the install/uninstall commands tolerate it (positional last)
-	// but for create the cargo-new / npm-init order is the muscle
-	// memory we want to match.
+	// Peel <name> off first: flag.Parse stops at the first non-flag arg.
 	if len(args) < 1 || strings.HasPrefix(args[0], "-") {
 		fs.Usage()
 		return fmt.Errorf("create: <name> must be the first argument (e.g. `seek skill create my-skill --description ...`)")
@@ -63,10 +52,6 @@ Flags:`)
 		return fmt.Errorf("create: unexpected extra positional argument(s): %v", fs.Args())
 	}
 
-	// PRD §7 #13 acceptance: refuse without --description. We don't
-	// prompt interactively in v2 — the readline plumbing isn't worth
-	// the test complexity for a flag the user can easily pass. The
-	// help text above makes this requirement clear.
 	if *description == "" {
 		fs.Usage()
 		return fmt.Errorf("create: --description is required (a skill without a description won't load)")

@@ -30,24 +30,19 @@ func stageLocalSkill(t *testing.T, name string) string {
 	return pkg
 }
 
-// pinUserSkillsDir redirects paths.UserSkills() to a fresh tempdir
-// for the duration of the test. Tests that commit skills go through
-// the user-dir path, so the redirect is what keeps them from polluting
-// $HOME during the test run.
 func pinUserSkillsDir(t *testing.T) {
 	t.Helper()
 	t.Setenv("SEEK_HOME", t.TempDir())
 }
 
-// pinStagingTmp points os.TempDir() at a per-test dir. skillmgr.Stage
-// creates its seek-skill-staging-* tree under os.TempDir(), so without
-// this every fetch-without-commit case below stages into the
-// developer's real $TMPDIR and leaves it there (7 dirs per run of this
-// package). Tests that never reach Stage don't need it.
+// pinStagingTmp points os.TempDir() at a per-test dir. skillmgr.Stage creates
+// its seek-skill-staging-* tree under os.TempDir(), so without this every
+// fetch-without-commit case below stages into the developer's real $TMPDIR and
+// leaves it there (7 dirs per run of this package).
 //
-// os.TempDir() reads $TMPDIR on Unix but %TMP%, then %TEMP% on Windows,
-// so pinning TMPDIR alone left Windows staging into (and these tests
-// listing) the runner's shared temp dir. Pin all three, then prove it.
+// os.TempDir() reads $TMPDIR on Unix but %TMP%, then %TEMP% on Windows, so
+// pinning TMPDIR alone left Windows staging into (and these tests listing) the
+// runner's shared temp dir.
 func pinStagingTmp(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
@@ -102,7 +97,6 @@ func TestFetch_ProducesValidMetadata(t *testing.T) {
 	if !strings.Contains(res.StagingPath, "seek-skill-staging-") {
 		t.Errorf("StagingPath should be under seek-skill-staging-*, got %q", res.StagingPath)
 	}
-	// Files list should contain at least SKILL.md.
 	found := slices.Contains(res.Files, "SKILL.md")
 	if !found {
 		t.Errorf("Files should contain SKILL.md, got %v", res.Files)
@@ -267,7 +261,6 @@ func TestCommit_ProjectScope(t *testing.T) {
 		t.Fatalf("commit: %v", err)
 	}
 
-	// Approval shows the project dir, not the home dir.
 	if !strings.Contains(ask.last.Display.SkillTarget, projectDir) {
 		t.Errorf("project-scope approval target should point at <cwd>, got %q (cwd=%q)", ask.last.Display.SkillTarget, projectDir)
 	}

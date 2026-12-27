@@ -155,11 +155,6 @@ func TestArtifact_CancelPathDoesNotQueryStatus(t *testing.T) {
 	}
 }
 
-// duplicateArtifactSink combines DuplicateChecker + ContextReceiver to
-// verify the duplicate short-circuit also skips OnProposeStart? Actually
-// no — OnProposeStart fires BEFORE the dedup check today. Let me lock
-// that ordering: dedup must run FIRST so the host's pending state
-// isn't clobbered by a duplicate propose.
 type duplicateArtifactSink struct {
 	artifactSink
 	lastApproved []string
@@ -183,11 +178,6 @@ func (s *duplicateArtifactSink) IsDuplicateOfLastApproved(steps []string) bool {
 }
 
 func TestArtifact_DuplicateShortCircuitSkipsBothHooks(t *testing.T) {
-	// First call goes through. Second (duplicate) should NOT fire
-	// OnProposeStart again (the host's pending context from the
-	// in-flight propose would be wrong context) and should NOT
-	// query LastArtifactStatus (the duplicate result is its own
-	// fixed text).
 	askCount := 0
 	policy := auser.New(auser.ModeAsk)
 	policy.SetAskFn(func(auser.Question) auser.Answer {

@@ -18,13 +18,9 @@ import (
 //     check did not see a newer version (or the user has since
 //     upgraded to that version)
 //
-// When the cache holds a still-newer tag the message fires
-// immediately with no network call — the user sees the nudge even
-// on offline relaunches until they actually upgrade.
-//
-// Network calls are time-bounded to upgradeCheckTimeout. A slow or
-// hung mirror does not delay anything user-visible: the cmd runs in
-// a tea.Cmd goroutine and only the eventual message reaches Update().
+// When the cache holds a still-newer tag the message fires immediately with no
+// network call — the user sees the nudge even on offline relaunches until they
+// actually upgrade.
 func versionCheckCmd(repoOwner, repoName, current string) tea.Cmd {
 	if os.Getenv("SEEK_NO_UPGRADE_CHECK") != "" {
 		return nil
@@ -78,8 +74,4 @@ func versionCheckCmd(repoOwner, repoName, current string) tea.Cmd {
 	}
 }
 
-// upgradeCheckTimeout caps the startup probe. 8s is long enough for a
-// flaky mobile-hotspot connection to complete a small JSON GET and
-// short enough that a hung mirror is invisible to the user — they're
-// already in the TUI when the cmd fires, so a missed nudge is fine.
 const upgradeCheckTimeout = 8 * time.Second

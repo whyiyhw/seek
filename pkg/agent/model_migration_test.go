@@ -1,17 +1,5 @@
-// Model-retirement migration: a 410 ModelDeprecated used to kill the
-// whole turn.
-//
-// The shape being pinned: a saved session pins an OpenCode Go id, the
-// gateway retires it and answers HTTP 410 with
-//
-//	{"error":{"type":"ModelDeprecated","message":"…"},
-//	 "metadata":{"model":"longcat-2.5-free","replacement":"longcat-2.5"}}
-//
-// Before this, the turn died with `openai: status 410: <raw JSON>` in
-// the user's chat pane and the session stayed on the dead id forever.
-// Now: the 410 becomes a typed llm.ModelDeprecatedError, the agent
-// re-issues the SAME turn on the vendor's replacement, and the swap
-// surfaces as agent.ModelMigrated so every display follows.
+// Model-retirement migration: a 410 ModelDeprecated used to kill the whole
+// turn.
 package agent
 
 import (
@@ -28,10 +16,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/llm/provider/openai"
 )
 
-// retiredThenLive server: the first request (the retired id) answers 410,
-// everything after streams a one-token answer. It records the model id of
-// every request so the test can prove the re-issue carried the NEW id
-// instead of re-sending the retired one.
 type retiredThenLive struct {
 	mu      sync.Mutex
 	models  []string
@@ -100,11 +84,6 @@ func drainMigration(stream <-chan Event) migrationDrain {
 	return r
 }
 
-// TestPrompt_ModelRetired_MigratesAndReissues is the acceptance case:
-// one turn on a retired id must not kill the session. The re-issue uses
-// the vendor's replacement, the event stream announces the swap, and the
-// agent's Model() reflects it for every later caller (session header,
-// pricing, the TUI status bar).
 func TestPrompt_ModelRetired_MigratesAndReissues(t *testing.T) {
 	srv := &retiredThenLive{retired: "longcat-2.5-free"}
 	ts := httptest.NewServer(srv)
@@ -182,10 +161,6 @@ func TestPrompt_ModelRetired_NoReplacementIsAnError(t *testing.T) {
 	}
 }
 
-// TestPrompt_ModelRetired_BoundedToOneMigration: a gateway that 410s the
-// id it just told us to use must surface the error, not ping-pong. The
-// provider is called exactly twice (retired → replacement), then the
-// second 410 escapes.
 func TestPrompt_ModelRetired_BoundedToOneMigration(t *testing.T) {
 	var mu sync.Mutex
 	calls := 0

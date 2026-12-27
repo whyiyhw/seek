@@ -1,39 +1,6 @@
-// judge.go — the `seek judge` lane: PRD
-// docs/prd/feature-judge-engine.md §6 work item 5, back half (card
-// c_jdo7rp). It is the CLI wiring around internal/judge's kernel:
-// flags, JSONL in/out, bounded concurrency, and the 0/1/2 exit codes.
-//
-// Dispatch shape follows the other verb lanes (skill / memory / cron):
-// `os.Args[1] == "judge"` is caught in run() BEFORE flag.Parse and
-// before any agent runtime, session store, tool registry or MCP load.
-// That is not cosmetic — a judge run must fork nothing and must not
-// depend on ~/.seek being warm. The autopilot-lane pitfall (flag.Parse
-// stops at the first positional, so `seek <verb> ... --flag` would fold
-// the flag into the positional) is exactly why this lane owns its own
-// FlagSet and rejects leftovers: `seek judge --rubric x` parses, and
-// `seek judge positional --rubric y` exits 2 instead of silently
-// swallowing the flag.
-//
-// --isolated (§6 item 6, card c_zjvbvt) is accepted for the command shape
-// PRD §3.1 publishes. It is the honest no-op it should be: this lane is
-// ALREADY environment-free — it never loads skills, MCP servers, project
-// AGENTS.md or memory, so the prompt is the fixed preamble + the caller's
-// rubric on every machine. The flag declares that promise so an
-// integration can pass it unconditionally; it changes no request byte.
-// --max-cost IS wired here (§6 item 7, card c_qjuags): once accumulated
-// USD cost reaches the cap the feeder stops dispatching, in-flight entries
-// finish, the file is closed with rows + _meta, and the lane exits 3
-// ("collect what you have; the next batch resumes").
-//
-// I/O contract (PRD §3.1): --in and --out default to "-", i.e. stdin /
-// stdout. Input is read line by line (never buffered whole), judged by
-// at most judgeMaxParallel workers, and written in INPUT ORDER as
-// contiguous prefixes become available. The row ORDER is an
-// implementation invariant, not a caller contract — PRD §3.3 invariant 1
-// says the caller joins on `id`; keeping the order is just what makes
-// the output diffable. One marshaling authority (judge.MarshalRow /
-// judge.MarshalMeta) means a streamed file and a buffered Result.JSONL()
-// are byte-identical for the same rows.
+// `seek judge` is caught before flag.Parse and any agent runtime, so a run
+// forks nothing and needs no warm ~/.seek. Rows are written in input order;
+// --max-cost stops dispatching and exits 3.
 package main
 
 // The imports of this file stay deliberately narrow: no agent, no
@@ -66,19 +33,13 @@ const (
 	// judgeDefaultParallel mirrors PRD §4 D3 (and controlplane's
 	// MaxParallel posture): 4 in flight by default.
 	judgeDefaultParallel = 4
-	// judgeMaxParallel is the ceiling. It is a CONSTANT, not a flag
-	// default that can be raised from the command line: an unbounded
-	// fan-out on a metered lane is a cost incident, and PRD §3.4's
-	// caller contract has no way to express "I meant to do that". Values
-	// above it exit 2 (usage), never silently clamp.
+	// judgeMaxParallel is a CONSTANT, not a flag default that can be raised from the command
+	// line: an unbounded fan-out on a metered lane is a cost incident, and PRD
+	// §3.4's caller contract has no way to express "I meant to do that".
+	// Values above it exit 2 (usage), never silently clamp.
 	judgeMaxParallel = 16
 )
 
-// errJudgeUsage is the exit-code-2 sentinel: the complaint has already
-// been printed to stderr by the validation site, so main() routes it
-// straight to os.Exit(2) without the "seek:" prefix — the same contract
-// errToolsUsage / errFlagUsage keep for CI ("you wrote the command
-// wrong", not "the run failed").
 var errJudgeUsage = errors.New("judge usage")
 
 // errJudgePartial is the exit-code-1 sentinel: the output file was
@@ -87,11 +48,10 @@ var errJudgeUsage = errors.New("judge usage")
 // the JSONL, which is what PRD §3.4 tells the caller to read.
 var errJudgePartial = errors.New("judge partial failure")
 
-// errJudgeBudget is the exit-code-3 sentinel (PRD §3.4): the USD cap was
-// reached. The file is COMPLETE — rows for every judged entry plus _meta —
-// and the caller resumes with the next batch. It outranks errJudgePartial:
-// "we stopped on purpose" is a different CI signal from "some rows were
-// malformed", even when both are true.
+// The file is COMPLETE — rows for every judged entry plus _meta — and the
+// caller resumes with the next batch. It outranks errJudgePartial: "we stopped
+// on purpose" is a different CI signal from "some rows were malformed", even
+// when both are true.
 var errJudgeBudget = errors.New("judge budget exhausted")
 
 // judgeOptions is the parsed command line. One struct so the flag-shape
@@ -109,10 +69,6 @@ type judgeOptions struct {
 	isolated     bool    // accepted; declares the guarantee this lane already keeps
 }
 
-// judgeUsage is the lane's own help text. Kept short and honest: every
-// flag listed here exists — including --isolated (PRD §3.1, card
-// c_zjvbvt), which is documented as the declaration it is rather than
-// sold as a switch that changes behaviour.
 const judgeUsage = `seek judge — judge a JSONL batch against a caller-owned rubric
 
 Usage:
@@ -264,11 +220,6 @@ func runJudge(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// parseJudgeFlags owns the lane's flag surface. It is a separate,
-// I/O-free function because the shape of the command line is a
-// published contract (card acceptance ②): the table test drives it
-// directly, including the two failure shapes that used to be silent
-// under flag.Parse (leftover positionals and unknown flags).
 func parseJudgeFlags(args []string, stderr io.Writer) (judgeOptions, error) {
 	var opts judgeOptions
 	fs := flag.NewFlagSet("judge", flag.ContinueOnError)
@@ -287,13 +238,6 @@ func parseJudgeFlags(args []string, stderr io.Writer) (judgeOptions, error) {
 	// "invalid value". Absent/empty means no cap (the c_jdo7rp default).
 	var maxCostRaw string
 	fs.StringVar(&maxCostRaw, "max-cost", "", "USD cap (>0); stop dispatching once reached (absent = no cap)")
-	// --isolated (PRD §3.1 / §4 D2, card c_zjvbvt): ACCEPTED, and a no-op
-	// by construction. This lane shares no startup code with run() — no
-	// skill.Load, no mcptool.LoadServers, no projectmd.Load, no memory
-	// LoadOrCreate — so there is nothing for --isolated to switch off.
-	// Declaring it keeps the published command shape parseable and lets an
-	// integration pass the same flag unconditionally; a silent unknown-flag
-	// exit 2 is the one answer that would be wrong.
 	fs.BoolVar(&opts.isolated, "isolated", false, "accepted; the judge lane is already environment-free (no-op)")
 	if err := fs.Parse(args); err != nil {
 		// The flag package already printed "flag provided but not
@@ -302,10 +246,9 @@ func parseJudgeFlags(args []string, stderr io.Writer) (judgeOptions, error) {
 		return opts, errJudgeUsage
 	}
 	if fs.NArg() > 0 {
-		// `seek judge <positional> --rubric y` is the autopilot-lane
-		// trap: flag.Parse stops at the first positional, so the flag
-		// becomes an argument of the verb instead of a flag. Reject it
-		// loudly instead of judging a batch the caller did not describe.
+		// `seek judge <positional> --rubric y` is the autopilot-lane trap:
+		// flag.Parse stops at the first positional, so the flag becomes an
+		// argument of the verb instead of a flag.
 		fmt.Fprintf(stderr, "judge: unexpected positional argument(s) %q — judge takes flags only (see `seek judge help`)\n", fs.Args())
 		return opts, errJudgeUsage
 	}
@@ -361,18 +304,12 @@ func openJudgeOutput(path string, fallback io.Writer) (io.Writer, func() error, 
 	return f, f.Close, nil
 }
 
-// judgeStream is the pipeline: read → bounded worker pool → ordered
-// emitter. It returns the fold (so the caller can render `_meta` and
-// derive the exit code), whether the --max-cost cap was reached, and any
-// write/read error. A per-entry failure never appears here as an error —
-// it is a row.
-//
-// Budget gate (PRD §6 item 7): the emitter is the single point that knows
-// the running cost (it folds each outcome), so IT decides when the cap is
-// hit and flips budgetStopped. The feeder checks that flag before each
-// dispatch: once set, no NEW entry is sent, but every already-dispatched
-// entry still finishes and is emitted (in-flight rows are never dropped).
-// maxCost <= 0 disables the gate entirely — the c_jdo7rp behaviour.
+// Budget gate (PRD §6 item 7): the emitter is the single point that knows the
+// running cost (it folds each outcome), so IT decides when the cap is hit and
+// flips budgetStopped. The feeder checks that flag before each dispatch: once
+// set, no NEW entry is sent, but every already-dispatched entry still finishes
+// and is emitted (in-flight rows are never dropped). maxCost <= 0 disables the
+// gate entirely — the c_jdo7rp behaviour.
 func judgeStream(ctx context.Context, j *judge.Judge, in io.Reader, out io.Writer, parallel int, maxCost float64) (*judge.Folder, bool, error) {
 	type job struct {
 		idx   int
@@ -387,11 +324,9 @@ func judgeStream(ctx context.Context, j *judge.Judge, in io.Reader, out io.Write
 	results := make(chan result)
 	foldDone := make(chan *judge.Folder, 1)
 	writeDone := make(chan error, 1)
-	// budgetDone is closed exactly once by the emitter the moment the
-	// cumulative cost crosses the cap. The feeder SELECTs on it while
-	// dispatching, so an entry that no worker has picked up yet is NOT
-	// started after the cap — "stop dispatching" is precise, while the
-	// entries already in flight still drain to the file.
+	// The feeder SELECTs on it while dispatching, so an entry that no worker
+	// has picked up yet is NOT started after the cap — "stop dispatching" is
+	// precise, while the entries already in flight still drain to the file.
 	budgetDone := make(chan struct{})
 	var budgetStopped atomic.Bool
 
@@ -409,10 +344,9 @@ func judgeStream(ctx context.Context, j *judge.Judge, in io.Reader, out io.Write
 		}()
 	}
 
-	// Ordered emitter. It is the ONLY writer, so rows can never interleave
-	// a half line even though N workers produce them; it also folds the
-	// same outcomes into `_meta`, which is why the counts cannot disagree
-	// with the rows on disk.
+	// outMu is the ONLY writer, so rows can never interleave a half line even
+	// though N workers produce them; it also folds the same outcomes into
+	// `_meta`, which is why the counts cannot disagree with the rows on disk.
 	var outMu sync.Mutex
 	emit := func(line []byte) error {
 		outMu.Lock()
@@ -452,10 +386,6 @@ func judgeStream(ctx context.Context, j *judge.Judge, in io.Reader, out io.Write
 				delete(pending, next)
 				next++
 				fold.Add(o)
-				// The emitter is the one place that sees the running
-				// cost. When the cap is reached it flips the gate: the
-				// feeder stops dispatching new entries, while these
-				// already-in-flight results keep flowing to the file.
 				if maxCost > 0 && fold.Cost() >= maxCost && !budgetStopped.Swap(true) {
 					close(budgetDone)
 				}
@@ -484,11 +414,8 @@ func judgeStream(ctx context.Context, j *judge.Judge, in io.Reader, out io.Write
 	idx := 0
 	var readErr error
 	for {
-		// Budget gate: once the emitter has flipped the flag, stop
-		// dispatching NEW entries. Whatever is already in the pool keeps
-		// running — close(jobs) below lets those workers drain — and its
-		// rows still reach the file. Checking before the read also means
-		// we never pull an extra line off stdin that we won't judge.
+		// Checking before the read also means we never pull an extra line off
+		// stdin that we won't judge.
 		if budgetStopped.Load() {
 			break
 		}

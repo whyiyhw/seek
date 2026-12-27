@@ -12,7 +12,7 @@ import (
 	"github.com/whyiyhw/seek/internal/hooksconfig"
 )
 
-// Declarative [deny] (c_ueixka). Acceptance ② lives at the bottom:
+// Declarative [deny]. Acceptance ② lives at the bottom:
 // through Gate → ShellRunner → Registry, the two card-named calls are
 // refused with the rule's name in the reason.
 
@@ -56,15 +56,12 @@ func TestDenyHook_MatchTable(t *testing.T) {
 		{"bash cat ssh key", bashCall("cat ~/.ssh/id_rsa"), `[deny] paths "~/.ssh/id_rsa"`},
 		{"bash git clean", bashCall("git clean -fdx"), `[deny] commands "git clean -fdx"`},
 
-		// paths rules: path arguments…
 		{"read tilde path", denyCall("read", `{"path":"~/.ssh/id_rsa"}`), `[deny] paths "~/.ssh/id_rsa"`},
 		{"read absolute path, rule written with ~", denyCall("read", `{"path":"/home/tester/.ssh/id_rsa"}`), `[deny] paths "~/.ssh/id_rsa"`},
 		{"edit env", denyCall("edit", `{"path":".env","old_string":"A","new_string":"B"}`), `[deny] paths ".env"`},
 		{"write env", denyCall("write", `{"path":"config/.env","content":"x"}`), `[deny] paths ".env"`},
 		{"grep under secrets", denyCall("grep", `{"pattern":"k","path":"config/secrets/keys.json"}`), `[deny] paths "secrets/"`},
 		{"file_path key", denyCall("mcp__ide__read", `{"file_path":"secrets/token"}`), `[deny] paths "secrets/"`},
-		// …and the command text, since `cat` reads the file as surely
-		// as the read tool does.
 		{"bash redirected input", bashCall("openssl aes-256-cbc -in ~/.ssh/id_rsa"), `[deny] paths "~/.ssh/id_rsa"`},
 		{"bash absolute home", bashCall("cat /home/tester/.ssh/id_rsa"), `[deny] paths "~/.ssh/id_rsa"`},
 		{"git tool reads history", denyCall("git", `{"subcommand":"show","args":["HEAD~3:.env"]}`), `[deny] paths ".env"`},
@@ -152,11 +149,7 @@ func TestDenyHook_FirstDeclaredRuleWins(t *testing.T) {
 	}
 }
 
-// Malformed arguments (model JSON) and absent arguments: no deny, no
-// error. The tool reports the bad arguments itself if the call
-// proceeds; the hook never turns a parse failure into a veto or a
-// failed turn. A well-formed argument next to a malformed one still
-// counts.
+// The hook never turns a parse failure into a veto or a failed turn.
 func TestDenyHook_MalformedArgsNeitherDenyNorError(t *testing.T) {
 	cfg := denyCfg([]string{"~/.ssh/id_rsa"}, []string{"git clean"})
 	for _, tc := range []struct {
@@ -246,10 +239,6 @@ func TestDenyHook_NothingConfiguredIsNoop(t *testing.T) {
 	}
 }
 
-// Every declarative denial lands in the audit log in the shape a
-// denying shell hook produces, so `seek hooks audit --denied` is one
-// list. The arguments that triggered it are deliberately absent: a
-// denied command may carry the secret its rule protects.
 func TestDenyHook_WritesAuditRowWithoutArguments(t *testing.T) {
 	fe := newFakeExec()
 	r, audit := newRunnerForTest(t, denyCfg([]string{"~/.ssh/id_rsa"}, nil), fe)
@@ -304,8 +293,6 @@ func TestDenyHook_ConcurrentCalls(t *testing.T) {
 	}
 	wg.Wait()
 }
-
-// ---- integration (acceptance ②) ----
 
 type approveAll struct{}
 
@@ -364,10 +351,6 @@ func gateProject(t *testing.T, userTOML, projectTOML string, prompt hooksconfig.
 
 const denyRunnerType = "*hooks.DenyRunner"
 
-// Acceptance ②: registered through the real loader and trust gate, the
-// Registry refuses `cat ~/.ssh/id_rsa` and `git clean -fdx`, naming
-// the rule; everything else still reaches the shell hooks; and the
-// refusal survives the subagent clone.
 func TestRegistry_DeclarativeDenyFromGate(t *testing.T) {
 	cfg := gateProject(t,
 		"", // no user file

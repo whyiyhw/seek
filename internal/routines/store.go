@@ -15,28 +15,13 @@ import (
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
-// Store persists the set of registered cron jobs in
-// ~/.seek/cron/jobs.jsonl. One Store instance per process;
-// mutations are atomic at the filesystem level (write-tmp-
-// rename, same dance as session.Save) so a power cut during
-// rewrite leaves the prior committed state intact + a stray
-// .tmp file for forensics.
-//
-// Concurrency: a sync.Mutex serialises in-process callers.
-// CROSS-process concurrency (the tick engine vs `seek cron
-// create` running simultaneously) is handled by tick.lock,
-// added in Step 2 alongside the tick engine. For Step 1 the
-// Store is callable from a single process only — fine for the
-// CLI surface that lands in Step 3.
+// The mutex only serialises in-process callers; cross-process safety comes
+// from tick.lock.
 type Store struct {
 	path string // jobs.jsonl path; resolved once at OpenStore
 	mu   sync.Mutex
 }
 
-// OpenStore resolves the on-disk jobs.jsonl path. Does NOT
-// create the file or parent directory — those happen lazily on
-// first write. Read paths (List / Get) tolerate ENOENT and
-// return an empty result.
 func OpenStore() (*Store, error) {
 	p, err := paths.CronJobs()
 	if err != nil {
@@ -45,18 +30,10 @@ func OpenStore() (*Store, error) {
 	return &Store{path: p}, nil
 }
 
-// path access for tests that want to inject a custom location
-// without going through paths.CronJobs (which is host-global).
-// Public for cross-package tests in routinescli; production
-// code calls OpenStore.
 func OpenStoreAt(jobsPath string) *Store {
 	return &Store{path: jobsPath}
 }
 
-// List returns every registered job sorted by Name (stable
-// rendering for CLI / TUI). ENOENT on the jobs file returns an
-// empty slice + nil error — fresh installations look exactly
-// like "no jobs yet".
 func (s *Store) List() ([]Job, error) {
 	if s == nil {
 		return nil, errors.New("routines: nil Store")
@@ -66,7 +43,6 @@ func (s *Store) List() ([]Job, error) {
 	return s.loadLocked()
 }
 
-// Get returns the job with the given name, or ErrJobNotFound.
 func (s *Store) Get(name string) (Job, error) {
 	if s == nil {
 		return Job{}, errors.New("routines: nil Store")
@@ -92,11 +68,6 @@ func (s *Store) Get(name string) (Job, error) {
 // job isn't registered. Callers errors.Is against it.
 var ErrJobNotFound = errors.New("routines: job not found")
 
-// ErrJobExists is returned by Create when a job with the same
-// name already exists AND opts.Force=false. Idempotent retries
-// (same name, same prompt, same schedule) at the CLI surface
-// can swallow this; user-initiated re-creates should surface
-// it as "use --force to overwrite".
 var ErrJobExists = errors.New("routines: job already exists (use Force to overwrite)")
 
 // CreateOptions controls Create's overwrite behaviour. Default
@@ -106,16 +77,8 @@ type CreateOptions struct {
 	Force bool
 }
 
-// Create upserts a job. Validates Name + Notify + Schedule
-// before any write. Behavior on duplicate name:
-//
-//   - opts.Force=false (default): returns ErrJobExists,
-//     leaving the prior entry intact.
-//   - opts.Force=true: silently overwrites. CLI gates this
-//     behind explicit --force.
-//
-// Sets Created to now when zero; preserves it on overwrite so
-// "edit by recreate" doesn't reset created_at history.
+// Without opts.Force a duplicate name returns ErrJobExists; Created is
+// preserved on overwrite.
 func (s *Store) Create(j Job, opts CreateOptions) error {
 	if s == nil {
 		return errors.New("routines: nil Store")
@@ -224,19 +187,8 @@ func (s *Store) Delete(name string) error {
 	return s.saveLocked(out)
 }
 
-// MarkRun atomically records the outcome of a single fire:
-// bumps RunCount, sets LastRun/LastRunID/LastStatus/LastError,
-// advances NextRun to the next slot strictly after ranAt.
-//
-// When MaxRuns > 0 and RunCount reaches it, the job is
-// DELETED rather than left around with an unreachable
-// NextRun. This is load-bearing for one-shot jobs
-// (`seek cron create --max-runs 1`) — without auto-delete,
-// the user's `seek cron list` fills up with completed one-shot
-// jobs (feature-routines.md §8 risk row).
-//
-// Returns ErrJobNotFound if name no longer exists (raced with
-// Delete). Callers errors.Is.
+// A job that reaches MaxRuns is deleted, so one-shot jobs don't pile up.
+// Returns ErrJobNotFound if it raced with Delete.
 func (s *Store) MarkRun(name, runID, status, errMsg string, ranAt time.Time) error {
 	if s == nil {
 		return errors.New("routines: nil Store")
@@ -281,11 +233,8 @@ func (s *Store) MarkRun(name, runID, status, errMsg string, ranAt time.Time) err
 	return s.saveLocked(existing)
 }
 
-// loadLocked reads jobs.jsonl into a slice, sorted by Name.
-// Caller MUST hold s.mu. ENOENT returns nil slice + nil err
-// (fresh install). Malformed lines are SKIPPED — the same
-// tolerance as plan-mode reconstruct.go + subagent index. A
-// single bad line shouldn't make all jobs unreachable.
+// Caller must hold s.mu. Malformed lines are skipped so one bad line doesn't
+// make all jobs unreachable.
 func (s *Store) loadLocked() ([]Job, error) {
 	f, err := os.Open(s.path)
 	if err != nil {
@@ -317,30 +266,14 @@ func (s *Store) loadLocked() ([]Job, error) {
 	return out, nil
 }
 
-// saveLocked rewrites jobs.jsonl with the supplied slice using
-// the write-tmp-rename atomic dance (same pattern as
-// session.Save). Caller MUST hold s.mu. Steps:
-//
-//  1. MkdirAll parent (lazy — first call on a fresh install).
-//  2. Create unique tmp file under same dir (so rename is
-//     atomic — cross-filesystem rename can fall back to copy).
-//  3. Write all jobs as JSONL.
-//  4. fsync the tmp file (durability against power loss
-//     between rename and next OS write-back).
-//  5. Rename tmp → final.
-//
-// Returns on first error. Leftover .tmp on partial failure is
-// fine — the next save attempt cleans it (CreateTemp picks a
-// fresh name) and the prior committed jobs.jsonl is intact.
+// Caller must hold s.mu.
 func (s *Store) saveLocked(jobs []Job) error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return fmt.Errorf("routines: mkdir cron dir: %w", err)
 	}
 
-	// CreateTemp under the same dir as the final file — required
-	// for the rename to be an atomic move (within the same
-	// filesystem). Same-name fixed-tmp is unsafe under concurrent
-	// callers, hence Temp.
+	// The temp file must be in the same dir for an atomic rename, and uniquely
+	// named: a fixed name is unsafe under concurrent callers.
 	tmp, err := os.CreateTemp(filepath.Dir(s.path), filepath.Base(s.path)+".tmp.*")
 	if err != nil {
 		return fmt.Errorf("routines: create tmp: %w", err)

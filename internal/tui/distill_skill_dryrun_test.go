@@ -1,20 +1,5 @@
 package tui
 
-// /distill --dry-run tests (butler card c_oh2dl3). Three properties
-// are load-bearing:
-//   - zero disk writes: the drafts tree stays empty, no review modal
-//     opens — the dry run is pure scrollback;
-//   - the report carries every funnel layer's verdict: L0 gate · L1
-//     extraction yield · per-stage drops · per-survivor L2 outcome;
-//   - the real (flagless) run is unchanged: both passes still fire,
-//     bare /distill prints no announcement line (existing gate tests
-//     in distill_skill_test.go are the byte-stability net).
-//
-// The report is rendered by the pure renderSkillDryRunReport, so most
-// assertions run against the string directly; the zero-write
-// acceptance goes through handleSkillDistillDone exactly as
-// production does.
-
 import (
 	"fmt"
 	"os"
@@ -25,8 +10,6 @@ import (
 	"github.com/whyiyhw/seek/internal/skilldistill"
 )
 
-// dryRunFixtures builds one PASS candidate, one GREY candidate (L2Note
-// set the way Extract sets it), and one rejection per stage.
 func dryRunFixtures() (kept []skilldistill.SkillCandidate, rejected []skilldistill.Rejection) {
 	grey := sampleSkillCandidate("repro-flaky-first")
 	grey.L2Note = "borderline overlap with flaky-test-routine (similarity 0.48) — review carefully"
@@ -102,10 +85,7 @@ func TestRenderSkillDryRunReport_BodyTruncation(t *testing.T) {
 	}
 }
 
-// THE acceptance: a dry-run completion with live candidates must
-// write nothing anywhere — no modal, no .drafts/, no sidecar — while
-// the same candidates through the real path do write (checked here so
-// the zero-write assertion can't pass vacuously).
+// The real path is run too, so the zero-write assertion can't pass vacuously.
 func TestSkillDistillDryRun_ZeroDiskWrites(t *testing.T) {
 	m, draftsDir := setupSkillModel(t)
 	kept, rejected := dryRunFixtures()
@@ -162,8 +142,6 @@ func TestSkillDistillDryRun_EmptyResult(t *testing.T) {
 	}
 }
 
-// ---------- cmdDistill arg parsing / dry-run wiring ----------
-
 // --dry-run fires ONLY the skill pass (no M round-trip, no modal) and
 // announces the dry run; unknown arguments error instead of being
 // silently ignored.
@@ -186,7 +164,6 @@ func TestCmdDistillDryRun_FlagParsingAndWiring(t *testing.T) {
 		t.Errorf("gate detail = %q", m.skillDistillGate)
 	}
 
-	// Unknown args error — no silent /distill foo.
 	m2 := gateModel(t, 24, 4)
 	bad := runHandler(t, m2, "/distill now")
 	if !strings.Contains(bad.text, "unknown argument") {
@@ -238,7 +215,6 @@ func TestHandleSkillDistillDone_RejectionCmdsAreReturned(t *testing.T) {
 	m, _ := setupSkillModel(t)
 	_, rejected := dryRunFixtures()
 	cmds := m.handleSkillDistillDone(skillDistillDoneMsg{rejected: rejected})
-	// 3 rejection lines and no candidates → no modal, 3 printable cmds.
 	if m.skillReviewOpen {
 		t.Fatal("rejections alone must not open the modal")
 	}

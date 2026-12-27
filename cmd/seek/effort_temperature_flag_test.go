@@ -7,20 +7,6 @@ import (
 	"testing"
 )
 
-// effort_temperature_flag_test.go covers card c_trrsn7 (judge precondition
-// ①: cost 3.2×). It pins four things the flag exists for:
-//
-//  1. parseEffortFlag / parseTemperatureFlag's accepted surface.
-//  2. The wire consequence on a print-mode run — `--effort off`/`low` drop
-//     the derived completion cap to 16K (this lane's real money lever,
-//     since reasoning_effort itself is DeepSeek-only), and `--temperature 0`
-//     emits the key while its absence emits nothing.
-//  3. Regression: with no flag the body is byte-identical to the
-//     pre-flag shape, and an explicit `--effort max` (the historical
-//     default) doesn't perturb it either.
-//  4. Resume precedence: a saved session's effort is inherited ONLY when
-//     the flag was not passed — the same rule --model/--yolo/--plan follow.
-
 func TestParseEffortFlag(t *testing.T) {
 	cases := []struct {
 		in      string
@@ -91,10 +77,9 @@ func TestParseTemperatureFlag(t *testing.T) {
 
 func ptrFloat(f float64) *float64 { return &f }
 
-// bodyKey decodes the first captured request body and reports the raw
-// presence + value of a top-level key. Raw presence (not the decoded
-// value) is what the prefix-cache contract turns on: `"temperature":null`
-// would decode to nil and silently pass a value-only assertion.
+// Raw presence (not the decoded value) is what the prefix-cache contract turns
+// on: `"temperature":null` would decode to nil and silently pass a value-only
+// assertion.
 func bodyKey(t *testing.T, body []byte, key string) (present bool, raw json.RawMessage) {
 	t.Helper()
 	var m map[string]json.RawMessage
@@ -105,15 +90,6 @@ func bodyKey(t *testing.T, body []byte, key string) (present bool, raw json.RawM
 	return ok, v
 }
 
-// TestEffortTemperatureFlagE2E_DefaultBodyUnchanged is acceptance ②:
-// with neither flag the request bytes must be exactly what a pre-flag
-// build sent. Two shapes pin it:
-//
-//   - the default body carries NO "temperature" key at all (a
-//     present-but-null key would still move the prefix-cache bytes);
-//   - explicitly passing the historical default (`--effort max`) is
-//     byte-identical to passing nothing, and so is an explicitly empty
-//     `--effort ""` — the flag being present must not perturb the body.
 func TestEffortTemperatureFlagE2E_DefaultBodyUnchanged(t *testing.T) {
 	workDir := t.TempDir()
 
@@ -138,11 +114,6 @@ func TestEffortTemperatureFlagE2E_DefaultBodyUnchanged(t *testing.T) {
 	}
 }
 
-// TestEffortFlagE2E_OffDropsDerivedCap is the money assertion: the default
-// session effort is "max" (64K derived cap), so a print-mode batch pays
-// the deepest budget on every call. `--effort off` must land on the
-// historical 16K — and an explicit --max-tokens must still win, because
-// that is the pre-existing contract (docs/guide-budget.md §1.1).
 func TestEffortFlagE2E_OffDropsDerivedCap(t *testing.T) {
 	workDir := t.TempDir()
 

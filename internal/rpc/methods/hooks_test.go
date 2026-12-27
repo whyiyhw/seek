@@ -1,19 +1,5 @@
 package methods
 
-// Hooks method set tests (W4.6 acceptance, all sandbox: the shared
-// newAssetEnv fixture plus hooks.toml / hooks-audit.jsonl files written
-// under its temporary SEEK_HOME — no real key, no real home):
-//
-//  1. hooks/list: merged project+user view in dispatch order, default
-//     project resolution, user-plane-only when no projects exist,
-//     never-null arrays;
-//  2. hooks/audit/tail: from_ts cutoff (unparseable entry ts kept,
-//     CLI parity), limit tail semantics + bounds, follow rejection,
-//     project attribution via the session store (fork/gone/traversal
-//     sids degrade, never fail), ENOENT audit log;
-//  3. the §3.5 error table: -32602 malformed params/ids/timestamp,
-//     -32003 unknown project.
-
 import (
 	"context"
 	"encoding/json"
@@ -191,8 +177,6 @@ func TestHooksList_NoFilesNoProjects(t *testing.T) {
 	}
 }
 
-// ---------- hooks/audit/tail ----------
-
 const (
 	sidAlpha  = "20261115-090000-aaaaaaaaaaaaaaaa" // fixture: CWD = alphaRoot
 	sidOrphan = "20261115-100000-cccccccccccccccc" // fixture: CWD = /nowhere-at-all
@@ -201,10 +185,6 @@ const (
 )
 
 var auditFixture = []string{
-	// e1, e3, e5 attribute to alpha; e2 to the /nowhere hash; e4 to a
-	// gone session; e5 carries an unparseable ts (kept under from_ts,
-	// CLI parity); the evil-sid line and a corrupt line exercise the
-	// tolerance rules.
 	`{"ts":"2026-11-15T20:00:00Z","event":"pre_tool","hook":"alpha-lint","tool":"edit","session_id":"` + sidAlpha + `","duration_ms":12,"exit_code":0,"denied":false}`,
 	`{"ts":"2026-11-15T21:00:00Z","event":"post_tool","hook":"user-deny","session_id":"` + sidOrphan + `","duration_ms":5,"exit_code":0,"denied":false}`,
 	`{"ts":"2026-11-15T22:00:00Z","event":"pre_tool","hook":"alpha-lint","tool":"bash","session_id":"` + sidAlpha + `","duration_ms":30,"exit_code":1,"denied":true}`,

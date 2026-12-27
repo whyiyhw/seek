@@ -35,7 +35,6 @@ func TestMonitor_Poll(t *testing.T) {
 	if !strings.Contains(out, "line one") {
 		t.Fatalf("missing output: %q", out)
 	}
-	// Second poll: nothing new.
 	out, _ = exec(t, context.Background(), tool, Args{Job: "bg-1", Action: "poll"})
 	if !strings.Contains(out, "(no new output)") {
 		t.Fatalf("second poll should report no new output: %q", out)

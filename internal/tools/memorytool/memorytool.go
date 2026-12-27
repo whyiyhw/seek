@@ -23,8 +23,6 @@ import (
 	"github.com/whyiyhw/seek/internal/tools"
 )
 
-// ----- memory_recall -----
-
 var recallSchema = []byte(`{
   "type": "object",
   "properties": {
@@ -135,8 +133,6 @@ func (t Recall) searchByQuery(query string) (string, error) {
 	}
 	return strings.TrimRight(sb.String(), "\n"), nil
 }
-
-// ----- memory_remember -----
 
 // maxTags caps the tags array; mirrors the schema's `maxItems`. Only the
 // first tag sets the M-index group — a handful is enough.

@@ -77,10 +77,6 @@ func TestParseSchedule_BelowMinimumRejected(t *testing.T) {
 	}
 }
 
-// TestParseSchedule_EmptyAndWhitespace: empty / whitespace
-// input is rejected with the standard hint listing all valid
-// forms. Discoverability matters — users hit this when they
-// pass --at "" by accident.
 func TestParseSchedule_EmptyAndWhitespace(t *testing.T) {
 	for _, in := range []string{"", "  ", "\t\n"} {
 		_, err := ParseSchedule(in)
@@ -149,10 +145,6 @@ func TestNext_AddsEvery(t *testing.T) {
 	}
 }
 
-// TestNext_StrictlyAfter: passing the just-fired moment gives
-// the NEXT slot, not the same one. This matters when tick
-// loops "fire then schedule next" — without strict-after the
-// engine could fire the same slot twice.
 func TestNext_StrictlyAfter(t *testing.T) {
 	s, _ := ParseSchedule("@every 30m")
 	base := time.Date(2026, 5, 28, 9, 0, 0, 0, time.UTC)
@@ -187,8 +179,6 @@ func TestIsZero(t *testing.T) {
 		t.Error("parsed cron Schedule should not IsZero")
 	}
 }
-
-// --- 5-field cron expression parsing ---
 
 // TestParseCron_ValidExpressions verifies that standard 5-field
 // cron expressions parse without error.
@@ -494,11 +484,8 @@ func TestParseCron_FieldOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Should fire on June 15 at 14:30, which is a Monday in 2026.
-	// Let's verify: June 15, 2026 is a Monday (weekday 1), but
-	// our expression requires weekday 3 (Wednesday). So it won't
-	// match June 15 — find next match.
-	// Instead, verify the bitmasks directly.
+	// June 15, 2026 is a Monday and won't match, so verify the bitmasks
+	// directly.
 	if s.Cron == nil {
 		t.Fatal("Cron is nil")
 	}

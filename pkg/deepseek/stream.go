@@ -65,16 +65,9 @@ type streamDelta struct {
 	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`
 }
 
-// ChatStream issues a streaming chat completion and returns a channel of
-// StreamEvent. The channel is closed when the stream terminates. The caller
-// must drain the channel — cancelling ctx is the way to abort early.
-//
-// Retry: transient failures (HTTP 5xx, transport errors, an SSE body that
-// closes without producing any data) trigger ONE silent retry with a fixed
-// 500ms backoff. Retry only fires while emittedAny == false — once any
-// delta has reached the caller, the partial state is committed and a
-// stream interruption surfaces normally (as decode_error: / stream_error:
-// finish reasons, matching pre-retry behaviour).
+// ChatStream streams a chat completion; the channel closes when the stream
+// ends and must be drained (cancel ctx to abort). Retries happen only before
+// any delta is emitted.
 func (c *Client) ChatStream(ctx context.Context, req *ChatRequest) (<-chan StreamEvent, error) {
 	if req == nil {
 		return nil, errors.New("deepseek: nil request")
@@ -103,13 +96,6 @@ func (c *Client) ChatStream(ctx context.Context, req *ChatRequest) (<-chan Strea
 	return out, nil
 }
 
-// openChatStream issues the streaming request, returning the response
-// once a 2xx is observed. Transient failures (transport errors, 5xx,
-// 429) draw attempts from l (see retry.go for the class table); other 4xx
-// is fatal — configuration problems, not transients. When the budget is
-// exhausted the error carries an "(after N attempts)" annotation so
-// callers can tell a one-shot upstream blip (retried, recovered) from an
-// endpoint that stayed down across every attempt.
 func (c *Client) openChatStream(ctx context.Context, l *retry.Ladder, req *ChatRequest) (*http.Response, error) {
 	return retryCallWith(ctx, l, func() (*http.Response, error) {
 		resp, err := c.do(ctx, endpointChat, req)
@@ -125,14 +111,8 @@ func (c *Client) openChatStream(ctx context.Context, l *retry.Ladder, req *ChatR
 	})
 }
 
-// pumpChatStream owns the response body and drives one or more
-// readChatStream passes. If a pass produces no events at all (transport
-// break, malformed first chunk, or a clean [DONE] with no deltas) the
-// request is re-opened — the same conditions that cause upstream 5xx also
-// produce SSE bodies that close before producing data, and another attempt
-// resolves both without surfacing them to the agent layer (which would
-// otherwise hit the empty-response guard). The re-open draws from the same
-// ladder the open phase used (`l`), so the ceiling is N POSTs per request.
+// A pass that produces no events is re-opened, drawing from the same ladder as
+// the open phase, so the ceiling is N POSTs.
 func (c *Client) pumpChatStream(ctx context.Context, l *retry.Ladder, req *ChatRequest, initial *http.Response, out chan<- StreamEvent) {
 	defer close(out)
 
@@ -189,18 +169,12 @@ type streamReadResult struct {
 	streamErr    error // populated on decode failure or transport read error
 }
 
-// isEmpty reports whether the stream completed cleanly but produced
-// nothing the caller could act on. This is the "model said nothing"
-// case that the agent layer's empty-response guard exists to catch —
-// we retry here so callers don't see it on the first attempt.
 func (r streamReadResult) isEmpty() bool {
 	return r.streamErr == nil && !r.emittedAny && r.finishReason == ""
 }
 
-// readChatStream parses one SSE body. It does NOT close out (the caller
-// owns the channel lifetime) and only emits data events — terminal
-// EventDone is emitted by the caller after retry policy has been
-// applied.
+// Does not close out and emits only data events; the caller sends EventDone
+// after retry policy.
 func (c *Client) readChatStream(body io.ReadCloser, out chan<- StreamEvent) streamReadResult {
 	defer body.Close()
 
@@ -264,10 +238,8 @@ func (c *Client) readChatStream(body io.ReadCloser, out chan<- StreamEvent) stre
 	return result
 }
 
-// emitTerminalDone synthesises the final EventDone. The finish_reason
-// sentinels ("decode_error:..." / "stream_error:...") match the pre-
-// retry wire shape so callers (e.g. agent_test.go:TestAgent_DecodeError
-// MidStream_DropsTurn) continue to recognise them.
+// The "decode_error:..." / "stream_error:..." finish_reason prefixes are wire
+// format that callers match on.
 func emitTerminalDone(out chan<- StreamEvent, result streamReadResult, openErr error) {
 	finish := result.finishReason
 	switch {
@@ -295,33 +267,9 @@ func truncate(s string, n int) string {
 	return s[:n] + "…"
 }
 
-// StripReasoningContent returns a copy of msgs with ReasoningContent
-// cleared on assistant messages WHERE SAFE per the V4 thinking-mode
-// contract (api-docs.deepseek.com/guides/thinking_mode):
-//
-//   - assistant message had tool_calls → reasoning_content MUST be
-//     preserved and replayed on every subsequent turn, otherwise the
-//     API returns 400 ("reasoning_content in the thinking mode must
-//     be passed back to the API"). The rationale, per DeepSeek, is
-//     that the model's choice to call a tool is causally tied to its
-//     CoT for that turn; replaying the conversation without it changes
-//     what the model "knows about itself".
-//
-//   - assistant message had no tool_calls → reasoning_content can be
-//     dropped freely. The next turn re-derives reasoning from scratch;
-//     keeping the old trace just inflates prompt tokens.
-//
-// NOTE: this contract is the OPPOSITE of the pre-V4 deepseek-reasoner
-// model, which rejected any request that retained prior
-// reasoning_content. The pitfall is documented in docs/pitfalls.md.
-//
-// As of v4 柱 D, this function also clears PredictedNext on every
-// message — that field is a session-persistence-only artifact (see
-// pkg/deepseek/types.go), and DeepSeek doesn't accept it.
-//
-// Callers should always run history through this function before
-// resending — the conditional logic lives here so individual call
-// sites don't need to track which assistant turns had tool_calls.
+// StripReasoningContent copies msgs, clearing PredictedNext (not accepted by
+// DeepSeek) and reasoning_content except on tool_calls turns, where the API
+// 400s without it. Run history through it before resending.
 func StripReasoningContent(msgs []Message) []Message {
 	out := make([]Message, len(msgs))
 	for i, m := range msgs {

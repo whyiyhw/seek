@@ -1,12 +1,5 @@
 package skillcli
 
-// query_dangling_test.go — load warnings reach the human on `seek skill list`
-// (card c_conoes). The loader used to report a dangling symlink only during
-// process startup, and ACP clients (Paseo) never see that banner at all, so
-// "my skill isn't there" had no diagnosable surface. `list` now echoes
-// LoadStats.Errors on stderr, in the table AND --json modes, keeping stdout
-// machine-parseable.
-
 import (
 	"encoding/json"
 	"os"

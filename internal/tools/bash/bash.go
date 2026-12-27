@@ -1,7 +1,5 @@
-// Package bash implements the `bash` tool: run a shell command via
-// /bin/sh -c (or %COMSPEC on Windows) with a timeout. Gated by the
-// permission Policy — without --yolo every bash call is refused with
-// instructions for the model to surface the request to the user.
+// Package bash implements the `bash` tool: run a shell command via /bin/sh -c
+// (or %COMSPEC on Windows) with a timeout.
 package bash
 
 import (
@@ -50,27 +48,18 @@ const (
 	killWaitGrace = 5 * time.Second
 )
 
-// elisionMarker is the notice spliced between the kept head and tail of
-// an over-budget output. It is wire-visible to the model, so it says
-// explicitly that the tail survived — otherwise the model reasonably
-// assumes a truncated result ends where the evidence ends.
+// elisionMarker is wire-visible to the model, so it says explicitly that the tail
+// survived — otherwise the model reasonably assumes a truncated result ends
+// where the evidence ends.
 const elisionMarker = "\n\n... [%d KiB elided from the middle of the output — the head and the TAIL below are intact; re-run with a narrower command, or redirect to a file and `read` it, to see the elided span] ...\n\n"
 
-// clampOutput bounds captured output to maxOutputBytes while keeping
-// BOTH ends, and reports how many bytes were dropped.
+// clampOutput bounds captured output to maxOutputBytes while keeping BOTH
+// ends, and reports how many bytes were dropped.
 //
-// The naive fix — output[:maxOutputBytes] — keeps the head and drops the
-// tail, which is exactly backwards for the commands models actually run.
-// `go test ./...`, `npm run build`, `make`, `pytest` all put the verdict
-// LAST: a wall of passing lines, then the failure summary. Head-only
-// truncation feeds the model the wall, drops the verdict, and the model
-// concludes the run passed. That is a silent wrong answer, not a
-// degraded one — the worst failure shape available.
-//
-// The split favours the tail (8 KiB head / ~24 KiB tail) because the
-// head's job is only to identify WHAT ran and how it started, while the
-// tail carries the outcome. Both cuts land on line boundaries so neither
-// end starts or stops mid-line.
+// `go test ./...`, `npm run build`, `make`, `pytest` all put the verdict LAST:
+// a wall of passing lines, then the failure summary. Head-only truncation
+// feeds the model the wall, drops the verdict, and the model concludes the run
+// passed.
 func clampOutput(out []byte) (clamped []byte, elidedBytes int) {
 	return tools.ClampMiddle(out, maxOutputBytes, headOutputBytes, elisionMarker)
 }
@@ -78,28 +67,18 @@ func clampOutput(out []byte) (clamped []byte, elidedBytes int) {
 var errKillWaitGrace = errors.New("bash: process did not exit after kill")
 
 // CancelledAnnotation is what formatResult splices into the header of a
-// command the TURN's cancellation killed (Esc / session/cancel), as
-// opposed to a deadline (", TIMED OUT"). Two readers depend on it:
+// command the TURN's cancellation killed (Esc / session/cancel), as opposed to
+// a deadline (", TIMED OUT").
 //
-//   - the model. Before c_ypfwjz a cancelled `sleep 90` read back as
-//     "(exit=-1, elapsed=24.094s)" and nothing else — the same shape as a
-//     command that ran and failed, so the model could not tell the user
-//     had pressed stop.
-//   - the ACP lane's closing-frame mapping (cmd/seek acpUpdate via
-//     CancelledResult): ACP v1's tool_call status has no "cancelled"
-//     member, so the frame reports failed and this text is what makes
-//     "interrupted" distinguishable from "broke".
-//
-// Wire-format contract, the [plan: approved] precedent: parsed text, so
-// none of the words before ", CANCELLED" may be reworded, and additions
-// go AFTER the annotation (inside the parens is fine — the annotation
-// itself carries no ')' so the header still ends at the first ")\n").
+// Wire-format contract, the [plan: approved] precedent: parsed text, so none
+// of the words before ", CANCELLED" may be reworded, and additions go AFTER
+// the annotation (inside the parens is fine — the annotation itself carries no
+// ')' so the header still ends at the first ")\n").
 const CancelledAnnotation = ", CANCELLED — the user cancelled the turn; this command did not finish"
 
-// CancelledResult reports whether a bash result string came from a
-// cancelled turn. Only the header is trusted (the body may contain
-// anything the command printed): same posture as bashExitCode in
-// cmd/seek, and why the annotation must never contain a ')'.
+// Only the header is trusted (the body may contain anything the command
+// printed): same posture as bashExitCode in cmd/seek, and why the annotation
+// must never contain a ')'.
 func CancelledResult(result string) bool {
 	if !strings.HasPrefix(result, "$ ") {
 		return false
@@ -115,10 +94,8 @@ func CancelledResult(result string) bool {
 	return strings.Contains(header, CancelledAnnotation)
 }
 
-// lockedBuffer wraps bytes.Buffer for concurrent writes from os/exec pipe
-// goroutines and a post-Wait read on the main goroutine. When killWaitGrace
-// expires before cmd.Wait() returns (e.g. WSL sudo), we still need a safe
-// partial snapshot of captured output.
+// When killWaitGrace expires before cmd.Wait() returns (e.g. WSL sudo), we
+// still need a safe partial snapshot of captured output.
 type lockedBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -141,10 +118,9 @@ type Args struct {
 	TimeoutMS       int    `json:"timeout_ms,omitempty"`
 	RunInBackground bool   `json:"run_in_background,omitempty"`
 
-	// strippedCD is not JSON. It records that Execute dropped a redundant
-	// leading `cd <cwd> && ` (see stripcd.go) so the result header can
-	// say so — the model sees what it wrote plus a note, never a silent
-	// rewrite.
+	// strippedCD records that Execute dropped a redundant leading `cd <cwd> && ` (see
+	// stripcd.go) so the result header can say so — the model sees what it
+	// wrote plus a note, never a silent rewrite.
 	strippedCD bool
 }
 
@@ -169,20 +145,16 @@ type Tool struct {
 	// every other lane, so their behaviour is byte-for-byte unchanged.
 	runner Runner
 	// askTools mirrors the lane's picker mount set: true when the registry
-	// carries ask_user/propose. The plan-analyze denial hint names those
-	// tools only in that case (card c_agq2v4). Defaults to true so a Tool
-	// built without the option (unit fixtures, other hosts) keeps the
-	// historical wording.
+	// carries ask_user/propose. The plan-analyze denial hint names those tools
+	// only in that case.
 	askTools bool
 	// unasked is the program of a call that isReadOnlySafe vouches for, so it
 	// runs without a question. Set on Execute's own copy; childEnv reads it.
 	unasked string
 }
 
-// WithAskTools records whether this lane's registry carries the picker
-// tools (ask_user / propose). Only the plan-analyze DENIAL hint reads it:
-// pointing a picker-less lane at propose() would send the model at an
-// "unknown tool" wall. Production wiring: cmd/seek's mountsAskTools.
+// Only the plan-analyze DENIAL hint reads it: pointing a picker-less lane at
+// propose() would send the model at an "unknown tool" wall.
 func (t Tool) WithAskTools(v bool) Tool {
 	t.askTools = v
 	return t
@@ -206,16 +178,15 @@ type RunnerRequest struct {
 	// Env is the EXACT environment the local path would hand the child
 	// (childEnv: credential-scrubbed, bash_env_passthrough applied).
 	//
-	// This is a security contract, not a convenience. A Runner executes
-	// the command somewhere it does not own the process table — a client
-	// that spawns from ITS OWN environment, which holds credentials the
-	// scrub above never saw (DEEPSEEK_API_KEY, GH_TOKEN, …) and which a
-	// wire `env` parameter can only add to, never remove from. So the
-	// Runner must make the command see EXACTLY Env — typically by starting
+	// A Runner executes the command somewhere it does not own the process
+	// table — a client that spawns from ITS OWN environment, which holds
+	// credentials the scrub above never saw (DEEPSEEK_API_KEY, GH_TOKEN, …)
+	// and which a wire `env` parameter can only add to, never remove from. So
+	// the Runner must make the command see EXACTLY Env — typically by starting
 	// from an empty environment and setting each entry — or answer
 	// handled=false and let the command run locally. Delegating without
-	// honouring Env hands every credential in the client's environment to
-	// a model-chosen command.
+	// honouring Env hands every credential in the client's environment to a
+	// model-chosen command.
 	Env []string
 }
 
@@ -231,7 +202,7 @@ type Result struct {
 	// Cancelled marks a command the TURN's cancellation killed (Esc /
 	// session/cancel), as opposed to a deadline: it rides the header as
 	// ", CANCELLED …" and is what makes the ACP lane report the closing
-	// tool_call_update as failed instead of completed (c_ypfwjz). Never
+	// tool_call_update as failed instead of completed. Never
 	// set together with TimedOut — a killed command did not finish either
 	// way, but the two causes need different words.
 	Cancelled bool
@@ -253,25 +224,18 @@ type Runner func(ctx context.Context, req RunnerRequest) (Result, bool)
 // WithRunner installs the optional out-of-process executor. Guards (deny /
 // permission), argument validation and the background branch ALL still run
 // here — only a foreground execution is delegable, and only when the runner
-// says it handled it. Result formatting is shared with the local path, so
-// the model sees the same bytes either way.
-//
-// The ACP lane is the only caller today: its client (paseo/Zed) can run the
-// command in a terminal it renders, which is what makes the tool card show a
-// real terminal stream instead of a text blob (card c_jvz5cu).
+// says it handled it. Result formatting is shared with the local path, so the
+// model sees the same bytes either way.
 func (t Tool) WithRunner(r Runner) Tool {
 	t.runner = r
 	return t
 }
 
-// WithEnvPassthrough names variables that survive the credential scrub
-// applied to every command this tool runs (see childEnv). Use it for the
-// case where a user's workflow genuinely needs a credential visible to
-// the shell — `gh pr create` wanting GH_TOKEN is the canonical one.
+// WithEnvPassthrough names variables that survive the credential scrub applied
+// to every command this tool runs (see childEnv).
 //
-// Names are matched exactly and case-insensitively; there is no
-// globbing, so allowing one token cannot silently allow its neighbours.
-// Wired from config (`bash_env_passthrough`) in cmd/seek.
+// Names are matched exactly and case-insensitively; there is no globbing, so
+// allowing one token cannot silently allow its neighbours.
 func (t Tool) WithEnvPassthrough(names []string) Tool {
 	t.envKeep = names
 	return t
@@ -280,16 +244,16 @@ func (t Tool) WithEnvPassthrough(names []string) Tool {
 // childEnv is the environment handed to every command the model runs.
 //
 // It is set EXPLICITLY rather than left nil: Go inherits the full parent
-// environment when cmd.Env is nil, which would hand DEEPSEEK_API_KEY,
-// GH_TOKEN and every other credential in seek's environment to a
-// model-chosen command — and to everything that command transitively
-// spawns (npm postinstall, Makefile recipes, build scripts).
+// environment when cmd.Env is nil, which would hand DEEPSEEK_API_KEY, GH_TOKEN
+// and every other credential in seek's environment to a model-chosen command —
+// and to everything that command transitively spawns (npm postinstall,
+// Makefile recipes, build scripts).
 //
-// The OS sandbox does not cover this: seatbelt/landlock confine file
-// effects, not environment inheritance. So the gate has to be here.
+// The OS sandbox does not cover this: seatbelt/landlock confine file effects,
+// not environment inheritance.
 //
-// This also propagates correctly through the Linux sandbox trampoline,
-// which re-execs with os.Environ() of the already-scrubbed child.
+// This also propagates correctly through the Linux sandbox trampoline, which
+// re-execs with os.Environ() of the already-scrubbed child.
 func (t Tool) childEnv() []string {
 	env := childenv.Sanitized(t.envKeep...)
 	if t.unasked != "" && runtime.GOOS == "windows" {
@@ -305,30 +269,20 @@ func (t Tool) childEnv() []string {
 }
 
 // WithSandbox runs commands inside an OS sandbox (v7 柱 O) — on macOS,
-// seatbelt, on Linux Landlock, confining writes to opt.WritableDirs. Used
-// by autopilot to jail unattended subagents to the project tree. No-op on
-// Windows. Composes with WithDeny / WithBackground; nil = no sandbox.
+// seatbelt, on Linux Landlock, confining writes to opt.WritableDirs. No-op on
+// Windows.
 func (t Tool) WithSandbox(opt sandbox.Options) Tool {
 	t.sandbox = &opt
 	return t
 }
 
-// WithSandboxGate confines commands per a resolver consulted AT EXEC TIME
-// (nil = run unconfined this time). Supersedes WithSandbox. The yolo lane
-// wires it so `sandbox.enabled` applies to every yolo command and to the
-// remainder of a session the user just switched to yolo — the jail is a
-// property of the LIVE preference, not of a startup snapshot (card
-// c_5hdekz).
+// WithSandboxGate confines commands per a resolver consulted AT EXEC TIME (nil
+// = run unconfined this time). Supersedes WithSandbox.
 func (t Tool) WithSandboxGate(fn func() *sandbox.Options) Tool {
 	t.sandboxGate = fn
 	return t
 }
 
-// sandboxOptions is the confinement in force for THIS call: the gate's
-// answer when one is installed, the static option otherwise. Nil = run
-// unconfined. Everything below (argv wrapping, the runner-delegation
-// guard, the denial attribution) reads it here so a gated tool and a
-// statically-confined tool behave identically.
 func (t Tool) sandboxOptions() *sandbox.Options {
 	if t.sandboxGate != nil {
 		return t.sandboxGate()
@@ -336,25 +290,18 @@ func (t Tool) sandboxOptions() *sandbox.Options {
 	return t.sandbox
 }
 
-// cmdExeCmdLine builds the raw CreateProcess command line for
-// `cmd.exe /C <command>`: `cmd.exe /S /C "<command>"`.
-//
 // os/exec joins Args with CommandLineToArgvW quoting (syscall.EscapeArg),
-// which escapes an embedded `"` as `\"`. cmd.exe does not treat
-// backslash as an escape, so `echo ran > "C:\dir\f"` reached cmd as
-// `cmd.exe /C "echo ran > \"C:\dir\f\""`: cmd stripped the outer pair,
-// took the backslashes literally, and the redirect target became
-// `\C:\dir\f\` — the file was never written (windows CI: acp_deny_e2e
-// sentinels never appeared). With /S, cmd strips exactly the outer
-// quotes and runs the text in between verbatim — the documented /S rule.
+// which escapes an embedded `"` as `\"`. cmd.exe does not treat backslash as
+// an escape, so `echo ran > "C:\dir\f"` reached cmd as `cmd.exe /C "echo ran >
+// \"C:\dir\f\""`: cmd stripped the outer pair, took the backslashes literally,
+// and the redirect target became `\C:\dir\f\` — the file was never written
+// (windows CI: acp_deny_e2e sentinels never appeared). With /S, cmd strips
+// exactly the outer quotes and runs the text in between verbatim — the
+// documented /S rule.
 func cmdExeCmdLine(command string) string {
 	return `cmd.exe /S /C "` + command + `"`
 }
 
-// shellArgv builds the argv for command, wrapped in the OS sandbox when
-// opt is non-nil. Off-sandbox it's the plain `/bin/sh -c` (or cmd.exe)
-// argv, so the existing exec machinery (Setsid + process-group kill) is
-// unchanged.
 func (t Tool) shellArgv(command string, opt *sandbox.Options) (string, []string) {
 	name, args := "/bin/sh", []string{"-c", command}
 	if runtime.GOOS == "windows" {
@@ -366,7 +313,6 @@ func (t Tool) shellArgv(command string, opt *sandbox.Options) (string, []string)
 	return name, args
 }
 
-// New returns a bash tool gated by the given permission policy.
 func New(p *permission.Policy) Tool {
 	// askTools defaults TRUE: a Tool built without the option keeps the
 	// historical hint wording (tests, other hosts). cmd/seek — the only
@@ -374,29 +320,21 @@ func New(p *permission.Policy) Tool {
 	return Tool{policy: p, advisory: &advisoryLimiter{}, askTools: true}
 }
 
-// WithDeny installs a command guard checked before permission/exec. When
-// the guard returns true, the command is refused with a model-visible
-// result (not a fatal error) carrying the reason. Used by the unattended
-// lanes (goal / autopilot / SEEK_ACP_YOLO ACP) to deny remote ops
-// (push / PR) while yolo keeps local work open (v7 柱 N D2);
-// composes with WithBackground. nil guard = no restriction.
+// WithDeny installs a command guard checked before permission/exec. When the
+// guard returns true, the command is refused with a model-visible result (not
+// a fatal error) carrying the reason.
 func (t Tool) WithDeny(fn func(command string) (deny bool, reason string)) Tool {
 	t.deny = fn
 	return t
 }
 
-// denyHint is the recovery line appended to every command-guard refusal.
-// The permission deny path (plan-analyze) already ends in "Hint: …"; the
-// two denial families must read alike or the model learns the wrong
-// recovery move — on a guard hit it used to go looking for a rewrite the
-// matcher would miss. The guard is a lane policy, not a permission state
-// to flip: the move is to hand the command to the human (c_ajza7r).
+// The permission deny path (plan-analyze) already ends in "Hint: …"; the two
+// denial families must read alike or the model learns the wrong recovery move
+// — on a guard hit it used to go looking for a rewrite the matcher would miss.
+// The guard is a lane policy, not a permission state to flip: the move is to
+// hand the command to the human.
 const denyHint = "a command guard refused this — the command did not run. Do not rephrase it to dodge the match; if the user asked for it in this session, hand it back for them to run in their terminal or via a shell script."
 
-// WithBackground wires the session's background-job manager, enabling
-// run_in_background. Optional: without it, background launches are
-// refused while foreground bash keeps working — keeps 柱 K independently
-// rollback-able (v6 §2.2). Mirrors write/edit's WithSnapshotter builder.
 func (t Tool) WithBackground(mgr *bgjob.Manager) Tool {
 	t.bgMgr = mgr
 	return t
@@ -419,11 +357,8 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 	// model-visible result, not a fatal error, so the model adapts.
 	if t.deny != nil {
 		if blocked, reason := t.deny(a.Command); blocked {
-			// Keep the "[bash: blocked — " prefix byte-identical (wire
-			// format — tests and the model match on it, same class as
-			// "[plan: approved]"), and append the same Hint: shape the
-			// permission deny path uses so the two refusal families read
-			// alike (c_ajza7r).
+			// Keep the "[bash: blocked — " prefix byte-identical: it is wire
+			// format that tests and the model match on.
 			return fmt.Sprintf("[bash: blocked — %s]\n$ %s\nHint: %s", reason, a.Command, denyHint), nil
 		}
 	}
@@ -437,13 +372,6 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 		Command:  a.Command,
 		ReadOnly: t.unasked != "",
 	}); err != nil {
-		// Plan-analyze denial — append a command-specific hint so the
-		// model gets pointed at the right alternative (use the git
-		// tool, drop the cd prefix, use go vet instead of go test,
-		// etc.) at the exact moment it's about to retry. Other workflow
-		// / pref deny paths get the vanilla message — their hints
-		// ("--yolo", "user declined") already point the model the
-		// right way.
 		if errors.Is(err, permission.ErrDenied) && t.policy.Workflow() == permission.WorkflowPlanAnalyze {
 			if hint := planAnalyzeBashHint(a.Command, t.askTools); hint != "" {
 				return "", fmt.Errorf("%w. Hint: %s", err, hint)
@@ -469,8 +397,7 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 
 	// Permission above saw the model's ORIGINAL command (the approval text
 	// must be what the model asked for); from here on the shell gets the
-	// stripped form. See stripcd.go for why this is narrower than "remove
-	// cd", and for why the echo below keeps the original.
+	// stripped form.
 	execCommand, stripped := stripRedundantCD(a.Command, t.policy.CWD())
 	if stripped {
 		a.strippedCD = true
@@ -487,17 +414,10 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 	cctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Millisecond)
 	defer cancel()
 
-	// Out-of-process execution: the ACP lane's client terminal (c_jvz5cu).
-	// Only a FOREGROUND command is delegable — every guard above already
-	// ran — and a runner that declines (unarmed / circuit-broken) falls
-	// straight through to the local path below. The result is assembled by
-	// the SAME formatter, so the model reads identical bytes either way.
-	//
 	// A sandboxed tool never delegates: the OS jail (WithSandbox /
 	// WithSandboxGate) is applied by wrapping the LOCAL argv, and a client
-	// terminal is not a process seek can jail — delegating here would run
-	// an unjailed copy of a command the lane asked to confine. Nothing
-	// wires the two today; the guard is what keeps it that way.
+	// terminal is not a process seek can jail — delegating here would run an
+	// unjailed copy of a command the lane asked to confine.
 	if t.runner != nil && sb == nil {
 		start := time.Now()
 		if r, ok := t.runner(ctx, RunnerRequest{
@@ -534,15 +454,8 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 		// dedicated goroutine.
 		cmd = exec.Command(shell, shArgs...)
 	}
-	// Pin the working directory to the project root the policy was
-	// configured with, NOT whatever the process happens to be in.
-	// Without this we'd inherit os.Getwd() at exec time — fragile if
-	// anything inside the program (a tool, a test, a future feature)
-	// ever calls os.Chdir. Pinning here also means relative paths in
-	// model-issued commands resolve to the right project root, so the
-	// model doesn't need `cd /abs/path && …` prefixes (the system
-	// prompt promises this; here is where the promise becomes load-
-	// bearing).
+	// Pin the working directory to the policy's root, not os.Getwd() at exec
+	// time; the system prompt promises this to the model.
 	if cwd := t.policy.CWD(); cwd != "" {
 		cmd.Dir = cwd
 	}
@@ -559,7 +472,6 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 		if runtime.GOOS == "windows" {
 			return cmd.Run()
 		}
-		// Unix: start manually so we can kill the process group on cancel.
 		// With Setsid, the child (sh) forks grandchildren that inherit pipe
 		// fds; killing only sh orphans them and the pipes stay open, causing
 		// cmd.Wait() to deadlock (test: TestBash_ContextCancel_KillsProcess).
@@ -599,7 +511,7 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 		if errors.Is(cctx.Err(), context.Canceled) {
 			// The TURN died under the command (Esc / session/cancel), not
 			// the command's own deadline: say so in the result instead of
-			// letting "exit=-1" read like an ordinary failure (c_ypfwjz).
+			// letting "exit=-1" read like an ordinary failure.
 			cancelled = true
 			forcedExit = true
 		}
@@ -636,12 +548,7 @@ type execOutcome struct {
 	clientTruncated bool // runner-reported truncation (its own byte limit)
 }
 
-// formatResult renders the model-visible tool result: the `$ cmd` /
-// `(exit=…)` header, the (clamped) output, the advisory hint, and the
-// sandbox attribution. Shared by the local and runner paths — the fast-path
-// assertion in the card is that these are byte-for-byte identical. sb is the
-// confinement resolved for this call (nil = unconfined), the same value the
-// argv was built from.
+// Shared by the local and runner paths, whose output must be byte-identical.
 func (t Tool) formatResult(shownCommand, execCommand string, a Args, o execOutcome, sb *sandbox.Options) string {
 	// Both paths funnel through the same budget: a runner reports output
 	// bounded by its own client-side limit, the local path by pipes — the
@@ -665,11 +572,6 @@ func (t Tool) formatResult(shownCommand, execCommand string, a Args, o execOutco
 	}
 	header += ")\n"
 	result := header + string(output)
-	// Success-path advisory: a nudge about a better shape for NEXT time.
-	// Measured 2026-11-22 and cut down to two classes capped at one
-	// firing each per session — see hint.go for the table and the
-	// reasoning. Denials are a different mechanism (the command did not
-	// run, so the model must change): planAnalyzeBashHint above.
 	if advisory := bashAdvisory(execCommand, t.advisory); advisory != "" {
 		result += "\n[hint: " + advisory + "]\n"
 	}
@@ -684,11 +586,10 @@ func (t Tool) formatResult(shownCommand, execCommand string, a Args, o execOutco
 	return result
 }
 
-// runBackground launches the command detached and returns immediately
-// with a handle. Crucially it binds the process to NOTHING ctx-wise (no
-// turn ctx, no timeout ctx): a background job must outlive the turn that
-// started it (PRD §4 D5). Cleanup is via the monitor tool's kill or the
-// manager's Shutdown at session end — never via turn cancellation.
+// Crucially it binds the process to NOTHING ctx-wise (no turn ctx, no timeout
+// ctx): a background job must outlive the turn that started it (PRD §4 D5).
+// Cleanup is via the monitor tool's kill or the manager's Shutdown at session
+// end — never via turn cancellation.
 func (t Tool) runBackground(execCommand, shownCommand string, strippedCD bool, sb *sandbox.Options) (string, error) {
 	if t.bgMgr == nil {
 		return "", errors.New("bash: background execution is unavailable in this session (run_in_background not supported here)")

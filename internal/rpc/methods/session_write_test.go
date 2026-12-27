@@ -1,14 +1,5 @@
 package methods
 
-// session/rename + session/archive tests (W5 c_rqcuaa acceptance ①,
-// all sandbox: writeFixture's temp store + a temp sessmeta — no real
-// home): normal round-trips through session/list, concurrent renames,
-// archive idempotency/unarchive, and the error tiers (missing session
-// -32001, bad sid/title -32602, unwired meta -32603). The
-// cookie-without-Origin permission leg is route-level and lives in
-// controlplane (TestWeb_RPCSessionWritePermission) — methods have no
-// auth surface of their own.
-
 import (
 	"context"
 	"encoding/json"
@@ -100,10 +91,6 @@ func TestSessionRename(t *testing.T) {
 	}
 }
 
-// TestSessionRenameConcurrent: acceptance ①'s 并发 leg at the method
-// layer — parallel dispatches (same sid last-writer-wins AND distinct
-// sids all landing) leave the meta state consistent and the list
-// answering one of the written titles.
 func TestSessionRenameConcurrent(t *testing.T) {
 	reg, meta := writeFamily(t)
 	sids := []string{mainSID, branchSID, emptySID}
@@ -188,10 +175,6 @@ func TestSessionArchive(t *testing.T) {
 	}
 }
 
-// TestSessionsNoMetaReadOnly: the NewSessions seam keeps the W4.2
-// read behaviour — list works without a meta store (byte-shape: no
-// archived field), the write pair fails -32603 instead of silently
-// no-op'ing.
 func TestSessionsNoMetaReadOnly(t *testing.T) {
 	store := writeFixture(t)
 	reg := rpc.NewRegistry()

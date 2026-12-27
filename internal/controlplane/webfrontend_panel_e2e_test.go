@@ -1,18 +1,5 @@
 package controlplane
 
-// W3.3 acceptance e2e (card c_ujgmpu; feature-web-frontend §9 W3.3):
-// spawn a background child through a REAL subagent.Manager (stub
-// Runner writing the production transcript shape) and watch the panel
-// surfaces react — the SSE topic pushes `started`/`completed` without
-// any list poll (面板实时出条目), GET /subagents folds the row, and the
-// ?sub= detail reads the sub transcript's last assistant entry.
-//
-// This test doubles as the card's orchestration event-shape 核对: the
-// events flow through the REAL writer (Manager.appendEvent — started
-// with the background marker, completed with tokens) and fold through
-// the REAL W3.1 reader, so a drift between orchestration's landed
-// shapes and the reader's fixtures fails here, not in production.
-
 import (
 	"context"
 	"encoding/json"
@@ -30,11 +17,6 @@ import (
 	"github.com/whyiyhw/seek/internal/subagent"
 )
 
-// TestWeb_PanelE2EBackgroundSpawn is the W3.3 acceptance: a background
-// spawn (stub Runner) appears on the panel in real time — subscribe
-// FIRST, snapshot empty, spawn, started push (active bg row) arrives
-// via SSE without polling, completed push (terminal + tokens) follows,
-// the list folds the row, and the detail reads the transcript tail.
 func TestWeb_PanelE2EBackgroundSpawn(t *testing.T) {
 	fe, _, _ := newTestWeb(t)
 	fastTopicPoll(t)
@@ -158,10 +140,6 @@ func TestWeb_PanelE2EBackgroundSpawn(t *testing.T) {
 		t.Errorf("last_assistant = %q, want the transcript's last assistant entry", d.LastAssistant)
 	}
 
-	// The card's orchestration 事件形状核对, made raw: the REAL writer's
-	// on-disk lines carry the fields the W3.1 reader's hand-made
-	// fixtures assumed (background marker on started, tokens on
-	// completed) — the wire dialect, not just the folded projection.
 	index, err := paths.SubagentsIndex(project)
 	if err != nil {
 		t.Fatal(err)
@@ -206,16 +184,6 @@ func writeStubTranscript(t *testing.T, sessionDir string) {
 	}
 }
 
-// TestWeb_PageTaskPanel pins the task panel's page contract the same
-// way TestWeb_PageSessionsBrowser pins W4.4: the surfaces the panel
-// consumes, the topic-only listener discipline, and the chat plane
-// staying mounted (additive growth).
-//
-// c_4doebx re-pinned the data half: the panel now reads /rpc
-// subagent/list|get (the inspect-rpc §6 #12 close-out) instead of GET
-// /subagents — the old endpoint stays mounted as the compatibility口
-// (TestWeb_Subagents* covers it), so its disappearance from the page
-// is a page change, not an endpoint removal.
 func TestWeb_PageTaskPanel(t *testing.T) {
 	page := string(webPage)
 	for _, need := range []string{

@@ -1,31 +1,5 @@
 package main
 
-// Terminal-channel acceptance through the REAL binary (card c_jvz5cu ⑥,
-// the integration half): `seek acp` spawned against the same fake
-// OpenAI-compatible backend the approval e2e uses, with this test acting
-// as a full ACP client that implements the five terminal/* methods
-// against real local processes — the contract Paseo 0.17.4 implements in
-// its acp-agent.js.
-//
-// The in-process pair (acp_terminal_test.go) pins the lane wiring; this
-// one additionally proves main's own wiring: the bash tool really gets
-// the Runner on the ACP lane, initialize really arms it from the
-// handshake, and the card really carries the created terminal id.
-//
-// Two lanes:
-//
-//	① terminal-capable client → the card carries {type:"terminal",
-//	   terminalId} with the id terminal/create returned, terminal/release
-//	   arrives AFTER that update, and the model-visible rawOutput has the
-//	   command's output + exit code.
-//	② client answers create with -32601 (capability advertised, handler
-//	   missing) → the command still runs (locally), the turn ends cleanly,
-//	   one stderr line records the circuit breaker, and no terminal block
-//	   ever appears.
-//
-// Sandbox-only: httptest backend + temp SEEK_HOME/HOME, no keys, no
-// network.
-
 import (
 	"bytes"
 	"encoding/json"
@@ -516,10 +490,6 @@ func (c *terminalE2EClient) assertTerminalSequence(t *testing.T, want []string) 
 	return c.createCount, c.killCount
 }
 
-// TestACPTerminalE2E_DelegatedCommandCannotSeeClientCredentials runs
-// acceptance ⑧ through the real binary: main's own wiring (config →
-// bash_env_passthrough → bash tool → Runner → terminal/create) is what
-// hands a client-terminal command its environment.
 func TestACPTerminalE2E_DelegatedCommandCannotSeeClientCredentials(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the lane never delegates on windows")
@@ -571,11 +541,6 @@ func TestACPTerminalE2E_DelegatedCommandCannotSeeClientCredentials(t *testing.T)
 	}
 }
 
-// TestACPTerminalE2E_PlatformWithoutEnvRunsLocally: without an `env` the
-// scrubbed environment cannot be rebuilt in a client terminal → the lane
-// refuses to arm even for an advertising client, and the command runs
-// locally. Windows is that platform (terminalEnvPath). Elsewhere `env` has a
-// fixed path, and TestACPTerminal_PlatformWithoutEnvRunsLocally takes it away.
 func TestACPTerminalE2E_PlatformWithoutEnvRunsLocally(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("only Windows has no env")
@@ -601,10 +566,6 @@ func TestACPTerminalE2E_PlatformWithoutEnvRunsLocally(t *testing.T) {
 	}
 }
 
-// TestACPTerminalE2E_TimeoutKillsClientTerminal: through the production
-// Prompt loop, a command that outlives its deadline is killed on the
-// client, the model-visible result says TIMED OUT, and release follows
-// the terminal-carrying update.
 func TestACPTerminalE2E_TimeoutKillsClientTerminal(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the lane never delegates on windows")
@@ -628,10 +589,6 @@ func TestACPTerminalE2E_TimeoutKillsClientTerminal(t *testing.T) {
 	}
 }
 
-// TestACPTerminalE2E_CancelKillsClientTerminal: the client cancels the
-// turn mid-command. The production loop must still kill the client's
-// process, write the closing update, and only then release — and must not
-// dress a cancellation up as a timeout.
 func TestACPTerminalE2E_CancelKillsClientTerminal(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the lane never delegates on windows")

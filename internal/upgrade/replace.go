@@ -10,21 +10,16 @@ import (
 )
 
 // replaceBinary moves newPath into targetPath atomically. On POSIX an
-// os.Rename across two files in the same directory is atomic — and
-// safe even while the running process has targetPath open, because
-// the kernel keeps the old inode alive until every file descriptor
-// referencing it is closed.
+// os.Rename across two files in the same directory is atomic — and safe even
+// while the running process has targetPath open, because the kernel keeps the
+// old inode alive until every file descriptor referencing it is closed.
 //
-// Caller is responsible for cleaning up newPath if this function
-// returns an error (which would only happen if it never got renamed).
+// Caller is responsible for cleaning up newPath if this function returns an
+// error (which would only happen if it never got renamed).
 //
-// Permission failures get a SPECIAL error message — the install
-// one-liner puts the binary in /usr/local/bin (root-owned), so any
-// user running plain `seek -upgrade` without sudo will hit EACCES.
-// The default Go error string ("operation not permitted" /
-// "permission denied") doesn't say "try sudo"; users have to figure
-// that out from context. Detecting fs.ErrPermission and rewriting
-// the message saves that one search.
+// Permission failures get a SPECIAL error message — the install one-liner puts
+// the binary in /usr/local/bin (root-owned), so any user running plain `seek
+// -upgrade` without sudo will hit EACCES.
 func replaceBinary(newPath, targetPath string) error {
 	if err := os.Rename(newPath, targetPath); err != nil {
 		if errors.Is(err, fs.ErrPermission) {

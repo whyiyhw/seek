@@ -9,10 +9,6 @@ import (
 	"syscall"
 )
 
-// ProbePID answers the liveness question on Linux by reading
-// /proc/<pid>/stat. /proc is authoritative and cheap, and it is the only
-// portable way to distinguish a zombie (state Z) from a live process
-// without the pid potentially being recycled between two syscalls.
 func ProbePID(pid int) Probe {
 	if pid <= 0 {
 		return ProbeGone

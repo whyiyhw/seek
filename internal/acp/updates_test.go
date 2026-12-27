@@ -7,11 +7,6 @@ import (
 	"testing"
 )
 
-// TestUpdates_WireShapes pins the three wire-only variants against the
-// @agentclientprotocol/sdk schema field names: plan{entries[{content,
-// priority,status}]}, available_commands_update{availableCommands[{name,
-// description,input{hint}}]}, session_info_update{title}. Required arrays
-// are [] — never null — when empty.
 func TestUpdates_WireShapes(t *testing.T) {
 	cases := []struct {
 		name string

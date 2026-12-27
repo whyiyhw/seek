@@ -1,28 +1,7 @@
-// Package atomicfile is the one write-temp-then-rename body for state
-// files that several seek processes may write at once (memory, session
-// transcripts, config, checkpoint indexes, trust store, caches).
-//
-// The temp file gets a UNIQUE name in the target's directory
-// (os.CreateTemp, "<base>.*.tmp"). A fixed "<path>.tmp" is atomic only
-// against crashes: two processes staging into the same tmp interleave
-// their bytes and the rename publishes the mix — observed as a
-// manifest.json with an extra trailing "}" (docs/pitfalls/filesystem/,
-// "A fixed <path>.tmp is crash-atomic but not writer-atomic"). A
-// unique temp makes each rename publish one writer's complete bytes.
-//
-// On Windows a rename onto a file another process holds open, or is
-// itself renaming onto, fails transiently (ACCESS_DENIED / sharing
-// violation), and so can a read racing a rename: the final rename
-// retries for a bounded time (atomicfile_windows.go), and readers that
-// race writers must use ReadFile, which does the same. Elsewhere both
-// are the plain os calls.
-//
-// What this does NOT give: read-modify-write serialisation. Two
-// processes that each load, mutate and Write still race as last
-// writer wins — callers needing merge semantics must lock.
-//
-// Stdlib (+ syscall on Windows) only, no in-module imports (kernel leaf, see
-// scripts/kernel-packages.txt).
+// Package atomicfile is write-temp-then-rename for files several processes
+// write. Temp names are unique, since a shared one interleaves writers;
+// readers racing writers use ReadFile. It does not serialise
+// read-modify-write. See docs/pitfalls/filesystem/.
 package atomicfile
 
 import (

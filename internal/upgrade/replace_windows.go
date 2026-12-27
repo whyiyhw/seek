@@ -9,18 +9,11 @@ import (
 	"os"
 )
 
-// replaceBinary handles Windows' "running .exe is locked" rule. We
-// rename the current binary out of the way first (this Windows DOES
-// allow — the running process keeps its handle), then put the new
-// binary in place. The leftover .old can't be deleted while the
-// process is alive, so we leave it; a follow-up cleanupStaleOld()
-// call at next startup removes it.
-//
-// Permission failures get a special error message — if the user
-// dropped the binary into C:\Program Files\ instead of a user-
-// owned PATH dir, both rename calls below fail with "Access is
-// denied" (mapped to fs.ErrPermission). The default error string
-// doesn't suggest "run as administrator"; rewriting it does.
+// replaceBinary handles Windows' "running .exe is locked" rule. We rename the
+// current binary out of the way first (this Windows DOES allow — the running
+// process keeps its handle), then put the new binary in place. The leftover
+// .old can't be deleted while the process is alive, so we leave it; a
+// follow-up cleanupStaleOld() call at next startup removes it.
 func replaceBinary(newPath, targetPath string) error {
 	oldPath := targetPath + ".old"
 	// Best-effort: a previous failed upgrade may have left an .old

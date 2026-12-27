@@ -353,10 +353,8 @@ func TestACPBackend_CwdGone_ConcurrentPromptsRaceFree(t *testing.T) {
 	}
 }
 
-// A detached (cwd-gone) load follows the normal effort rule: an empty
-// saved effort keeps the process default and a saved one wins. Without
-// it the session carried "" — which activate hands to the agent as
-// effort OFF once the directory comes back (c_zbxkgu × c_7sqwnr merge).
+// Without the effort restore the session carried "" — which activate hands to the agent as
+// effort OFF once the directory comes back.
 func TestACPBackend_LoadSession_MissingCwd_KeepsEffort(t *testing.T) {
 	for _, tc := range []struct{ saved, def, want string }{
 		{"", "max", "max"},

@@ -55,7 +55,6 @@ func TestTraitSimilarity_Empty(t *testing.T) {
 }
 
 func TestTraitSimilarity_Normalization(t *testing.T) {
-	// Case difference should produce high similarity.
 	s := traitSimilarity("Prefers Error Handling", "prefers error handling")
 	if s < 0.95 {
 		t.Errorf("case difference only should produce >0.95, got %f", s)
@@ -163,7 +162,6 @@ func TestParseLMarkdown_NoWhyOrSources(t *testing.T) {
 }
 
 func TestParseLMarkdown_RoundTrip(t *testing.T) {
-	// Parse → Format → Parse should produce the same candidates.
 	original := []LCandidate{
 		{Trait: "trait alpha", Why: "observed in many projects", Sources: []string{"proj-a", "proj-b"}},
 		{Trait: "trait beta", Sources: []string{"proj-c"}},
@@ -262,7 +260,6 @@ func TestMergeIntoL_MergesSimilarTraits(t *testing.T) {
 		t.Errorf("expected existing trait preserved, got %q", cands[0].Trait)
 	}
 
-	// Sources combined.
 	if len(cands[0].Sources) != 3 {
 		t.Errorf("expected 3 combined sources, got %d: %v", len(cands[0].Sources), cands[0].Sources)
 	}
@@ -292,7 +289,6 @@ func TestMergeIntoL_SortBySourceCount(t *testing.T) {
 	if len(cands) != 2 {
 		t.Fatalf("expected 2 entries, got %d", len(cands))
 	}
-	// Higher source count should come first.
 	if cands[0].Trait != "high evidence trait" {
 		t.Errorf("more-sourced trait should be first, got %q", cands[0].Trait)
 	}

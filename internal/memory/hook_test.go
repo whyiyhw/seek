@@ -15,10 +15,6 @@ import (
 )
 
 func TestHook_OnPrePrompt_EmptyInputsProduceNoMessages(t *testing.T) {
-	// A hook with both fields nil-or-empty must not inject a
-	// "<context></context>" wrapper — empty content is still bytes the
-	// cache has to absorb, and the prompt would be noisier without
-	// information gain.
 	h := &Hook{}
 	out, err := h.OnPrePrompt(context.Background(), hooks.PrePromptIn{UserText: "hi"})
 	if err != nil {
@@ -70,7 +66,7 @@ func TestHook_OnPrePrompt_InjectsSoulAndIndex(t *testing.T) {
 		t.Errorf("first message should wrap memory.soul, got %q", soulMsg.Content)
 	}
 	// Session readers (distill above all) must not take injected memory
-	// for the human's words (c_eegyfs).
+	// for the human's words.
 	for _, m := range out.Prepend {
 		if k := agent.MachineUserKind(m); k != agent.MachineContext {
 			t.Errorf("prepend kind = %q, want %q: %q", k, agent.MachineContext, m.Content)
@@ -127,10 +123,8 @@ func TestHook_OnPrePrompt_StaleEntriesExcludedFromIndex(t *testing.T) {
 	}
 }
 
-// TestHook_OnPrePrompt_ByteStable verifies PRD §8 #7: identical L+M
-// disk state must produce byte-identical Prepend across runs. The
-// prefix cache depends on this — any non-determinism here multiplies
-// cost on every subsequent turn.
+// The prefix cache depends on identical disk state producing byte-identical
+// Prepend.
 func TestHook_OnPrePrompt_ByteStable(t *testing.T) {
 	cwd, _ := withMemoryEnv(t)
 	p, _ := LoadOrCreate(cwd)
@@ -206,8 +200,6 @@ func TestHook_OnSessionStart_NilProjectIsSafe(t *testing.T) {
 	// Must not panic; observers can't surface errors anyway.
 	h.OnSessionStart(context.Background(), hooks.SessionStartEvent{})
 }
-
-// ----- M5.9: snapshot + delta tests -----
 
 // TestHook_OnPrePrompt_SecondCallEmptyWhenNoChanges verifies that turn 2+
 // OnPrePrompt returns no Prepend when no entries were added mid-session.
@@ -292,7 +284,6 @@ func TestHook_OnPrePrompt_DeltaOnlyNewEntries(t *testing.T) {
 	// Turn 1.
 	_, _ = h.OnPrePrompt(context.Background(), hooks.PrePromptIn{})
 
-	// Add two new entries.
 	_ = p.Add(Entry{Name: "new1", Tagline: "first addition"})
 	_ = p.Add(Entry{Name: "new2", Tagline: "second addition"})
 
@@ -343,15 +334,10 @@ func TestHook_OnPrePrompt_DeltaByteStable(t *testing.T) {
 	}
 }
 
-// ----- M5.11: auto_sourced flexibility tests -----
-
-// TestHook_OnPrePrompt_AutoSourcedPrefixInIndex verifies that auto_sourced
-// entries get an [auto] prefix in the M-index, while confirmed entries do not.
 func TestHook_OnPrePrompt_AutoSourcedPrefixInIndex(t *testing.T) {
 	cwd, _ := withMemoryEnv(t)
 	p, _ := LoadOrCreate(cwd)
 	_ = p.Add(Entry{Name: "confirmed", Tagline: "user reviewed", AutoSourced: false})
-	// Plant an auto_sourced entry directly.
 	plantEntry(t, p, Entry{
 		Name:        "auto-entry",
 		Tagline:     "model observed",
@@ -373,8 +359,6 @@ func TestHook_OnPrePrompt_AutoSourcedPrefixInIndex(t *testing.T) {
 	}
 }
 
-// TestHook_OnPrePrompt_AutoSourcedPrefixInDelta verifies that auto_sourced
-// entries added mid-session get [auto] prefix in the delta.
 func TestHook_OnPrePrompt_AutoSourcedPrefixInDelta(t *testing.T) {
 	cwd, _ := withMemoryEnv(t)
 	p, _ := LoadOrCreate(cwd)
@@ -383,7 +367,6 @@ func TestHook_OnPrePrompt_AutoSourcedPrefixInDelta(t *testing.T) {
 	h := &Hook{Project: p}
 	_, _ = h.OnPrePrompt(context.Background(), hooks.PrePromptIn{}) // snapshot
 
-	// Add an auto_sourced entry mid-session.
 	_ = p.Add(Entry{Name: "new-auto", Tagline: "fresh observe", AutoSourced: true})
 
 	out, _ := h.OnPrePrompt(context.Background(), hooks.PrePromptIn{})
@@ -403,7 +386,6 @@ func TestHook_OnPrePrompt_ByteStableWithAutoSourced(t *testing.T) {
 	cwd, _ := withMemoryEnv(t)
 	p, _ := LoadOrCreate(cwd)
 
-	// Mix of auto_sourced and confirmed entries.
 	_ = p.Add(Entry{Name: "confirmed", Tagline: "t-confirmed", AutoSourced: false})
 	plantEntry(t, p, Entry{
 		Name:        "auto-one",
@@ -441,10 +423,8 @@ func TestHook_OnPrePrompt_ByteStableWithAutoSourced(t *testing.T) {
 	}
 }
 
-// TestHook_OnPrePrompt_AutoSourcedFlipChangesHash verifies a deliberate
-// cross-session invariant: when an auto_sourced entry is promoted to
-// confirmed between sessions, the snapshot hash changes (because the
-// [auto] prefix is removed). This is expected and documents the design.
+// Deliberate: promoting an auto_sourced entry removes the [auto] prefix, so
+// the snapshot hash changes.
 func TestHook_OnPrePrompt_AutoSourcedFlipChangesHash(t *testing.T) {
 	cwd, _ := withMemoryEnv(t)
 	p, _ := LoadOrCreate(cwd)
@@ -478,9 +458,6 @@ func TestHook_OnPrePrompt_AutoSourcedFlipChangesHash(t *testing.T) {
 		t.Error("snapshot hash should differ when auto_sourced status changes between sessions")
 		return
 	}
-	// Verify the source of the difference is the [auto] prefix:
-	// the auto_sourced snapshot should contain [auto], the confirmed
-	// should not.
 	hAuto := &Hook{Project: p}
 	outAuto, _ := hAuto.OnPrePrompt(context.Background(), hooks.PrePromptIn{})
 	if !strings.Contains(outAuto.Prepend[0].Content, "[auto] will-promote") {
@@ -513,7 +490,6 @@ func TestHook_OnPrePrompt_DeltaByteStableWithAutoSourced(t *testing.T) {
 	h := &Hook{Project: p}
 	_, _ = h.OnPrePrompt(context.Background(), hooks.PrePromptIn{}) // snapshot
 
-	// Add auto_sourced entries in non-alphabetical order.
 	_ = p.Add(Entry{Name: "z", Tagline: "last-alpha", AutoSourced: true})
 	_ = p.Add(Entry{Name: "a", Tagline: "first-alpha", AutoSourced: true})
 
@@ -527,8 +503,6 @@ func TestHook_OnPrePrompt_DeltaByteStableWithAutoSourced(t *testing.T) {
 		t.Errorf("delta with auto_sourced entries not byte-stable:\n first=%s\n second=%s", first, second)
 	}
 }
-
-// ----- M5.13: observe stats feedback tests -----
 
 // TestOnSessionEnd_WritesObserveStats verifies that OnSessionEnd persists
 // observe-stats.json with the session's accept count.

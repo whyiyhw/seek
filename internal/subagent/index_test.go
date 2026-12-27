@@ -11,8 +11,6 @@ import (
 	"time"
 )
 
-// makeIndex returns a temp file path for the subagents.jsonl index
-// + a helper that reads it back as a slice of events.
 func makeIndex(t *testing.T) (string, func() []event) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "subagents.jsonl")
@@ -43,7 +41,6 @@ func TestAppendEvent_WritesOneLine(t *testing.T) {
 	if events[0].Kind != "started" || events[0].SubSid != "sub1" {
 		t.Errorf("event roundtrip lost data: %+v", events[0])
 	}
-	// TS auto-filled when omitted.
 	if events[0].TS.IsZero() {
 		t.Error("TS not auto-filled by appendEvent")
 	}
@@ -155,8 +152,6 @@ func TestFold_TerminalKinds(t *testing.T) {
 	}
 }
 
-// TestFold_ActiveWhenNoTerminal: started with no terminal event →
-// StatusActive (the only non-terminal state).
 func TestFold_ActiveWhenNoTerminal(t *testing.T) {
 	events := []event{{Kind: "started", SubSid: "live", TS: time.Now()}}
 	folded := foldEvents(events)
@@ -196,10 +191,6 @@ func TestFold_TerminalForUnknownSidSkipped(t *testing.T) {
 	}
 }
 
-// TestFold_BackgroundMarkerSeededFromStarted: the started event's
-// background flag lands on the folded record so /agents can present
-// mode per row; sync started events (flag absent, pre-P1-d indexes)
-// fold to false.
 func TestFold_BackgroundMarkerSeededFromStarted(t *testing.T) {
 	events := []event{
 		{Kind: "started", SubSid: "bg", Type: TypeExplore, Background: true, TS: time.Now()},
@@ -221,12 +212,6 @@ func TestFold_BackgroundMarkerSeededFromStarted(t *testing.T) {
 	}
 }
 
-// TestFold_NotifiedMarksDeliveryWithoutTouchingStatus: the `notified`
-// event (consumption marker for background notices, D3/P1-b) sets
-// Notified on the folded record but must NOT alter the terminal
-// Status or EndedAt — it's a delivery annotation, not a lifecycle
-// transition. A notified for an unknown sub_sid is skipped like any
-// other orphan event.
 func TestFold_NotifiedMarksDeliveryWithoutTouchingStatus(t *testing.T) {
 	endTS := time.Date(2026, 1, 1, 10, 5, 0, 0, time.UTC)
 	events := []event{

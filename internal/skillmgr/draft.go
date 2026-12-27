@@ -1,20 +1,9 @@
-// draft.go — the drafts area of the skills tree (feature-skill-distill
-// §5.1): ~/.seek/skills/.drafts/<name>/{SKILL.md,.distill.json}.
-//
-// Everything in this file honours the AGENTS.md constraint that only
-// skillmgr and skillstats write under ~/.seek/skills/: the drafts area
-// is skillmgr's to create and delete, exclusively. The loader never
-// sees it — loadFromDir skips dot-prefixed entries on purpose, which
-// is the load-bearing wall this whole human-review-gate design leans
-// on (a regression test pins it in draft_test.go).
-//
-// What deliberately does NOT live here (first delivery, PRD §11):
-//   - InstallDraft — install is a human action via the EXISTING
-//     `seek skill install <draft-dir>` command; the distillation
-//     pipeline itself never installs. After installing, the draft
-//     copy stays in .drafts/ until removed with `seek skill drafts rm`
-//     — a leftover draft is harmless (invisible, listable), an
-//     auto-installed skill is not.
+// Everything in this file honours the AGENTS.md constraint that only skillmgr
+// and skillstats write under ~/.seek/skills/: the drafts area is skillmgr's to
+// create and delete, exclusively. The loader never sees it — loadFromDir skips
+// dot-prefixed entries on purpose, which is the load-bearing wall this whole
+// human-review-gate design leans on (a regression test pins it in
+// draft_test.go).
 
 package skillmgr
 
@@ -33,11 +22,9 @@ import (
 	"github.com/whyiyhw/seek/internal/skill"
 )
 
-// DraftsDirName is the dot-directory inside the user skills tree that
-// holds skill drafts. The leading dot is what keeps the loader blind:
-// loadFromDir skips dot entries by design, so drafts can never leak
-// into a manifest. If that skip ever changes, the regression tests in
-// draft_test.go fail first.
+// DraftsDirName is the dot-directory inside the user skills tree that holds
+// skill drafts. The leading dot is what keeps the loader blind: loadFromDir
+// skips dot entries by design, so drafts can never leak into a manifest.
 const DraftsDirName = ".drafts"
 
 // SidecarName is the seek-private provenance file inside a draft
@@ -46,12 +33,11 @@ const DraftsDirName = ".drafts"
 // writes (.distill.json).
 const SidecarName = ".distill.json"
 
-// Draft status values. The manual /distill path writes "reviewable"
-// drafts directly (the user triggered extraction and reviews inline —
-// the user IS the recurrence evidence, PRD §4 L4). "weak" is reserved
-// for the automatic path's single-occurrence drafts (M-SD2); it exists
-// in the schema now so ListDrafts can filter it without a format bump
-// later.
+// The manual /distill path writes "reviewable" drafts directly (the user
+// triggered extraction and reviews inline — the user IS the recurrence
+// evidence, PRD §4 L4). "weak" is reserved for the automatic path's
+// single-occurrence drafts (M-SD2); it exists in the schema now so ListDrafts
+// can filter it without a format bump later.
 const (
 	DraftStatusReviewable = "reviewable"
 	DraftStatusWeak       = "weak"
@@ -82,7 +68,6 @@ type DraftGenerator struct {
 	PromptRev string `json:"prompt_rev,omitempty"`
 }
 
-// DraftSidecar is the .distill.json schema (PRD §5.2, schema_version 1).
 type DraftSidecar struct {
 	SchemaVersion  int                `json:"schema_version"`
 	CreatedAt      string             `json:"created_at"`
@@ -105,7 +90,7 @@ type DraftInfo struct {
 	CreatedAt      string
 	Dir            string
 	// Sources / FilterTrace surface the sidecar's provenance and funnel
-	// record to the inbox listing (card c_jvn3ky): which session
+	// record to the inbox listing: which session
 	// produced the draft, and how the novelty funnel scored it.
 	Sources     []DraftSource
 	FilterTrace []FilterTraceEntry
@@ -146,10 +131,7 @@ func (s *DraftStore) DraftsDir() (string, error) {
 	return filepath.Join(base, DraftsDirName), nil
 }
 
-// draftNameRE guards DeleteDraft against path escape — same shape as
-// skill's nameRE, duplicated because skill doesn't export it and one
-// import for a regexp used once at a trust boundary isn't worth
-// widening skill's API for.
+// draftNameRE guards DeleteDraft against path escape.
 var draftNameRE = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 // WriteDraft lays down .drafts/<name>/SKILL.md + .distill.json.
@@ -362,19 +344,17 @@ func (s *DraftStore) ReadDraft(name string) (*DraftDetail, error) {
 }
 
 // StrengthenDraft is L4's merge write (PRD §4): an independent session
-// re-extracted a procedure that already has a draft. Recurrence++,
-// source appended, UpdatedAt refreshed. The SKILL.md is deliberately
-// NOT touched — first write wins for the body; recurrence is
+// re-extracted a procedure that already has a draft. The SKILL.md is
+// deliberately NOT touched — first write wins for the body; recurrence is
 // provenance, not content.
 //
-// Same-session dedup: recurrence counts SESSIONS, not observations.
-// If src.SessionID is already in sources, the same session has
-// re-entered the distill window (the mtime-based window admits a
-// touched session again once the watermark is reset or missed) — the
-// strengthen is a full no-op: no count, no source/evidence/trace
-// append, no UpdatedAt bump (GC ages on real evidence growth, and a
-// re-observed session is none). An empty SessionID never dedups —
-// unknown sessions must not collapse into one.
+// Same-session dedup: recurrence counts SESSIONS, not observations. If
+// src.SessionID is already in sources, the same session has re-entered the
+// distill window (the mtime-based window admits a touched session again once
+// the watermark is reset or missed) — the strengthen is a full no-op: no
+// count, no source/evidence/trace append, no UpdatedAt bump (GC ages on real
+// evidence growth, and a re-observed session is none). An empty SessionID
+// never dedups — unknown sessions must not collapse into one.
 //
 // Promotions that ride along:
 //   - recurrence ≥ 2 → status "reviewable" (the draft surfaces in the
@@ -383,9 +363,6 @@ func (s *DraftStore) ReadDraft(name string) (*DraftDetail, error) {
 //   - sources spanning ≥ 2 distinct project_ids → suggested_scope
 //     upgrades project → user (cross-project recurrence is the "user
 //     work habit" signal, PRD §5.4).
-//
-// extraTrace appends to filter_trace so each strengthening round's
-// funnel verdict stays visible to the human reviewer.
 func (s *DraftStore) StrengthenDraft(name string, src DraftSource, extraEvidence []string, extraTrace []FilterTraceEntry) (*DraftSidecar, error) {
 	if !draftNameRE.MatchString(name) {
 		return nil, fmt.Errorf("skillmgr: invalid draft name %q", name)
@@ -450,26 +427,20 @@ func countDistinctProjects(sources []DraftSource) int {
 	return len(seen)
 }
 
-// GC policy (PRD §4 草稿区 GC / §8 #11). Age is measured from
-// UpdatedAt — a draft that keeps being strengthened is active, not
-// stale, even if it hasn't reached the inbox yet; eviction order under
-// the cap is by CreatedAt ("最旧先清"). Both defaults are PRD-fixed.
+// Age is measured from UpdatedAt — a draft that keeps being strengthened is
+// active, not stale, even if it hasn't reached the inbox yet; eviction order
+// under the cap is by CreatedAt ("最旧先清").
 const (
 	DraftTTL  = 14 * 24 * time.Hour
 	MaxDrafts = 10
 )
 
-// GCDrafts enforces the drafts-area garbage policy and returns the
-// removed draft names (for a one-line notification):
+// GCDrafts enforces the drafts-area garbage policy and returns the removed
+// draft names (for a one-line notification):
 //
 //  1. drafts whose UpdatedAt is older than ttl (14 days) are removed;
 //  2. if more than max (10) remain, the oldest-by-CreatedAt are
 //     removed until the cap holds.
-//
-// "Unreviewed" is every draft in the area — weak AND reviewable —
-// since installing removes the human's copy from the area anyway (the
-// install flow leaves cleanup to `drafts rm`; a leftover installed
-// draft being GC'd is the documented, harmless path).
 func (s *DraftStore) GCDrafts(now time.Time, ttl time.Duration, max int) ([]string, error) {
 	all, err := s.ListAllDrafts()
 	if err != nil {

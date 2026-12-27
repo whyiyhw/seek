@@ -8,10 +8,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// TestChunkCommit_TriggersAtThreshold drives the long-reply chunk
-// path: once the assistant live block passes chunkThreshold rendered
-// rows, applyAgentEvent must commit the segment to scrollback (one
-// cmd) and reset the live buffers.
 func TestChunkCommit_TriggersAtThreshold(t *testing.T) {
 	m := testModel().BuildPtr()
 	m.width = 80
@@ -62,7 +58,6 @@ func TestChunkCommit_FenceDefersSplit(t *testing.T) {
 	if len(cmds) != 0 {
 		t.Fatalf("unclosed fence must defer the split, got %d cmds", len(cmds))
 	}
-	// Closing the fence → split fires.
 	cmds = m.applyAgentEvent(agent.MessageDelta{Delta: "```\n"})
 	if len(cmds) != 1 {
 		t.Fatalf("after fence close, expected 1 commit cmd, got %d", len(cmds))
@@ -135,10 +130,6 @@ func TestUnclosedFence(t *testing.T) {
 	}
 }
 
-// TestChunkCommit_ToolDeltaContentChunks: the long-output guard must
-// cover tool-streamed content too (think's final answer) — it fills
-// the same live buffers as chat content, and the inline-renderer
-// freeze doesn't care whose delta filled them.
 func TestChunkCommit_ToolDeltaContentChunks(t *testing.T) {
 	m := testModel().BuildPtr()
 	m.width = 80
@@ -159,12 +150,6 @@ func TestChunkCommit_ToolDeltaContentChunks(t *testing.T) {
 	}
 }
 
-// TestChunkCommit_ShownReasoningFoldedEstimate: with showReasoning on,
-// the row estimate must follow the FOLDED render shape (tail rows), not
-// the full wrapped body — otherwise a long thinking phase chunk-commits
-// right after the first content delta, splitting off a one-character
-// first segment (the shown-reasoning twin of the hidden-reasoning bug
-// fixed earlier).
 func TestChunkCommit_ShownReasoningFoldedEstimate(t *testing.T) {
 	m := testModel().BuildPtr()
 	m.width = 80
@@ -183,10 +168,9 @@ func TestChunkCommit_ShownReasoningFoldedEstimate(t *testing.T) {
 	}
 }
 
-// TestChunkCommit_LastDeltaCommitKeepsGoalJudgeText: when the LAST
-// content delta itself crosses the threshold, commitChunk fires and
-// clears curContent BEFORE MessageEnd arrives — the goal-judge capture
-// must still record the full assembled message, not stay stale.
+// When the last delta itself crosses the threshold, commitChunk clears
+// curContent before MessageEnd; the goal-judge capture must still get the full
+// message.
 func TestChunkCommit_LastDeltaCommitKeepsGoalJudgeText(t *testing.T) {
 	m := testModel().BuildPtr()
 	m.width = 80
@@ -216,10 +200,6 @@ func TestChunkCommit_LastDeltaCommitKeepsGoalJudgeText(t *testing.T) {
 	}
 }
 
-// TestStreamDeltaBytes_CountsReasoning pins the estimate's accounting
-// contract: reasoning deltas count towards streamDeltaBytes so the
-// ↓~Xtok indicator keeps moving during the thinking phase (effort:max)
-// and tracks Usage.CompletionTokens, which includes reasoning tokens.
 func TestStreamDeltaBytes_CountsReasoning(t *testing.T) {
 	m := testModel().BuildPtr()
 
@@ -235,10 +215,6 @@ func TestStreamDeltaBytes_CountsReasoning(t *testing.T) {
 	}
 }
 
-// TestChunkCommit_HiddenReasoningDoesNotTrigger: with showReasoning
-// off, a long reasoning body must NOT chunk-commit the moment the
-// first content delta arrives — hidden reasoning renders as one
-// placeholder line, so the threshold is driven by content only.
 func TestChunkCommit_HiddenReasoningDoesNotTrigger(t *testing.T) {
 	m := testModel().BuildPtr()
 	m.width = 80

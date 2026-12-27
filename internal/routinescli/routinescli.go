@@ -1,22 +1,9 @@
-// Package routinescli implements the `seek cron ...` CLI
-// surface (feature-routines.md §4.1). Mirrors checkpointcli /
-// worktreecli / hookscli structure: Run(args, stdout, stderr)
-// entry + per-verb handlers + printHelp.
+// Package routinescli implements the `seek cron ...` CLI surface
+// (feature-routines.md §4.1).
 //
-// Subcommands:
-//
-//   - create:  register a new cron job
-//   - list:    enumerate registered jobs (text table or --json)
-//   - delete:  remove a job by name
-//   - run:     fire a job immediately, regardless of schedule
-//   - tick:    OS scheduler entry — scan + fire all due
-//   - help:    usage
-//
-// Doesn't need API keys / sessions / project state. The
-// `seek cron tick` path runs from launchd / systemd / cron /
-// Task Scheduler at 1-minute cadence and SHOULD short-circuit
-// ahead of the main runtime — done at the cmd/seek dispatch
-// layer.
+// The `seek cron tick` path runs from launchd / systemd / cron / Task
+// Scheduler at 1-minute cadence and SHOULD short-circuit ahead of the main
+// runtime — done at the cmd/seek dispatch layer.
 package routinescli
 
 import (
@@ -33,13 +20,10 @@ import (
 	"github.com/whyiyhw/seek/internal/routines"
 )
 
-// WebhookDispatcherFromConfig builds the push-webhook dispatcher from
-// ~/.seek/config.json's push_webhooks (v6 柱 M). Returns nil when no
-// webhooks are configured (the common case) or when config can't be
-// read — push is best-effort and must never block a cron tick, so a
-// config-read failure degrades to "no webhooks" with a stderr WARN
-// rather than an error. Shared by `cron tick`, `cron run`, and the
-// interactive auto-tick in cmd/seek so the wiring can't drift.
+// Returns nil when no webhooks are configured (the common case) or when config
+// can't be read — push is best-effort and must never block a cron tick, so a
+// config-read failure degrades to "no webhooks" with a stderr WARN rather than
+// an error.
 func WebhookDispatcherFromConfig() routines.WebhookDispatcher {
 	cfg, err := config.Load()
 	if err != nil {
@@ -156,11 +140,6 @@ Subprocess env (~/.seek/cron/env):
   systemd users can point `+"`EnvironmentFile=`"+` at this same file.`)
 }
 
-// cmdCreate parses --name / --at / --cwd / etc, joins the
-// remaining positional args into the prompt, validates via
-// Schedule + ValidateName + ValidateNotify, then calls
-// Store.Create. Returns ErrJobExists wrapped in a clear hint
-// when --force is missing.
 func cmdCreate(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("cron create", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -306,10 +285,6 @@ func cmdDelete(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// cmdRun fires a single named job immediately via RunOne. Prints
-// the outcome — users typically invoke this to verify a newly-
-// registered job behaves as expected before letting OS scheduler
-// take over.
 func cmdRun(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("cron run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -352,10 +327,8 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// cmdTick is the OS-scheduler entry point. Stays quiet on
-// idle ticks (no due jobs / lock contention) so launchd /
+// Stays quiet on idle ticks (no due jobs / lock contention) so launchd /
 // systemd-timer / cron / Task Scheduler logs don't fill up.
-// One-line summary when at least one job ran.
 func cmdTick(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("cron tick", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -403,10 +376,6 @@ func autoGenName() string {
 	return "cron-" + id
 }
 
-// truncate shortens s to n chars, adding "…" when cut. Lives
-// here rather than reaching into internal/tui's
-// truncateForCheckpoint because CLI packages can't depend on
-// TUI.
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -433,11 +402,10 @@ func cmdConfig(args []string, stdout, stderr io.Writer) error {
 	}
 }
 
-// cmdConfigCheck validates ~/.seek/config.json's push_webhooks. By
-// default it only checks each URL's scheme + format (offline). With
-// --probe it sends a real test notification to each and reports the
-// outcome — the recommended way to confirm a channel works BEFORE a
-// 3am cron run silently fails to reach it (feature-mobile-push.md §D5).
+// By default it only checks each URL's scheme + format (offline). With --probe
+// it sends a real test notification to each and reports the outcome — the
+// recommended way to confirm a channel works BEFORE a 3am cron run silently
+// fails to reach it (feature-mobile-push.md §D5).
 func cmdConfigCheck(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("cron config check", flag.ContinueOnError)
 	fs.SetOutput(stderr)

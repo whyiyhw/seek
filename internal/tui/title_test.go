@@ -97,7 +97,6 @@ func TestScheduleTitle_OncePerSession(t *testing.T) {
 	}
 }
 
-// Esc-cancelled / already-titled / no-history all suppress scheduling.
 func TestScheduleTitle_Suppressed(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -154,7 +153,6 @@ func TestTitleReady_DropsEmptyAndStale(t *testing.T) {
 	gen := &countTitleGen{title: "unused"}
 	m, st := wiredTitleModel(t, gen, sess)
 
-	// Empty result: no header write.
 	out, _ := m.Update(titleReadyMsg{SID: sess.ID, Title: ""})
 	if out.(Model).opts.Session.Title != "" {
 		t.Fatal("empty title must not be written")
@@ -197,7 +195,6 @@ func TestScheduleResumeTitle(t *testing.T) {
 		t.Fatalf("titleReadyMsg = %+v", msg)
 	}
 
-	// Fresh session (turns==0) does not name on startup.
 	freshGen := &countTitleGen{title: "x"}
 	fresh, _ := wiredTitleModel(t, freshGen, titleSession())
 	if fresh.scheduleResumeTitle() != nil {

@@ -1,20 +1,10 @@
-// Package taskcli implements `seek ps` / `seek attach` / `seek kill` and
-// the `seek task run|exec` verbs behind them (v8 柱 V1,
+// Package taskcli implements `seek ps` / `seek attach` / `seek kill` and the
+// `seek task run|exec` verbs behind them (v8 柱 V1,
 // docs/prd/archive/feature-task-lifetime.md).
 //
-// Structure mirrors the other *cli packages (worktreecli, checkpointcli):
-// a Run(args, stdout, stderr) entry point that dispatches verbs. The one
-// addition is Env: every ambient dependency (clock, process probe,
-// signal delivery, sleep, child exec) arrives as a field, so the three
-// management subcommands are table-testable against fake processes,
-// forced timeouts and grafted zombie states — no reliance on the test
-// machine's process table.
-//
-// Why not a daemon: D2's refined reading of "zero daemon" (v8 §3 I2)
-// allows a task's LIFETIME to escape the seek process; it does not allow
-// a resident supervisor. Nothing here polls, listens, or stays alive
-// between invocations — each subcommand runs once and exits, and the
-// task's own wrapper process is what records the exit.
+// Nothing here polls, listens, or stays alive between invocations — each
+// subcommand runs once and exits, and the task's own wrapper process is what
+// records the exit.
 package taskcli
 
 import (
@@ -43,11 +33,7 @@ type Env struct {
 	Signal func(pid int, sig syscall.Signal) error
 	Sleep  func(time.Duration)
 	Now    func() time.Time
-	// Exec runs the wrapper's child argv and returns its exit code.
-	// Production leaves it nil (cmdExec uses os/exec); tests inject a
-	// stub so the wrapper's fact-writing can be exercised without
-	// forking.
-	Exec func(argv []string) int
+	Exec   func(argv []string) int
 	// Exe overrides the seek binary the wrapper is spawned from.
 	Exe string
 }

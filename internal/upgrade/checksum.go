@@ -10,11 +10,9 @@ import (
 	"strings"
 )
 
-// parseChecksums parses GoReleaser's checksums.txt (sha256sum -c
-// compatible: "<hex>  <filename>" per line). Returns map[name] = hex
-// sha256. Lines beginning with '#' and blank lines are ignored. The
-// filename is taken as-is (no path canonicalisation) — GoReleaser's
-// output uses basenames only.
+// parseChecksums parses GoReleaser's checksums.txt (sha256sum -c compatible:
+// "<hex> <filename>" per line). Returns map[name] = hex sha256. Lines
+// beginning with '#' and blank lines are ignored.
 func parseChecksums(r io.Reader) (map[string]string, error) {
 	out := make(map[string]string)
 	scan := bufio.NewScanner(r)

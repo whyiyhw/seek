@@ -14,21 +14,9 @@ import (
 	"time"
 )
 
-// WebhookDispatcher fans a (event, title, body) notification out to every
-// configured push webhook whose events filter matches. It is the optional
-// SIBLING of Notifier (notify.go): the OS Notifier carries only
-// (title, body), but webhook routing needs the event so a channel can
-// subscribe to e.g. only "cron.failed". Rather than widen the Notifier
-// contract — and break every platform shim + stub — webhooks get their
-// own dispatcher threaded alongside it (CLAUDE.md "don't break the main
-// contract; add an OPTIONAL sibling"). nil = no webhooks configured.
-//
-// Best-effort, exactly like Notifier: a POST failure writes WARN to
-// stderr but never blocks or rolls back the cron/trigger run that
-// produced the notification. The call is synchronous (waits for all
-// targets, bounded by the per-request timeout) on purpose — a cron tick
-// is a short-lived process, so a fire-and-forget goroutine would be
-// killed when the process exits before the POST lands.
+// WebhookDispatcher sends to every webhook whose events filter matches.
+// Synchronous on purpose: a cron tick is short-lived and would exit before a
+// background POST lands.
 type WebhookDispatcher func(ctx context.Context, event, title, body string)
 
 // WebhookTarget is one parsed push destination. cmd/seek maps the on-disk
@@ -38,17 +26,14 @@ type WebhookTarget struct {
 	URL    string
 	Format string   // ntfy | slack | discord | feishu | template | raw
 	Events []string // empty = every event
-	// Template is the raw JSON body for format "template": the user
-	// writes their own payload with {{title}} / {{body}} / {{event}}
-	// placeholders, which are substituted (JSON-escaped) at send time.
-	// This is the general escape hatch for any webhook target with a
-	// custom schema.
+	// Template is the raw JSON body for format "template": the user writes
+	// their own payload with {{title}} / {{body}} / {{event}} placeholders,
+	// which are substituted (JSON-escaped) at send time.
 	Template string
 
-	// Feishu 企业自建应用 bot fields (only used when Format == "feishu").
 	// URL is ignored in this mode — delivery goes through the IM API at
-	// https://open.feishu.cn/open-apis/im/v1/messages, addressed by
-	// ReceiveID. See docs/guide-webhooks.md §飞书.
+	// https://open.feishu.cn/open-apis/im/v1/messages, addressed by ReceiveID.
+	// See docs/guide-webhooks.md §飞书.
 	AppID         string
 	AppSecret     string
 	ReceiveID     string
@@ -69,14 +54,9 @@ const (
 // can't land in 5s isn't worth delaying the tick for.
 const webhookTimeout = 5 * time.Second
 
-// ValidateWebhookURL gates a push-webhook URL. Unlike webfetch's SSRF gate
-// (internal/tools/webfetch/validate.go), this deliberately does NOT block
-// private / loopback addresses: a webhook URL is something the user
-// statically wrote into their own ~/.seek/config.json, not a target the
-// model chose, and self-hosted / LAN push (ntfy on a homelab box, a Slack
-// relay on the intranet) is a first-class use case. The only check is the
-// scheme — http/https — to catch config typos and reject exotic schemes
-// (file://, gopher://, …). See docs/prd/archive/feature-mobile-push.md §D3.
+// Private and loopback addresses are deliberately allowed: the URL is written
+// by the user, not chosen by the model. Only the scheme is checked
+// (http/https).
 func ValidateWebhookURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -103,17 +83,13 @@ func ValidateWebhookFormat(format string) error {
 	}
 }
 
-// NewWebhookDispatcher builds a dispatcher over the given targets. Invalid
-// targets (bad URL / unknown format) are dropped with a WARN at
-// construction time so a typo doesn't silently swallow every later
-// notification. Returns nil when no valid target remains, so callers can
-// leave TickOptions.Webhook nil and skip dispatch entirely. A nil client
-// gets a default 5s-timeout client.
+// Returns nil when no valid target remains, so callers can leave
+// TickOptions.Webhook nil and skip dispatch entirely.
 //
 // Feishu targets share a tenant_access_token holder keyed by AppID, so two
-// targets pointed at the same app (e.g. a private chat and a group) reuse
-// one token instead of each minting its own (avoids needless auth calls
-// and Feishu's rate limit on the token endpoint).
+// targets pointed at the same app (e.g. a private chat and a group) reuse one
+// token instead of each minting its own (avoids needless auth calls and
+// Feishu's rate limit on the token endpoint).
 func NewWebhookDispatcher(targets []WebhookTarget, client *http.Client) WebhookDispatcher {
 	if client == nil {
 		client = &http.Client{Timeout: webhookTimeout}
@@ -186,11 +162,10 @@ func eventMatches(events []string, event string) bool {
 	return slices.Contains(events, event)
 }
 
-// postWebhook delivers one notification to one target, best-effort. It
-// retries once on a transport error or 5xx (per v6 §6) — a transient blip
-// shouldn't lose the only push the user gets — then gives up with a WARN.
-// 4xx is not retried: that's a config problem (bad token / topic), and
-// hammering it won't help.
+// postWebhook retries once on a transport error or 5xx (per v6 §6) — a transient blip
+// shouldn't lose the only push the user gets — then gives up with a WARN. 4xx
+// is not retried: that's a config problem (bad token / topic), and hammering
+// it won't help.
 func postWebhook(ctx context.Context, client *http.Client, t WebhookTarget, event, title, body string) {
 	for attempt := range 2 {
 		req, err := buildWebhookRequest(t, event, title, body)
@@ -219,11 +194,6 @@ func postWebhook(ctx context.Context, client *http.Client, t WebhookTarget, even
 	}
 }
 
-// SendTestWebhook delivers a single test notification to one target and
-// RETURNS the outcome (unlike the best-effort dispatcher, which only
-// WARNs). It is the primitive behind `seek cron config check --probe`:
-// the CLI wants a per-target pass/fail so the user can confirm each
-// channel is reachable before relying on it (feature-mobile-push.md §D5).
 // Bypasses the events filter on purpose — a probe should reach every
 // configured target regardless of which events it subscribes to.
 func SendTestWebhook(ctx context.Context, target WebhookTarget, client *http.Client) error {

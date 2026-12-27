@@ -1,12 +1,5 @@
 package servecli
 
-// W4.2/W4.3 wiring acceptance: the production `--frontend=web`
-// construction carries the asset-plane method sets on its /rpc
-// registry, resolving the sessions/projects roots through the serve
-// process env (the cards' temporary SEEK_HOME fixture — the same
-// ladder the spawned seek subprocesses inherit, so writer and reader
-// share one store).
-
 import (
 	"context"
 	"encoding/json"
@@ -115,11 +108,6 @@ func TestBuildFrontendsWebRegistersSessionMethods(t *testing.T) {
 	}
 }
 
-// TestBuildFrontendsWebRegistersAssetMethods is the W4.3 sibling: the
-// memory/project/stats families answer through the production wiring,
-// against a temporary SEEK_HOME carrying one project (manifest +
-// memory.jsonl) whose root also anchors the fixture session's CWD —
-// so project/list's session bucketing sees it too.
 func TestBuildFrontendsWebRegistersAssetMethods(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("SEEK_HOME", home)
@@ -176,7 +164,6 @@ func TestBuildFrontendsWebRegistersAssetMethods(t *testing.T) {
 	reg := fe.RPCRegistry()
 	ctx := context.Background()
 
-	// memory/projects + memory/list default (the only project) + get.
 	res, err := reg.Dispatch(ctx, "memory/projects", json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatalf("memory/projects: %v", err)
@@ -225,12 +212,6 @@ func TestBuildFrontendsWebRegistersAssetMethods(t *testing.T) {
 	}
 }
 
-// TestBuildFrontendsWebRegistersApprovalMethods is the W5 c_n37tnr
-// sibling: the approval hub's two methods answer through the
-// production wiring (the hub is frontend-native state, so its methods
-// register on the frontend itself, not the internal/rpc/methods
-// families). Without this wiring the page's cards would 404 on every
-// decide — the pin exists so a registry-line deletion fails here.
 func TestBuildFrontendsWebRegistersApprovalMethods(t *testing.T) {
 	t.Setenv("SEEK_HOME", t.TempDir())
 	t.Setenv("SEEK_SESSIONS_DIR", "")
@@ -261,11 +242,6 @@ func TestBuildFrontendsWebRegistersApprovalMethods(t *testing.T) {
 	}
 }
 
-// TestBuildFrontendsWebRegistersHooksMethods is the W4.6 sibling: the
-// hooks family answers through the production wiring — merged
-// hooks.toml view over a temporary SEEK_HOME (user + project files),
-// audit tail with project attribution via the env-resolved session
-// store, follow rejected as -32602 (the one-shot contract).
 func TestBuildFrontendsWebRegistersHooksMethods(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("SEEK_HOME", home)

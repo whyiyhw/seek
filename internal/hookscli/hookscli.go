@@ -1,14 +1,5 @@
-// Package hookscli implements the `seek hooks ...` CLI surface and
-// the /hooks TUI slash command. Following the skillcli / memorycli
-// pattern: stdout/stderr are injected so the TUI can render results
-// inline instead of writing directly to the terminal.
-//
-// Subcommands (PRD §4.1):
-//
-//	seek hooks list                       — show merged config + avg durations
-//	seek hooks check --event e --tool t   — dry-run match without exec
-//	seek hooks trust [--reset[=path]]     — manage trust store
-//	seek hooks audit [--since d] [--tool t] [--denied]  — query audit log
+// Package hookscli implements the `seek hooks ...` CLI surface and the /hooks
+// TUI slash command.
 package hookscli
 
 import (
@@ -23,12 +14,8 @@ import (
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
-// Run dispatches a `seek hooks ...` invocation. The first arg (if any)
-// is the verb; remaining args are forwarded to the verb's own flag
-// set. Returning an error makes the binary exit non-zero — for
-// "expected" error states (no hooks file, no trust) we Fprintln and
-// return nil to match the skillcli / memorycli convention where a
-// missing file is a UX state, not a programmer error.
+// Run returns nil for expected states (no hooks file, no trust), after
+// printing them.
 func Run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		printHelp(stdout)
@@ -77,11 +64,8 @@ See docs/guide-hooks.md and docs/prd/archive/feature-shell-hooks.md for the full
 `)
 }
 
-// gateForCWD reads + merges the hooks visible from the current working
-// directory. No trust prompt is wired (--list and --check should never
-// trigger a y/N dialog from the CLI — they're informational). When the
-// project file is untrusted, it is excluded from the result and an
-// explanatory warning is printed to stderr.
+// No trust prompt: list and check must never trigger a y/N dialog. An
+// untrusted project file is excluded with a warning.
 func gateForCWD(stderr io.Writer) (hooksconfig.Config, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -100,8 +84,6 @@ func gateForCWD(stderr io.Writer) (hooksconfig.Config, error) {
 	}
 	return cfg, nil
 }
-
-// ---- list ----
 
 func cmdList(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("hooks list", flag.ContinueOnError)
@@ -168,8 +150,6 @@ func loadAverages(path string, limit int) map[string]float64 {
 	}
 	return hooksconfig.AverageDurationByHook(entries, limit)
 }
-
-// ---- check ----
 
 func cmdCheck(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("hooks check", flag.ContinueOnError)
@@ -245,8 +225,6 @@ func cmdCheck(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// ---- trust ----
-
 func cmdTrust(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("hooks trust", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -312,8 +290,6 @@ func cmdTrust(args []string, stdout, stderr io.Writer) error {
 	}
 	return nil
 }
-
-// ---- audit ----
 
 func cmdAudit(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("hooks audit", flag.ContinueOnError)

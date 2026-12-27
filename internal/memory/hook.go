@@ -48,24 +48,8 @@ type entryInfo struct {
 	autoSourced bool
 }
 
-// Hook is the memory subsystem's manifestation on the agent's
-// lifecycle. It implements:
-//
-//   - PrePromptHook — injects the L stable section + the M index as
-//     user-role <context> blocks before each Prompt's user message.
-//   - SessionStartObserver — runs Project.RunGC once at session start
-//     so the M index that PrePrompt sees has freshly-applied stale
-//     flags. GC failure is non-fatal (logged at debug level later;
-//     for now silently tolerated — a session without GC is degraded
-//     but functional).
-//   - PostToolUseObserver — captures memory_observe calls for async
-//     filter dedup and session cap tracking (the tool itself launches
-//     the goroutine, but the hook tracks metadata).
-//
-// Both Project and Soul may be nil: callers (cmd/seek/main.go) load
-// what they can and pass nils for the rest. A Hook with both nil is a
-// no-op — Register it anyway so the registration order doesn't drift
-// based on which fields loaded successfully.
+// Project and Soul may be nil; register even a no-op Hook so registration
+// order doesn't drift.
 type Hook struct {
 	Project *Project
 	Soul    *Soul
@@ -75,21 +59,10 @@ type Hook struct {
 	// no goroutine is launched — no writes happen).
 	Distiller *Distiller
 
-	// Dreamer, when non-nil and $SEEK_AUTO_DREAM=1, drives the M5.8
-	// auto-dream SessionStart path: cadence in DreamState is checked
-	// (every N sessions OR K days, default 20 / 14); if due, a dream
-	// pass runs in a background goroutine and any L candidates that
-	// pass the ≥2-source filter get appended to Soul.Pending.
-	//
-	// Off by default — same gating philosophy as auto-distill.
+	// Dreamer, when non-nil, drives auto-dream at SessionStart.
 	Dreamer *Dreamer
 
-	// HistoryProvider returns the session history at SessionEnd.
-	// nil disables auto-distill regardless of Distiller — we can't
-	// extract decisions from a session we don't have access to.
-	// Injected (not captured at hook construction) because the
-	// agent owns the messages slice and we want a fresh snapshot
-	// at end-of-session, not a stale capture.
+	// nil disables auto-distill regardless of Distiller.
 	HistoryProvider func() []deepseek.Message
 
 	// Now overrides timestamps for testing. Production callers leave it
@@ -101,17 +74,8 @@ type Hook struct {
 	// channel is nil and the goroutine is fire-and-forget).
 	autoDreamDone chan struct{}
 
-	// ResultChan delivers observe filter results from background
-	// goroutines to the TUI event loop. Buffered (capacity 20) so
-	// fast filter passes don't block the goroutine. The TUI selects
-	// on this channel in its main loop and renders scrollback
-	// notifications.
 	ResultChan chan ObserveResult
 
-	// observeLocks guards concurrent memory_observe calls for the same
-	// name. The tool's Execute calls TryLock before launching the
-	// goroutine; if another goroutine is already in-flight for the same
-	// name, the second call is silently merged (no new goroutine).
 	observeLocks observeLockMap
 
 	// observeCount tracks how many filter goroutines have been launched
@@ -167,18 +131,8 @@ const defaultObserveMax = 10
 // envObserveMax is the env-var name for configuring observe max.
 const envObserveMax = "SEEK_OBSERVE_MAX"
 
-// OnPrePrompt implements the session-start snapshot + mid-session delta
-// strategy (PRD v1 §5 M5.9):
-//
-//   - Turn 1: inject the full L stable section + M index as user-role
-//     <context> blocks (the session-start snapshot). Record the set of
-//     entry names for delta detection.
-//   - Turns 2+: if the M has new entries since snapshot time, inject a
-//     <context type="memory.delta"> block listing only the additions.
-//     Otherwise emit nothing — the snapshot is already in history.
-//
-// This ensures the byte prefix (system prompt + turn-1 snapshot) never
-// changes within a session, maximising prefix-cache hit rate.
+// Turn 1 injects the full snapshot; later turns add only a delta, so the byte
+// prefix never changes within a session.
 func (h *Hook) OnPrePrompt(_ context.Context, _ hooks.PrePromptIn) (hooks.PrePromptOut, error) {
 	if !h.snapshotInjected {
 		return h.injectSnapshot()
@@ -219,12 +173,8 @@ func (h *Hook) injectSnapshot() (hooks.PrePromptOut, error) {
 			prepend = append(prepend, *msg)
 		}
 		h.snapshotEntryNames = names
-		// Active-memory first slice: entries whose taglines just landed
-		// in the prompt count as effectively used. The injected byte
-		// stream carries no timestamps, so touching after buildMIndex
-		// cannot change this (or any later) turn's injected bytes —
-		// prefix cache is unaffected. Best-effort: a failed touch
-		// degrades to one session of normal decay for these entries.
+		// Touching after buildMIndex cannot change injected bytes (they carry
+		// no timestamps), so the prefix cache is unaffected.
 		if len(names) > 0 {
 			now := time.Now().UTC()
 			if h.Now != nil {
@@ -242,16 +192,8 @@ func (h *Hook) injectSnapshot() (hooks.PrePromptOut, error) {
 	return hooks.PrePromptOut{Prepend: prepend}, nil
 }
 
-// buildDelta returns a <context type="memory.delta"> message listing
-// entries added since the session-start snapshot. Returns nil when
-// there are no new non-stale entries.
-//
-// The delta is appended at the end of the conversation (before the
-// current user message) — it does not modify the prefix bytes, so the
-// prefix cache is unaffected.
-//
-// Entries are sorted by name for byte stability across calls with the
-// same set of additions.
+// The delta is appended, never editing the prefix; entries are sorted by name
+// for byte stability.
 func (h *Hook) buildDelta() *deepseek.Message {
 	if h.snapshotEntryNames == nil {
 		return nil
@@ -289,25 +231,8 @@ func (h *Hook) buildDelta() *deepseek.Message {
 	}
 }
 
-// buildMIndex builds the M-index <context> block with tag-grouped layout
-// and token-budget truncation. When the index exceeds maxMIndexTokens,
-// low-score entries are dropped first.
-// Returns nil when there are no non-stale entries.
-//
-// Grouping: entries are grouped by their first tag value. Untagged entries
-// go under a "general" section. Groups are sorted alphabetically with
-// "general" last. Within each group, entries are sorted by name.
-//
-// Byte-stability (fast path — under budget): given identical L+M disk state
-// + same env, the output is byte-identical across prompts — sort order is
-// deterministic (alphabetical by name) and estimateTokens is pure.
-//
-// Byte-stability (slow path — over budget): the truncation sort uses a
-// TIME-INDEPENDENT key (pinned desc → recall_count desc → name asc) so
-// the byte output changes ONLY when entry metadata changes (add/remove/
-// recall/touch/GC), NOT on every prompt. This is a deliberate trade —
-// prefix-cache stability outweighs the marginal ranking improvement from
-// time-dependent Score().
+// Output must be byte-identical for identical disk state: over budget,
+// truncation sorts on a time-independent key, not Score().
 func (h *Hook) buildMIndex() (*deepseek.Message, map[string]struct{}) {
 	// Collect non-stale entries with tags.
 	all := h.Project.Entries()
@@ -338,13 +263,6 @@ func (h *Hook) buildMIndex() (*deepseek.Message, map[string]struct{}) {
 		}, names
 	}
 
-	// Over budget — rebuild with time-independent sort key.
-	// Sort order: pinned desc → recall_count desc → name asc.
-	// This keeps the byte output stable across prompts (see byte-stability
-	// doc on buildMIndex). The order correlates well with Score() —
-	// pinned entries always win, then frequently-recalled entries, then
-	// alphabetical — without depending on time.Now().
-
 	// Sort by static key: pinned desc → recall_count desc → name asc.
 	// This is TIME-INDEPENDENT so the byte output is stable across prompts
 	// (see byte-stability doc on buildMIndex).
@@ -353,7 +271,6 @@ func (h *Hook) buildMIndex() (*deepseek.Message, map[string]struct{}) {
 		if entries[i].pinned != entries[j].pinned {
 			return entries[i].pinned
 		}
-		// Then by recall count descending.
 		if entries[i].recallCount != entries[j].recallCount {
 			return entries[i].recallCount > entries[j].recallCount
 		}
@@ -400,12 +317,6 @@ func (h *Hook) buildMIndex() (*deepseek.Message, map[string]struct{}) {
 	}, names
 }
 
-// buildGroupedIndexString renders entries grouped by their first tag.
-// Entries are placed in exactly one group — the first element of their
-// Tags slice determines the group. Multi-tag entries appear only under
-// their primary (first) tag to avoid consuming budget on duplicates.
-// Untagged entries go under "### general". Groups are alphabetically
-// sorted; within each group entries are sorted by name.
 func buildGroupedIndexString(entries []entryInfo) string {
 	type namedEntry struct {
 		name        string
@@ -425,7 +336,6 @@ func buildGroupedIndexString(entries []entryInfo) string {
 		}
 	}
 
-	// Collect and sort tag names.
 	tagNames := make([]string, 0, len(groups))
 	for tag := range groups {
 		tagNames = append(tagNames, tag)
@@ -469,10 +379,6 @@ func buildGroupedIndexString(entries []entryInfo) string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
-// nameSetFrom extracts the name set from a slice of entryInfo. Used by
-// buildMIndex to return the set of entries actually included in the
-// snapshot (which may be fewer than Project.Entries() when the token
-// budget forces truncation).
 func nameSetFrom(entries []entryInfo) map[string]struct{} {
 	out := make(map[string]struct{}, len(entries))
 	for _, e := range entries {
@@ -481,19 +387,8 @@ func nameSetFrom(entries []entryInfo) map[string]struct{} {
 	return out
 }
 
-// OnSessionStart runs a GC pass once per session. Stale flips happen
-// before the first Prompt sees the M index, so the very first user
-// turn benefits from up-to-date filtering. Failure here is intentionally
-// swallowed — a failed GC degrades the index (might show stale entries
-// or omit recently-recalled ones for one session) but should not block
-// the user from talking to the model.
-//
-// Also fires M5.8 auto-dream cadence check: if $SEEK_AUTO_DREAM is on
-// and the cadence (every N sessions / K days) has tripped, launches a
-// background dream pass. SessionStart MUST NOT block — the user's
-// first Prompt is moments away — so the dream runs in a goroutine,
-// writes its L-pending update if successful, and is otherwise
-// fire-and-forget.
+// SessionStart must not block, so auto-dream runs in a goroutine; a GC failure
+// is swallowed.
 func (h *Hook) OnSessionStart(ctx context.Context, _ hooks.SessionStartEvent) {
 	// Reset snapshot state so the first OnPrePrompt call rebuilds the
 	// snapshot from fresh GC'd data. This handles both fresh sessions
@@ -511,10 +406,6 @@ func (h *Hook) OnSessionStart(ctx context.Context, _ hooks.SessionStartEvent) {
 	h.maybeAutoDream(ctx, now)
 }
 
-// maybeAutoDream checks cadence and, if due, spawns the dream
-// goroutine. Cadence state (SessionsSinceDream++) is incremented
-// every SessionStart regardless of whether dream actually fires —
-// that's how the next session's check knows where we stand.
 func (h *Hook) maybeAutoDream(ctx context.Context, now time.Time) {
 	if !autoDreamEnabled() {
 		return
@@ -534,10 +425,8 @@ func (h *Hook) maybeAutoDream(ctx context.Context, now time.Time) {
 		return
 	}
 
-	// Reset the counter NOW (before spawning the goroutine) so a
-	// crash mid-dream doesn't re-trigger on every subsequent start.
-	// The dream's actual completion bumps LastDreamAt — partial work
-	// loses its candidate write but doesn't loop.
+	// Reset before spawning so a crash mid-dream doesn't re-trigger on every
+	// start.
 	state.SessionsSinceDream = 0
 	state.LastDreamAt = now
 	_ = state.Save()
@@ -551,11 +440,6 @@ func (h *Hook) maybeAutoDream(ctx context.Context, now time.Time) {
 	}()
 }
 
-// runAutoDream gathers cross-project + recent-session input, runs the
-// reasoner, and appends any candidates to Soul.Pending. Errors silently
-// swallowed — auto-dream is best-effort enhancement.
-// Skips the reasoner call entirely when there are <2 projects with
-// entries, since the N≥2 filter would reject everything anyway.
 func (h *Hook) runAutoDream(ctx context.Context) {
 	projects, err := ListProjects()
 	if err != nil || len(projects) < 2 {
@@ -629,12 +513,6 @@ func readObserveStats(dir string) *observeStats {
 	return &s
 }
 
-// ObserveEnqueue returns the function that the memory_observe tool calls to
-// start the async filter. It handles per-name dedup, session cap, and
-// launches the background goroutine. The returned function is non-blocking
-// (the goroutine does all the work).
-//
-// Called by memory_observe.Execute after argument validation.
 func (h *Hook) ObserveEnqueue() func(context.Context, Entry) {
 	if h.Project == nil || h.Distiller == nil {
 		return nil
@@ -660,17 +538,14 @@ func (h *Hook) ObserveEnqueue() func(context.Context, Entry) {
 			return
 		}
 
-		// Launch filter goroutine. Copy entry (and ctx) into the closure
-		// — the outer parameter stack slot is reused on the next enqueue
-		// call while this goroutine may still be running after the
-		// non-blocking ResultChan send (race found by go test -race).
+		// Pass entry and ctx as arguments: the outer slot is reused by the
+		// next enqueue while this goroutine may still run (race found by go
+		// test -race).
 		go func(ctx context.Context, entry Entry) {
 			defer h.observeLocks.unlock(entry.Name)
 
-			// Non-blocking send: if the TUI has exited and nobody is
-			// reading ResultChan, we drop the notification rather than
-			// blocking the goroutine indefinitely. The channel send is
-			// fire-and-forget — the goroutine must not stall on it.
+			// Non-blocking send: if the TUI has exited, drop the notification
+			// rather than stall the goroutine.
 			send := func(r ObserveResult) {
 				if h.ResultChan == nil {
 					return
@@ -746,10 +621,6 @@ func (h *Hook) OnPostToolUse(_ context.Context, ev hooks.PostToolUseEvent) {
 	// Future: increment telemetry counter, log call stats.
 }
 
-// wrapContext renders a single <context source="X">...</context> block.
-// Trailing newline before the closing tag keeps the rendered markdown
-// readable when the model echoes it back; the opening tag is on its
-// own line for the same reason.
 func wrapContext(source, body string) string {
 	return fmt.Sprintf("<context source=%q>\n%s\n</context>", source, body)
 }

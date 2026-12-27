@@ -1,21 +1,5 @@
 package main
 
-// W5 card c_n37tnr, child-half acceptance for the `seek -p --json
-// --approval-stdin` relay (cmd/seek/approval_stdin.go). The plane-side
-// tests (internal/controlplane) prove the pipe and the routing; these
-// pin the child's own promises:
-//
-//	① askFn emits one approval_request jsonLine and blocks until the
-//	   matching approval_decision line arrives on its reader;
-//	② "a" grants the per-Kind session allowlist (SetAlwaysAllow) and
-//	   allows; "y" allows once; "n" denies;
-//	③ a decision for another req_id is ignored (not mismatched);
-//	④ junk / non-decision lines are skipped, and stdin EOF denies
-//	   (today's print-mode default — an unattended run must not hang);
-//	⑤ ctx cancellation withdraws the card (approval_cancel) and denies;
-//	⑥ a request still pending when the run ends is withdrawn by
-//	   CancelPending, exactly once.
-
 import (
 	"bytes"
 	"context"
@@ -137,7 +121,7 @@ func TestApprovalRelay_AlwaysGrants(t *testing.T) {
 
 // TestApprovalRelay_AlwaysDenies: "d" denies AND hands the ACTION's
 // kind to the session deny list (SetAlwaysDeny in production) — never
-// to the allow list (c_x56oce).
+// to the allow list.
 func TestApprovalRelay_AlwaysDenies(t *testing.T) {
 	var granted, denied []permission.Kind
 	r, sink := newRelayForTest("", &granted)

@@ -53,7 +53,6 @@ func TestSeatbelt_ConfinesWrites(t *testing.T) {
 
 	opt := Options{WritableDirs: []string{allowed}}
 
-	// Allowed write succeeds.
 	cmd := Wrap(context.Background(), opt, "sh", "-c", "echo ok > "+filepath.Join(allowed, "f"))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("write to allowed dir should succeed: %v\n%s", err, out)
@@ -62,7 +61,6 @@ func TestSeatbelt_ConfinesWrites(t *testing.T) {
 		t.Fatalf("allowed file not created: %v", err)
 	}
 
-	// Write outside the writable set is denied by the sandbox.
 	cmd2 := Wrap(context.Background(), opt, "sh", "-c", "echo no > "+filepath.Join(denied, "f"))
 	if err := cmd2.Run(); err == nil {
 		t.Fatal("write outside writable dirs should be denied by the sandbox")

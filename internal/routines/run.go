@@ -11,19 +11,8 @@ import (
 	"time"
 )
 
-// NewRunID returns a fresh run ID in the canonical seek shape:
-// `YYYYMMDD-HHMMSS-<16 hex>`. Same scheme and width as
-// session.generateID / subagent.newSubSid (all three widened from
-// 6-hex to 16-hex suffixes together); independent ID spaces but
-// identical format so visual inspection of paths immediately tells
-// the reader what kind of artifact they're looking at. 8 random
-// bytes (64 bits): the old 6-hex suffix (24 bits) birthday-collided
-// in CI when the uniqueness test drew 500 ids within one second —
-// thin entropy is a production risk too (runs starting in the same
-// second), not just a test flake.
-//
-// On entropy exhaustion falls back to nanosecond-precision hex
-// so IDs never collide from a zero-valued random buffer.
+// 64-bit suffix because 24 bits birthday-collided; falls back to nanoseconds
+// on entropy exhaustion.
 func NewRunID(now time.Time) string {
 	var rnd [8]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
@@ -36,27 +25,8 @@ func NewRunID(now time.Time) string {
 		hex.EncodeToString(rnd[:]))
 }
 
-// RunRecorder writes the JSONL stream for one cron run:
-//
-//	line 1   : header (job name + command + start time + ...)
-//	lines 2..: events — stdout / stderr chunks + the single
-//	           terminal event (completed / failed / killed)
-//
-// All writes go through a single mu-guarded encoder so concurrent
-// stdout + stderr streamer goroutines can't interleave bytes
-// mid-line. JSONL's line-terminated format guarantees
-// per-event integrity AS LONG AS each event is written via one
-// Encode call — which is what we do.
-//
-// Lifecycle:
-//
-//	rr, err := NewRecorder(runID, jobName, ...)
-//	defer rr.Close()
-//	rr.WriteStdout(data) / WriteStderr(data) — from streamers
-//	rr.WriteTerminal(...)                    — exactly once at end
-//
-// Close is idempotent and safe to defer alongside an early
-// return from setup failure.
+// The mutex and one Encode call per event keep concurrent stdout/stderr lines
+// from interleaving. Close is idempotent.
 type RunRecorder struct {
 	mu  sync.Mutex
 	f   *os.File
@@ -88,13 +58,6 @@ type runEventRecord struct {
 	Reason     string    `json:"reason,omitempty"`
 }
 
-// NewRecorder creates the run file under runsDir and writes the
-// header line. ProjectRoot / Yolo / Command go into the header
-// verbatim so post-run analysis (jq grep / TUI render) can
-// reconstruct exactly what subprocess was spawned.
-//
-// runsDir is created lazily (MkdirAll) — first run on a fresh
-// install hits this path.
 func NewRecorder(runsDir, runID, jobName, projectRoot string, command []string, yolo bool, startedAt time.Time) (*RunRecorder, error) {
 	if runID == "" {
 		return nil, fmt.Errorf("routines: NewRecorder: empty run id")
@@ -130,11 +93,7 @@ func NewRecorder(runsDir, runID, jobName, projectRoot string, command []string, 
 	return rr, nil
 }
 
-// WriteStdout records one chunk of subprocess stdout. data may
-// be of any size; one Encode call = one JSONL line. Streamer
-// goroutines call this without external sync — the mu inside
-// RunRecorder serialises writes between stdout + stderr +
-// terminal events.
+// Safe to call concurrently.
 func (r *RunRecorder) WriteStdout(data string) error {
 	return r.writeEvent("stdout", runEventRecord{Data: data})
 }
@@ -145,11 +104,7 @@ func (r *RunRecorder) WriteStderr(data string) error {
 	return r.writeEvent("stderr", runEventRecord{Data: data})
 }
 
-// WriteCompleted records the successful terminal event.
-// exitCode SHOULD be 0; summary is a short head-of-stdout
-// preview for /agents-style table rendering. Call exactly once
-// per run; callers should not also call WriteFailed or
-// WriteKilled.
+// Call exactly one terminal method (Completed, Failed or Killed) per run.
 func (r *RunRecorder) WriteCompleted(exitCode int, dur time.Duration, summary string) error {
 	return r.writeEvent("completed", runEventRecord{
 		ExitCode:   exitCode,
@@ -158,11 +113,6 @@ func (r *RunRecorder) WriteCompleted(exitCode int, dur time.Duration, summary st
 	})
 }
 
-// WriteFailed records a failure terminal event. exitCode
-// reflects whatever the subprocess returned (non-zero) OR a
-// synthetic value if the failure was at the start path (e.g.
-// fork failed). errMsg should include enough context to debug
-// without re-running.
 func (r *RunRecorder) WriteFailed(exitCode int, dur time.Duration, errMsg string) error {
 	return r.writeEvent("failed", runEventRecord{
 		ExitCode:   exitCode,

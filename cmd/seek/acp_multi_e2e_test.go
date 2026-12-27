@@ -1,30 +1,5 @@
 package main
 
-// ACP·P1-2 (card c_5flg7r, backlog ③) end-to-end: TWO sessions crossing
-// on ONE `seek acp` stdio connection, against a fake OpenAI-compatible
-// backend that scripts by conversation STATE (the body it is sent), not
-// request count — so the two interleaved sessions are indistinguishable
-// to it and every assertion lands on what seek actually did per session.
-//
-// The story (acceptance ①② on the real wire):
-//
-//	new A (dirA) + new B (dirB)      → distinct durable ids, one process
-//	prompt A ∥ prompt B (in flight)  → turns serialise on the turn gate;
-//	  each session's bash pwd prints ITS directory (cwd axis), each
-//	  final answer summarises ITS OWN user messages (history axis)
-//	set_mode plan on A only          → A's write denied, B's write lands
-//	                                  (workflow axis, plan-vs-default)
-//	prompt A again                   → A's history continues across the
-//	  B turns: "seen=3" with no beta content (history survives switches)
-//
-// The lane axis has its real-binary half in the existing single-session
-// switch tests; the in-process FourAxes test covers the cross-session
-// restore. SEEK_ACP_YOLO=1 keeps bash/write off the approval lane —
-// plan's denial is workflow-level and fires under any pref.
-//
-// Sandbox-only: httptest backend + temp SEEK_HOME/HOME, no keys, no
-// network.
-
 import (
 	"encoding/json"
 	"fmt"
@@ -40,24 +15,13 @@ import (
 	"time"
 )
 
-// multiSessionBackend scripts the LLM from the conversation's own shape:
-//
-//	last message is a tool result → wrap up, answering with a summary of
-//	  the user messages this conversation carries ("seen=<n>:<last>")
-//	  — the history assertion rides this
-//	last user message says "write attempt" → ONE write tool call
-//	  (relative marker.txt — the cwd assertion rides where it lands /
-//	  is denied)
-//	otherwise (fresh turn) → ONE bash pwd tool call — the cwd assertion
-//	  rides its rawOutput
 type multiSessionBackend struct {
 	srv *httptest.Server
 }
 
-// printCwd prints the working directory in the OS's native form. The
-// bash tool runs cmd.exe on Windows, where `pwd` is only whatever
-// pwd.exe is on PATH (Git's MSYS one prints /tmp/…), while the builtin
-// `cd` prints C:\….
+// The bash tool runs cmd.exe on Windows, where `pwd` is only whatever pwd.exe
+// is on PATH (Git's MSYS one prints /tmp/…), while the builtin `cd` prints
+// C:\….
 var printCwd = func() string {
 	if runtime.GOOS == "windows" {
 		return "cd"
@@ -218,7 +182,6 @@ func (l *frameLog) sessionUpdateContaining(t *testing.T, sid, marker string, con
 	})
 }
 
-// awaitPromptResponse waits for the session/prompt response with the id.
 func (l *frameLog) awaitPromptResponse(t *testing.T, id string) {
 	t.Helper()
 	m := l.wait(t, "session/prompt response id="+id, 120*time.Second, func(m map[string]json.RawMessage) bool {
@@ -278,11 +241,8 @@ func TestACPMultiSessionE2E_TwoSessionsCrossing(t *testing.T) {
 		}
 	}
 
-	// Take over the frame stream: everything the child emits lands in
-	// the log (waitWhere drops frames — not acceptable with two
-	// sessions crossing). The drain goroutine ends when the cleanup
-	// closes the child; nothing waits on it (a failure-path defer that
-	// blocked on the drain would deadlock before cleanup could run).
+	// Take over the frame stream: everything the child emits lands in the log
+	// (waitWhere drops frames — not acceptable with two sessions crossing).
 	log := &frameLog{}
 	go func() {
 		for m := range c.frames {

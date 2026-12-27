@@ -14,10 +14,8 @@ var _ agenthook.Hooks = (*Registry)(nil)
 
 // Registry is a typed dispatcher for hook implementations.
 //
-// Decorator slots (prePrompt, preToolUse) preserve registration order:
-// later hooks see earlier outputs. Observer slots dispatch in registration
-// order too, but by design observers cannot influence each other, so the
-// order is not a semantic contract.
+// Decorator slots (prePrompt, preToolUse) preserve registration order: later
+// hooks see earlier outputs.
 type Registry struct {
 	prePrompt     []PrePromptHook
 	preToolUse    []PreToolUseHook
@@ -107,21 +105,9 @@ func (r *Registry) Register(h any) {
 	}
 }
 
-// CloneWithout returns a snapshot of the registry: every slot's hook
-// list is copied, minus any entry identical to exclude (pointer
-// identity). Later Register calls on the receiver do not affect the
-// clone and vice versa. exclude may be nil — then this is a plain
-// snapshot (CloneWithout(nil)).
-//
-// Use case: scoped dispatch. internal/subagent children share the
-// parent's hook surface (pre_tool deny, post_tool audit, …) but must
-// NOT see hooks whose semantics are parent-session-bound — e.g. the
-// background-completion Notifier (feature-orchestration PRD §4.1 D2):
-// a child Prompt runs ApplyPrePrompt too, and an unscoped Notifier
-// would DRAIN the parent's pending background notices into the wrong
-// transcript. cmd/seek hands buildSubagentRunner a
-// hooksReg.CloneWithout(notifier) closure so children get everything
-// except the parent-only drain point.
+// CloneWithout snapshots the registry minus exclude (pointer identity; may be
+// nil). Subagents exclude the background Notifier, which would drain the
+// parent's notices into their transcript.
 func (r *Registry) CloneWithout(exclude any) *Registry {
 	if r == nil {
 		return nil
@@ -218,17 +204,12 @@ func (r *Registry) Stack() Stack {
 	return s
 }
 
-// ---- Decorator dispatch ----
-
-// ApplyPrePrompt runs all PrePromptHooks in order. Each sees the working
-// state produced by the previous one: UserText threads forward, Prepend
-// accumulates. An error from any hook aborts the chain and bubbles up to
-// the agent (which surfaces it as an ErrorEvent).
+// ApplyPrePrompt runs all PrePromptHooks in order. An error from any hook
+// aborts the chain and bubbles up to the agent (which surfaces it as an
+// ErrorEvent).
 //
-// Empty UserText from a hook means "no change" — the working value
-// carries over unmodified. The returned PrePromptOut.UserText is always
-// the effective text the caller should append (never empty unless the
-// original input was empty and no hook changed it).
+// Empty UserText from a hook means "no change" — the working value carries
+// over unmodified.
 func (r *Registry) ApplyPrePrompt(ctx context.Context, in PrePromptIn) (PrePromptOut, error) {
 	if r == nil || len(r.prePrompt) == 0 {
 		return PrePromptOut{UserText: in.UserText}, nil
@@ -250,15 +231,13 @@ func (r *Registry) ApplyPrePrompt(ctx context.Context, in PrePromptIn) (PrePromp
 	return PrePromptOut{UserText: working.UserText, Prepend: prepend}, nil
 }
 
-// ApplyPreToolUse runs all PreToolUseHooks in order. The first hook to
-// return Deny short-circuits — later hooks are not consulted. Args
-// rewrites from earlier hooks are visible to later hooks (so a redactor
-// chain works as expected).
+// ApplyPreToolUse runs all PreToolUseHooks in order. The first hook to return
+// Deny short-circuits — later hooks are not consulted.
 //
 // Returned Out.Deny non-empty: the agent should NOT invoke the tool, and
-// should feed Deny back to the LLM as the tool result.
-// Returned Out.Args non-nil: replaces the args the agent passes to the
-// tool. nil means "use the original".
+// should feed Deny back to the LLM as the tool result. Returned Out.Args
+// non-nil: replaces the args the agent passes to the tool. nil means "use the
+// original".
 func (r *Registry) ApplyPreToolUse(ctx context.Context, in PreToolUseIn) (PreToolUseOut, error) {
 	if r == nil || len(r.preToolUse) == 0 {
 		return PreToolUseOut{}, nil
@@ -280,8 +259,6 @@ func (r *Registry) ApplyPreToolUse(ctx context.Context, in PreToolUseIn) (PreToo
 	}
 	return PreToolUseOut{Args: lastArgs}, nil
 }
-
-// ---- Observer dispatch ----
 
 func (r *Registry) NotifyPreTurn(ctx context.Context, ev PreTurnEvent) {
 	if r == nil {

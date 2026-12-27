@@ -1,26 +1,5 @@
 package deepseek_test
 
-// Real-API acceptance for card F4 (feature-deepseek-app-api §3.3):
-// upload → reference → the model answers from the document; the same
-// history keeps working after a session round-trip (resume); and the
-// file_id's participation in the prefix cache is MEASURED rather than
-// assumed (open question ② in the PRD; the reading lands in
-// docs/pitfalls.md either way).
-//
-// Gated exactly like the ASR smoke and pkg/agent's cache e2e: skipped
-// unless DEEPSEEK_API_KEY is set and not under -short, so CI and
-// `go test ./...` stay hermetic and free.
-//
-//	DEEPSEEK_API_KEY=... in .env (gitignored), then
-//	set -a && . ./.env && set +a
-//	go test ./pkg/deepseek/ -run TestFiles_RealAPI -v
-//
-// Expected spend: two 2-page parses (≈¥0.003 each: the explicit upload
-// and the send-path lazy upload) plus five short chat calls (well under
-// ¥0.05 at list price). A parse gap adds one fresh upload + one short
-// chat — askLaunchCode allows exactly one re-upload, and only when the
-// fresh parse is materially fuller.
-
 import (
 	"context"
 	"encoding/json"
@@ -35,10 +14,8 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// smokeSystemPrompt is deliberately long: DeepSeek's prefix cache
-// operates on 64-token blocks, and a two-word system prompt could leave
-// the shareable prefix below one block — a legitimate zero-hit reading
-// that would look like "file_id breaks caching".
+// Long on purpose: DeepSeek's cache works on 64-token blocks, and a short
+// prompt could legitimately report zero hits.
 const smokeSystemPrompt = "You are a terse assistant used in an automated document-input test. " +
 	"Answer strictly from the attached document. Never invent a value the document does not " +
 	"state. When a question has a short factual answer, reply with that answer verbatim and " +
@@ -47,12 +24,8 @@ const smokeSystemPrompt = "You are a terse assistant used in an automated docume
 	"Do not apologise. Do not restate the question. Do not explain how you found the answer. " +
 	"Do not mention that a document was attached. Stay in the language of the question."
 
-// smokePDF builds a two-page, densely-texted PDF: enough unique body
-// text that the parsed document dominates the prompt (the cache
-// reading is only meaningful when the document's tokens outweigh the
-// fixed system prefix), with two facts a reader can only get from the
-// page. Hand-built so the test needs no fixture file and no external
-// tool — xref offsets are computed, not guessed.
+// The text is dense so the document outweighs the system prefix in the cache
+// reading; xref offsets are computed.
 func smokePDF() []byte {
 	var sb strings.Builder
 	sb.WriteString("%PDF-1.4\n")
@@ -67,11 +40,8 @@ func smokePDF() []byte {
 	}
 	page1 = append(page1, fillerLines("Section one covers the mission profile, its constraints, and the roles of the launch crew.")...)
 
-	// Section two is bulk plus a fact the assertions deliberately do NOT
-	// lean on: on 2026-11-18 one run's parse exposed only page one (a
-	// page-2-only fact came back NOT IN DOCUMENT while prompt_tokens
-	// halved), so the smoke asserts page-1 facts only — see
-	// docs/pitfalls.md "同一份 PDF 的解析结果并不总是完整的".
+	// Assert page-1 facts only: a parse sometimes exposes just page one
+	// (docs/pitfalls.md "同一份 PDF 的解析结果并不总是完整的").
 	page2 := []string{
 		"ZEPHYR-42 FIELD MANUAL - SECTION TWO: CONTINGENCIES",
 		"",
@@ -162,10 +132,6 @@ func truncate(s string, n int) string {
 // only answer by reading the parsed document.
 const launchCode = "KESTREL-7781"
 
-// launchAsk is one attempt at the "read the launch code out of the
-// document" question: the lazily-uploaded part it sent, the question
-// message that carried it, the reply and usage it reported, and the
-// assistant message history will replay.
 type launchAsk struct {
 	part  deepseek.FilePart
 	q     deepseek.Message
@@ -187,16 +153,8 @@ func readings(attempts []launchAsk) string {
 	return strings.Join(parts, "; ")
 }
 
-// askLaunchCode runs ask (a fresh lazy upload + the launch-code
-// question) and tolerates ONLY the known parse-completeness gap: the
-// first upload's parsed document came back short, so the model answered
-// without the code. One fresh re-upload is then allowed, and it counts
-// only if (a) its prompt is materially heavier — evidence the document
-// really got fuller — and (b) its reply carries the code. Anything else
-// is a hard failure: a same-weight miss is not the parse gap (a real
-// reference failure, or a model flake), and a fuller prompt that still
-// misses is a real failure. The attempts made are returned either way
-// so the caller can log their readings.
+// Tolerates only the known incomplete-parse gap: one re-upload, counted only
+// if its prompt is materially heavier and the reply carries the code.
 func askLaunchCode(ask func() (launchAsk, error)) (launchAsk, []launchAsk, error) {
 	first, err := ask()
 	if err != nil {
@@ -226,27 +184,10 @@ func askLaunchCode(ask func() (launchAsk, error)) (launchAsk, []launchAsk, error
 	return next, attempts, nil
 }
 
-// promptGotFuller reports whether a fresh lazy upload's prompt is
-// materially heavier than the failed attempt's — the parse-gap signature
-// (live 2026-12-20: 1031 → 1941 tokens, +88%, half the document missing;
-// 2026-11-18: 1079 → 1941). A quarter more is well clear of tokenizer
-// noise and still catches a half-document gap; an unchanged weight means
-// the document was already there and the miss is something else.
 func promptGotFuller(prev, next int) bool {
 	return prev > 0 && next >= prev+prev/4
 }
 
-// TestFiles_RealAPI_UploadReferenceResumeCache is the card's real-API
-// acceptance, in four phases:
-//
-//  1. upload → the id, page count (billing basis) and expiry are real;
-//  2. reference → the model answers a fact that exists ONLY in the
-//     parsed document (proves the parse, not just the id);
-//  3. resume → the same history survives a JSON round-trip (what the
-//     session JSONL does) and keeps referencing the document;
-//  4. prefix cache → a second request whose prefix is request #1's
-//     bytes reports prompt_cache_hit_tokens covering the document too,
-//     measured against a no-document control arm.
 func TestFiles_RealAPI_UploadReferenceResumeCache(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real-API test; skipped under -short")
@@ -260,7 +201,6 @@ func TestFiles_RealAPI_UploadReferenceResumeCache(t *testing.T) {
 
 	c := deepseek.New(deepseek.WithAPIKey(key))
 
-	// ---- 1. upload (the parse) ----
 	pdf := smokePDF()
 	fo, err := c.UploadFile(ctx, &deepseek.FileUploadRequest{
 		Filename: "seek-f4-smoke.pdf",
@@ -277,24 +217,14 @@ func TestFiles_RealAPI_UploadReferenceResumeCache(t *testing.T) {
 		fo.ID, fo.PageCount, fo.Bytes, fo.ExpiresAt,
 		pricing.FormatCost(pricing.ParseCost(fo.PageCount)))
 	if fo.PageCount < 1 || fo.ExpiresAt == 0 {
-		// Live finding 2026-11-18: POST /files returns NEITHER
-		// page_count NOR expires_at (both documented, neither
-		// delivered — checked with both recognition purposes, see
-		// docs/pitfalls.md). Not fatal here: the id is what matters,
-		// and 0-expiry means "no expiry advertised" → no proactive
-		// re-upload. The F3 parse-fee consequence is recorded too.
+		// The live API returns neither page_count nor expires_at
+		// (docs/pitfalls.md), so their absence is not fatal.
 		t.Logf("NOTE: upload response omitted page_count/expires_at (live API, documented-only fields) — " +
 			"F3's per-page parse fee records $0 and F4's expiry heal stays dormant until they ship")
 	}
 
-	// ---- 1b. the F4 send path itself: an asset-only part (submit-time
-	// upload failed, say) is lazily uploaded by ResolveFiles against the
-	// REAL client — this is the station every agent turn goes through,
-	// not a hand-built part. Costs one more parse (≈¥0.003).
-	//
-	// Each attempt builds its OWN resolver: the resolver caches one upload
-	// per (asset, purpose), so reusing it would replay the same file_id —
-	// the opposite of the fresh parse a parse-gap retry needs.
+	// Each attempt builds its own resolver: a reused one caches the file_id
+	// and never gets a fresh parse.
 	sys := deepseek.Message{Role: deepseek.RoleSystem, Content: smokeSystemPrompt}
 	lazyUpload := func() (deepseek.FilePart, error) {
 		resolver := deepseek.NewFileResolver(func(string) ([]byte, error) { return pdf, nil }, c)
@@ -309,11 +239,6 @@ func TestFiles_RealAPI_UploadReferenceResumeCache(t *testing.T) {
 		return resolved[0].Files[0], nil
 	}
 
-	// ---- 2. reference: the answer exists only in the document ----
-	// askLaunchCode absorbs ONLY the known parse-completeness gap (the
-	// fresh upload's document weighs ~half, docs/pitfalls "同一份 PDF 的
-	// 两次上传"): a miss at a short prompt is re-asked once the fresh
-	// upload's prompt is materially heavier. See askLaunchCode.
 	cur, attempts, err := askLaunchCode(func() (launchAsk, error) {
 		part, err := lazyUpload()
 		if err != nil {
@@ -378,12 +303,8 @@ func TestFiles_RealAPI_UploadReferenceResumeCache(t *testing.T) {
 		t.Fatalf("reply %q does not carry the document's backup band", reply2)
 	}
 
-	// ---- 4b. control arm: same two-call shape, no document ----
-	// Padded to a few hundred tokens on purpose: DeepSeek's cache works
-	// in 64-token blocks and a two-sentence prompt is too short to be
-	// cacheable at all — it produced hit=0 on 2026-11-18, which says
-	// nothing about file_id. Same system prompt as the file arm, so the
-	// two arms' shared prefix behaves identically.
+	// Padded on purpose: a prompt under DeepSeek's 64-token cache blocks
+	// reports hit=0 regardless of file_id.
 	var ctrlText strings.Builder
 	ctrlText.WriteString("下面是一段用于测试的固定说明，请只回答最后的问题。\n")
 	for i := 0; i < 30; i++ {
@@ -414,8 +335,6 @@ func TestFiles_RealAPI_UploadReferenceResumeCache(t *testing.T) {
 	ctrl1.log(t)
 	ctrl2.log(t)
 
-	// The document's token weight is the file arm's prompt advantage
-	// over the control at call #1 (same system prompt, same shape).
 	docTokens := cur.usage.PromptTokens - ctrl1.usage.PromptTokens
 	t.Logf("document token weight ≈ %d (file arm %d vs control %d)",
 		docTokens, cur.usage.PromptTokens, ctrl1.usage.PromptTokens)

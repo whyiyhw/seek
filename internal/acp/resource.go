@@ -1,18 +1,8 @@
 package acp
 
-// Resource content blocks in session/prompt (card c_u2urne).
-//
-// The ACP spec makes text + resource_link the baseline every agent MUST
-// accept (PromptCapabilities: "Baseline agent functionality requires
-// support for ContentBlock::Text and ContentBlock::ResourceLink"); an
-// embedded `resource` needs the embeddedContext capability, which seek
-// declares. Editors send @-mentioned files / selections as one of the
-// two: a link when the agent lacks embeddedContext, the contents when it
-// has it. Both used to be dropped silently.
-//
-// Rendering is deterministic (same blocks + cwd ⇒ same bytes) because it
-// becomes the new user message's content — the prefix cache keys on it
-// from the next turn on. Nothing here touches history.
+// Resource blocks in session/prompt. The ACP spec requires every agent to
+// accept text and resource_link. Rendering must be deterministic: it becomes
+// user message content that the prefix cache keys on.
 
 import (
 	"fmt"
@@ -26,10 +16,6 @@ import (
 )
 
 const (
-	// maxEmbeddedResourceBytes caps one inlined text resource: the read
-	// tool's whole-file threshold (internal/tools/read
-	// defaultWholeReadBytes, 32 KiB) — the same size seek hands the model
-	// in one read call without paging.
 	maxEmbeddedResourceBytes = 32 * 1024
 	// maxEmbeddedTotalBytes caps all inlined resources of ONE prompt, so
 	// a dozen @-mentions (or a directory mention) cannot explode the
@@ -76,12 +62,9 @@ func parseFileURI(uri, cwd string) (fileTarget, bool) {
 	return t, true
 }
 
-// fileURIPath is the slash-form OS path a file URI names on goos. On
-// Windows the URI authority is part of the path: file:///C:/x and
-// file:///c%3A/x (VS Code) carry the drive in the path, file://C:/x puts
-// it in the host, and file://server/share/x is the UNC path
-// //server/share/x. Dropping the host would silently re-root the file
-// at the current drive (\share\x). Elsewhere the host is ignored.
+// fileURIPath returns the slash-form path of a file URI. On Windows the
+// authority is part of the path (drive or UNC server); dropping it re-roots
+// the file on the current drive.
 func fileURIPath(u *url.URL, goos string) string {
 	p := u.Path
 	if goos != "windows" {
@@ -117,12 +100,8 @@ func (t fileTarget) ref() string {
 	return s
 }
 
-// renderLink renders a resource_link as one reference line. The file is
-// NOT read: the model has `read`, and a link is a pointer, not content.
-//
-//	file inside cwd:  @src/main.go (lines 10-20)
-//	label ≠ basename: @src/main.go — Handler
-//	non-file URI:     [@label](uri)
+// renderLink renders a resource_link as one reference line; the file is not
+// read.
 func renderLink(c *ContentBlock, cwd string) string {
 	if c.URI == "" {
 		return fmt.Sprintf("[resource_link %q not forwarded: missing uri]", c.Name)

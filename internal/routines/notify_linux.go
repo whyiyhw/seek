@@ -11,14 +11,8 @@ import (
 	"time"
 )
 
-// DefaultNotifier on Linux shells out to notify-send (libnotify).
-// Most desktop environments (GNOME / KDE / Cinnamon / XFCE)
-// have it pre-installed; headless servers don't.
-//
-// Headless heuristic: $DISPLAY and $WAYLAND_DISPLAY both empty
-// → swap to a no-op silently. Avoids stderr spam every minute
-// on a cron-driven server. PRD §8 risk row "OS notification in
-// headless server has no meaning" calls this out directly.
+// With $DISPLAY and $WAYLAND_DISPLAY both empty it is a no-op, avoiding stderr
+// spam on headless servers.
 var DefaultNotifier Notifier = pickLinuxNotifier()
 
 func pickLinuxNotifier() Notifier {

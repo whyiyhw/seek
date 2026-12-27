@@ -12,7 +12,6 @@ func TestEstimateTokens_Empty(t *testing.T) {
 }
 
 func TestEstimateTokens_ASCII(t *testing.T) {
-	// ~4 chars per token for ASCII
 	n := estimateTokens("hello world") // 11 chars
 	if n < 2 || n > 3 {
 		t.Errorf("11 ASCII chars ≈ 2.75 tokens, got %d", n)
@@ -20,7 +19,6 @@ func TestEstimateTokens_ASCII(t *testing.T) {
 }
 
 func TestEstimateTokens_CJK(t *testing.T) {
-	// ~3 chars per token for CJK
 	n := estimateTokens("你好世界") // 4 CJK chars
 	if n < 1 || n > 2 {
 		t.Errorf("4 CJK chars ≈ 1.33 tokens, got %d", n)
@@ -69,7 +67,6 @@ func TestTruncateSoulStable_DropsTrailingBullets(t *testing.T) {
 
 	out := truncateSoulStable(input)
 
-	// Output should be shorter than input.
 	if len(out) >= len(input) {
 		t.Errorf("truncated output should be shorter than input (%d >= %d)", len(out), len(input))
 	}
@@ -79,7 +76,6 @@ func TestTruncateSoulStable_DropsTrailingBullets(t *testing.T) {
 		t.Errorf("output exceeds token budget: %d > %d", estimateTokens(out), maxSoulTokens+5)
 	}
 
-	// Output should end with a truncation notice.
 	if !strings.Contains(out, "truncated") {
 		t.Errorf("truncated output should contain notice, got:\n%s", out)
 	}

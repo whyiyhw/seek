@@ -18,21 +18,12 @@ type approvalRequestMsg struct {
 	req permission.ApprovalRequest
 }
 
-// askUserRequestMsg carries an LLM-driven choice picker. Same shape
-// as approvalRequestMsg but the reply is a structured Answer instead
-// of a bool, and the TUI surfaces a Space-toggle multi-select
-// picker (when MultiSelect=true) or a single-select picker (false).
 type askUserRequestMsg struct {
 	req askuser.Request
 }
 
-// askUserBatchRequestMsg (v2) carries a multi-question batch ask_user
-// request. The TUI renders the batch as a vertical stack: already-
-// answered questions dim out with their chosen label, the current
-// question shows the active picker, pending questions show as
-// placeholders. Reply (chan []Answer) fires once the user has
-// worked through all questions OR cancelled mid-batch (in which
-// case the remaining questions get Cancelled placeholders).
+// Reply fires once the user has answered all questions or cancelled mid-batch;
+// remaining questions get Cancelled placeholders.
 type askUserBatchRequestMsg struct {
 	req askuser.BatchRequest
 }
@@ -74,10 +65,7 @@ type bannerTickMsg struct{}
 type compactDoneMsg struct {
 	summary string
 	usage   deepseek.Usage
-	// trigger distinguishes who asked: "manual" (/compact) or "auto"
-	// (maybeAutoCompact). Carried through so the ui-trace row can say
-	// which one fired — the auto trigger's hit rate is exactly the
-	// number a context-budget tuning pass needs.
+	// "manual" (/compact) or "auto" (maybeAutoCompact).
 	trigger string
 	// elapsed is the wall-clock span of the summariser attempt (hook +
 	// LLM call), written to the ui-trace row's dur_ms. Zero when the
@@ -86,27 +74,17 @@ type compactDoneMsg struct {
 	err     error
 }
 
-// distillDoneMsg fires when /distill's reasoner pass returns. On
-// success, candidates is the list to review (possibly empty — the
-// reasoner can legitimately decide nothing is worth keeping). On error,
-// err is non-nil and the TUI prints the message to scrollback.
 type distillDoneMsg struct {
 	candidates []memory.Candidate
 	err        error
 }
 
-// versionCheckDoneMsg fires after the startup background upgrade probe.
-// NewerTag is empty when the running binary is up to date OR the check
-// silently failed (network down, GitHub rate-limit) — the TUI never
-// surfaces failures, only successful "you have an older version" hits.
+// NewerTag is empty when up to date or when the check silently failed.
 type versionCheckDoneMsg struct {
 	NewerTag string
 }
 
-// upgradeDoneMsg fires after a /upgrade slash command finishes its
-// async download + replace flow. Err is set when the upgrade failed.
-// AlreadyLatest is true on the "nothing to do" no-op; the TUI prints
-// a muted note rather than an error in that case.
+// AlreadyLatest is the nothing-to-do no-op, not an error.
 type upgradeDoneMsg struct {
 	NewTag        string
 	AlreadyLatest bool
@@ -123,25 +101,17 @@ type observeDoneMsg struct {
 	Err     string
 }
 
-// suggestionReadyMsg fires when the v4 柱 D suggester's side-channel
-// prediction returns. Text="" is the explicit "no useful prediction"
-// sentinel (timed out, errored, model refused) — Update should clear
-// any pending placeholder rather than show empty hint.
-//
-// See PRD docs/prd/archive/feature-suggested-reply.md §4.1.
+// Text="" means no useful prediction: Update clears any pending placeholder.
 type suggestionReadyMsg struct {
 	Text string
-	// Turn is the assistant turn index this prediction was generated
-	// for. Used by Update to drop stale predictions: if the user has
-	// already submitted another turn between stream-end and this
-	// callback firing, Turn won't match the current head and we skip.
+	// Turn is the assistant turn this prediction was made for, used to drop
+	// stale predictions.
 	Turn int
 }
 
-// titleReadyMsg carries the one-shot auto-title result back into Update.
-// Title="" means the generator failed/returned junk — the session keeps
-// its derived first-user-line label. SID/Title guards against a stale
-// result landing after /clear or /branch swapped the session underneath.
+// Title="" means the generator failed/returned junk — the session keeps its
+// derived first-user-line label. SID/Title guards against a stale result
+// landing after /clear or /branch swapped the session underneath.
 type titleReadyMsg struct {
 	SID   string
 	Title string

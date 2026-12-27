@@ -1,13 +1,5 @@
 package main
 
-// ACP·P1-2 (card c_5flg7r, backlog ③) — one seek process serving N ACP
-// sessions. In-process tests against the REAL acpBackend (agent + SSE
-// upstream + session store): the four per-session axes (cwd anchor,
-// permission workflow/grants, history stack, model lane), turn-gate
-// semantics, and the resource surface. The real-binary wire shape
-// (two sessions crossing on one stdio connection) is
-// acp_multi_e2e_test.go; this file owns the state machine.
-
 import (
 	"context"
 	"encoding/json"
@@ -122,10 +114,8 @@ func runPrompt(t *testing.T, b *acpBackend, sid, text string) {
 	}
 }
 
-// userTexts lists the user-role contents recorded in a session entry's
-// history (the per-session history stack, post-turn). The agent appends
-// its per-message workflow reminders to user text, so assertions match
-// on Contains, not equality.
+// The agent appends its per-message workflow reminders to user text, so
+// assertions match on Contains, not equality.
 func userTexts(s *session.Session) []string {
 	var out []string
 	for _, m := range s.Messages {
@@ -187,18 +177,11 @@ func TestACPBackend_SecondNewMintsNewSession(t *testing.T) {
 	if got := b.policy.Cwd(); got != dirA {
 		t.Fatalf("policy cwd after second new = %q, want A's %q", got, dirA)
 	}
-	// Bad cwd on a later session still fails loud (validated, just not
-	// anchored).
 	if _, err := b.NewSession(acp.NewSessionParams{Cwd: filepath.Join(dirB, "no-such-dir")}); err == nil {
 		t.Fatal("session/new with a bad cwd must fail loud even as a later session")
 	}
 }
 
-// The reject_always denylist (card c_4v62el) rides the same per-session
-// permission axis as the grants: pulled back at turn end, cleared on the
-// switch, replayed on re-activation, and dropped by set_mode on a
-// backgrounded session — one session's "always reject bash" must never
-// refuse another session's bash.
 func TestACPBackend_MultiSession_DenialsIsolated(t *testing.T) {
 	b := multiBackend(t, multiSSE(t).URL)
 	dirA, dirB := multiDir(t), multiDir(t)
@@ -247,7 +230,6 @@ func TestACPBackend_MultiSession_FourAxesIndependent(t *testing.T) {
 	resB, _ := b.NewSession(acp.NewSessionParams{Cwd: dirB})
 	sA, sB := resA.SessionID, resB.SessionID
 
-	// --- cwd axis ---------------------------------------------------
 	runPrompt(t, b, sA, "alpha-one")
 	if got := b.policy.Cwd(); got != dirA {
 		t.Fatalf("policy cwd after A's turn = %q, want %q", got, dirA)
@@ -264,7 +246,6 @@ func TestACPBackend_MultiSession_FourAxesIndependent(t *testing.T) {
 		t.Fatalf("process cwd after A's turn = %q, want %q (switch back)", got, dirA)
 	}
 
-	// --- history axis ------------------------------------------------
 	ta := userTexts(b.sessions[sA].sess)
 	if len(ta) != 2 || !strings.HasPrefix(ta[0], "alpha-one") || !strings.HasPrefix(ta[1], "alpha-two") {
 		t.Fatalf("A's history = %q, want [alpha-one alpha-two]", ta)
@@ -274,10 +255,7 @@ func TestACPBackend_MultiSession_FourAxesIndependent(t *testing.T) {
 		t.Fatalf("B's history = %q, want [beta-one] — B must not see A's turns", tb)
 	}
 
-	// --- permission axis (grants + workflow) --------------------------
-	// A grant given while A is the live conversation rides A's entry at
-	// its next turn end (the approval lane grants mid-turn; between
-	// turns the register belongs to the installed session).
+	// A grant given while A is live rides A's entry only at its next turn end.
 	b.policy.SetAlwaysAllow(permission.KindEdit)
 	runPrompt(t, b, sA, "alpha-three")
 	if got := b.sessions[sA].grants; len(got) != 1 || got[0] != permission.KindEdit {
@@ -291,8 +269,6 @@ func TestACPBackend_MultiSession_FourAxesIndependent(t *testing.T) {
 	if !b.policy.AlwaysAllowed(permission.KindEdit) {
 		t.Fatal("A's grant must restore on re-activation")
 	}
-	// Workflow: set_mode on a backgrounded session records, does not
-	// flip the live policy.
 	if err := b.SetMode(acp.SetModeParams{SessionID: sB, ModeID: acp.ModePlan}); err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +317,6 @@ func TestACPBackend_MultiSession_FourAxesIndependent(t *testing.T) {
 	if got := b.ag.Model(); got != deepseek.ModelV41Flash {
 		t.Fatalf("agent model after A's pick-and-revert = %q, want flash", got)
 	}
-	// A's turn keeps its lane; B's recorded pick survives A's turns.
 	runPrompt(t, b, sA, "alpha-six")
 	if got := b.ag.Model(); got != deepseek.ModelV41Flash {
 		t.Fatalf("agent model after A's turn = %q, want A's deepseek-flash", got)
@@ -351,10 +326,6 @@ func TestACPBackend_MultiSession_FourAxesIndependent(t *testing.T) {
 	}
 }
 
-// ② two prompts CONCURRENTLY in flight (both registered, turns gated):
-// both complete, each lands in its own history. The -race detector in
-// CI is the second half of this test (the gate + table are the shared
-// state it watches).
 func TestACPBackend_MultiSession_ConcurrentPromptsNoCrossTalk(t *testing.T) {
 	b := multiBackend(t, multiSSE(t).URL)
 	dirA, dirB := multiDir(t), multiDir(t)
@@ -452,22 +423,6 @@ func TestACPBackend_MultiSession_QueuedPromptCancelsCleanly(t *testing.T) {
 	<-gate // release for the cleanup chdir-back
 }
 
-// ② the data-race half the round-1 suite missed: session/new is served
-// INLINE in the read loop by design (a client opening a second panel
-// while another conversation thinks must not queue behind that turn),
-// so NewSession reads the shared session slot with neither the turn
-// gate nor — before the mu fix — any lock, while the turn goroutine
-// writes the same slot (activate's whole-struct write on switch,
-// saveTurn's field writes per TurnEnd, deactivate's pull-back read).
-// That is a Go memory-model data race — a torn string header on Model
-// is real possible damage — and it was invisible to the round-1 tests
-// because every one of them called session/new while idle, so the
-// accesses were ordered by plain program order. -race's vector clocks
-// don't need wall-clock overlap: with no happens-before edge between
-// the two goroutines' slot accesses, the pair is reported however far
-// apart in time it executes. The turn goroutine here cycles
-// activate/saveTurn/deactivate under the gate while the test goroutine
-// mints sessions as fast as it can.
 func TestACPBackend_MultiSession_NewDuringTurnFreshBranchNoRace(t *testing.T) {
 	b := multiBackend(t, multiSSE(t).URL)
 	dirA, dirB, dirC := multiDir(t), multiDir(t), multiDir(t)
@@ -477,11 +432,6 @@ func TestACPBackend_MultiSession_NewDuringTurnFreshBranchNoRace(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		// The turn goroutine: holds the gate (a real turn in flight),
-		// then cycles the three slot-touching phases of a switching
-		// turn. activate on an already-installed entry re-runs the
-		// anchor/lane machinery — harmless, and it keeps the slot write
-		// in the loop.
 		defer close(done)
 		gate := b.turnGate()
 		gate <- struct{}{}
@@ -496,10 +446,8 @@ func TestACPBackend_MultiSession_NewDuringTurnFreshBranchNoRace(t *testing.T) {
 		}
 	}()
 	defer func() { <-done }() // join on every exit path (done is closed)
-	// The read loop's session/new: mints fresh sessions (the template
-	// reads in the fresh branch) until the turn goroutine finishes. The
-	// cap only bounds a slow-disk run: -race needs no wall-clock
-	// overlap, one unordered pair per side suffices.
+	// The cap only bounds a slow-disk run: -race needs no wall-clock overlap,
+	// one unordered pair per side suffices.
 	minted := 0
 	for minted < 5000 {
 		select {
@@ -522,12 +470,6 @@ func TestACPBackend_MultiSession_NewDuringTurnFreshBranchNoRace(t *testing.T) {
 	}
 }
 
-// The first-branch sibling of the race above: a turn running with NO
-// session table yet (the prompt-falls-back-to-startup shape — the
-// acp-smoke-test "smoke" probe prompts without a session/new) while the
-// FIRST session/new arrives. The first branch WRITES the live slot (the
-// CWD anchor) and copies the whole struct — against the turn's saveTurn
-// writes. Same mu discipline, same -race verdict.
 func TestACPBackend_MultiSession_NewDuringTurnFirstBranchNoRace(t *testing.T) {
 	b := multiBackend(t, multiSSE(t).URL)
 	dir := multiDir(t)
@@ -614,10 +556,6 @@ func TestACPBackend_MultiSession_TurnLeaktest(t *testing.T) {
 	}
 }
 
-// session/load in the multi-session world: loading installs the loaded
-// conversation (same semantics as before) AND records it in the table —
-// a subsequent prompt continues it, and the session it displaced keeps
-// its own state.
 func TestACPBackend_MultiSession_LoadInstallsAndRecords(t *testing.T) {
 	b := multiBackend(t, multiSSE(t).URL)
 	dirA, dirB := multiDir(t), multiDir(t)
@@ -658,7 +596,6 @@ func TestACPBackend_MultiSession_LoadInstallsAndRecords(t *testing.T) {
 	if got := b.policy.Cwd(); got != dirA {
 		t.Fatalf("policy cwd after A's turn = %q, want %q", got, dirA)
 	}
-	// The loaded session still resumes with its stored history.
 	runPrompt(t, b, stored.ID, "stored-continue")
 	if !strings.Contains(strings.Join(userTexts(b.sessions[stored.ID].sess), "\n"), "stored question") {
 		t.Fatal("loaded session lost its stored history")
@@ -713,10 +650,6 @@ func TestACPBackend_MultiSession_PerSessionTranscripts(t *testing.T) {
 	}
 }
 
-// --no-save cross-session switch: a nil session object means "fresh
-// history", not "whatever the previous session left in the agent" — the
-// lane is CLI-unreachable (flags don't parse past "acp") but the backend
-// half must still be sound.
 func TestACPBackend_MultiSession_NoSaveSwitchResetsHistory(t *testing.T) {
 	b := multiBackend(t, multiSSE(t).URL)
 	b.sess = nil

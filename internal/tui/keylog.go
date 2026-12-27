@@ -1,16 +1,11 @@
 package tui
 
-// Opt-in raw-key diagnostic logger (debug aid, not a feature).
-//
 // Set SEEK_KEYLOG=<file> before starting seek and every tea.KeyPressMsg is
-// appended with a timestamp, BEFORE any routing decides what to do with
-// it. Used to diagnose "keys arrive as the wrong thing" bugs — e.g. a
-// terminal/IME bridge delivering Enter as a \n character event instead
-// of VK_RETURN — where the symptom (typing works, backspace dead,
-// Enter inserts a newline) is only explainable at the input layer.
-//
-// Zero cost when the env var is unset: keylogFile stays nil and
-// logKeyMsg returns immediately.
+// appended with a timestamp, BEFORE any routing decides what to do with it.
+// Used to diagnose "keys arrive as the wrong thing" bugs — e.g. a terminal/IME
+// bridge delivering Enter as a \n character event instead of VK_RETURN — where
+// the symptom (typing works, backspace dead, Enter inserts a newline) is only
+// explainable at the input layer.
 
 import (
 	"fmt"
@@ -36,10 +31,6 @@ func keylogInit() {
 	}
 }
 
-// logKeyMsg records one raw key event. String() is the canonical key
-// name seek's keymap resolves against; Code+Text are the raw fields, so
-// a "\n delivered as text" shows up as Code=0x0a Text="\n" with
-// String()="\n" — distinguishable from Code=KeyEnter "enter".
 func logKeyMsg(msg tea.KeyPressMsg) {
 	if keylogFile == nil {
 		keylogOnce.Do(keylogInit)

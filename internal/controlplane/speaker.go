@@ -1,29 +1,11 @@
 package controlplane
 
-// speaker.go — the v1 outbound TTS broadcast sink (feature-deepseek-
-// app-api §4.3 card V1a): the serve plane's Reply exit, synthesized to
-// speech and played on the serve host's own audio out ("离开电脑也能
-// 收" — the same audience sentence as mobile-push, through speakers
-// instead of a push channel). Flow: Reply.Text → TTS (S1 client, wav)
-// → play — macOS `afplay`, Linux `paplay`|`aplay`; a host with no
-// player (or a player that fails) DEGRADES to the wav file itself as
-// the delivery: it stays on disk under <serve>/voice/ and its path is
-// logged. Never fatal, and never delays the text reply that already
-// went out through Send.
+// Never fatal, and never delays the text reply that already went out through
+// Send.
 //
 // Cost guard (§4.3: serve is a resident surface, "不靠价格自觉"): a
-// plane-layer sliding-window throttle caps broadcasts per conversation
-// per minute. Broadcasts are additionally tallied in
-// <serve>/voice-usage.jsonl — one JSONL line per billed synthesis
-// (billable chars via deepseek.TTSBillableChars, USD via
-// pricing.TTSCost), the §6 serve-side bookkeeping note made real: the
-// serve process has no session Tracker, so usage lands next to
-// bindings.json under the same dir discipline.
-//
-// V1b (next card) adds the serial queue, the voice.enabled switch and
-// long-text truncation; this card ships the sink itself. Production
-// enablement is deliberately NOT wired into servecli here — no config
-// surface exists until V1b owns it.
+// plane-layer sliding-window throttle caps broadcasts per conversation per
+// minute.
 
 import (
 	"bytes"
@@ -44,24 +26,12 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// VoiceTTS is the plane's narrow TTS seam, twin of VoiceASR: text in,
-// one audio clip out. Production is the S1 adapter below; tests stub
-// it. Keeping the seam inside controlplane makes the full speak path
-// (text → synth → wav file → play/fallback) testable with zero
-// network — the acceptance bar of card V1a.
 type VoiceTTS interface {
 	Synthesize(ctx context.Context, text string) (audio []byte, err error)
 }
 
-// DeepSeekVoiceTTS adapts pkg/deepseek's TTS client (S1, card c_k4iejt)
-// onto VoiceTTS, always requesting a self-describing WAV container —
-// the player chain (afplay/paplay/aplay) and the file fallback both
-// consume file-shaped audio. The client owns every constraint (≤10,000
-// billing chars, voice/format validation, transient retry); the
-// adapter adds nothing. A missing key surfaces per broadcast as a
-// speak failure — the plane keeps serving, the text reply already went
-// out. Long replies over the char cap fail here in V1a (dropped audio,
-// logged); truncation is V1b's card.
+// A missing key surfaces per broadcast as a speak failure — the plane keeps
+// serving, the text reply already went out.
 type DeepSeekVoiceTTS struct{ c *deepseek.Client }
 
 // NewDeepSeekVoiceTTS builds the adapter against the default DeepSeek
@@ -70,7 +40,6 @@ func NewDeepSeekVoiceTTS() *DeepSeekVoiceTTS {
 	return &DeepSeekVoiceTTS{c: deepseek.New()}
 }
 
-// Synthesize implements VoiceTTS.
 func (t *DeepSeekVoiceTTS) Synthesize(ctx context.Context, text string) ([]byte, error) {
 	return t.c.TTS(ctx, &deepseek.TTSRequest{Text: text, Format: deepseek.TTSAudioWAV})
 }
@@ -82,12 +51,10 @@ func (t *DeepSeekVoiceTTS) Synthesize(ctx context.Context, text string) ([]byte,
 // contract, not an afterthought.
 type Player func(ctx context.Context, wavPath string) error
 
-// DefaultPlayer picks the host's player: macOS `afplay`, Linux
-// `paplay` (PulseAudio) then `aplay` (ALSA) — the V1a card's platform
-// list. A nil return means "no player on this host" and every
-// broadcast degrades to the wav file (Windows / exotic platforms
-// today; tests force the same posture via SpeakerConfig.Player = nil,
-// which is how the card's 沙盒降级 path stays deterministic).
+// A nil return means "no player on this host" and every broadcast degrades to
+// the wav file (Windows / exotic platforms today; tests force the same posture
+// via SpeakerConfig.Player = nil, which is how the card's 沙盒降级 path stays
+// deterministic).
 func DefaultPlayer() Player {
 	switch runtime.GOOS {
 	case "darwin":
@@ -117,18 +84,15 @@ func cmdPlayer(name string) Player {
 	}
 }
 
-// defaultSpeakPerMin is the per-conversation broadcast cap per sliding
-// minute. Three: a spoken reply is ~10s of audio; more than three a
-// minute is a runaway loop, not a conversation (§4.3 "每会话每分钟播
-// 报上限"). Caller-tunable via SpeakerConfig.MaxPerConvPerMin.
+// Three: a spoken reply is ~10s of audio; more than three a minute is a
+// runaway loop, not a conversation (§4.3 "每会话每分钟播报上限").
 const defaultSpeakPerMin = 3
 
 // speakWindow is the throttle's sliding window length.
 const speakWindow = time.Minute
 
-// speakConvCap bounds the throttle's per-conv map. Conversations are
-// user-scale, but a flood of fresh conv ids would otherwise grow the
-// map forever; at the cap it wipes wholesale (the voiceDeviceCap
+// Conversations are user-scale, but a flood of fresh conv ids would otherwise
+// grow the map forever; at the cap it wipes wholesale (the voiceDeviceCap
 // posture — crude, bounded, self-re-registering).
 const speakConvCap = 4096
 
@@ -152,10 +116,9 @@ type SpeakerConfig struct {
 	// write-wav-file degrade path for EVERY broadcast. Production
 	// passes DefaultPlayer().
 	Player Player
-	// Dir is where wav clips land — synthesis always round-trips
-	// through a file because afplay/paplay/aplay consume paths. Empty
-	// → <serve>/voice via paths.ServeDir. Files of successful plays
-	// are removed; degraded ones stay as the delivery.
+	// Dir is where wav clips land — synthesis always round-trips through a
+	// file because afplay/paplay/aplay consume paths. Files of successful
+	// plays are removed; degraded ones stay as the delivery.
 	Dir string
 	// MaxPerConvPerMin caps broadcasts per conversation per sliding
 	// minute — the plane-layer cost guard. <=0 → defaultSpeakPerMin.
@@ -169,10 +132,8 @@ type SpeakerConfig struct {
 	Now func() time.Time
 }
 
-// Speaker is the plane's outbound-voice sink: Speak one Reply, one
-// routine notification — anything textual — as synthesized audio on
-// the serve host. Safe for concurrent use: the router calls Speak
-// from per-message handler goroutines.
+// Safe for concurrent use: the router calls Speak from per-message handler
+// goroutines.
 type Speaker struct {
 	tts    VoiceTTS
 	player Player
@@ -187,10 +148,6 @@ type Speaker struct {
 	seq atomic.Uint64 // wav filename uniqueness across concurrent speaks
 }
 
-// NewSpeaker resolves SpeakerConfig's defaults (dir, cap, usage path
-// against paths.ServeDir) and returns the sink, or an error when the
-// config is unusable (nil TTS, unresolvable default dir). Tests
-// inject Dir/UsagePath/Now and stay off the host-global serve dir.
 func NewSpeaker(cfg SpeakerConfig) (*Speaker, error) {
 	if cfg.TTS == nil {
 		return nil, errors.New("controlplane: speaker: no TTS client")
@@ -228,13 +185,12 @@ func NewSpeaker(cfg SpeakerConfig) (*Speaker, error) {
 	}, nil
 }
 
-// Speak synthesizes and plays one broadcast for conv. Best-effort
-// primitive: the text answer has already gone out through Send by the
-// time the router calls this, so every failure here loses only the
-// AUDIO, never the reply. Blank text is a silent no-op. Throttled
-// broadcasts return ErrSpeakThrottled; synthesis failures return the
-// TTS error; a missing/failing player is NOT an error — the wav file
-// stays on disk as the delivery and the outcome is logged.
+// Best-effort primitive: the text answer has already gone out through Send by
+// the time the router calls this, so every failure here loses only the AUDIO,
+// never the reply. Blank text is a silent no-op. Throttled broadcasts return
+// ErrSpeakThrottled; synthesis failures return the TTS error; a
+// missing/failing player is NOT an error — the wav file stays on disk as the
+// delivery and the outcome is logged.
 func (s *Speaker) Speak(ctx context.Context, conv ConvID, text string) error {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -267,15 +223,8 @@ func (s *Speaker) Speak(ctx context.Context, conv ConvID, text string) error {
 	return nil
 }
 
-// SpeakNotification adapts the Speaker onto the routines sibling
-// shape — (ctx, event, title, body), the WebhookDispatcher precedent
-// (feature-deepseek-app-api §4.3 V1a): Go func types are structural,
-// so `speaker.SpeakNotification` satisfies routines.SpeakerDispatcher
-// with no import in either direction. The event ("cron.completed",
-// "trigger.failed") becomes the throttle key, so a fleet of jobs
-// finishing in one minute still respects the per-minute cap. Wiring
-// this into `seek cron tick` is V1b's (voice.enabled owns
-// enablement); this adapter exists so that wiring is one assignment.
+// The event ("cron.completed", "trigger.failed") becomes the throttle key, so
+// a fleet of jobs finishing in one minute still respects the per-minute cap.
 func (s *Speaker) SpeakNotification(ctx context.Context, event, title, body string) {
 	text := strings.TrimSpace(title + " " + body)
 	if err := s.Speak(ctx, NewConvID("routines", event), text); err != nil && !errors.Is(err, ErrSpeakThrottled) {
@@ -283,10 +232,8 @@ func (s *Speaker) SpeakNotification(ctx context.Context, event, title, body stri
 	}
 }
 
-// allow applies the sliding-window cap and, when granted, records the
-// attempt. ATTEMPTS count, not only billed successes: the guard bounds
-// broadcast rate — and thus worst-case spend — whatever the API does
-// with each call.
+// ATTEMPTS count, not only billed successes: the guard bounds broadcast rate —
+// and thus worst-case spend — whatever the API does with each call.
 func (s *Speaker) allow(conv ConvID) bool {
 	now := s.now()
 	s.mu.Lock()
@@ -344,11 +291,6 @@ func speakNameSafe(c ConvID) string {
 	}
 	return b.String()
 }
-
-// voiceUsageLine is one row of voice-usage.jsonl — the §6 serve-side
-// bookkeeping: the serve process has no session Tracker, so TTS spend
-// is tallied locally instead of forced into session cost. The row shape
-// (and the ASR sibling that shares the file) lives in voiceusage.go.
 
 // logUsage appends one billed-broadcast row. Best-effort by contract:
 // an open/write failure WARNs to stderr and never fails the broadcast

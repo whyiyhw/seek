@@ -18,8 +18,6 @@ func withTestHome(t *testing.T) {
 	t.Setenv("SEEK_HOME", t.TempDir())
 }
 
-// ----- arg parsing + help -----
-
 func TestRun_NoArgsPrintsHelp(t *testing.T) {
 	var out bytes.Buffer
 	if err := Run(nil, &out, &bytes.Buffer{}); err != nil {
@@ -53,8 +51,6 @@ func TestRun_HelpAliases(t *testing.T) {
 		}
 	}
 }
-
-// ----- create -----
 
 func TestCreate_HappyPath(t *testing.T) {
 	withTestHome(t)
@@ -103,10 +99,6 @@ func TestCreate_BadSchedule(t *testing.T) {
 	}
 }
 
-// TestCreate_DuplicateRequiresForce: second create with same
-// --name without --force fails with the explicit message
-// (PRD §8 risk row #11 — protect against silent prompt
-// overwrite).
 func TestCreate_DuplicateRequiresForce(t *testing.T) {
 	withTestHome(t)
 	_ = Run([]string{"create", "--name", "x", "--at", "@hourly", "first"}, &bytes.Buffer{}, &bytes.Buffer{})
@@ -158,8 +150,6 @@ func TestCreate_AutoGenName(t *testing.T) {
 	}
 }
 
-// ----- list -----
-
 func TestList_EmptyStateHint(t *testing.T) {
 	withTestHome(t)
 	var out bytes.Buffer
@@ -204,8 +194,6 @@ func TestList_JSONEmitsArray(t *testing.T) {
 	}
 }
 
-// ----- delete -----
-
 func TestDelete_HappyPath(t *testing.T) {
 	withTestHome(t)
 	_ = Run([]string{"create", "--name", "x", "--at", "@hourly", "p"}, &bytes.Buffer{}, &bytes.Buffer{})
@@ -241,8 +229,6 @@ func TestDelete_NonexistentJob(t *testing.T) {
 	}
 }
 
-// ----- run -----
-
 // TestRun_MissingArgErrors covers the CLI surface; the actual
 // subprocess execution is tested at internal/routines/tick_test.go.
 func TestRun_MissingArgErrors(t *testing.T) {
@@ -260,8 +246,6 @@ func TestRun_NonexistentJob(t *testing.T) {
 		t.Fatal("expected error for nonexistent job")
 	}
 }
-
-// ----- tick -----
 
 // TestTick_EmptyStoreExits: tick on an empty cron registry exits
 // 0 with no output (idle path; OS scheduler logs stay clean).
@@ -289,7 +273,6 @@ func TestTick_VerboseEmitsIdleHint(t *testing.T) {
 	}
 }
 
-// TestCreate_GoalFlag: --goal persists Job.Goal=true (M-goal.4).
 func TestCreate_GoalFlag(t *testing.T) {
 	withTestHome(t)
 	if err := Run([]string{"create", "--name", "ng", "--at", "@daily", "--goal", "all tests pass"}, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {

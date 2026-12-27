@@ -14,10 +14,7 @@ import (
 	"github.com/whyiyhw/seek/internal/atomicfile"
 )
 
-// TrustEntry records the user's approval of one project-level hooks
-// file. Match (ProjectPath, SHA256) tuple to consult on each startup —
-// when the file content changes (sha256 differs) the trust expires and
-// the user is asked again. Per PRD §3.5.
+// Trust is keyed on (ProjectPath, SHA256): changing the file expires it.
 type TrustEntry struct {
 	ProjectPath string `json:"project_path"`
 	SHA256      string `json:"sha256"`
@@ -26,10 +23,7 @@ type TrustEntry struct {
 	ApprovedAt string `json:"approved_at"`
 }
 
-// TrustStore is the in-memory + on-disk registry that backs the
-// project-hooks trust gate. Concurrent-safe: a Save can happen on a
-// background goroutine (TUI trust dialog) while a Lookup runs on the
-// main goroutine (startup).
+// Concurrent-safe.
 type TrustStore struct {
 	mu      sync.RWMutex
 	path    string
@@ -58,10 +52,8 @@ func NewTrustStore(path string) (*TrustStore, error) {
 		Entries []TrustEntry `json:"entries"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
-		// Corrupt trust file: rather than fail-close (which would
-		// disable EVERY trusted project on a single bad byte), fail
-		// open into "nothing trusted" so the user re-approves each
-		// project at next visit. PRD §2.5 failure-degrade-not-block.
+		// A corrupt trust file is treated as "nothing trusted", so the user
+		// re-approves instead of every trusted project being disabled.
 		return s, fmt.Errorf("hooksconfig: trust file %s unreadable, treating as empty: %w", path, err)
 	}
 	for _, e := range raw.Entries {
@@ -70,10 +62,6 @@ func NewTrustStore(path string) (*TrustStore, error) {
 	return s, nil
 }
 
-// IsTrusted returns true iff the given (project path, current file
-// sha256) pair is registered. The sha256 comparison is what makes
-// "trust on change" work: edit hooks.toml, sha256 changes, the entry
-// no longer matches, the trust gate fires again.
 func (s *TrustStore) IsTrusted(projectPath, currentSha string) bool {
 	if s == nil {
 		return false
@@ -87,10 +75,6 @@ func (s *TrustStore) IsTrusted(projectPath, currentSha string) bool {
 	return e.SHA256 == currentSha
 }
 
-// Approve records trust for (projectPath, sha256) and persists the
-// store to disk atomically. Calling Approve a second time with a
-// different sha overwrites the previous entry — that's the
-// "user re-approves after edit" path.
 func (s *TrustStore) Approve(projectPath, sha, approvedAt string) error {
 	if s == nil {
 		return errors.New("hooksconfig: nil TrustStore")
@@ -171,11 +155,6 @@ func (s *TrustStore) save() error {
 	return nil
 }
 
-// Sha256Hex returns the lowercase-hex sha256 of the given bytes.
-// Centralised here so callers (the loader, the trust gate, tests) all
-// produce identical fingerprints. Empty input is valid and produces
-// the well-known constant sha256("") — a missing file shouldn't reach
-// here, but if it does the empty hash stays stable.
 func Sha256Hex(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])

@@ -1,13 +1,5 @@
 package main
 
-// ACP approval-lane fixtures (P0-2, backlog ①): acpApproval.ask against
-// a REAL acp.Server over pipes (scripted client) and a REAL
-// permission.Policy — the three states plus the always-allow grant's
-// idempotence (the second same-Kind action must pass WITHOUT a second
-// request reaching the client). The real-binary end-to-end lives in
-// acp_approval_e2e_test.go; the transport primitives live in
-// internal/acp/permission_test.go.
-
 import (
 	"context"
 	"encoding/json"
@@ -178,11 +170,6 @@ func TestACPApproval_TimeoutDefaultsToDeny(t *testing.T) {
 	}
 }
 
-// TestACPApproval_AlwaysGrantsAndIsIdempotent pins the "always" mapping
-// (P0-2 ①): allow_always releases the action AND installs the per-Kind
-// session grant, so the next bash action passes WITHOUT a second
-// request frame reaching the client — the exact --approval-stdin "a"
-// semantics.
 func TestACPApproval_AlwaysGrantsAndIsIdempotent(t *testing.T) {
 	h := newACPApprovalHarness(t, 5*time.Second)
 	res := h.checkAsync(acpBashAction())
@@ -201,10 +188,6 @@ func TestACPApproval_AlwaysGrantsAndIsIdempotent(t *testing.T) {
 	}
 }
 
-// TestACPApproval_GrantScopesToKind: an out-of-cwd write is dangerous →
-// asks → allow_always on write must NOT pre-grant bash (the grant is
-// per-Kind, matching the TUI's and --approval-stdin's "[a] always:
-// <kind>").
 func TestACPApproval_GrantScopesToKind(t *testing.T) {
 	h := newACPApprovalHarness(t, 5*time.Second)
 	outside := filepath.Join(t.TempDir(), "elsewhere.txt")
@@ -221,11 +204,6 @@ func TestACPApproval_GrantScopesToKind(t *testing.T) {
 	}
 }
 
-// TestACPApproval_RejectAlwaysDeniesKindWithoutAsking pins the
-// reject_always mapping (card c_4v62el): the answered action is denied,
-// the Kind lands on the session denylist, and the next same-Kind action is
-// refused locally — no second request frame — with the "for this session"
-// reason, while another Kind still asks.
 func TestACPApproval_RejectAlwaysDeniesKindWithoutAsking(t *testing.T) {
 	h := newACPApprovalHarness(t, 5*time.Second)
 	res := h.checkAsync(acpBashAction())

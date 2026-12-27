@@ -1,26 +1,6 @@
-// compaction.go is the wire half of ACP's experimental compaction channel:
-// the context-compaction upserts a client renders as its own compaction
-// marker (the "正在压缩…" divider Paseo shows for Claude), instead of
-// inferring one from prose.
-//
-// Wire shape read from the locally bundled SDK (Paseo 0.21.6,
-// @agentclientprotocol/sdk 1.4.0 `zod.gen.js`: zCompactionUpdate /
-// zClientSessionCapabilities.compaction):
-//
-//	compaction_update {compactionId, status, summary?, error?, _meta?}
-//
-// The schema is explicit about the gate: "Agents MUST only send this update
-// when the Client advertised ClientSessionCapabilities::compaction". So the
-// gate is checked once at initialize (InitializeParams.SupportsCompaction)
-// and NewCompactionUpdate takes that boolean — an unadvertised client gets
-// ok=false and the lane falls back to a plain assistant message instead.
-// (Paseo 0.21.6 carries the zod schema but its generic ACP path sends no
-// `session.compaction` and drops the update in translateSessionUpdate's
-// default branch, so on Paseo today only the fallback is actually seen.)
-//
-// `compactionId` is the Agent's own id, unique within the session. The first
-// update for an id fixes the marker's timeline position; later updates with
-// the same id patch it in place (in_progress → completed | failed | cancelled).
+// The compaction_update channel. The schema requires sending it only to
+// clients that advertised the compaction capability; `compactionId` is the
+// Agent's own id, unique within the session.
 package acp
 
 import "bytes"
@@ -34,11 +14,9 @@ const (
 	CompactionCancelled  = "cancelled"
 )
 
-// SupportsCompaction is the gate for the compaction channel: the client
-// advertised `clientCapabilities.session.compaction` as a JSON object. The
-// schema's on-switch is `{}` (CompactionCapabilities is an open record); an
-// omitted member, an explicit null, or any non-object value is "not
-// advertised". Nil-safe.
+// SupportsCompaction reports whether the client advertised
+// `session.compaction` as a JSON object; omitted, null or non-object is not
+// advertised. Nil-safe.
 func (c ClientCapabilities) SupportsCompaction() bool {
 	if c.Session == nil {
 		return false
@@ -73,14 +51,9 @@ type CompactionUpdate struct {
 	Error string `json:"error,omitempty"`
 }
 
-// NewCompactionUpdate is the ONE constructor for a compaction_update: it
-// pins the sessionUpdate discriminant and refuses to build one unless the
-// client advertised the capability at initialize (ok=false → the lane sends
-// its plain-text fallback instead).
-//
-// status must be one of the four Compaction* constants. summary is kept
-// only with CompactionCompleted and errText only with CompactionFailed; any
-// other pairing is dropped rather than sent in an invalid shape.
+// NewCompactionUpdate builds a compaction_update, returning ok=false if the
+// client did not advertise the capability; summary is kept only when
+// completed, errText only when failed.
 func NewCompactionUpdate(advertised bool, compactionID, status, summary, errText string) (u CompactionUpdate, ok bool) {
 	if !advertised || compactionID == "" {
 		return CompactionUpdate{}, false

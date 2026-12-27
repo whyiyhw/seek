@@ -1,20 +1,5 @@
-// Package retry is the one retry ladder seek's provider lanes share.
-//
-// Two packages own a wire client and both must answer the same question
-// after a failed attempt: "is another one worth it, and how long do we
-// wait?" — pkg/llm/provider/openai (every second-tier lane: OpenAI,
-// OpenCode Go, GLM, OpenDesign Cloud, --provider=compatible) and
-// pkg/deepseek (the first-tier lane). They may not share pkg/llm: CI's
-// layer-lint forbids pkg/deepseek from importing it, so DeepSeek-specific
-// optimisation is not lowered into a generic interface.
-//
-// A retry ladder is neither an llm abstraction nor a DeepSeek
-// optimisation — it is transport policy, so it lives here instead of
-// being hand-copied into each client. Hand-copying IS how the lanes
-// drifted: one flat 500ms gap regardless of failure class, and a
-// streaming re-open that granted itself a FRESH budget inside the caller's
-// (so the real ceiling was attempts² on the wire, not attempts). This
-// package is the single authority; it imports nothing but the stdlib.
+// Package retry is the retry ladder shared by the provider lanes; it lives
+// here because pkg/deepseek must not import pkg/llm.
 package retry
 
 import (
@@ -51,11 +36,9 @@ const (
 )
 
 // ClassOf classifies an attempt's failure. Anything that reports
-// net.Error.Timeout() (which is what a TLS-handshake deadline, a hung
-// CONNECT and a dead proxy surface as) or wraps
-// context.DeadlineExceeded is Timeout; everything else is Fast. A nil
-// error is Fast (callers pass the previous failure; nil only appears in
-// tests).
+// net.Error.Timeout() (which is what a TLS-handshake deadline, a hung CONNECT
+// and a dead proxy surface as) or wraps context.DeadlineExceeded is Timeout;
+// everything else is Fast.
 func ClassOf(err error) Class {
 	if err == nil {
 		return Fast
@@ -102,12 +85,8 @@ type Policy struct {
 	Budget time.Duration
 }
 
-// Default is the ladder every streaming lane uses. Its shape is a claim
-// about the failure it is built for: "unexpected EOF" / "stream reset"
-// from a gateway that is up but flaky. Two attempts and one flat 500ms
-// (the previous policy) surfaced those as fatal — card c_46gjsq. Five
-// attempts with 0.5/1/2/4s rides out a roughly eight-second hiccup and
-// still gives up in about the time a human waits for a turn to start.
+// Default is the ladder for streaming lanes: five attempts with 0.5/1/2/4s
+// waits.
 var Default = Policy{
 	Attempts:        5,
 	Base:            500 * time.Millisecond,
@@ -119,10 +98,9 @@ var Default = Policy{
 	Budget:          30 * time.Second,
 }
 
-// Single is the one-retry policy. Every non-streaming call (Chat, Search,
-// ASR, TTS, file upload) has always had exactly one retry, and those
-// re-send payloads a ladder should not multiply: a 50MB upload, a whole
-// audio file. Same class-aware waits, one interval.
+// Single is the one-retry policy. Every non-streaming call (Chat, Search, ASR,
+// TTS, file upload) has always had exactly one retry, and those re-send
+// payloads a ladder should not multiply: a 50MB upload, a whole audio file.
 var Single = Policy{
 	Attempts:        2,
 	Base:            500 * time.Millisecond,
@@ -167,10 +145,9 @@ func (l *Ladder) Start() int {
 	return l.attempts
 }
 
-// CanRetry reports whether the class may have another attempt at all —
-// the ceiling, the Retry-After ceiling and the cumulative budget, without
-// sleeping. A streaming loop uses it to decide whether a re-open is even
-// on the table before tearing the response down.
+// CanRetry reports whether the class may have another attempt at all — the
+// ceiling, the Retry-After ceiling and the cumulative budget, without
+// sleeping.
 func (l *Ladder) CanRetry(class Class, retryAfter time.Duration) bool {
 	if l.attempts >= l.limit(class) {
 		return false
@@ -217,10 +194,6 @@ func (l *Ladder) limit(class Class) int {
 // retry": the upstream named a wait that exceeds Max.
 func (l *Ladder) next(class Class, retryAfter time.Duration) (time.Duration, bool) {
 	if retryAfter > 0 {
-		// The upstream named its own wait (429 / 503 Retry-After). Honour
-		// it verbatim — a ladder cannot out-guess a rate limiter — but if
-		// it exceeds what one wait may cost, stop: the honest answer is to
-		// surface the limit, not to hold the turn for a minute.
 		return retryAfter, retryAfter <= l.p.Max
 	}
 	if class == Timeout {

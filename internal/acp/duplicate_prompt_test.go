@@ -1,11 +1,5 @@
 package acp
 
-// Card c_n3hdal + c_c26s26 — the transport half of "a second
-// session/prompt arrived while this session was already running a turn".
-// These tests are the ones that were missing entirely: no function in
-// server_test.go ever sent two session/prompt frames, which is why the
-// first bug (map keyed by sessionId + unconditional delete) shipped.
-
 import (
 	"context"
 	"encoding/json"
@@ -49,10 +43,6 @@ func blockingPrompt(started chan<- struct{}) func(ctx context.Context, p PromptP
 	}
 }
 
-// TestServer_DuplicatePromptSameSession_Rejected_NoInjector: without a
-// TurnInjector the second prompt is rejected between-turns (-32000,
-// naming the in-flight turn) instead of being queued into oblivion — the
-// "silently swallowed" half of card c_n3hdal.
 func TestServer_DuplicatePromptSameSession_Rejected_NoInjector(t *testing.T) {
 	started := make(chan struct{}, 1)
 	enc, dec := startServer(t, fakeBackend{prompt: blockingPrompt(started)})
@@ -81,10 +71,6 @@ func TestServer_DuplicatePromptSameSession_Rejected_NoInjector(t *testing.T) {
 	}
 }
 
-// TestServer_DuplicatePrompt_InjectedAnswersWithoutASecondTurn is the
-// accept arm: with a TurnInjector the second prompt is answered by the
-// backend directly (no goroutine, no registration), its response is the
-// spec's end_turn and the injected termination frame precedes it.
 func TestServer_DuplicatePrompt_InjectedAnswersWithoutASecondTurn(t *testing.T) {
 	started := make(chan struct{}, 1)
 	var calls int
@@ -183,10 +169,6 @@ func TestServer_DuplicatePrompt_DecliningInjectorStillRejects(t *testing.T) {
 	}
 }
 
-// TestServer_DuplicatePrompt_DifferentSessionUnaffected: the guard is
-// PER SESSION. A second prompt for a DIFFERENT session must still queue
-// behind the turn gate exactly as before (that is the cross-session
-// story, and it is not this card's business).
 func TestServer_DuplicatePrompt_DifferentSessionUnaffected(t *testing.T) {
 	started := make(chan struct{}, 1)
 	var mu sync.Mutex

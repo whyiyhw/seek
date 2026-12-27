@@ -1,12 +1,5 @@
 package tui
 
-// Tests for normalizeControlRunes — the IME/terminal-bridge defense that
-// rewrites '\n'/'\b' character events into Enter/Backspace key events.
-// Driven through Update (the door keystrokes actually enter through), not
-// the bare function, so the rewrite is proven to sit before routing —
-// the same lesson as pitfalls "the test MUST enter through the same door
-// the user's keystrokes do".
-
 import (
 	"context"
 	"strings"
@@ -58,10 +51,6 @@ func TestNormalizeControlRunes_Table(t *testing.T) {
 	}
 }
 
-// TestUpdate_EnterAsRuneSubmits: the reported Windows signature — typing
-// works, Enter inserts a newline instead of sending — with Enter arriving
-// as a '\n' character event (IME/ConPTY bridge). After normalization the
-// message must SUBMIT.
 func TestUpdate_EnterAsRuneSubmits(t *testing.T) {
 	m := testModel().
 		WithAgent(newFakeAgent()).
@@ -101,10 +90,6 @@ func TestUpdate_BackspaceAsRuneDeletes(t *testing.T) {
 	}
 }
 
-// TestUpdate_PastedNewlineIsNotEnter: a newline inside a paste payload is
-// CONTENT — the rewrite must not turn a 4-line paste into 4 Enters. In v2
-// paste arrives as a dedicated tea.PasteMsg, which must go straight into
-// the input (folded), never into key routing.
 func TestUpdate_PastedNewlineIsNotEnter(t *testing.T) {
 	m := testModel().
 		WithAgent(newFakeAgent()).

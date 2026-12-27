@@ -1,10 +1,5 @@
 package skillcli
 
-// Read-side `seek skill` subcommands: list / status / stats. The
-// install / uninstall / update commands live in skill.go alongside
-// the dispatcher; this file is split off because the formatting +
-// aggregation code is heavier and stands on its own logically.
-
 import (
 	"encoding/json"
 	"flag"
@@ -34,10 +29,6 @@ type skillRow struct {
 	TopProvider string `json:"top_provider,omitempty"`
 }
 
-// aggregateStats groups []Entry by name. Aggregations are deliberately
-// small: count, max(ts), top model, top provider — anything beyond
-// that is `status` / v3 territory and would require keeping more data
-// per row.
 type statsAgg struct {
 	Count       int
 	LastUsed    string
@@ -155,8 +146,6 @@ func loadStats() ([]skillstats.Entry, error) {
 	return skillstats.Read(path)
 }
 
-// ---------- list ----------
-
 func cmdSkillList(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("seek skill list", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -175,13 +164,8 @@ Flags:`)
 	if err != nil {
 		return err
 	}
-	// Load warnings go to stderr in BOTH output modes (card c_conoes): before
-	// this a scratch/old loader printed them only at startup, so the one
-	// command a user runs to ask "why isn't my skill here?" said nothing.
-	// ACP clients (Paseo) never see the process's stderr banner at all,
-	// which is how a symlinked skill stayed invisible with no trace anywhere.
-	// Printed raw — loader errors already carry their own "skills:" prefix,
-	// so adding another would read "skills: skills: …".
+	// Load warnings go to stderr in both output modes (ACP clients never see
+	// the startup banner); no extra "skills:" prefix, errors carry their own.
 	for _, e := range stats.Errors {
 		fmt.Fprintln(stderr, e)
 	}
@@ -225,9 +209,6 @@ Flags:`)
 	return tw.Flush()
 }
 
-// ---------- status ----------
-
-// skillStatusReport is the JSON shape of `seek skill status`.
 type skillStatusReport struct {
 	Name          string            `json:"name"`
 	Type          string            `json:"type"`
@@ -390,13 +371,8 @@ func sortedHistKeys(h map[string]int) []string {
 	return keys
 }
 
-// ---------- stats ----------
-
-// funnelStageOrder fixes the report's row order: the order candidates
-// actually flow through (card c_jqwd72). Unknown stages (future layers,
-// empty Stage on pre-三期 rows) sort after the known ones, verdicts
-// alphabetically within a stage — deterministic output, no map-order
-// surprises.
+// funnelStageOrder fixes the report's row order: the order candidates actually
+// flow through.
 var funnelStageOrder = []string{"L0", "L1", "shape", "evidence", "L2", "L3", "L4"}
 
 func funnelStageRank(stage string) int {
@@ -408,10 +384,7 @@ func funnelStageRank(stage string) int {
 	return len(funnelStageOrder)
 }
 
-// aggregateFunnel folds provider=distill-auto rows into stage→verdict
-// counts — the distillation funnel report (`seek skill stats --distill`,
-// feature-skill-distill 三期). Pre-三期 produce rows (no stage) land in
-// "" so historical rows still show up instead of vanishing.
+// Rows with no stage land in "" so older rows still show up.
 func aggregateFunnel(entries []skillstats.Entry, since time.Duration, now time.Time) map[string]map[string]int {
 	out := map[string]map[string]int{}
 	cutoff := time.Time{}
@@ -453,11 +426,8 @@ Flags:`)
 		return err
 	}
 
-	// --idle is its own report with its own window, so the other
-	// report flags don't apply to it. fs.Visit walks only explicitly
-	// set flags — that's what separates "--idle 720h" from "user
-	// silently inherited the since default", which happens to be the
-	// same 720h the PRD uses as its idle example.
+	// fs.Visit sees only explicitly set flags, telling "--idle 720h" apart
+	// from the inherited since default of the same value.
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	if set["idle"] {
@@ -531,12 +501,6 @@ Flags:`)
 	return tw.Flush()
 }
 
-// reportFunnel renders the distillation funnel report (skill stats
-// --distill): one row per (stage, verdict) pair, stages in funnel
-// order. The counts answer "which layer eats what" (card c_jqwd72):
-// L0 PASS/DROP gate sessions, shape/evidence/L2 REJECT drop
-// candidates, L3 ACCEPT/REJECT/ERROR is the semantic filter, L4
-// DRAFT/STRENGTHEN is recurrence accumulation producing drafts.
 func reportFunnel(entries []skillstats.Entry, since time.Duration, asJSON bool, stdout io.Writer) error {
 	funnel := aggregateFunnel(entries, since, time.Now())
 	if len(funnel) == 0 {
@@ -574,25 +538,17 @@ func reportFunnel(entries []skillstats.Entry, since time.Duration, asJSON bool, 
 	return tw.Flush()
 }
 
-// idleRow is one row of `seek skill stats --idle`: a LOADED skill
-// with zero counted calls inside the window. LastUsed is the skill's
-// true last call (RFC3339, from the unfiltered aggregate) — empty
-// means never called at all, a different fact than "not recently",
-// and the reason the idle view needs two aggregations.
+// LastUsed is the skill's true last call (RFC3339, from the unfiltered
+// aggregate) — empty means never called at all, a different fact than "not
+// recently", and the reason the idle view needs two aggregations.
 type idleRow struct {
 	Name     string `json:"name"`
 	Source   string `json:"source"` // project | user | builtin | .claude | other
 	LastUsed string `json:"last_used,omitempty"`
 }
 
-// idleRows is the Set-outer-join at the heart of `--idle`
-// (feature-memory-skill-bridge §6): every loaded skill the
-// window-filtered aggregate has no counted call for — including
-// skills with no stats row at all — becomes a row. Stats rows whose
-// name isn't in the Set (uninstalled leftovers) are ignored: the join
-// is driven from the Set side. Sorted never-used-first, then by
-// last_used ascending (RFC3339 strings sort chronologically), ties by
-// name so output stays deterministic.
+// Stats rows whose name isn't in the Set (uninstalled leftovers) are ignored:
+// the join is driven from the Set side.
 func idleRows(set *skill.Set, userDir string, entries []skillstats.Entry, window time.Duration, now time.Time) []idleRow {
 	if set == nil {
 		return []idleRow{} // non-nil so --json emits [] instead of null
@@ -619,11 +575,8 @@ func idleRows(set *skill.Set, userDir string, entries []skillstats.Entry, window
 	return rows
 }
 
-// reportIdle renders `seek skill stats --idle`: the observation view
-// of the skill lifecycle — which loaded skills have zero calls in the
-// window, least-recently-used first. Pure observation, no action:
-// usage is not a verdict (§5.2 of the bridge PRD), the uninstall
-// decision stays human.
+// Pure observation, no action: usage is not a verdict (§5.2 of the bridge
+// PRD), the uninstall decision stays human.
 func reportIdle(set *skill.Set, userDir string, entries []skillstats.Entry, window time.Duration, asJSON bool, stdout io.Writer) error {
 	rows := idleRows(set, userDir, entries, window, time.Now())
 	if asJSON {

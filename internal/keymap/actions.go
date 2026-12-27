@@ -1,17 +1,8 @@
-// Package keymap is the v3 柱 C user-customisable keybindings subsystem
-// (PRD docs/prd/archive/feature-tui-ergonomics.md).
+// Package keymap is the v3 柱 C user-customisable keybindings subsystem (PRD
+// docs/prd/archive/feature-tui-ergonomics.md).
 //
 // Design contract:
 //
-//   - A closed set of named Actions (see actions.go) — users can rebind
-//     them but cannot invent new ones, and they cannot bind keys to
-//     "arbitrary shell commands". This trades off flexibility for
-//     learnability and cross-platform consistency.
-//   - Bindings load from ~/.seek/keybindings.toml (user-level only —
-//     keybindings are personal muscle memory, NOT project state).
-//   - Resolve(tea.KeyPressMsg) Action is the dispatch primitive used by the
-//     TUI's update_key.go. Returns ActionNone for keys with no binding;
-//     callers fall through to default textarea handling.
 //   - Parse errors emit stderr warnings + fallback to defaults. A
 //     conflict (two actions on the same key) invalidates the whole
 //     file (PRD §4.4) — silent partial failure would surprise users.
@@ -79,23 +70,8 @@ func defaultBindings() map[Action]string {
 	return out
 }
 
-// reservedKeys lists keys that must NEVER be rebound to a non-default
-// action because doing so breaks the textarea or picker UI. Rebinding
-// these is rejected at parse time (PRD §2 "不做什么" + §4.4 rule 5).
-//
-// Rationale per key:
-//   - tab: M9.5 Tab completion + all picker accept handlers
-//   - backspace: textarea native edit
-//   - space: textarea native edit
-//   - shift+enter: textarea native edit (InsertNewline; v2 delivers the
-//     modifier on capable terminals, plain Enter otherwise)
-//   - pgup / pgdn / home / end: terminal-native scrollback
-//
-// Note: enter, esc, up, down are NOT here — they ARE rebindable as
-// the source for ActionSubmit / ActionCancel / ActionHistoryPrev /
-// ActionHistoryNext. Their special "fall through to textarea when
-// input is non-empty" behaviour is handled by the dispatch code in
-// update_key.go, not by the keymap layer.
+// Rebinding these would break the textarea or picker UI. enter/esc/up/down are
+// rebindable; their fall-through is handled in update_key.go.
 var reservedKeys = map[string]struct{}{
 	"tab":         {},
 	"backspace":   {},

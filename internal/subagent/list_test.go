@@ -1,12 +1,7 @@
 package subagent
 
-// ListProject tests (web task panel W3.1 acceptance): table-driven
-// folds over HAND-MADE subagents.jsonl files — raw JSON lines written
-// to disk, not appendEvent structs, so the fixtures pin the on-disk
-// event shapes verbatim: the pre-P1 柱 G set (started/completed/failed/
-// killed/orphaned/promoted) plus the P1 additions D1 (background,
-// resumed_from) and D3 (notified). A future event kind the folder
-// doesn't know must stay transparent (ignored, not an error).
+// Fixtures are raw JSON lines, not appendEvent structs, to pin the on-disk
+// event shapes.
 
 import (
 	"encoding/json"
@@ -19,10 +14,6 @@ import (
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
-// seedProjectIndex points SEEK_HOME at a temp root, resolves the
-// subagents.jsonl path for project, and writes lines (each a raw JSON
-// event or deliberate garbage). Returns the project path whose index
-// ListProject must resolve to the same file.
 func seedProjectIndex(t *testing.T, lines ...string) string {
 	t.Helper()
 	t.Setenv("SEEK_HOME", t.TempDir())
@@ -219,7 +210,6 @@ func TestListProject_ParentFilter(t *testing.T) {
 		t.Errorf("order = [%s %s], want [a2 a1] (newest first)", got[0].SubSid, got[1].SubSid)
 	}
 
-	// Unknown parent folds to an empty — non-nil — projection.
 	none, err := ListProject(project, ListFilter{ParentSid: "nope"})
 	if err != nil {
 		t.Fatalf("ListProject(unknown parent): %v", err)
@@ -252,10 +242,6 @@ func TestListProject_MissingIndex(t *testing.T) {
 	}
 }
 
-// TestListProject_FieldsSeededOnce pins the immutable-field provenance:
-// everything after `started` (even a duplicate started) must not
-// rewrite the seeded row, and started_at survives into the projection
-// for the panel's timestamps.
 func TestListProject_FieldsSeededOnce(t *testing.T) {
 	start := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
 	project := seedProjectIndex(t,

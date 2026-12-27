@@ -1,36 +1,6 @@
-// file.go — content-addressed file checkpoint layer.
-//
-// Per-file undo/redo backed by sha256 blobs:
-//
-//   1. write/edit tools call SnapshotFile(path) just before
-//      mutating the file. We hash the prior content, stash it
-//      under <session-dir>/checkpoints/blobs/sha256/<aa>/<bb>/<rest>
-//      (deduped — identical content = identical blob path), and
-//      append one event to <session-dir>/checkpoints/index.jsonl.
-//
-//   2. tool finishes the write. Caller calls FinaliseSnapshot(path,
-//      afterContent) which back-fills the after_sha on the same
-//      event line. Two-phase so the event records BOTH "what was
-//      there before" and "what's there now" — needed to detect
-//      external modification on undo.
-//
-//   3. /undo walks the jsonl in reverse, skips already-undone
-//      events, restores blob → working tree, writes a kind:"undo"
-//      event marking the original as undone.
-//
-//   4. /redo walks forward, restoring blob → working tree for the
-//      most recent undo. New write/edit calls truncate the redo
-//      history (classic editor semantics).
-//
-// External-modification detection. Before restoring on undo, we
-// re-hash the on-disk content and compare to the recorded
-// after_sha. If they differ, the user (or an IDE / build tool)
-// touched the file outside of seek; we refuse with a clear error
+// File checkpoint layer: content-addressed blobs plus an index.jsonl event
+// log. Undo refuses a file changed outside seek (hash differs from after_sha)
 // unless --force.
-//
-// Binary / .seek path filtering. The skip rules live in
-// shouldSkipPath. Binary detection sniffs the first 1 KiB for NUL
-// bytes (the standard heuristic).
 
 package checkpoint
 
@@ -52,13 +22,8 @@ import (
 	"github.com/whyiyhw/seek/internal/atomicfile"
 )
 
-// FileEvent is one line of <session-dir>/checkpoints/index.jsonl.
-// Wire format — fields are documented in PRD §3.2.
-//
-// "ZeroSHA" is the magic before/after_sha value for "file didn't
-// exist". We deliberately use the literal string "0" (1 byte) to
-// keep jsonl lines short; tools that parse the file should not
-// rely on the value's length, only on equality with ZeroSHA.
+// FileEvent is one line of index.jsonl; ZeroSHA ("0") means the file didn't
+// exist.
 type FileEvent struct {
 	Seq        int64     `json:"seq"`
 	TS         time.Time `json:"ts"`
@@ -87,8 +52,7 @@ type fileIndex struct {
 	// undone is the set of seqs that have a matching "undo" event
 	// without a subsequent "redo". Used for /undo's "last
 	// not-yet-undone event" search.
-	undone map[int64]bool
-	// nextSeq is the next seq to issue.
+	undone  map[int64]bool
 	nextSeq int64
 }
 
@@ -182,16 +146,8 @@ func (m *Manager) appendFileEventLocked(ev FileEvent) error {
 	return nil
 }
 
-// SnapshotFile records the pre-write state of `path`. Call this
-// from write.Execute / edit.Execute BEFORE writing. ToolName /
-// ToolCallID populate the event for audit. Empty BeforeSHA in the
-// jsonl indicates a missing prior file (a fresh `write` of a new
-// path).
-//
-// Returns nil on every success path AND on every safety-net failure:
-// per PRD §5 "Snapshot failures don't block the write". The error
-// channel is reserved for "manager misconfigured" which the caller
-// should never see in production.
+// SnapshotFile records a file's pre-write state; call it before writing.
+// Snapshot failures return nil so they never block the write.
 func (m *Manager) SnapshotFile(path, toolName, callID string) error {
 	if m == nil || m.sessionID == "" || m.projectAbs == "" {
 		return nil
@@ -239,15 +195,7 @@ func (m *Manager) SnapshotFile(path, toolName, callID string) error {
 		return nil
 	}
 	seq := m.fileState.nextSeq
-	// A new write/edit invalidates any redo history for this path —
-	// classic editor undo semantics. We materialise that as: when
-	// the model writes/edits NOW, all "undone" events for this same
-	// path become permanently undone (they can never be redone).
-	//
-	// Implementation: drop those seqs from m.fileState.undone. The
-	// jsonl line stays in place (audit), but Redo's "find a
-	// recently-undone event" search will skip them because they're
-	// no longer in undone[].
+	// A new write invalidates this path's redo history.
 	for s := range m.fileState.undone {
 		// Find the original event by seq; if its path matches,
 		// drop it from the redo pool.
@@ -283,11 +231,8 @@ func (m *Manager) SnapshotFile(path, toolName, callID string) error {
 	return nil
 }
 
-// FinaliseSnapshot records the post-write sha256 onto the most
-// recent snapshot event for `path` that hasn't been finalised yet.
-// Tools call this AFTER the write succeeds. Failure is non-fatal:
-// undo will still work on the before_sha; only the external-mod
-// detection degrades to "always allow" for the missing after_sha.
+// FinaliseSnapshot records the post-write hash on the latest open event;
+// without it undo skips the external-modification check.
 func (m *Manager) FinaliseSnapshot(path string, after []byte) error {
 	if m == nil || m.sessionID == "" || m.projectAbs == "" {
 		return nil
@@ -372,16 +317,8 @@ func (m *Manager) blobPath(sha string) (string, error) {
 	return filepath.Join(root, sha[:2], sha[2:4], sha[4:]), nil
 }
 
-// storeBlobLocked writes content under blobs/sha256/<aa>/<bb>/<rest>.
-// Dedup via filesystem: if the file already exists, we leave it
-// alone (it has the same hash, hence the same content).
-//
-// Note: despite the "Locked" suffix this method does NOT need
-// m.mu held — the content-addressable layout means two concurrent
-// writers of the same blob produce byte-identical results, and
-// the unique-tmp-name strategy lets parallel WriteFile + Rename
-// races resolve safely. Naming kept consistent with the rest of
-// the package because the surrounding state IS lock-protected.
+// storeBlobLocked writes a content-addressed blob. It does not need m.mu
+// despite the name.
 func (m *Manager) storeBlobLocked(sha string, content []byte) error {
 	if sha == ZeroSHA || sha == "" {
 		return nil
@@ -397,11 +334,8 @@ func (m *Manager) storeBlobLocked(sha string, content []byte) error {
 	if err := os.MkdirAll(filepath.Dir(bp), 0o700); err != nil {
 		return err
 	}
-	// Atomic: tmp + rename so a partial write never appears as a
-	// "good" blob with truncated content. The tmp filename includes
-	// the PID + a goroutine-unique counter so two parallel writers
-	// of the SAME hash (which can happen — identical content from
-	// concurrent edits) don't race on a shared tmp file.
+	// Tmp plus rename, with a unique tmp name, since two writers of the same
+	// hash can race.
 	tmp, err := os.CreateTemp(filepath.Dir(bp), filepath.Base(bp)+".tmp.*")
 	if err != nil {
 		return err
@@ -416,10 +350,8 @@ func (m *Manager) storeBlobLocked(sha string, content []byte) error {
 		os.Remove(tmpPath)
 		return err
 	}
-	// Rename. A concurrent writer may already have created bp;
-	// that's fine because the content is identical. On any rename
-	// error, fall back to "does the target exist now?" to absorb
-	// the race.
+	// A rename error is fine if a concurrent writer already created bp with
+	// identical content.
 	if err := os.Rename(tmpPath, bp); err != nil {
 		if _, statErr := os.Stat(bp); statErr == nil {
 			// Another goroutine landed it first. Drop our copy.
@@ -432,10 +364,7 @@ func (m *Manager) storeBlobLocked(sha string, content []byte) error {
 	return nil
 }
 
-// readBlobLocked retrieves a previously stored blob. Returns the
-// "missing blob" sentinel error if the on-disk file is gone (user
-// rm'd the checkpoints dir, or session was --keep-checkpoints'd
-// across versions and the layout changed).
+// readBlob returns a stored blob, or the "missing blob" error if it is gone.
 func (m *Manager) readBlob(sha string) ([]byte, error) {
 	if sha == ZeroSHA {
 		return nil, nil
@@ -462,10 +391,8 @@ type UndoResult struct {
 	BeforeSHA string
 }
 
-// Undo reverts the most-recent matching write/edit. Per PRD §3.2.
-// Returns the events undone in order. A partial undo (some steps
-// failed) returns both the completed steps AND the error so the
-// caller can report "did N/M, failed because Y".
+// Undo reverts the most recent matching write or edit; a partial failure
+// returns both the completed steps and the error.
 func (m *Manager) Undo(opts UndoOptions) ([]UndoResult, error) {
 	if m == nil || m.sessionID == "" {
 		return nil, fmt.Errorf("checkpoint: manager not configured")
@@ -522,10 +449,6 @@ func (m *Manager) undoOne(path string, force bool) (UndoResult, error) {
 		return UndoResult{}, fmt.Errorf("cannot undo binary-file edit: %s (no blob stored)", match.Path)
 	}
 
-	// External-mod detection. If after_sha is empty (FinaliseSnapshot
-	// never fired — write failed or tool crashed before back-fill),
-	// we bypass the check: there's nothing meaningful to compare
-	// against.
 	if match.AfterSHA != "" && !force {
 		actual, err := hashFile(match.Path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -563,7 +486,6 @@ func (m *Manager) undoOne(path string, force bool) (UndoResult, error) {
 		}
 	}
 
-	// Emit the undo event.
 	undoEv := FileEvent{
 		Seq:    m.fileState.nextSeq,
 		TS:     time.Now().UTC(),
@@ -625,11 +547,8 @@ func (m *Manager) redoOne(path string, force bool) (RedoResult, error) {
 	if err := m.loadFileIndexLocked(); err != nil {
 		return RedoResult{}, err
 	}
-	// Walk forward for the OLDEST undone event matching the path —
-	// classic editor redo: undoing twice then redoing once should
-	// redo the first undo (i.e. the deepest one).
-	//
-	// Implementation: iterate undone[] but order by seq.
+	// Redo takes the oldest undone event for the path: the last undo is redone
+	// first.
 	var seqs []int64
 	for s := range m.fileState.undone {
 		seqs = append(seqs, s)
@@ -746,15 +665,8 @@ func (m *Manager) FileEvents() ([]FileEvent, error) {
 	return cp, nil
 }
 
-// shouldSkipPath honours the PRD's "don't snapshot" rules:
-// .seek/ subtree and binary files.
-//
-// The binary check is content-based, not extension-based; the
-// caller does its own read so we don't double-read.
-//
-// shouldSkipPath is called BEFORE we read the file — it only
-// catches path-based skip rules. The binary check fires inside
-// readPriorContent (returns isBinary=true).
+// shouldSkipPath applies only the path-based skip rules; binary content is
+// detected in readPriorContent.
 func (m *Manager) shouldSkipPath(abs string) bool {
 	// .seek/ directory anywhere on the path. PRD §3.2: skill /
 	// memory / session storage manages its own state.
@@ -772,11 +684,6 @@ func containsSeekDir(abs string) bool {
 	return slices.Contains(parts, ".seek")
 }
 
-// readPriorContent loads the file at `path` if it exists. Reports:
-//   - content: file bytes (nil if missing)
-//   - exists:  true if the file was on disk
-//   - binary:  true if the first 1 KiB contains a NUL byte
-//   - err:     fatal I/O error
 func readPriorContent(path string) (content []byte, exists, binary bool, err error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -825,8 +732,6 @@ func describeRedo(ev *FileEvent) string {
 		return fmt.Sprintf("re-applied %s to %s", ev.Kind, ev.Path)
 	}
 }
-
-// ----- internal helpers used by other files in this package -----
 
 // _ keeps the unused-import linter happy when sync isn't needed
 // in this file alone (the file-state mutex lives on Manager).

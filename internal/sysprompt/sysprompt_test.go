@@ -8,17 +8,9 @@ import (
 	"github.com/whyiyhw/seek/internal/permission"
 )
 
-// TestCompose_ByteEquivalentToLegacy locks in byte-for-byte equality
-// with the legacy cmd/seek inline assembly. This is the load-bearing
-// test for the prefix-cache invariant: any future refactor that
-// reorders segments or tweaks whitespace must update this test (and
-// accept a one-time cache bust for every session in the wild).
-//
-// The legacy assembly was:
-//
-//	sp := fmt.Sprintf(systemPromptTpl, abs, modeLabel)
-//	if section != "" { sp = sp + "\n" + section }
-//	if manifest != "" { sp = sp + "\n" + manifest }
+// This is the load-bearing test for the prefix-cache invariant: any future
+// refactor that reorders segments or tweaks whitespace must update this test
+// (and accept a one-time cache bust for every session in the wild).
 func TestCompose_ByteEquivalentToLegacy(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -109,10 +101,6 @@ func legacyAssemble(cwd, modeLabel, section, manifest, date string, askTools boo
 	return sp
 }
 
-// TestCompose_IsDeterministic: same input → same output, no hidden
-// random sources (timestamps, map iteration, etc.). Trivial to pass
-// today; lives as a regression guard against any future "add the
-// current time to the prompt" temptation that would break the cache.
 func TestCompose_IsDeterministic(t *testing.T) {
 	h := Header{Cwd: "/x", ProjectSection: "A", SkillManifest: "B", Date: "Wednesday, 2026-06-03"}
 	a := Compose(h, "yolo")
@@ -122,10 +110,6 @@ func TestCompose_IsDeterministic(t *testing.T) {
 	}
 }
 
-// TestCompose_RendersDate confirms the Date field lands in the prompt
-// verbatim (so the model actually sees today's date) and is sourced
-// from the field, not a hidden time.Now() — the determinism test above
-// guards the no-time.Now() half; this guards the it-shows-up half.
 func TestCompose_RendersDate(t *testing.T) {
 	const date = "Wednesday, 2026-06-03"
 	got := Compose(Header{Cwd: "/x", Date: date}, "ask")
@@ -134,12 +118,8 @@ func TestCompose_RendersDate(t *testing.T) {
 	}
 }
 
-// TestModeLabel covers every (Preference, Workflow) combination. The
-// workflow axis wins when non-None — workflow ceremonies are user-
-// chosen safety boundaries that trump pref (this is the same rule
-// the permission.Check resolution order uses; if the two ever
-// diverge, the model sees one mode in the prompt and another in its
-// permission denials, which is confusing).
+// The workflow axis must win as in permission.Check, or the prompt's mode and
+// the permission denials disagree.
 func TestModeLabel(t *testing.T) {
 	cases := []struct {
 		pref permission.Preference
@@ -150,7 +130,6 @@ func TestModeLabel(t *testing.T) {
 		{permission.PrefAsk, permission.WorkflowNone, "ask"},
 		{permission.PrefYolo, permission.WorkflowNone, "yolo"},
 
-		// Workflow trumps pref.
 		{permission.PrefDeny, permission.WorkflowPlanAnalyze, "plan-analyze"},
 		{permission.PrefAsk, permission.WorkflowPlanAnalyze, "plan-analyze"},
 		{permission.PrefYolo, permission.WorkflowPlanAnalyze, "plan-analyze"},
@@ -167,14 +146,6 @@ func TestModeLabel(t *testing.T) {
 	}
 }
 
-// TestComposeSubagent_InheritsHeaderBytes verifies the v5 §3.6.1
-// invariant: subagents inherit the parent's segments 1-3 (header +
-// projmd + skills) byte-identically; only the trailing role +
-// summary-length segment differs.
-//
-// "Inherit byte-identically" here means: ComposeSubagent's output
-// must START with Compose(h, "subagent") verbatim. Anything after
-// that is the role + summary tail.
 func TestComposeSubagent_InheritsHeaderBytes(t *testing.T) {
 	h := Header{
 		Cwd:            "/proj",
@@ -191,15 +162,6 @@ func TestComposeSubagent_InheritsHeaderBytes(t *testing.T) {
 	}
 }
 
-// TestComposeSubagent_HasRoleAndSummaryHint verifies that the
-// trailing segment carries both:
-//   - The standard "You are a subagent spawned by the parent agent
-//     for: <description>." line
-//   - The summary-length hint from §3.6 (~4000 character cap)
-//
-// Plus the Extra clause when supplied. Body content checks are
-// substring-based — the goal is to lock in the *contract* (model
-// receives the right pieces), not the exact prose.
 func TestComposeSubagent_HasRoleAndSummaryHint(t *testing.T) {
 	h := Header{Cwd: "/p"}
 	sub := ComposeSubagent(h, SubagentRole{
@@ -220,10 +182,6 @@ func TestComposeSubagent_HasRoleAndSummaryHint(t *testing.T) {
 	}
 }
 
-// TestComposeSubagent_OmitsExtraWhenEmpty: general-purpose subagent
-// has no Extra clause; the output should still be well-formed (no
-// blank-line artifacts that the model might interpret as missing
-// content).
 func TestComposeSubagent_OmitsExtraWhenEmpty(t *testing.T) {
 	sub := ComposeSubagent(Header{Cwd: "/p"}, SubagentRole{
 		Description: "a task",
@@ -244,12 +202,6 @@ func TestComposeSubagent_OmitsExtraWhenEmpty(t *testing.T) {
 	}
 }
 
-// TestCompose_MCPSection_ZeroBytesWhenEmpty is the D2 acceptance
-// guard: an empty MCPSection appends ZERO bytes — Compose output for
-// a no-MCP session must be byte-identical to a Header that never knew
-// the field existed. This is what keeps every existing user's prefix
-// cache hot across the MCP-D2 rollout (docs/prd/archive/feature-mcp-client.md
-// §3.1 "无 MCP 用户零失效").
 func TestCompose_MCPSection_ZeroBytesWhenEmpty(t *testing.T) {
 	base := Header{
 		Cwd:            "/Users/test/proj",
@@ -271,11 +223,7 @@ func TestCompose_MCPSection_ZeroBytesWhenEmpty(t *testing.T) {
 	}
 }
 
-// TestCompose_MCPSection_AppendedAfterSkillManifest locks the "有
-// MCP" golden: the section lands as the fifth segment, after
-// SkillManifest, \n-joined exactly like the other optional segments.
-// Byte-precise on purpose — the placement and glue are wire-format
-// for the prefix cache.
+// Placement and glue are wire format for the prefix cache.
 func TestCompose_MCPSection_AppendedAfterSkillManifest(t *testing.T) {
 	const mcp = "MCP tools (external servers loaded this session):\n\n- semble: search, find_related"
 	h := Header{
@@ -304,10 +252,6 @@ func TestCompose_MCPSection_AppendedAfterSkillManifest(t *testing.T) {
 	}
 }
 
-// TestComposeSubagent_InheritsMCPSection is the second D2 acceptance
-// guard: ComposeSubagent shares the parent Header, so the MCP section
-// reaches subagent prompts with zero extra wiring (§3.1 "subagent
-// 自动继承"). The inheritance must be byte-exact, not a copy.
 func TestComposeSubagent_InheritsMCPSection(t *testing.T) {
 	const mcp = "MCP tools (external servers loaded this session):\n\n- semble: search, find_related"
 	h := Header{
@@ -330,10 +274,6 @@ func TestComposeSubagent_InheritsMCPSection(t *testing.T) {
 	}
 }
 
-// TestCompose_LargeInputsNoAllocPathologies is a soft check that the
-// strings.Builder pre-allocation doesn't crash or panic on
-// degenerate inputs (empty cwd, very large section). Not a benchmark
-// — just a sanity probe.
 func TestCompose_LargeInputsNoAllocPathologies(t *testing.T) {
 	bigSection := strings.Repeat("x", 100_000)
 	got := Compose(Header{Cwd: "", ProjectSection: bigSection, SkillManifest: ""}, "ask")

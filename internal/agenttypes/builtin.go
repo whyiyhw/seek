@@ -1,25 +1,8 @@
 package agenttypes
 
-// builtin.go holds the three compile-time default agent types
-// (general-purpose / explore / plan).
-//
-// This is where internal/subagent's hardcoded template map retired to
-// (feature-orchestration.md D11 "内置三 type 保留为编译期默认"): the
-// canonical declaration of the built-ins is the DATA here; subagent's
-// templates.go adapts Definition → spawn-time Template. With no
-// agents/*.md files the spawn path is byte-identical to the pre-P2
-// hardcoded map — locked by TestBuiltinTemplatesByteIdentical over in
-// internal/subagent, which asserts the adapter output against the
-// historical values.
-//
-// Invariants (guarded there and in agenttypes tests):
-//   - exactly the three names, matching subagent.Type* constants;
-//   - Body strings byte-identical to the retired Template.Extra
-//     values — they land verbatim in child system prompts
-//     (sysprompt.ComposeSubagent), so any edit is a prompt-cache
-//     reset for every spawned subagent and must be deliberate;
-//   - explore/plan pin Workflow "plan-analyze" (the load-bearing
-//     "PrefYolo + explore" safety property).
+// The built-in agent types. Body strings land verbatim in child system
+// prompts, so any edit resets the prompt cache; explore and plan must pin
+// "plan-analyze".
 
 // Builtins returns the three compile-time defaults in a stable order.
 // The returned Definitions are shared read-only; callers must not

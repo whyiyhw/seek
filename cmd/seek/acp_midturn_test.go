@@ -1,11 +1,5 @@
 package main
 
-// ACP-lane MID-TURN compaction (acp_compact.go handleMidTurnCommit,
-// docs/design/midturn-compact.md). In-process against the real acpBackend
-// like acp_compact_test.go; the upstream scripts a tool round that crosses
-// the trigger, then a text answer, so the compaction happens INSIDE the
-// prompt and the turn must finish on the compacted history by itself.
-
 import (
 	"context"
 	"encoding/json"
@@ -26,10 +20,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// midTurnUpstream: main request 1 → a tool call with 6000 prompt tokens,
-// every later main request → "done" with 100. The summariser answers
-// SUMMARY, or holds until release when gated. order logs "summary" for the
-// hook-ordering check.
 type midTurnUpstream struct {
 	*httptest.Server
 	mains      atomic.Int32
@@ -294,8 +284,6 @@ func TestACPMidTurn_LiveSaveFailureStillCompacted(t *testing.T) {
 	}
 }
 
-// Acceptance 4 (ACP): a cancel seen before the handler writes anything
-// acks the cancel and writes nothing.
 func TestACPMidTurn_HandlerSeesCancelWritesNothing(t *testing.T) {
 	up := newMidTurnUpstream(t)
 	b, _ := midTurnBackend(t, up)

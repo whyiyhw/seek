@@ -49,11 +49,6 @@ func TestRead_Basic(t *testing.T) {
 	}
 }
 
-// CRLF input must come back CR-free per line (Scanner.Text semantics —
-// bufio's ScanLines drops the \r of a CRLF pair). A trailing \r is
-// invisible to the model but is tokenizer noise it cannot see to
-// reproduce, and it silently regressed when the hand-rolled readLine
-// replaced bufio.Scanner.
 func TestRead_CRLFStripped(t *testing.T) {
 	tool, dir := testReadTool(t)
 
@@ -252,7 +247,6 @@ func TestRead_DefaultLimitTruncatesLargeFile(t *testing.T) {
 	if !strings.Contains(out, "TRUNCATED") {
 		t.Errorf("expected TRUNCATED notice for %d-line file with default limit %d:\n%s", total, defaultMaxLimit, out)
 	}
-	// The last emitted line should be defaultMaxLimit, not total.
 	wantLast := fmt.Sprintf("%6d\tkey_%03d", defaultMaxLimit, defaultMaxLimit)
 	if !strings.Contains(out, wantLast) {
 		t.Errorf("expected last emitted line %q:\n%s", wantLast, out)

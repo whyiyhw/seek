@@ -1,22 +1,8 @@
 package agent
 
-// Read-vision (docs/prd/feature-read-vision.md): a tool that read an image
-// offers it through a ctx-carried sink (tools.ImageSink); after the batch
-// the agent adjudicates every offer IN CALL ORDER, stores the attached
-// ones as assets, appends one status line to each offering tool result,
-// and appends ONE user message carrying the images right after the
-// batch's tool messages — the commitInjected insertion point, so every
-// prior byte stays put and the prefix cache keeps hitting.
-//
-// Why a user message: every lane already encodes images on user messages
-// (DeepSeek's toWire, openai's image_url array, anthropic's image block,
-// gemini's inlineData) and none on tool messages — probed 2026-12-11, an
-// image_url inside a tool message is accepted with a 200 and silently
-// ignored on both DeepSeek direct and OpenDesign (PRD §9 P4).
-//
-// No new state: the session budget is folded from the transcript on each
-// adjudication, and "this user message was machine-appended" is folded
-// from its Content (IsToolImageMessage). schema_version stays 3.
+// Images a tool reads are appended as ONE user message after the batch's tool
+// results: DeepSeek silently ignores images in tool messages, and appending
+// keeps the prefix cache (docs/prd/feature-read-vision.md).
 
 import (
 	"context"
@@ -29,10 +15,8 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// ToolImageStore persists the fitted bytes of a tool-read image as a
-// content-addressed asset (cmd/seek backs it with internal/assets, the
-// same library human-attached images use) and sizes stored assets for
-// the session budget fold.
+// ToolImageStore persists tool-read images as content-addressed assets and
+// sizes stored assets for the session budget.
 type ToolImageStore interface {
 	Put(ext string, data []byte) (asset string, err error)
 	Size(asset string) (int64, error)
@@ -59,10 +43,9 @@ const (
 type imageBatch struct {
 	mu    sync.Mutex
 	cands [][]tools.ImageCandidate
-	// decline is the batch-wide refusal, decided once before dispatch
-	// so a refused read skips its decode; count/bytes is the session
-	// budget folded from the history at that point (nothing appends
-	// to history while the batch runs, so the fold stays exact).
+	// Batch-wide refusal decided before dispatch so a refused read skips
+	// decoding; the budget fold stays exact because nothing appends to history
+	// during the batch.
 	decline string
 	count   int
 	bytes   int64
@@ -99,11 +82,8 @@ func (a *Agent) sinkCtx(ctx context.Context, b *imageBatch, i int) context.Conte
 	}})
 }
 
-// adjudicateToolImages decides every offer in call order, appends the
-// status lines to toolMsgs in place, emits one ToolImageAttached per
-// offer, and returns the user message to append after the batch (nil
-// when nothing was attached). A call that failed gets nothing: its
-// result is the error text.
+// Decides offers in call order and returns the user message to append after
+// the batch (nil if none); a failed call gets no status line.
 func (a *Agent) adjudicateToolImages(b *imageBatch, calls []deepseek.ToolCall, toolMsgs []deepseek.Message, errs []error, out chan<- Event) *deepseek.Message {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -155,10 +135,8 @@ func (a *Agent) adjudicateToolImages(b *imageBatch, calls []deepseek.ToolCall, t
 	}
 }
 
-// historyImageBudget folds the session's image count and bytes from the
-// transcript — human attachments included, since every image in history
-// is re-sent on every request. A missing asset counts 0 bytes (it will
-// not be sent: ResolveImages drops it in-band).
+// Human attachments count too, since every image in history is re-sent; a
+// missing asset counts 0 bytes.
 func (a *Agent) historyImageBudget() (count int, bytes int64) {
 	a.mu.RLock()
 	var parts []deepseek.ImagePart
@@ -180,10 +158,8 @@ func (a *Agent) historyImageBudget() (count int, bytes int64) {
 	return count, bytes
 }
 
-// statusLine is the one line appended to the offering tool result. It
-// follows the tool's own text (the c_vwxtsx description line), so the
-// tool's bytes stay a strict prefix — wire-format rule for parsed
-// strings. Both variants open with "[image ".
+// The status line is appended after the tool's own text, so the tool's bytes
+// stay a strict prefix; both variants open with "[image ".
 func statusLine(ev ToolImageAttached) string {
 	if !ev.Attached {
 		return "[image not attached: " + ev.Reason + "]"

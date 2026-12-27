@@ -1,29 +1,5 @@
 package main
 
-// Declarative [deny] (c_ueixka) end to end through the REAL binary:
-// `seek acp` on the yolo lane (no permission frame in the way) against
-// the fake OpenAI-compatible backend, with a project hooks.toml that
-// carries a [deny] section.
-//
-// The unit and Registry tests in internal/hooks mirror main.go's
-// registration by hand; this file proves the wiring itself — a
-// forgotten Register would leave every one of them green and the
-// feature dead in production.
-//
-// The scripted upstream emits three bash calls, then ends the turn:
-//
-//	1. `… && cat ~/.ssh/id_rsa`  → refused by [deny].paths
-//	2. `… && git clean -fdx`     → refused by [deny].commands
-//	3. `echo … > sentinel-3`     → runs
-//
-// Each command first writes a sentinel file, so "refused" is observable
-// as "nothing ran": sentinel 1 and 2 must not exist, sentinel 3 must.
-// The backend keeps every request body, so the assertions read exactly
-// what the model was told.
-//
-// Sandbox-only: httptest backend + temp SEEK_HOME/HOME, no keys, no
-// network.
-
 import (
 	"encoding/json"
 	"fmt"
@@ -44,14 +20,10 @@ paths    = ["~/.ssh/id_rsa"]
 commands = ["git clean -fdx"]
 `
 
-// writeDenyE2EProject installs the project hooks.toml and, when trusted
-// is true, pre-seeds the trust store exactly as an approved prompt
-// would have (key = absolute project path, value = sha256 of the file).
-//
-// workDir MUST be the physical spelling (multiDir, i.e. EvalSymlinks):
-// the child keys the store on os.Getwd(), which returns the physical
-// path — on macOS /var/folders/… surfaces as /private/var/folders/…,
-// so a logical-path key silently misses and the file stays untrusted.
+// workDir MUST be the physical spelling (multiDir, i.e. EvalSymlinks): the
+// child keys the store on os.Getwd(), which returns the physical path — on
+// macOS /var/folders/… surfaces as /private/var/folders/…, so a logical-path
+// key silently misses and the file stays untrusted.
 func writeDenyE2EProject(t *testing.T, workDir string, trusted bool) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(workDir, ".seek"), 0o755); err != nil {

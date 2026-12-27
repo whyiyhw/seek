@@ -1,26 +1,5 @@
 package deepseek_test
 
-// Real-API smoke for the ASR client — the only test here that talks to
-// api.deepseek.com. Gated exactly like pkg/agent/cache_e2e_test.go:
-// skipped unless DEEPSEEK_API_KEY is set and not under -short, so CI
-// and `go test ./...` stay hermetic and free.
-//
-// Roundtrip shape ("WAV 往返转写", card c_5ckroy / PRD
-// feature-deepseek-app-api §4.2 S2): synthesize a short Chinese
-// phrase with the TTS endpoint via raw HTTP (the TTS client is S1, a
-// separate card), then transcribe the returned 24 kHz 16-bit WAV
-// through Client.ASR and require the phrase back. Expected spend at
-// list price: ≈¥0.0003 TTS (10 chars) + ≈¥0.0001 ASR (a few seconds).
-//
-//	printf 'DEEPSEEK_API_KEY=sk-...\n' >> .env   # .env is gitignored
-//	set -a && . ./.env && set +a
-//	go test ./pkg/deepseek/ -run TestASR_RealAPIRoundtrip -v
-//
-// Status 2026-11-16: delivered by card c_5ckroy but NOT yet run — the
-// card's worktree has no .env. Main session: run the three lines above
-// (expected cost well under ¥0.01) and fold the logged text/cost back
-// into the card as the smoke evidence.
-
 import (
 	"bytes"
 	"context"

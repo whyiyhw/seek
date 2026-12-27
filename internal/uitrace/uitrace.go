@@ -1,41 +1,7 @@
-// Package uitrace appends one JSONL row per user-interaction fact in the
-// TUI: an injection accepted at a turn boundary, a message queued for
-// round end, a steer that cancelled the round, a withdrawal, an Esc, a
-// compact, a goal verdict.
-//
-// # Why a sidecar at all
-//
-// AGENTS.md's default question when a feature wants new state is "can
-// this be folded from the transcript?". For THIS data the answer is no,
-// and the reason is precise: the transcript records what the model saw,
-// not how it got there. A steered message and an injected message land
-// as byte-identical `user` rows; a withdrawn queue leaves nothing at all;
-// an Esc that cancelled a round is indistinguishable from a round that
-// simply produced no output. The same argument internal/sessmeta makes
-// for its rename overrides ("not derivable from any transcript") — with
-// the same consequence: a small purpose-built file is the honest shape,
-// not a second copy of something already on disk.
-//
-// # Why local, global, append-only
-//
-// Local: the point is tuning seek's own workflow (which nudges help,
-// whether the boundary injection replaced steering in practice), and
-// that question must be answerable offline with jq, not through a
-// service. Global single file rather than per-session: the questions are
-// cross-session ratios ("what share of turns involve an intervention?"),
-// and ~/.seek/hooks-audit.jsonl sets the precedent for this exact class
-// of interaction audit. Append-only: a row is a fact, never re-edited.
-//
-// What is deliberately NOT stored: the text. Only its length. Content
-// is already in the session JSONL when it matters, and this file's job
-// is counting, not reading. That also keeps rows comfortably inside the
-// single-write atomicity window.
-//
-// # Best-effort
-//
-// Append never returns an error to the caller's control flow: a failing
-// trace must never fail the keystroke it describes. Callers ignore the
-// error (see Model.traceEvent).
+// Package uitrace appends one JSONL row per user-interaction fact in the TUI:
+// an injection accepted at a turn boundary, a message queued for round end, a
+// steer that cancelled the round, a withdrawal, an Esc, a compact, a goal
+// verdict.
 package uitrace
 
 import (
@@ -73,10 +39,9 @@ const (
 	EventCompact = "compact"
 	// EventGoal: a /goal verdict landed (the loop continues or stops).
 	EventGoal = "goal"
-	// EventGuidance: a deterministic turn-boundary hint was injected
-	// (internal/guidance). Detail names the rule
-	// (retry-loop / failure-run / silence-run) so a report can ask
-	// "which rule fires, and does firing it reduce steer counts?".
+	// Detail names the rule (retry-loop / failure-run / silence-run) so a
+	// report can ask "which rule fires, and does firing it reduce steer
+	// counts?".
 	EventGuidance = "guidance"
 )
 
@@ -99,18 +64,15 @@ type Event struct {
 	// Chars is the length of the text involved (0 where no text is).
 	// Length only: the text itself is in the session JSONL.
 	Chars int `json:"chars,omitempty"`
-	// Tokens is a token magnitude where the row is about context size,
-	// not text: currently only "compact" (the pre-compact prompt-token
-	// count). A separate field rather than overloading Chars — one
-	// field, one meaning, so a jq query never has to branch on event.
+	// Tokens is a token magnitude where the row is about context size, not
+	// text: currently only "compact" (the pre-compact prompt-token count).
 	Tokens int `json:"tokens,omitempty"`
 	// DurMS is an optional elapsed measurement (e.g. how long a compact
 	// took). 0 = not measured.
 	DurMS int64 `json:"dur_ms,omitempty"`
-	// Detail is a short machine-readable discriminator: "queue"/"steer"
-	// on a withdraw, the stop reason on a goal verdict, "manual"/"auto"
-	// on a compact (who asked). Free-form but should stay short enough
-	// to grep.
+	// Detail is a short machine-readable discriminator: "queue"/"steer" on a
+	// withdraw, the stop reason on a goal verdict, "manual"/"auto" on a
+	// compact (who asked).
 	Detail string `json:"detail,omitempty"`
 }
 
@@ -194,11 +156,10 @@ func (w *Writer) ensureParent() error {
 	return nil
 }
 
-// Read loads every row of the file at path. A missing file is not an
-// error (the common "nobody has intervened yet" state). Malformed lines
-// are skipped silently — the file is append-only, so the only realistic
-// corruption is a torn tail from a crash mid-write, and dropping just
-// that row beats failing the whole report.
+// A missing file is not an error (the common "nobody has intervened yet"
+// state). Malformed lines are skipped silently — the file is append-only, so
+// the only realistic corruption is a torn tail from a crash mid-write, and
+// dropping just that row beats failing the whole report.
 func Read(path string) ([]Event, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -236,10 +197,8 @@ type Summary struct {
 	// CharsByEvent because the two measure different things (text vs
 	// context size); merging them would make the number meaningless.
 	TokensByEvent map[string]int `json:"tokens_by_event"`
-	// DurMSByEvent sums DurMS per event name — the "how long did this
-	// cost me" axis (currently compact). A sum, not a mean, so the report
-	// keeps exactly one definition per field; a caller wanting the average
-	// divides by ByEvent.
+	// A sum, not a mean, so the report keeps exactly one definition per field;
+	// a caller wanting the average divides by ByEvent.
 	DurMSByEvent map[string]int64 `json:"dur_ms_by_event"`
 	// Intervened is inject+queue+steer: how many times the user tried
 	// to say something while a round was running. The numerator of the
@@ -249,9 +208,7 @@ type Summary struct {
 	// interventions never reached the model (Esc, or a round that
 	// ended first) — that gap is the honest cost measure.
 	Delivered int `json:"delivered"`
-	// Canceled is cancel rows.
-	Canceled int `json:"canceled"`
-	// Withdrawn is withdraw rows.
+	Canceled  int `json:"canceled"`
 	Withdrawn int `json:"withdrawn"`
 	// FirstTS / LastTS bound the window the rows cover (empty when no
 	// rows).

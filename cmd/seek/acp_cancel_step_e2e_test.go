@@ -1,29 +1,8 @@
 package main
 
-// acp_cancel_step_e2e_test.go — c_ypfwjz, through the REAL binary: what a
-// session/cancel does to a tool call that is still running, and to the
-// plan list that step belonged to.
-//
-// Reproduced by hand in c_n4p44k run13 (docs/evidence/c_n4p44k/evidence.md
-// §F4): approve_batch → plan(start,1) → bash `sleep 90`, cancelled
-// mid-command. Two defects, one wire each:
-//
-//	① the closing tool_call_update said status:"completed" with
-//	   rawOutput {"exitCode":-1,"output":"$ sleep 90\n(exit=-1, …)"} —
-//	   indistinguishable from a command that ran and failed, and the word
-//	   "cancelled" appeared nowhere the model or the card could read.
-//	② the `plan` list stayed on in_progress and no plan frame followed,
-//	   so the client's task row spun until the NEXT turn happened to call
-//	   plan(start) and reset it incidentally.
-//
-// ACP v1's ToolCallStatus has no "cancelled" member, so the fix takes the
-// only honest pair available: status failed (it did not finish) plus the
-// model-visible ", CANCELLED — the user cancelled the turn" annotation
-// inside the result header. The plan side gets a real `plan` frame with
-// the step back to pending.
-//
-// Sandbox-only: real binary + httptest backend + temp SEEK_HOME/HOME, no
-// keys, no network.
+// ACP v1's ToolCallStatus has no "cancelled", so a cancelled call reports
+// status failed plus a CANCELLED note in the result header, and its plan step
+// goes back to pending.
 
 import (
 	"encoding/json"
@@ -42,13 +21,6 @@ const (
 	cancelStepBashArgs    = `{"command":"sleep 60","timeout_ms":120000}`
 )
 
-// cancelStepBackend scripts the one turn this card needs, keyed on how
-// many tool results follow the request's last user message:
-//
-//	0 → propose;  1 → plan(start,1);  2 → bash `sleep 60`;  more → text
-//
-// Same discrimination toolsSinceLastUser gives the plan-exec batch, so
-// one fake serves the whole turn.
 type cancelStepBackend struct {
 	srv *httptest.Server
 	mu  sync.Mutex
@@ -138,10 +110,6 @@ func (p planEntries) inProgress() string {
 	return ""
 }
 
-// TestACPPlanExecE2E_CancelMarksToolCallAndReleasesPlanStep is the whole
-// acceptance for c_ypfwjz: cancel a running bash inside an approved step,
-// and assert BOTH wire facts — the tool call is distinguishable as
-// interrupted, and no in_progress step is left in the plan.
 func TestACPPlanExecE2E_CancelMarksToolCallAndReleasesPlanStep(t *testing.T) {
 	workDir := t.TempDir()
 	b := newCancelStepBackend(t)

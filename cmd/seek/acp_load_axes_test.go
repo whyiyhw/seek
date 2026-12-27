@@ -1,10 +1,7 @@
 package main
 
-// acp_load_axes_test.go — session/load starts from the LOADED session's
-// permission axes, never the installed session's (c_zovzdr): before, a
-// load copied the shared policy's workflow + always-allow/deny, so
-// loading B while A sat in plan mode with a reject_always put B in plan
-// mode with A's denial.
+// session/load must start from the loaded session's permission axes, never the
+// installed session's.
 
 import (
 	"path/filepath"
@@ -72,7 +69,6 @@ func TestACPLoad_DoesNotInheritInstalledAxes(t *testing.T) {
 	if st := b.sessions[stored.ID]; st.workflow != permission.WorkflowNone || st.grants != nil || st.denials != nil || st.modeLabel != "" {
 		t.Fatalf("loaded entry = (%s, %v, %v, %q), want clean", st.workflow, st.grants, st.denials, st.modeLabel)
 	}
-	// The loaded session's own turn runs clean...
 	runPrompt(t, b, stored.ID, "stored-continue")
 	if b.policy.Workflow() != permission.WorkflowNone || b.policy.AlwaysDenied(permission.KindBash) {
 		t.Fatal("loaded session's turn ran under A's axes")

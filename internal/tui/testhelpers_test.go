@@ -11,30 +11,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// ----------------------------------------------------------------------
-// fakeAgent — a test-only AgentClient.
-//
-// Production code talks to *agent.Agent which spins up an HTTP client,
-// SSE reader, and the full event loop. For TUI tests we don't want any
-// of that — we want a knob to push events into the channel that
-// waitForAgentEvent reads from, and assertions on what the TUI asked
-// the agent to do (SetModel/SetEffort/Reset/etc).
-//
-// Usage:
-//
-//	fa := newFakeAgent()
-//	m := testModel().WithAgent(fa).Streaming().Build()
-//	// model is now mid-stream; push an event to drive Update
-//	fa.PushEvent(agent.MessageDelta{Delta: "hello"})
-//	fa.Close() // simulates stream end (channel close → streamEndMsg)
-//
-// fakeAgent is goroutine-safe so tests can push events from a separate
-// goroutine if they want to simulate async streaming. Most tests can
-// stay single-threaded — PushEvent on a buffered channel doesn't block
-// until the buffer fills (capacity 64, more than any realistic test
-// turn).
-// ----------------------------------------------------------------------
-
 type fakeAgent struct {
 	mu sync.Mutex
 
@@ -59,10 +35,8 @@ type fakeAgent struct {
 }
 
 func newFakeAgent() *fakeAgent {
-	// 64 buffered: enough headroom for any realistic test turn
-	// (typically 3-10 events). Tests that overflow this should
-	// PushEvent in a goroutine + use a synchronisation primitive,
-	// not raise the cap.
+	// Tests that overflow the buffer should push from a goroutine, not raise
+	// the cap.
 	return &fakeAgent{events: make(chan agent.Event, 64)}
 }
 
@@ -142,32 +116,11 @@ func (a *fakeAgent) SetMessages(msgs []deepseek.Message) {
 	a.messages = msgs
 }
 
-// ----------------------------------------------------------------------
-// testModel — a fluent builder for tui.Model in tests.
-//
-// Every test that touches more than counters used to set 5-10 fields
-// by hand: width, height, ready, opts.Tracker, opts.Model,
-// opts.Agent, sometimes m.streaming, m.promptHistory,
-// etc. The builder gives sensible defaults (80×40, ready=true,
-// tracker wired, no agent) and a knob for each common axis.
-//
-// Build() returns a value (Model), not a pointer, because the TUI
-// Model is a value type — Update/handleKey take it by value. Tests
-// that need a pointer (cmdNew etc) can take &m after Build().
-// ----------------------------------------------------------------------
-
 type testModelBuilder struct {
 	opts     Options
 	mutators []func(*Model)
 }
 
-// testModel starts a builder with sensible defaults:
-//   - Tracker = cache.New()
-//   - Model   = "deepseek-v4-flash"
-//   - width=80, height=40, ready=true (post-WindowSizeMsg state)
-//   - no Agent, no Session, no Store (caller adds when needed)
-//
-// All defaults are overridable via the With* methods.
 func testModel() *testModelBuilder {
 	return &testModelBuilder{
 		opts: Options{
@@ -202,10 +155,8 @@ func (b *testModelBuilder) WithPlan() *testModelBuilder {
 	return b
 }
 
-// Streaming flips m.streaming=true + a non-zero streamStartTime so
-// View() doesn't render the welcome banner and `time.Since` is sane.
-// Tests that want to drive a real stream should pair this with
-// WithAgent(fakeAgent) and PushEvent.
+// A non-zero streamStartTime keeps View() from rendering the welcome banner
+// and keeps time.Since sane.
 func (b *testModelBuilder) Streaming() *testModelBuilder {
 	b.mutators = append(b.mutators, func(m *Model) {
 		m.streaming = true

@@ -6,14 +6,6 @@ import (
 	"testing"
 )
 
-// --- Wordmark geometry ---------------------------------------------
-
-// TestSeekRows_LetterCellsCanBeIsolated verifies that the column
-// ranges in letterEndCols actually correspond to letter boundaries
-// (i.e. each end-col is on a █ or just-after-█, and the column AFTER
-// each end-col is a gap space). If a future letterform edit shifts
-// columns without updating letterEndCols, the animation reveals would
-// blank or extend the wrong cells.
 func TestSeekRows_LetterCellsCanBeIsolated(t *testing.T) {
 	t.Parallel()
 	// Pick a row that has blocks in every letter — row 0 (all tops).
@@ -38,12 +30,6 @@ func TestSeekRows_LetterCellsCanBeIsolated(t *testing.T) {
 	}
 }
 
-// --- Letter-reveal animation frames --------------------------------
-
-// TestBannerWithLettersRevealed_EmptyShowsNoBlocks: n=0 frame must
-// be entirely spaces (in the content area). Animation users see this
-// as the first "I'm about to draw" frame — it must be visually empty,
-// not "letter 0 already half-visible".
 func TestBannerWithLettersRevealed_EmptyShowsNoBlocks(t *testing.T) {
 	t.Parallel()
 	got := bannerWithLettersRevealed(0)
@@ -79,8 +65,6 @@ func TestBannerWithLettersRevealed_PartialKeepsLeftHidesRight(t *testing.T) {
 
 	// Row 0 has blocks in every letter cell — perfect for this check.
 	runes := []rune(lines[0])
-	// Cols 0..letterEndCols[1] (inclusive) should still contain at
-	// least one block (the visible letters).
 	visiblePart := string(runes[:letterEndCols[1]+1])
 	if !strings.Contains(visiblePart, "█") {
 		t.Errorf("n=2 visible part (cols 0..%d) missing blocks: %q",
@@ -94,10 +78,6 @@ func TestBannerWithLettersRevealed_PartialKeepsLeftHidesRight(t *testing.T) {
 	}
 }
 
-// TestRenderBanner_StrippedEqualsBannerWithLettersRevealed pins the
-// contract that the styled and unstyled renderers produce the same
-// layout — same row count, same column positions for blocks, only
-// the colour differs. Catches any drift between the two code paths.
 func TestRenderBanner_StrippedEqualsBannerWithLettersRevealed(t *testing.T) {
 	t.Parallel()
 	for n := 0; n <= len(letterEndCols); n++ {
@@ -110,8 +90,6 @@ func TestRenderBanner_StrippedEqualsBannerWithLettersRevealed(t *testing.T) {
 		}
 	}
 }
-
-// --- Version string -------------------------------------------------
 
 func TestFormatVersion_TaggedRelease(t *testing.T) {
 	t.Parallel()

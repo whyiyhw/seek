@@ -31,16 +31,13 @@ type UpdateResult struct {
 	Err  error
 }
 
-// Update re-fetches a single installed skill using the source
-// recorded in its .install.json. Skills without a sidecar are
-// refused with a clear error (manual `cp -r` installs can't be
-// auto-updated — by design).
+// Update re-fetches a single installed skill using the source recorded in its
+// .install.json. Skills without a sidecar are refused with a clear error
+// (manual `cp -r` installs can't be auto-updated — by design).
 //
-// Update is implemented as "read sidecar, rebuild InstallOptions,
-// Install with Force=true". This means the install pipeline's
-// failure modes (network down, missing SKILL.md, etc.) apply
-// unchanged — and importantly, a failed update leaves the existing
-// install in place (Install only RemoveAlls the target after
+// This means the install pipeline's failure modes (network down, missing
+// SKILL.md, etc.) apply unchanged — and importantly, a failed update leaves
+// the existing install in place (Install only RemoveAlls the target after
 // validation succeeds).
 func Update(opts UpdateOptions) (*UpdateResult, error) {
 	if opts.Name == "" {
@@ -137,8 +134,6 @@ func readSidecarStrict(dir string) (*skill.InstallSource, error) {
 	return &src, nil
 }
 
-// installOptionsFromSidecar reconstructs the InstallOptions needed
-// to re-fetch a skill from the values recorded at install time.
 // Force is always true — by definition we're replacing the existing
 // installation.
 func installOptionsFromSidecar(src *skill.InstallSource, base UpdateOptions) InstallOptions {

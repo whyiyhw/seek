@@ -12,11 +12,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// The exit-summary timing is measured at event-arrival in
-// applyAgentEvent. These tests drive synthetic event sequences and
-// assert the accumulated session stats — including the failure paths
-// (cancel mid-stream, stream error, tool-result MessageEnds).
-
 func TestExitTiming_TurnWithTool(t *testing.T) {
 	t.Parallel()
 	m := testModel().BuildPtr()

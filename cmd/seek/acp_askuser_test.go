@@ -1,13 +1,5 @@
 package main
 
-// Unit tests for the ACP ask lane's pure halves (acp_askuser.go): the
-// form builder, the answer mapper, and — since card c_7bqiq5 — the
-// session/request_permission fallback (popup shape + per-question answer
-// collection). The transport round-trip is covered end to end in
-// acp_askuser_e2e_test.go; here we pin the mapping decisions that would
-// otherwise be invisible — which answer a given reply becomes, and what
-// the emitted wire shape looks like.
-
 import (
 	"context"
 	"encoding/json"
@@ -41,10 +33,6 @@ func multiChoiceQuestion() askuser.Question {
 	}
 }
 
-// TestBuildElicitationParams_SingleChoice pins the single-select shape:
-// one `string` property using oneOf (so the client renders labels, not
-// ids) plus the free-text twin, and NO required list (the twin is an
-// alternative, so requiring either would make the other unanswerable).
 func TestBuildElicitationParams_SingleChoice(t *testing.T) {
 	b := askuser.Batch{Questions: []askuser.Question{singleChoiceQuestion()}}
 	p := buildElicitationParams("sess-1", 1, b)
@@ -85,18 +73,6 @@ func TestBuildElicitationParams_SingleChoice(t *testing.T) {
 	}
 }
 
-// TestBuildElicitationParams_MultiChoice pins the array shape: the TITLED
-// items branch (`anyOf` of const/title options), bounded by
-// minItems/maxItems, with NO field description. The untitled branch
-// (`items:{type:"string",enum:…}`) must NOT come back — it is a mutually
-// exclusive variant, and without per-item titles every row renders as a bare
-// id (card c_w5afz4).
-//
-// The empty Description is an assertion with a job, not an absence: the
-// original "ids alone are unreadable" concern is now carried by the per-item
-// titles, and the field description must stay free so the question text owns
-// that slot (a client that prefers `description` over `title` would otherwise
-// render the folded label list as the question).
 func TestBuildElicitationParams_MultiChoice(t *testing.T) {
 	b := askuser.Batch{Questions: []askuser.Question{multiChoiceQuestion()}}
 	p := buildElicitationParams("sess-1", 1, b)
@@ -136,11 +112,10 @@ func TestBuildElicitationParams_MultiChoice(t *testing.T) {
 	}
 }
 
-// TestBuildElicitationParams_MultiChoiceLabelFallback pins the label→ID
-// fallback as load-bearing. EnumOption.Title is a REQUIRED non-empty string:
-// on the wire a blank title is either rejected outright or silently degraded
-// to the raw id by a client that reads `title ?? const`. An option with an
-// empty Label must therefore still emit a non-empty Title equal to its ID.
+// EnumOption.Title is a REQUIRED non-empty string: on the wire a blank title
+// is either rejected outright or silently degraded to the raw id by a client
+// that reads `title ?? const`. An option with an empty Label must therefore
+// still emit a non-empty Title equal to its ID.
 func TestBuildElicitationParams_MultiChoiceLabelFallback(t *testing.T) {
 	q := multiChoiceQuestion()
 	q.Options[1] = askuser.Option{ID: "b"} // no label at all
@@ -160,11 +135,6 @@ func TestBuildElicitationParams_MultiChoiceLabelFallback(t *testing.T) {
 	}
 }
 
-// TestBuildElicitationParams_MultiChoiceWire pins the emitted JSON, not just
-// the Go struct: a multi-select field must carry `items.anyOf` (the client's
-// TitledMultiSelectItems branch) and MUST NOT carry `items.type` / `items.enum`
-// (that is the other, incompatible branch), while every option's const and
-// title are non-empty — a blank title would render as an empty row.
 func TestBuildElicitationParams_MultiChoiceWire(t *testing.T) {
 	q := multiChoiceQuestion()
 	q.Options = append(q.Options, askuser.Option{ID: "d"}) // label-less option: title falls back to the id
@@ -242,14 +212,6 @@ func TestBuildElicitationParams_Batch(t *testing.T) {
 	}
 }
 
-// TestAnswersFromElicitation maps every reply shape onto the
-// per-question Answer contract. The rows that matter:
-//   - select → ChosenIDs
-//   - free text → FreeText
-//   - both → both (the client can send them together)
-//   - untouched field → Cancelled for THAT question only
-//   - declined / cancelled / malformed → every question Cancelled
-//   - an id outside the offered set → dropped, not invented
 func TestAnswersFromElicitation(t *testing.T) {
 	b := askuser.Batch{Questions: []askuser.Question{singleChoiceQuestion(), multiChoiceQuestion()}}
 
@@ -365,10 +327,6 @@ func TestAcpAskTimeoutFromEnv(t *testing.T) {
 	}
 }
 
-// TestACPAskUser_NoTurnCancels pins the "asked outside a turn" ending:
-// the callback must return a full-length cancelled slice rather than
-// block or panic — a tool can only be reached inside a turn, but a
-// future caller might not be, and hanging is the worst answer.
 func TestACPAskUser_NoTurnCancels(t *testing.T) {
 	a := newACPAskUser(nil, time.Second)
 	got := a.askBatch(askuser.Batch{Questions: []askuser.Question{singleChoiceQuestion(), multiChoiceQuestion()}})
@@ -426,15 +384,6 @@ func TestElicitationParams_MarshalRoundTrip(t *testing.T) {
 	}
 }
 
-// --- request_permission fallback (card c_7bqiq5) -------------------
-
-// TestBuildAskPermissionParams pins the popup shape the fallback sends.
-// The rows that carry real weight:
-//   - every question option is allow_once, so a client's "chooser"
-//     detection (repeated allow kinds) fires and auto-accept stays off;
-//   - a trailing reject_once is the Skip row;
-//   - the question text is in BOTH title and content (title is all some
-//     overlays draw; content is what detail-capable clients show).
 func TestBuildAskPermissionParams(t *testing.T) {
 	q := singleChoiceQuestion()
 	q.Header = "Scope"
@@ -456,7 +405,6 @@ func TestBuildAskPermissionParams(t *testing.T) {
 		t.Fatal("content is missing; detail-capable clients would show an empty prompt")
 	}
 
-	// Options: one per question row (all allow_once) + Skip (reject_once).
 	if len(p.Options) != 3 {
 		t.Fatalf("options = %+v, want 2 rows + Skip", p.Options)
 	}
@@ -605,11 +553,6 @@ func TestACPAskUser_FallbackSkipKeepsAsking(t *testing.T) {
 	}
 }
 
-// TestACPAskUser_FallbackMultiSelectCancelled pins the deliberate gap: a
-// multi-select question is NOT carried over request_permission (the
-// per-row fan-out zcode uses would look like a plain approval pair to an
-// auto-accepting host). It answers cancelled without ever sending a frame
-// — the assertion is that no prompt reaches the client at all.
 func TestACPAskUser_FallbackMultiSelectCancelled(t *testing.T) {
 	h := newAskFallbackHarness(t, 2*time.Second)
 
@@ -704,8 +647,6 @@ func TestACPAskUser_FallbackUnknownEchoCancels(t *testing.T) {
 		t.Fatal("askBatch hung on an unknown echo")
 	}
 }
-
-// --- helpers -------------------------------------------------------
 
 func sameAnswer(a, b askuser.Answer) bool {
 	if a.Cancelled != b.Cancelled || a.FreeText != b.FreeText {

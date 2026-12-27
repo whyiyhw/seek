@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-// --- ring buffer -----------------------------------------------------
-
 func TestRing_IncrementalRead(t *testing.T) {
 	r := newRing(1024)
 	if _, err := r.Write([]byte("hello ")); err != nil {
@@ -54,8 +52,6 @@ func TestRing_Overflow(t *testing.T) {
 		t.Fatalf("window after drop = %q", w)
 	}
 }
-
-// --- launch + poll ---------------------------------------------------
 
 func TestManager_LaunchAndPoll(t *testing.T) {
 	m := New()
@@ -102,15 +98,12 @@ func TestManager_ConcurrencyCap(t *testing.T) {
 	if _, err := m.Launch("c"); err == nil {
 		t.Fatal("3rd launch should fail at cap 2")
 	}
-	// Finishing one frees a slot.
 	j, _ := m.Get("bg-1")
 	j.Finish(0)
 	if _, err := m.Launch("d"); err != nil {
 		t.Fatalf("launch after a slot freed should succeed: %v", err)
 	}
 }
-
-// --- wait ------------------------------------------------------------
 
 func TestManager_Wait_Exit(t *testing.T) {
 	m := New()
@@ -195,8 +188,6 @@ func TestManager_Wait_BadRegex(t *testing.T) {
 	}
 }
 
-// --- kill / shutdown -------------------------------------------------
-
 func TestManager_Kill(t *testing.T) {
 	m := New()
 	j, _ := m.Launch("victim")
@@ -254,8 +245,6 @@ func TestManager_UnknownJob(t *testing.T) {
 	}
 }
 
-// --- concurrency / races --------------------------------------------
-
 // Kill racing the wait goroutine's Finish must transition exactly once
 // (single close of done). Loop so -race / the panic-on-double-close has
 // many windows to fire.
@@ -291,7 +280,6 @@ func TestManager_Concurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, id := range ids {
 		j, _ := m.Get(id)
-		// writer
 		wg.Add(1)
 		go func(j *Job) {
 			defer wg.Done()
@@ -299,7 +287,6 @@ func TestManager_Concurrent(t *testing.T) {
 				j.Write(bytes.Repeat([]byte("x"), 10))
 			}
 		}(j)
-		// poller
 		wg.Add(1)
 		go func(id string) {
 			defer wg.Done()

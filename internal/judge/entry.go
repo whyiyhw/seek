@@ -1,8 +1,5 @@
-// entry.go — the input contract (PRD §3.2): one JSON object per line,
-// {id, text, meta}. `id` is the CALLER's; seek never generates one (a
-// generated id is state, and the judge face is zero-state). `meta` is
-// passed through verbatim — this package never inspects its shape, which
-// is why it is json.RawMessage and not a map.
+// `id` is the caller's; seek never generates one (that would be state). `meta`
+// passes through verbatim.
 package judge
 
 import (
@@ -23,10 +20,7 @@ type Item struct {
 	Meta json.RawMessage `json:"meta,omitempty"`
 }
 
-// Entry is one input line as the batch consumes it: either a usable
-// Item, or Err explaining why the line is unusable. A line-level error
-// stays a line-level error — it becomes one error ROW, never a batch
-// failure (PRD §3.3 invariant 5).
+// A line-level error becomes one error row, never a batch failure.
 type Entry struct {
 	Item Item
 	// Err is non-empty when the line itself could not be used
@@ -35,11 +29,8 @@ type Entry struct {
 	Err string
 }
 
-// ParseEntries parses a JSONL blob into entries. Blank lines are
-// skipped (a trailing newline is not an input line); every other line
-// yields an Entry — a bad line yields one with Err set, so the caller's
-// row count always matches the number of non-blank input lines it fed
-// in. A UTF-8 BOM on the first line is tolerated.
+// A bad line still yields an Entry with Err set, so row count matches
+// non-blank input lines. A UTF-8 BOM is tolerated.
 func ParseEntries(data []byte) []Entry {
 	lines := strings.Split(string(data), "\n")
 	out := make([]Entry, 0, len(lines))

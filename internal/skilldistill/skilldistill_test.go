@@ -29,8 +29,6 @@ func chatWith(content string) *fakeChatClient {
 	}}}}
 }
 
-// ---------- L0 mechanical gate ----------
-
 func gateHistory(messages int, toolCalls int) []deepseek.Message {
 	var h []deepseek.Message
 	calls := 0
@@ -89,8 +87,6 @@ func TestMechanicalGate_PitfallBoost(t *testing.T) {
 	}
 }
 
-// ---------- parsing ----------
-
 func TestParseSkillCandidates_Shapes(t *testing.T) {
 	valid := `{"name":"fix-tui-bug","description":"When a modal swallows keys...","body":"## When to use\n...","evidence":["tool call: bash"]}`
 
@@ -134,8 +130,6 @@ func TestParseSkillCandidates_Shapes(t *testing.T) {
 	}
 }
 
-// ---------- evidence verification ----------
-
 func TestVerifyEvidence(t *testing.T) {
 	transcript := "user: help me fix the TUI\nassistant: [tool call: bash(go test ./...)]\n[tool result r1]: ok, all green\n"
 	cases := []struct {
@@ -157,8 +151,6 @@ func TestVerifyEvidence(t *testing.T) {
 		})
 	}
 }
-
-// ---------- L2 mechanical dedup ----------
 
 // nearly-identical texts should cross the reject threshold; disjoint
 // texts should not. tuned by hand against trigramJaccard.
@@ -248,8 +240,6 @@ func TestCheckNovelty_MemoryOverlapRejected(t *testing.T) {
 	}
 }
 
-// ---------- trigram Jaccard sanity ----------
-
 func TestTrigramJaccard(t *testing.T) {
 	cases := []struct {
 		a, b string
@@ -274,8 +264,6 @@ func TestTrigramJaccard(t *testing.T) {
 		t.Errorf("case/space folding failed: %v", sim)
 	}
 }
-
-// ---------- extraction end-to-end (fake reasoner) ----------
 
 func extractionHistory() []deepseek.Message {
 	var h []deepseek.Message
@@ -442,8 +430,6 @@ func TestExtract_MalformedJSONIsErrorNotPanic(t *testing.T) {
 	}
 }
 
-// ---------- L3 filter (fake reasoner) ----------
-
 func TestFilter_AcceptReject(t *testing.T) {
 	cand := SkillCandidate{Name: "repro-flaky-tui-first", Description: "d", Body: "b"}
 
@@ -464,7 +450,6 @@ func TestFilter_AcceptReject(t *testing.T) {
 	if !strings.Contains(string(why), "duplicate") {
 		t.Errorf("reason = %q", why)
 	}
-	// Grey bodies ride along in the filter context.
 	user := reject.Client.(*fakeChatClient).lastReq.Messages[1].Content
 	if !strings.Contains(user, "body of flaky-test-routine") {
 		t.Errorf("filter context must include grey-zone skill bodies")
@@ -481,8 +466,6 @@ func TestFilter_BadDecisionIsError(t *testing.T) {
 		t.Fatal("unparseable filter response must be an error")
 	}
 }
-
-// ---------- rendering ----------
 
 func TestRenderSKILLMD_ParsesAsLegalPackage(t *testing.T) {
 	cand := SkillCandidate{
@@ -512,8 +495,6 @@ func TestRenderSKILLMD_ParsesAsLegalPackage(t *testing.T) {
 		t.Errorf("body template section missing: %q", sk.Body)
 	}
 }
-
-// ---------- NearestSkill (drafts show's nearest-skill panel) ----------
 
 func TestNearestSkill(t *testing.T) {
 	set := skill.NewSet()

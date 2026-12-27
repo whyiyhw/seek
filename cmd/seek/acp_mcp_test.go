@@ -19,13 +19,8 @@ import (
 )
 
 // stubMCPMain is the child half of the passthrough tests: this same test
-// binary, re-entered with -acp-mcp-stub, speaks MCP over stdio exactly
-// like a third-party server would. Using the test binary (rather than a
-// checked-in fake script) keeps the fixture in-process-source-only and
-// portable to Windows CI.
-//
-// Env: ACP_MCP_STUB_PIDFILE — where to record this process's pid, so the
-// parent can prove the child is gone after teardown.
+// binary, re-entered with -acp-mcp-stub, speaks MCP over stdio exactly like a
+// third-party server would.
 func stubMCPMain() {
 	if pf := os.Getenv("ACP_MCP_STUB_PIDFILE"); pf != "" {
 		_ = os.WriteFile(pf, []byte(strconv.Itoa(os.Getpid())), 0o644)
@@ -111,12 +106,11 @@ func waitForPid(t *testing.T, pidFile string) int {
 	return 0
 }
 
-// processAlive reports whether pid is still running, plus whether the
-// platform can answer at all. Windows cannot: os.Process.Signal supports
-// only Kill there, so a liveness probe has no portable spelling (CI runs
-// Windows) — known=false means "don't assert on the pid", which is why
-// every caller guards on it, and why the POSIX half of the same assertion
-// also lives in scripts/acp-smoke-test.sh (kill -0).
+// Windows cannot: os.Process.Signal supports only Kill there, so a liveness
+// probe has no portable spelling (CI runs Windows) — known=false means "don't
+// assert on the pid", which is why every caller guards on it, and why the
+// POSIX half of the same assertion also lives in scripts/acp-smoke-test.sh
+// (kill -0).
 func processAlive(pid int) (alive, known bool) {
 	if runtime.GOOS == "windows" {
 		return false, false
@@ -178,10 +172,6 @@ func TestACPMCP_DeclaredRosterReachesTheToolSurface(t *testing.T) {
 	}
 }
 
-// Acceptance ②: no mcpServers ⇒ nothing at all happens. No connection
-// record, no registry mutation — the pre-passthrough behaviour, byte for
-// byte. (No goroutine assertion here: pkg/mcp spawns none of its own, so
-// a process-wide count would be measuring the rest of the suite.)
 func TestACPMCP_NoRosterIsAStrictNoOp(t *testing.T) {
 	reg := tools.New()
 	b := &acpBackend{reg: reg}
@@ -276,10 +266,6 @@ func TestACPMCP_RepeatedDeclarationIsIdempotent(t *testing.T) {
 	}
 }
 
-// A declaration that cannot launch (missing binary / unsupported transport)
-// is non-fatal: session/new still succeeds, the session just has no extra
-// tools. Losing the editor session over a third-party config error would be
-// far worse than the missing tools.
 func TestACPMCP_BrokenDeclarationIsNonFatal(t *testing.T) {
 	reg := tools.New()
 	b := &acpBackend{reg: reg}
@@ -339,26 +325,16 @@ func TestACPMCP_RosterAfterWireIsRefused(t *testing.T) {
 	}
 }
 
-// Acceptance ③ (leaktest): repeated session/new → session-end cycles must
-// not accumulate anything — neither child processes nor goroutines.
-//
-// pkg/mcp starts no goroutines of its own (its calls are synchronous), so
-// the only goroutine a connect/close pair touches is os/exec's ctx
-// watchdog, which ends with the child. A warmed-up baseline keeps the
-// one-time runtime/exec noise out of the count; the poll absorbs the
-// scheduler, the same caliber as the web SSE leaktests.
 func TestACPMCP_ConnectCloseCyclesDoNotLeak(t *testing.T) {
 	srv, pidFile := stubRoster(t, "butler")
 	decl := []acp.MCPServer{{Name: srv.Name, Command: srv.Command, Args: srv.Args,
 		Env: []acp.MCPEnvVar{{Name: "ACP_MCP_STUB_PIDFILE", Value: strings.TrimPrefix(srv.Env[0], "ACP_MCP_STUB_PIDFILE=")}}}}
 
-	// Each cycle asserts BOTH halves of "no leak": the child pid disappears
-	// on close (process half) and — see the goroutine poll below — nothing
-	// accumulates in the runtime. The registry is deliberately NOT asserted
-	// empty after close: closeMCP only reaps the children, it does not
-	// unregister tools, because one process is one session and the registry
-	// dies with it; each cycle builds a fresh registry anyway, so cross-cycle
-	// accumulation would show up in the pid/goroutine checks, not here.
+	// The registry is deliberately NOT asserted empty after close: closeMCP
+	// only reaps the children, it does not unregister tools, because one
+	// process is one session and the registry dies with it; each cycle builds
+	// a fresh registry anyway, so cross-cycle accumulation would show up in
+	// the pid/goroutine checks, not here.
 	cycle := func() {
 		_ = os.Remove(pidFile) // a stale pid from the previous cycle must not pass for this one's
 		reg := tools.New()

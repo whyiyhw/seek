@@ -1,8 +1,4 @@
 // Command seek is the DeepSeek-first coding agent CLI.
-//
-// M3 wires in cache.Tracker (session-level prefix-cache stats) and pricing
-// (off-peak tier awareness + per-call cost). Interactive TUI lands in M4;
-// skills arrive with skill loading in M5.
 package main
 
 import (
@@ -118,14 +114,8 @@ import (
 	"github.com/mattn/go-isatty"
 )
 
-// System prompt assembly (template literal, Compose, ModeLabel)
-// lives in internal/sysprompt. Two callers consume it: cmd/seek (this
-// file, root agent) and internal/subagent (v5 柱 G, subagents). PRD
-// docs/prd/archive/feature-subagent.md §3.6.1 specifies the composition rules
-// and the byte-determinism invariant that keeps DeepSeek's prefix
-// cache hot.
-
-// ----- v3 checkpoint glue -----
+// System prompt assembly lives in internal/sysprompt, shared by the root agent
+// and internal/subagent; it must stay byte-deterministic (prefix cache).
 
 // checkpointStderrSink routes Manager warnings to os.Stderr — the
 // default for non-TUI launches. TUI swaps to its own buffered sink
@@ -134,10 +124,9 @@ type checkpointStderrSink struct{}
 
 func (checkpointStderrSink) Warn(m string) { fmt.Fprintln(os.Stderr, m) }
 
-// checkpointSnapshotter is the adapter the write/edit tools see.
 // Lives here so internal/tools/{write,edit} don't have to import
-// internal/checkpoint (the dependency would also fight tests that
-// pass nil snapshotters).
+// internal/checkpoint (the dependency would also fight tests that pass nil
+// snapshotters).
 type checkpointSnapshotter struct{ m *checkpoint.Manager }
 
 func (c checkpointSnapshotter) SnapshotFile(path, tool, callID string) error {
@@ -173,19 +162,12 @@ func main() {
 		if errors.Is(err, errFlagUsage) {
 			os.Exit(2)
 		}
-		// -tools with unknown names: the error text (unknown list +
-		// available list) was already printed to stderr by
-		// applyToolsWhitelist; exit 2 without the "seek:" prefix so CI
-		// can tell "bad flag value" from "system failure" — same
-		// contract as `seek keys` (keyscli.ErrUsage).
 		if errors.Is(err, errToolsUsage) {
 			os.Exit(2)
 		}
-		// `seek judge` splits failure by KIND (PRD §3.4, card c_jdo7rp):
-		// the message was already printed by the validation site / the
-		// lane, so these two exit silently. 2 = "you wrote the command
-		// wrong, do not retry"; 1 = "the file is complete but some rows
-		// carry an error" — CI reads the error rows from the JSONL.
+		// 2 = "you wrote the command wrong, do not retry"; 1 = "the file is
+		// complete but some rows carry an error" — CI reads the error rows
+		// from the JSONL.
 		if errors.Is(err, errJudgeUsage) {
 			os.Exit(2)
 		}
@@ -200,14 +182,9 @@ func main() {
 	}
 }
 
-// helpRequested reports whether help was asked for: `help` as the first
-// word (the verb-alias convention every subcommand CLI here follows),
-// or -h/--help anywhere before the "--" terminator. Deliberately a flat
-// scan: `-p -h` reads as help here where flag.Parse would take -h as
-// -p's value — a prompt of literally "-h" is not a case worth
-// preserving, and every other reading of the token means help. Tokens
-// flag itself special-cases (-help, --h) still reach flag.Usage via
-// flag.Parse: exit 0, text on stderr.
+// Deliberately a flat scan: `-p -h` reads as help here where flag.Parse would
+// take -h as -p's value — a prompt of literally "-h" is not a case worth
+// preserving, and every other reading of the token means help.
 func helpRequested(args []string) bool {
 	for i, a := range args {
 		if a == "--" {
@@ -220,11 +197,10 @@ func helpRequested(args []string) bool {
 	return false
 }
 
-// printUsage is `seek -h` / `seek --help` / `seek help`: the verb
-// surface FIRST — run() dispatches those ahead of flag.Parse, so the
-// flag listing alone hides them, which is exactly how seek came to look
-// like a flags-only CLI — then the standard flag listing. Each verb's
-// own flags live in `<command> help`; keep the one-liners here honest.
+// printUsage is `seek -h` / `seek --help` / `seek help`: the verb surface
+// FIRST — run() dispatches those ahead of flag.Parse, so the flag listing
+// alone hides them, which is exactly how seek came to look like a flags-only
+// CLI — then the standard flag listing.
 func printUsage(w io.Writer) {
 	fmt.Fprint(w, `seek — terminal coding agent: bare `+"`seek`"+` opens the TUI, the verbs below do everything else
 
@@ -264,40 +240,24 @@ Flags:
 }
 
 func run() error {
-	// Skill subcommand surface (PRD v2 §5.1). Dispatched ahead of
-	// every global flag and provider/session probe so `seek skill
-	// install ./foo` doesn't need API keys, doesn't load sessions,
-	// doesn't touch ~/.seek/projects/. The first positional arg is
-	// the discriminator — flag.Parse() would already have consumed
-	// it if we waited.
+	// Dispatched ahead of every global flag and provider/session probe so
+	// `seek skill install ./foo` doesn't need API keys, doesn't load sessions,
+	// doesn't touch ~/.seek/projects/. The first positional arg is the
+	// discriminator — flag.Parse() would already have consumed it if we
+	// waited.
 	if len(os.Args) >= 2 && os.Args[1] == "skill" {
 		return skillcli.Run(os.Args[2:], os.Stdout, os.Stderr)
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "memory" {
 		return memorycli.Run(os.Args[2:], os.Stdout, os.Stderr)
 	}
-	// `seek agents ...` — typed-agent definitions (feature-
-	// orchestration.md §5, M-O2.3): list / check (read-only views of
-	// the registry) and create / remove (the write path — the only
-	// legal writers under the agents/ scopes are internal/agentsmgr
-	// via these verbs). Same rationale as skill/memory: no API keys,
-	// no session, no agent runtime.
+	// Same rationale as skill/memory: no API keys, no session, no agent
+	// runtime.
 	if len(os.Args) >= 2 && os.Args[1] == "agents" {
 		return agentscli.Run(os.Args[2:], os.Stdout, os.Stderr)
 	}
-	// `seek session export` — transcript JSONL → human-readable
-	// markdown. Same rationale as skill/memory: export needs neither
-	// API keys nor the agent runtime, and must not collide with the
-	// top-level flags. The markdown renderer lives in
-	// internal/sessionexport (pure, reusable) so the serve web panel
-	// can call it directly when a transcript download button lands.
-	// `seek auth` — credentials. Two shapes: `seek auth opencode` is the
-	// browser device login for the OpenCode Go lane (stored at
-	// ~/.seek/opencode-auth.json); `seek auth <key lane>` re-enters key
-	// entry for any lane, which is the reachable counterpart of the
-	// one-shot first-run wizard (c_rg4nl2). Dispatched early for the same
-	// reason as the other verbs: no provider probe, no session and no
-	// project — and it must work precisely when the lane is currently
+	// `session export` and `auth` also dispatch before flag.Parse: no provider
+	// probe, session or project, and `auth` must work while the lane is
 	// unauthenticated.
 	if len(os.Args) >= 2 && os.Args[1] == "auth" {
 		return runAuthCommand(os.Args[2:], os.Stdin, stdinIsTTY(os.Stdin), os.Stdout, os.Stderr)
@@ -317,54 +277,42 @@ func run() error {
 	if len(os.Args) >= 2 && os.Args[1] == "redo" {
 		return checkpointcli.RunRedo(os.Args[2:], os.Stdout, os.Stderr)
 	}
-	// `seek ui-trace ...` — read side of ~/.seek/ui-trace.jsonl (the
-	// local user-interaction trace). Same rationale as hooks: no API
-	// keys, no session, no project needed, so it short-circuits ahead of
-	// flag.Parse and works from a plain shell.
+	// Same rationale as hooks: no API keys, no session, no project needed, so
+	// it short-circuits ahead of flag.Parse and works from a plain shell.
 	if len(os.Args) >= 2 && os.Args[1] == "ui-trace" {
 		return uitracecli.Run(os.Args[2:], os.Stdout, os.Stderr)
 	}
-	// `seek hooks ...` — list / check / trust / audit. Dispatched
-	// before global flag parse for the same reason as `skill`:
-	// hooks queries don't need API keys, sessions, or a project
-	// directory. See PRD docs/prd/archive/feature-shell-hooks.md §4.1.
+	// Dispatched before global flag parse for the same reason as `skill`:
+	// hooks queries don't need API keys, sessions, or a project directory.
 	if len(os.Args) >= 2 && os.Args[1] == "hooks" {
 		return hookscli.Run(os.Args[2:], os.Stdout, os.Stderr)
 	}
-	// `seek worktree ...` — list / gc. Same rationale as hooks:
-	// worktree queries don't need API keys, sessions, or full
-	// seek runtime, so they short-circuit ahead of flag.Parse to
-	// stay invokable from CI cleanup scripts. PRD docs/prd/
-	// feature-subagent.md §3.8 + §9 v0.6.x dot.
+	// Same rationale as hooks: worktree queries don't need API keys, sessions,
+	// or full seek runtime, so they short-circuit ahead of flag.Parse to stay
+	// invokable from CI cleanup scripts.
 	if len(os.Args) >= 2 && os.Args[1] == "worktree" {
 		return worktreecli.Run(os.Args[2:], os.Stdout, os.Stderr)
 	}
-	// `seek cua ...` — Computer Use helper: dsh_cua MCP config wizard
-	// (setup/remove) and permission/lock self-check (status). Same
-	// rationale as hooks/worktree: no API keys, no session, no agent
+	// Same rationale as hooks/worktree: no API keys, no session, no agent
 	// runtime — it reads mcp.json and, for status, probes the configured
 	// dsh_cua server's cua.getCapabilities().
 	if len(os.Args) >= 2 && os.Args[1] == "cua" {
 		return cuacli.Run(os.Args[2:], os.Stdout, os.Stderr)
 	}
-	// `seek cron ...` — create / list / delete / run / tick. Same
-	// rationale: cron registry mutations + the OS-scheduler-fired
-	// tick don't need the full seek runtime. tick especially is
-	// invoked every minute by launchd / systemd / cron / Task
-	// Scheduler; short-circuit keeps that cheap. PRD docs/prd/
-	// feature-routines.md §4.1.
+	// Same rationale: cron registry mutations + the OS-scheduler-fired tick
+	// don't need the full seek runtime. tick especially is invoked every
+	// minute by launchd / systemd / cron / Task Scheduler; short-circuit keeps
+	// that cheap.
 	if len(os.Args) >= 2 && os.Args[1] == "cron" {
 		return routinescli.Run(os.Args[2:], os.Stdout, os.Stderr)
 	}
-	// `seek judge ...` — the judging engine (PRD
-	// docs/prd/feature-judge-engine.md §6-5, card c_jdo7rp). Dispatched
-	// ahead of flag.Parse for the same two reasons as the verbs above:
-	// it needs no session, no project, and no TUI, and it must NOT load
-	// the tool registry or fork any MCP server (c_xujwvq's precedent:
-	// argument validation before any fork). The lane owns its own flag
-	// set — flag.Parse stops at the first positional, which is exactly
-	// the trap that folded `--yolo` into autopilot's goal string; here
-	// the positional case is rejected as usage instead.
+	// Dispatched ahead of flag.Parse for the same two reasons as the verbs
+	// above: it needs no session, no project, and no TUI, and it must NOT load
+	// the tool registry or fork any MCP server (c_xujwvq's precedent: argument
+	// validation before any fork). The lane owns its own flag set — flag.Parse
+	// stops at the first positional, which is exactly the trap that folded
+	// `--yolo` into autopilot's goal string; here the positional case is
+	// rejected as usage instead.
 	if len(os.Args) >= 2 && os.Args[1] == "judge" {
 		if err := runJudge(os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 			if errors.Is(err, errJudgeUsage) {
@@ -380,13 +328,12 @@ func run() error {
 		}
 		return nil
 	}
-	// `seek task ...` + the ps / attach / kill aliases (v8 柱 V1,
-	// docs/prd/archive/feature-task-lifetime.md). Same rationale as cron/worktree:
-	// the management verbs read ~/.seek/tasks/ and nothing else, so they
-	// must work without API keys, sessions, or the agent runtime — and
-	// `seek attach` in particular has to be usable from a shell that never
-	// runs the TUI. `task exec` is the detached wrapper this dispatches
-	// into; it is the process whose lifetime IS the task's.
+	// Same rationale as cron/worktree: the management verbs read
+	// ~/.seek/tasks/ and nothing else, so they must work without API keys,
+	// sessions, or the agent runtime — and `seek attach` in particular has to
+	// be usable from a shell that never runs the TUI. `task exec` is the
+	// detached wrapper this dispatches into; it is the process whose lifetime
+	// IS the task's.
 	if len(os.Args) >= 2 {
 		switch os.Args[1] {
 		case "task":
@@ -395,12 +342,9 @@ func run() error {
 			return taskcli.RunAlias(os.Args[1], os.Args[2:], os.Stdout, os.Stderr)
 		}
 	}
-	// `seek keys ...` — list / check / actions. Same rationale: keymap
-	// queries don't need API keys, sessions, or a project directory.
-	// PRD §5.1 wants exit code 2 for validation errors (so CI can
-	// distinguish "bad config" from "system failure"); keyscli signals
-	// this via ErrUsage which we unwrap and route to os.Exit(2) here.
-	// See PRD docs/prd/archive/feature-tui-ergonomics.md §5.1.
+	// PRD §5.1 wants exit code 2 for validation errors (so CI can distinguish
+	// "bad config" from "system failure"); keyscli signals this via ErrUsage
+	// which we unwrap and route to os.Exit(2) here.
 	if len(os.Args) >= 2 && os.Args[1] == "keys" {
 		if err := keyscli.Run(os.Args[2:], os.Stdout, os.Stderr); err != nil {
 			if errors.Is(err, keyscli.ErrUsage) {
@@ -410,14 +354,11 @@ func run() error {
 		}
 		return nil
 	}
-	// `seek serve` — remote control plane (docs/prd/feature-remote-
-	// control-plane.md). Dispatched ahead of the agent runtime for the
-	// same reason as cron: the plane never loads a session or touches
-	// the TUI. The plane owns its exit-code contract (docs/serve/
-	// README.md): 0 clean drain / 1 work dropped / 2 frontend-layer or
-	// bad config. controlplane.ExitCode is the single mapping — servecli
-	// has already printed the error, so don't re-print (main() would
-	// prefix "seek:" and flatten the code to 1).
+	// The plane owns its exit-code contract (docs/serve/README.md): 0 clean
+	// drain / 1 work dropped / 2 frontend-layer or bad config.
+	// controlplane.ExitCode is the single mapping — servecli has already
+	// printed the error, so don't re-print (main() would prefix "seek:" and
+	// flatten the code to 1).
 	if len(os.Args) >= 2 && os.Args[1] == "serve" {
 		if err := servecli.Run(os.Args[2:], os.Stdout, os.Stderr); err != nil {
 			os.Exit(controlplane.ExitCode(err))
@@ -464,45 +405,37 @@ func run() error {
 		installFlag   = flag.Bool("install", false, "add seek to the user PATH (Windows)")
 		dreamFlag     = flag.Bool("dream", false, "M→L distillation: scan project memory, print L-pending candidates without writing")
 		dreamWrite    = flag.Bool("dream-write", false, "with -dream: actually append the candidates to ~/.seek/soul.md's Pending section")
-		// v3 柱 A: keep the per-session file checkpoint directory
-		// past SessionEnd. Default off — file checkpoints are
-		// "this-session-only" by design (see feature-checkpoint
-		// PRD §3.2). Power users debugging across resumes set this.
+		// Default off — file checkpoints are "this-session-only" by design
+		// (see feature-checkpoint PRD §3.2).
 		keepCheckpoints = flag.Bool("keep-checkpoints", false, "preserve <session>/checkpoints/ across session end (default: cleaned)")
-		// v8·T1 bare-core comparison lane: freeze the session to an
-		// explicit tool whitelist. Read once here; the tools array is
-		// part of the request prefix, so it cannot change mid-session.
-		// The `none` sentinel (judge-engine PRD §2.2 缺口①) empties the
-		// registry outright — the hard zero-tool surface a program
-		// consumer needs; it is a sentinel, so it must stand alone.
+		// Read once here; the tools array is part of the request prefix, so it
+		// cannot change mid-session. The `none` sentinel (judge-engine PRD
+		// §2.2 缺口①) empties the registry outright — the hard zero-tool
+		// surface a program consumer needs; it is a sentinel, so it must stand
+		// alone.
 		toolsFlag = flag.String("tools", "", "comma-separated tool-name whitelist (e.g. read,edit,write,bash,grep); MCP tools attach only when listed by registered name. The literal value \"none\" = zero tools (no tools array on the wire; it must be the only value — mixing it with names exits 2). Empty or absent = full default registry. Unknown names exit 2 with the available list. Frozen at startup")
 	)
 
 	// Top-level help runs BEFORE flag.Parse but AFTER the flag set is
 	// registered, so the listing below carries both halves: the verbs
-	// (dispatched above) and the flags (defaults from the block just
-	// closed). flag.CommandLine is ExitOnError — its built-in -h exits
-	// 0 with the text on stderr and shows only the flags, which is how
-	// seek came to read as a flags-only CLI while serve & co. stayed
-	// invisible. A requested help goes to stdout (the skillcli/keyscli
-	// posture); flag.Usage below keeps the malformed-flag path on
-	// stderr.
+	// (dispatched above) and the flags (defaults from the block just closed).
+	// flag.CommandLine is ExitOnError — its built-in -h exits 0 with the text
+	// on stderr and shows only the flags, which is how seek came to read as a
+	// flags-only CLI while serve & co. stayed invisible.
 	if helpRequested(os.Args[1:]) {
 		printUsage(os.Stdout)
 		return nil
 	}
 
-	// Malformed flags: the flag package prints "flag provided but not
-	// defined: -x" and then calls this — same stream (stderr) so the two
-	// halves stay together. User-requested help never reaches here: the
-	// helpRequested branch above already took it to stdout.
+	// Malformed flags: the flag package prints "flag provided but not defined:
+	// -x" and then calls this — same stream (stderr) so the two halves stay
+	// together.
 	flag.Usage = func() { printUsage(flag.CommandLine.Output()) }
 	flag.Parse()
 
-	// Which flags the user actually typed. Resume stickiness (below)
-	// inherits saved session state unless the flag was passed explicitly,
-	// and that distinction only exists here — flag defaults look identical
-	// to a deliberate `--effort off`.
+	// Resume stickiness (below) inherits saved session state unless the flag
+	// was passed explicitly, and that distinction only exists here — flag
+	// defaults look identical to a deliberate `--effort off`.
 	visited := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { visited[f.Name] = true })
 
@@ -529,17 +462,11 @@ func run() error {
 		fmt.Fprintln(os.Stderr, "seek: --max-wall-clock must be >= 0 (0 = built-in default)")
 		return errFlagUsage
 	}
-	// File-level defaults (config `model` / `temperature`), read once
-	// here so the temperature fallback just below and the model fallback
-	// after provider detection share one snapshot. A parse error is
-	// ignored, the same posture as buildProvider: a corrupt file must not
-	// block a startup that env vars can carry.
+	// A parse error is ignored, the same posture as buildProvider: a corrupt
+	// file must not block a startup that env vars can carry.
 	runCfg, _ := config.Load()
-	// config `temperature` is the fallback for an ABSENT flag (an
-	// explicitly empty `--temperature ""` already reads as absent above);
-	// an explicit value — 0 included — always wins. The pointer contract
-	// survives: unset stays nil, so no temperature key goes on the wire
-	// and the prefix-cache bytes don't move.
+	// The pointer contract survives: unset stays nil, so no temperature key
+	// goes on the wire and the prefix-cache bytes don't move.
 	if temperatureValue == nil {
 		temperatureValue = runCfg.TemperatureValue()
 	}
@@ -551,35 +478,26 @@ func run() error {
 	// saved effort.
 	effortSet := visited["effort"] && strings.TrimSpace(*effortFlag) != ""
 
-	// --memory / --isolated (judge-engine PRD §2.2 缺口②③, card
-	// c_4rp2py). Both default to the historical behaviour: absent
-	// --memory == rw, absent --isolated == false. Validated here,
-	// before any provider probe, so a bad value dies with exit 2.
+	// Validated here, before any provider probe, so a bad value dies with exit 2.
 	memoryModeValue, memErr := resolveMemoryMode(
 		*memoryFlag, visited["memory"] && strings.TrimSpace(*memoryFlag) != "", *isolatedFlag)
 	if memErr != nil {
 		fmt.Fprintln(os.Stderr, "seek:", memErr)
 		return errFlagUsage
 	}
-	// memLoad: M/L are read from disk and injected into the prompt.
-	// memWrite: the model may write memory back (tools + hook writers).
-	// In ro the read half is on and the write half is off — a Project
-	// opened by OpenReadOnly refuses writes at the storage layer too,
-	// so this is belt and braces rather than the only guard.
+	// In ro the read half is on and the write half is off — a Project opened
+	// by OpenReadOnly refuses writes at the storage layer too, so this is belt
+	// and braces rather than the only guard.
 	memLoad := memoryModeValue != memoryOff
 	memWrite := memoryModeValue == memoryReadWrite
 
-	// --isolated: one switch that takes every machine-local source out
-	// of the prompt (skills, MCP servers, project AGENTS.md, memory).
-	// Expressed as the flag itself plus the folded memory/AGENTS
-	// decisions; the individual gates below read these two values, so
-	// the isolation is one place to audit.
+	// --isolated: one switch that takes every machine-local source out of the
+	// prompt (skills, MCP servers, project AGENTS.md, memory).
 	isolated := *isolatedFlag
 	if isolated {
 		memLoad, memWrite = false, false
 	}
 
-	// --yolo and --plan are mutually exclusive.
 	if *yolo && *plan {
 		return fmt.Errorf("--yolo and --plan are mutually exclusive")
 	}
@@ -603,10 +521,8 @@ func run() error {
 	autopilotGoal := parsedAutopilotGoal
 
 	// --approval-stdin belongs to the JSONL print lane only: it turns the
-	// child's stdout into an event stream carrying approval_request lines
-	// and its stdin into the decision channel (W5 c_n37tnr). Asking for it
-	// in the TUI or plain-print lanes is a caller bug — say so instead of
-	// silently ignoring it.
+	// child's stdout into an event stream carrying approval_request lines and
+	// its stdin into the decision channel (W5 c_n37tnr).
 	if *approvalStdin && !*jsonOut {
 		return fmt.Errorf("--approval-stdin requires --json (the approval channel is part of the JSONL contract)")
 	}
@@ -654,21 +570,15 @@ func run() error {
 		return printSessionList(store)
 	}
 
-	// `seek acp` lane marker, hoisted to the very top of the shared
-	// init (it used to live just before initialPref) because the ACP
-	// provider/model pins below must land BEFORE buildProvider runs.
-	// flag.Parse treats "acp" as a positional and stops there, so no
-	// command-line flag can ever reach this lane — same story as
-	// SEEK_ACP_YOLO (feature-paseo-provider.md §3.3–3.4).
+	// acpLane is computed first because the ACP provider/model pins must land
+	// before buildProvider; flag.Parse stops at "acp", so no flag can reach
+	// this lane.
 	acpLane := len(os.Args) >= 2 && os.Args[1] == "acp"
 	if acpLane {
-		// Startup pins for the lane's provider/model. Precedence is
-		// flag (unreachable here, the guard is belt-and-braces) > env >
-		// buildProvider auto-detect. Embedding hosts (paseo provider
-		// entries) set these per entry the same way they pin
-		// ZCODE_PROVIDER on the zcode bridge. A pinned provider also
-		// suppresses the first-run wizard below — a headless spawn must
-		// never sit in an interactive paste prompt.
+		// Precedence is flag (unreachable here, the guard is belt-and-braces)
+		// > env > buildProvider auto-detect. A pinned provider also suppresses
+		// the first-run wizard below — a headless spawn must never sit in an
+		// interactive paste prompt.
 		if *providerFlag == "" {
 			if p, _ := acp.ProviderModelFromEnv(os.Getenv); p != "" {
 				*providerFlag = p
@@ -679,35 +589,28 @@ func run() error {
 				*model = m
 			}
 		}
-		// c_dxrjjl: model×lane consistency BEFORE anything is built. A host
-		// that passes only a model name (paseo does) leaves the lane to
+		// A host that passes only a model name (paseo does) leaves the lane to
 		// buildProvider's auto-detect, so an OpenDesign gateway wire id can
-		// land on the DeepSeek first-class client and 400 upstream. The
-		// gate refuses that startup instead of handing the mismatched id to
-		// a lane that cannot serve it (see acp_lane_gate.go for the full
-		// evidence and the tolerated escape hatches).
+		// land on the DeepSeek first-class client and 400 upstream. The gate
+		// refuses that startup instead of handing the mismatched id to a lane
+		// that cannot serve it (see acp_lane_gate.go for the full evidence and
+		// the tolerated escape hatches).
 		if err := acpStartupLaneGate(*model, *providerFlag, loadGateConfig()); err != nil {
 			return err
 		}
 	}
 
-	// Cron-fired autopilot lane pins (v8 §9.5③1, c_kdblc4) — resolved
-	// in the same spot as the ACP pins for the same two reasons: they
-	// must land BEFORE buildProvider (the pin wins over auto-detect, so
-	// a DEEPSEEK_API_KEY in the scheduler's env can't silently bill a
-	// metered lane), and flag.Parse stops at the "autopilot" positional
-	// so env is the only channel. The gate refusal returns BEFORE any
-	// key is read or any client built — a refused run is a failed run,
-	// loudly. Like the ACP pin, a pinned provider suppresses the
-	// first-run wizard: the cron child is a headless spawn.
+	// Cron-fired autopilot lane pins (v8 §9.5③1, c_kdblc4) — resolved in the
+	// same spot as the ACP pins for the same two reasons: they must land
+	// BEFORE buildProvider (the pin wins over auto-detect, so a
+	// DEEPSEEK_API_KEY in the scheduler's env can't silently bill a metered
+	// lane), and flag.Parse stops at the "autopilot" positional so env is the
+	// only channel. The gate refusal returns BEFORE any key is read or any
+	// client built — a refused run is a failed run, loudly.
 	//
-	// Keyed off autopilotLane (flag.Args()-derived), NOT os.Args[1]: the
-	// gate has to fire on `seek --yolo autopilot run "g"` too, and that
-	// shape has a flag in argv[1] — the exact trap autopilotInvocation
-	// exists to close (c_skczdu). A cron child is spawned with no
-	// leading flags (routines/tick.go builds ["autopilot","run",prompt]),
-	// so this can only ever ADD coverage, never lose it.
-	// TestAutopilotCronGate_E2EFiresOnFlagLedShape pins that claim.
+	// Keyed off autopilotLane (flag.Args()-derived), NOT os.Args[1]: the gate
+	// has to fire on `seek --yolo autopilot run "g"` too, and that shape has a
+	// flag in argv[1] — the exact trap autopilotInvocation exists to close.
 	cronLane := resolveAutopilotCronLane(os.Getenv)
 	if autopilotLane {
 		if err := cronLane.GateErr(); err != nil {
@@ -724,35 +627,25 @@ func run() error {
 		}
 	}
 
-	// First-run setup wizard. Only fires when there's truly no auth
-	// anywhere (env + config both empty) AND stdin is a TTY (otherwise
-	// scripts get an honest error instead of a hung interactive prompt).
-	// User flags like --provider don't suppress the wizard — if the
-	// chosen provider's key isn't anywhere, buildProvider would error
-	// out anyway, and an interactive paste is friendlier than a 1-liner
-	// "X is not set" line.
+	// First-run setup wizard.
 	if *providerFlag == "" && shouldTriggerWizard() {
-		// The wizard runs before the SIGINT-bound ctx is established
-		// (that lives further down, after auth is resolved). Using a
-		// background ctx is fine — the wizard itself is driven by
+		// Using a background ctx is fine — the wizard itself is driven by
 		// bufio.Scanner, and pingDeepSeek derives its own 10s timeout.
 		if _, werr := runSetupWizard(context.Background(), os.Stdin, os.Stderr); werr != nil {
 			return werr
 		}
 	}
 
-	// In-place key gap: an explicit --provider whose lane has no
-	// credential on this machine. The wizard above cannot fire here
-	// (`--provider` is set, and any OTHER lane's saved key keeps
-	// shouldTriggerWizard false — the exact trap of c_rg4nl2: a machine
-	// with a DeepSeek key could never be walked through adding an
-	// OpenDesign one).
+	// The wizard above cannot fire here (`--provider` is set, and any OTHER
+	// lane's saved key keeps shouldTriggerWizard false — the exact trap of
+	// c_rg4nl2: a machine with a DeepSeek key could never be walked through
+	// adding an OpenDesign one).
 	//
 	// Interactive launches only. Every headless lane (json / -p / rpc /
 	// benchmark / acp / autopilot / goal) must keep failing with
-	// buildProvider's one-liner: a paste prompt there would wait on stdin
-	// that no human is watching, which is the same hang the wizard guards
-	// against with stdinIsTTY.
+	// buildProvider's one-liner: a paste prompt there would wait on stdin that
+	// no human is watching, which is the same hang the wizard guards against
+	// with stdinIsTTY.
 	if *providerFlag != "" {
 		cfg, cfgErr := config.Load()
 		interactive := startupKeyPromptAllowed(
@@ -789,23 +682,11 @@ func run() error {
 		return err
 	}
 
-	// OpenCode Go catalogue: seed from the disk cache and kick one
-	// background refresh. Both are best-effort — every failure path
-	// leaves the compiled baseline (pricing.OpenCodeGoModels, already
-	// installed as Rows()) in place, and the goroutine never blocks
-	// startup or an inference call. The catalogue feeds menus, the cost
-	// display, the /compact threshold AND the modelcap vision/files
-	// grants; it is not part of the system prompt, so a refresh can't
-	// disturb the prefix cache.
-	//
-	// Gate: this machine's OpenCode CREDENTIAL, never the lane this
-	// process launched on — see initCatalogueAtStartup (card c_nfeloo).
+	// Best-effort: every failure path leaves the compiled baseline in place, and
+	// nothing here blocks startup. The catalogue is not part of the system prompt,
+	// so a refresh cannot disturb the prefix cache.
 	initCatalogueAtStartup(loadGateConfig())
 
-	// Resolve which session we're operating on. Priority:
-	//   -resume <id>  → load that session (error if missing)
-	//   -continue     → load latest (error if no sessions yet)
-	//   else          → new session, fresh history
 	var loaded *session.Session
 	if *resume != "" {
 		loaded, err = store.Load(*resume)
@@ -821,11 +702,9 @@ func run() error {
 			return fmt.Errorf("continue: no saved sessions in %s", store.Dir())
 		}
 	}
-	// Defensive repair: older sessions written before the orphan-
-	// tool_calls fix may have a trailing assistant tool_calls message
-	// with no matching tool results. The API rejects that on the next
-	// turn — repair drops the offending tail so the user can continue
-	// instead of being permanently locked out of the session.
+	// The API rejects that on the next turn — repair drops the offending tail
+	// so the user can continue instead of being permanently locked out of the
+	// session.
 	if loaded != nil {
 		if n := loaded.Repair(); n > 0 {
 			fmt.Fprintf(os.Stderr,
@@ -845,18 +724,14 @@ func run() error {
 	// AFTER -resume on the command line and they win.
 	if loaded != nil {
 		if *model == "" {
-			// User didn't pass --model; honour the saved one. The
-			// comparison is against "" (the flag's default), NOT
-			// modelDefault — comparing against modelDefault made this
-			// branch dead code and silently downgraded every -resume
-			// to the provider default (a vision session → flash →
-			// "This model does not support image"; a V4-Pro session →
-			// flash, losing thinking). See docs/pitfalls.md.
+			// The comparison is against "" (the flag's default), NOT
+			// modelDefault — comparing against modelDefault made this branch
+			// dead code and silently downgraded every -resume to the provider
+			// default (a vision session → flash → "This model does not support
+			// image"; a V4-Pro session → flash, losing thinking).
 			*model = loaded.Model
 		}
 		if !*yolo {
-			// Inherit yolo state from the saved session if user didn't
-			// pass --yolo explicitly.
 			*yolo = loaded.Yolo
 		}
 		if !*plan {
@@ -865,45 +740,9 @@ func run() error {
 			*plan = loaded.Plan
 		}
 	}
-	// acpLane is declared near the top of the shared init (before
-	// buildProvider) so the env pins land in time; the actual ACP
-	// short-circuit sits further down, after the agent is up.
-	// Print mode (-p / piped stdin) can't realistically interrupt to
-	// ask, so it stays in Deny preference unless --yolo is explicit.
-	// The TUI path overrides to Ask further down so per-call approval
-	// kicks in. --yolo wins on pref; --plan enters the plan workflow
-	// (they're orthogonal so could in principle co-exist; cmdYolo/
-	// cmdPlan enforce mutual exclusion at the UI layer).
-	//
-	// ACP lane (D-2, docs/prd/archive/feature-paseo-provider.md §3.3): flags
-	// NEVER reach it — flag.Parse stops at the "acp" positional — so
-	// --yolo is inexpressible; pre-P0-2 pref therefore stayed Deny (bash
-	// denied across the board → unattended lanes can't work). The escape
-	// hatch is the SEEK_ACP_YOLO env var, resolved HERE rather than at
-	// the acp short-circuit so sysprompt.Compose's Mode label matches
-	// the gate (a late SetPref would leave a stale "Mode: deny" in the
-	// prompt and the model wouldn't even try bash). Env-scoped and
-	// gated on acpLane: a stray SEEK_ACP_YOLO in the shell must not
-	// silently yolo the TUI. Same "no human to ask" posture as
-	// goal/autopilot. Resolved once, consumed twice: initialPref here,
-	// and the no-remote bash guard further down (goalBash + subagent
-	// runner wiring). The guard is a property of the yolo lane
-	// specifically — a non-yolo ACP session (Zed) answers per-action
-	// permission requests instead (P0-2 below).
-	//
-	// W5 c_n37tnr child half: --approval-stdin (--json only) makes print
-	// mode's prompts answerable from stdin, so the pref has to be Ask —
-	// resolved HERE for the same reason SEEK_ACP_YOLO is: the system
-	// prompt's Mode label is composed below and must agree with the gate.
-	//
-	// ACP·P0-2 (backlog ①): the non-yolo ACP lane joins Ask the same
-	// way — its askFn (acp_approval.go) surfaces permission requests as
-	// session/request_permission over the protocol, and EVERY
-	// no-answer ending (timeout / disconnect / client error — e.g.
-	// headless drivers answering -32601) denies, so the previous
-	// Deny-lane posture is the worst case, never a regression. YOLO
-	// keeps priority: it is checked FIRST, and runACP doesn't even
-	// install the askFn on that lane, so no request can be sent.
+	// Print mode can't ask, so it denies unless --yolo. ACP flags never parse,
+	// hence SEEK_ACP_YOLO, gated on that lane. All resolved here so the
+	// prompt's Mode label matches the gate.
 	acpYolo := acpLane && acp.YoloFromEnv(os.Getenv)
 	initialPref := initialPreference(prefInputs{
 		flagYolo:      *yolo,
@@ -912,19 +751,8 @@ func run() error {
 		approvalStdin: *approvalStdin && *jsonOut,
 		autopilotLane: autopilotLane,
 	})
-	// Yolo/Ask/Deny precedence lives in initialPreference (autopilot_lane.go)
-	// so the whole decision surface — including the autopilot lane — is
-	// unit-tested without booting the CLI (c_skczdu). The autopilot lane
-	// is yolo because nobody is there to answer an ask, and a PrefDeny
-	// gate here is not "safe" — it is exactly the bug in
-	// docs/pitfalls/typed-agents-orchestration/autopilot-lane-never-
-	// elevates-preference…: every worker's bash is denied, so the fleet
-	// can edit files but never run go test, and "done" means "I didn't
-	// verify". The no-remote guard (LaneAutopilot) still blocks push/PR,
-	// so yolo here opens LOCAL edit/shell only — the same posture as
-	// goalMode. `--yolo` is ALSO accepted on this lane (it is the explicit
-	// opt-in a human can type, and `seek --yolo autopilot run …` is the
-	// shape that works); it just cannot make the lane looser.
+	// The no-remote guard (LaneAutopilot) still blocks push/PR, so yolo here
+	// opens LOCAL edit/shell only — the same posture as goalMode.
 	initialWorkflow := permission.WorkflowNone
 	if *plan {
 		initialWorkflow = permission.WorkflowPlanAnalyze
@@ -940,11 +768,10 @@ func run() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	// -dream short-circuits before session / agent / TUI setup. It rides
-	// the background memory lane (c_eha42g): the DeepSeek-shaped client
-	// pointed at the subscription gateway by default — second-tier
-	// providers still don't expose a non-streaming Chat on the
-	// llm.Provider interface, but the gateway speaks the same wire.
+	// -dream rides the background memory lane: the DeepSeek-shaped client pointed
+	// at the subscription gateway by default — second-tier providers still
+	// don't expose a non-streaming Chat on the llm.Provider interface, but the
+	// gateway speaks the same wire.
 	if *dreamFlag {
 		dreamCfg, _ := config.Load()
 		memClient := memoryLaneClient(dreamCfg, acpLane)
@@ -955,26 +782,15 @@ func run() error {
 	}
 
 	if *model == "" {
-		// Model resolution, highest first: an explicit --model (the TUI
-		// /model switch, a serve binding's chip — the binding-level
-		// override is another card) > config `model` > the lane default
-		// (modelDefault). The resumed session's saved model already won
-		// above (that branch runs only when the flag was absent), which
-		// is the historical sticky-session rule; the flag is what beats
-		// it.
+		// Model resolution, highest first: an explicit --model (the TUI /model
+		// switch, a serve binding's chip — the binding-level override is
+		// another card) > config `model` > the lane default (modelDefault).
 		*model = runCfg.ModelOr(modelDefault)
 	}
 	sessionModel := *model
 	// sessionEffort mirrors session.Effort: "" (model default) | "high" |
-	// "max". The /effort TUI command updates it through SetEffort below;
-	// agent.Config reads it when building requests, so the session-level
-	// choice applies to the very next call.
-	// Default is "max" — the deepest reasoning level — but an explicit
-	// --effort (including `--effort off`, which maps to "") wins. The
-	// flag exists because print mode had no way to pick a cheaper level:
-	// every -p run, judge batches included, paid for max-depth reasoning
-	// on one-line classifications (measured 3.2× on output tokens, card
-	// c_trrsn7 / docs/notes/2026-11-24-judge-format-baseline.md §4).
+	// "max". Default is "max" — the deepest reasoning level — but an explicit
+	// --effort (including `--effort off`, which maps to "") wins.
 	var sessionEffort = "max"
 	if effortSet {
 		sessionEffort = effortValue
@@ -994,11 +810,8 @@ func run() error {
 	}
 	tracker := cache.New()
 
-	// Project-level AGENTS.md, if present. Confined to the working
-	// directory's own project (up to the working-tree root). Failures
-	// (permission denied on a real file) are reported but non-fatal —
-	// the rest of seek still works without project instructions.
-	// --isolated subsumes --no-project-md: one switch, one audit point.
+	// Confined to the working directory's own project (up to the working-tree
+	// root).
 	var projMD projectmd.Result
 	if !*noProj && !isolated {
 		pm, perr := projectmd.Load(cwd)
@@ -1019,16 +832,14 @@ func run() error {
 		projMD = pm
 	}
 
-	// Load skills before the system prompt is rendered — the manifest
-	// is appended below. Errors are non-fatal: a malformed user skill
-	// shouldn't lock the agent out of running.
+	// Errors are non-fatal: a malformed user skill shouldn't lock the agent
+	// out of running.
 	//
-	// --isolated skips the load entirely (not just the manifest): a
-	// skill file read is already machine-local I/O, and the Skill tool
-	// over an empty set is a cleaner zero than the tool over a
-	// silently-hidden set. skills stays nil, which every downstream
-	// consumer (Compose's SkillManifest, the Skill tool, /skills,
-	// auto-distill) already treats as "nothing loaded".
+	// --isolated skips the load entirely (not just the manifest): a skill file
+	// read is already machine-local I/O, and the Skill tool over an empty set
+	// is a cleaner zero than the tool over a silently-hidden set. skills stays
+	// nil, which every downstream consumer (Compose's SkillManifest, the Skill
+	// tool, /skills, auto-distill) already treats as "nothing loaded".
 	var skills *skill.Set
 	if !isolated {
 		var skillStats skill.LoadStats
@@ -1041,18 +852,10 @@ func run() error {
 		}
 	}
 
-	// Typed agent definitions (feature-orchestration.md P2-a + P2-c):
-	// loaded ONCE here — no hot reload, the same per-process freeze
-	// the skill manifest breaks out of only via explicit
-	// /skill_commit paths. Custom types are listed by /agents types
-	// and, since P2-b, spawnable through the Manager (AgentTypes below
-	// + the D13 gate in internal/subagent/custom.go). Since P2-c the
-	// config `agents` 段 rides in as the routing-override layer
-	// between the file scopes and the built-ins (内置 < config <
-	// agents/*.md), and the `agent` tool schema's subagent_type enum
-	// is generated from this registry (agenttool.CacheTypesSchema —
-	// M-O2.2, D12's per-process byte freeze). Errors non-fatal, same
-	// posture as skills.
+	// Typed agent definitions (feature-orchestration.md P2-a + P2-c): loaded
+	// ONCE here — no hot reload, the same per-process freeze the skill
+	// manifest breaks out of only via explicit /skill_commit paths. Errors
+	// non-fatal, same posture as skills.
 	agentCfg, _ := config.Load()
 	var configAgents map[string]agenttypes.RouteOverride
 	if len(agentCfg.Agents) > 0 {
@@ -1076,10 +879,9 @@ func run() error {
 	if agentTypes.CustomCount() > 0 {
 		fmt.Fprintf(os.Stderr, "Loaded %d custom agent type(s) — /agents types\n", agentTypes.CustomCount())
 	}
-	// Freeze the dynamic `agent` tool schema from the registry BEFORE
-	// any tool registration can read it (D12: build once per process,
-	// package var cache). With no files + empty config this generates
-	// the built-ins-only schema — same enum members as before P2-c.
+	// Freeze the dynamic `agent` tool schema from the registry BEFORE any tool
+	// registration can read it (D12: build once per process, package var
+	// cache).
 	agenttool.CacheTypesSchema(agentTypes.List())
 
 	// memProject + activeSession are forward-declared so the Skill tool's
@@ -1117,50 +919,26 @@ func run() error {
 		return env
 	}
 
-	// askPolicy holds the callback for ask_user. Constructed here
-	// (before tool registration) so askusertool.New can capture it;
-	// the actual channel + SetAskFn wiring happens later once ctx
-	// and the TUI options are ready.
-	//
-	// Born ModeDisabled, NOT ModeAsk: only the TUI path has a picker to
-	// render, and it opts in explicitly at the "we're entering the TUI"
-	// block below. Every headless lane (print/json, rpc, acp, goal,
-	// autopilot, benchmark — and any lane added later) then gets
-	// ErrDisabled from ask_user/propose, whose text tells the model to
-	// rephrase as prose. The previous ModeAsk default made those lanes
-	// answer ErrNoCallback — "(programming error)" — which is both wrong
-	// (nothing is miswired; there is simply no human) and an invitation
-	// to retry the same call. Inverted default means a new lane inherits
-	// the correct posture instead of the bug.
+	// Born ModeDisabled, not ModeAsk: only the TUI has a picker and opts in
+	// later; headless lanes get ErrDisabled, which tells the model to ask in
+	// prose.
 	askPolicy := askuser.New(askuser.ModeDisabled)
 
-	// Resolve the absolute project root early — the checkpoint
-	// Manager (constructed next) needs it, and downstream code
-	// (memory init, system prompt rendering) re-uses the same
-	// value via the variable.
 	abs, _ := filepath.Abs(cwd)
 
-	// v3 checkpoint Manager (feature-checkpoint.md). Constructed
-	// BEFORE tool registration so write.WithSnapshotter / edit
-	// .WithSnapshotter can bind. Built with the session id we
-	// either inherit (resume) or pre-generate (fresh). The pre-
-	// generation only commits a string — the actual session
-	// header is written later by store.Save.
+	// Constructed BEFORE tool registration so write.WithSnapshotter / edit
+	// .WithSnapshotter can bind.
 	//
-	// --no-save disables checkpoint entirely (ephemeral run; no
-	// session id means no scoped storage path). Same intent as
-	// --no-save's memory / session opt-outs.
+	// --no-save disables checkpoint entirely (ephemeral run; no session id
+	// means no scoped storage path).
 	var ckMgr *checkpoint.Manager
 	if !*noSave {
 		sid := ""
 		if loaded != nil {
 			sid = loaded.ID
 		} else {
-			// Construct the session early so we get a stable ID
-			// for the checkpoint scope. activeSession is reused
-			// below — the fresh-session branch at line ~870 only
-			// runs when loaded == nil AND activeSession is nil,
-			// so this pre-emptive construction is safe.
+			// Construct the session early so we get a stable ID for the
+			// checkpoint scope.
 			activeSession = session.New(*model, abs, "", *yolo, *plan)
 			sid = activeSession.ID
 		}
@@ -1178,25 +956,12 @@ func run() error {
 		})
 	}
 
-	// v5 柱 G worktree Manager (feature-subagent.md §3.8).
-	// Constructed unconditionally — Manager itself doesn't probe
-	// for git availability (mirrors checkpoint.New's lazy
-	// failure model). If the user's cwd isn't a git working
-	// tree, enter_worktree's first git invocation surfaces a
-	// clean "fatal: not a git repository" via the wire-format
-	// failure path. Always-construct keeps the tool list byte-
-	// stable across project types (non-git users still see the
-	// tool in the schema list, which the prefix cache wants).
+	// Always-construct keeps the tool list byte-stable across project types
+	// (non-git users still see the tool in the schema list, which the prefix
+	// cache wants).
 	//
-	// PruneDiscarded fires at startup as a best-effort GC of
-	// 48h-old rescue stashes (PRD §3.8). PruneOrphans is the
-	// age-based fallback for sessions that died before
-	// exit_worktree — without it the ref/worktree lives forever
-	// (2026-11-14: six June zombies). Failure of either doesn't
-	// block startup — the worst case is leftover refs the next
-	// `seek worktree gc` reaps. Outside a git working tree there is
-	// nothing to collect, so skip both rather than print git's
-	// "not a git repository" on every launch (c_f4qtz3).
+	// Outside a git working tree there is nothing to collect, so skip both
+	// rather than print git's "not a git repository" on every launch.
 	wtMgr, wtErr := worktree.NewManager(abs)
 	if wtErr != nil {
 		fmt.Fprintln(os.Stderr, "worktree:", wtErr)
@@ -1218,28 +983,22 @@ func run() error {
 	defer bgMgr.Shutdown()
 
 	// `seek goal run` drives the MAIN agent unattended (loops until a
-	// condition is met), so — like autopilot's subagents — its bash must
-	// deny remote-mutating ops (no `git push` / `gh pr` while you're away),
-	// and so must the bash of every subagent it spawns. Detected here
-	// (before the registry) because the main bash tool is built inline below.
+	// condition is met), so — like autopilot's subagents — its bash must deny
+	// remote-mutating ops (no `git push` / `gh pr` while you're away), and so
+	// must the bash of every subagent it spawns.
 	goalMode := len(os.Args) >= 2 && os.Args[1] == "goal"
 	// askTools is resolved ONCE here, before BOTH the bash tool (its
 	// plan-analyze denial hint names propose/ask_user only when they exist)
-	// and the registry (its mount set, asktools_lane.go) and the system
-	// prompt below (the ask_user description) — one decision, three
-	// consumers, so they can never disagree mid-session. It is also the
-	// flag the agent's plan-mode reminder wording reads.
+	// and the registry (its mount set, asktools_lane.go) and the system prompt
+	// below (the ask_user description) — one decision, three consumers, so
+	// they can never disagree mid-session.
 	askTools := mountsAskTools(*jsonOut, *prompt, *benchmarkTask, *rpcMode, *dreamFlag, acpLane, autopilotLane, goalMode)
-	// bashEnvKeep opts specific variables back through the credential
-	// scrub every model-issued command runs under (internal/childenv).
-	// Read here rather than at the later config.Load() because the bash
-	// tool is a value type — options must be set before reg.Add copies it.
+	// Read here rather than at the later config.Load() because the bash tool
+	// is a value type — options must be set before reg.Add copies it.
 	bashCfg, _ := config.Load()
-	// View-layer language: resolved ONCE here and stored as the i18n
-	// package default — the same per-session discipline as
-	// sysprompt.Header.Date (never recomputed per turn; /lang is the
-	// only sanctioned runtime swap). Reads SEEK_LANG > config >
-	// LC_ALL/LANG > en.
+	// View-layer language: resolved ONCE here and stored as the i18n package
+	// default — the same per-session discipline as sysprompt.Header.Date
+	// (never recomputed per turn; /lang is the only sanctioned runtime swap).
 	i18n.SetDefault(i18n.New(i18n.Resolve(bashCfg.Language)))
 	// Same load serves the read tool's limits (max_limit /
 	// whole_read_bytes).
@@ -1263,16 +1022,11 @@ func run() error {
 	if sandboxGate != nil {
 		goalBash = goalBash.WithSandboxGate(sandboxGate)
 	}
-	// No-remote guard, configuration-driven since c_wi7hzl. The posture
-	// belongs to the LANE (autopilot.LaneGuardDefault: goal/autopilot ON,
-	// acp OFF) and ~/.seek/config.json's `remote_guard` section (plus
-	// $SEEK_REMOTE_GUARD) can move it per lane or append patterns. The
-	// lane label still rides the refusal so a refusal cannot assert a
-	// posture its lane doesn't have (c_ajza7r). Resolved ONCE here —
-	// the guard is a startup posture, never flipped mid-session — and
-	// mounted from this one value on the main agent's bash and on every
-	// subagent's: when each derived its own lane, goal was missing from the
-	// second list and its subagents could push. nil = no guard.
+	// Resolved ONCE here — the guard is a startup posture, never flipped
+	// mid-session — and mounted from this one value on the main agent's bash
+	// and on every subagent's: when each derived its own lane, goal was
+	// missing from the second list and its subagents could push. nil = no
+	// guard.
 	guardPolicy, guardWarns := resolveGuardPolicy(bashCfg)
 	for _, w := range guardWarns {
 		fmt.Fprintln(os.Stderr, "remote_guard:", w)
@@ -1282,25 +1036,22 @@ func run() error {
 		goalBash = goalBash.WithDeny(remoteGuard)
 	}
 
-	// Terminal channel (c_jvz5cu): built ONLY on the `seek acp` lane, and
-	// wired to the bash tool's Runner seam before the registry freezes. On
-	// every other lane terminals stays nil and goalBash keeps no runner —
-	// TUI / print / rpc / benchmark / goal therefore behave exactly as
-	// before, byte for byte.
+	// On every other lane terminals stays nil and goalBash keeps no runner —
+	// TUI / print / rpc / benchmark / goal therefore behave exactly as before,
+	// byte for byte.
 	//
 	// The collector starts unarmed: the runner declines until initialize
-	// proves the client advertises `terminal` (a client without it must
-	// never receive a terminal/create).
+	// proves the client advertises `terminal` (a client without it must never
+	// receive a terminal/create).
 	var acpTerminalsLane *acpTerminals
 	if acpLane {
 		acpTerminalsLane = newACPTerminals()
 		goalBash = goalBash.WithRunner(acpTerminalsLane.runner)
 	}
 
-	// Deterministic turn-boundary guidance. One Guide per session (its
-	// counters are per-conversation). Off when $SEEK_GUIDANCE is
-	// explicitly falsy; unset = on (the rules are inert until a failure
-	// shape actually appears, so the default costs nothing).
+	// Off when $SEEK_GUIDANCE is explicitly falsy; unset = on (the rules are
+	// inert until a failure shape actually appears, so the default costs
+	// nothing).
 	guidanceFor := func() agent.Guidance {
 		if v := strings.ToLower(strings.TrimSpace(os.Getenv("SEEK_GUIDANCE"))); v == "0" || v == "false" || v == "off" || v == "no" {
 			return nil
@@ -1308,20 +1059,16 @@ func run() error {
 		return guidance.New().WithAskTools(askTools)
 	}
 
-	// Repeat-call guard (one counter per session). Wrapped around the
-	// tools whose repetition is both common and expensive: a failing
-	// command re-run unchanged, or the same file re-read after it fell
-	// out of attention. Deliberately NOT applied to ask_user (asking the
-	// same question twice is legitimate), write/edit (a second identical
-	// write is idempotent, not a loop), or the plan/skill tools (their
-	// own state machines already reject nonsense repeats).
+	// Deliberately NOT applied to ask_user (asking the same question twice is
+	// legitimate), write/edit (a second identical write is idempotent, not a
+	// loop), or the plan/skill tools (their own state machines already reject
+	// nonsense repeats).
 	repeats := tools.NewRepeatGuard().WithAskTools(askTools)
 	guarded := func(t tools.Tool) tools.Tool { return tools.WithRepeatGuard(t, repeats) }
 
-	// Blind-overwrite guard (one observation set per session). `read`
-	// records what the model has seen, `edit` refreshes it after a
-	// successful match-and-replace, and `write` refuses to replace a file
-	// that is unseen or changed on disk since it was read.
+	// `read` records what the model has seen, `edit` refreshes it after a
+	// successful match-and-replace, and `write` refuses to replace a file that
+	// is unseen or changed on disk since it was read.
 	observed := fsobserve.New()
 
 	reg := tools.New().
@@ -1338,40 +1085,29 @@ func run() error {
 		Add(skillinstall.NewFetch()).
 		Add(skillinstall.NewCommit(policy))
 
-	// ask_user rides only lanes that can actually POP a picker (mountsAskTools,
-	// asktools_lane.go). A headless lane mounts neither it nor propose: the
-	// policy answers ErrDisabled there, so the schema bytes would be dead
-	// weight on every request and any call a wasted turn. The registry freezes
-	// on the first Wire(), so this decision must land here — before the
-	// plan/propose registration below — and never flip mid-session.
+	// The registry freezes on the first Wire(), so this decision must land
+	// here — before the plan/propose registration below — and never flip
+	// mid-session.
 	if askTools {
 		reg.Add(askusertool.New(askPolicy))
 	}
 
-	// The Skill tool is registered only when a set was actually loaded.
-	// Default runs always have one (skill.Load returns a Set even from
-	// an empty tree); --isolated leaves it nil, and a Skill tool whose
-	// every call answers "no skills are loaded in this session" is
-	// noise in the schema, not a surface (judge-engine 缺口③).
+	// Default runs always have one (skill.Load returns a Set even from an
+	// empty tree); --isolated leaves it nil, and a Skill tool whose every call
+	// answers "no skills are loaded in this session" is noise in the schema,
+	// not a surface (judge-engine 缺口③).
 	if skills != nil {
 		reg.Add(skilltool.NewWithStats(skills, statsWriter, statsEnv))
 	}
 
-	// v5 柱 G worktree tools — only register when Manager
-	// constructed successfully. nil Manager would force the
-	// tools to panic at New(); skipping registration gives
-	// non-git environments a cleaner schema (no enter_worktree
-	// in the LLM's tool list at all, no model confusion about
-	// "why does this fail every time I try it").
 	if wtMgr != nil {
 		reg.Add(enterworktree.New(wtMgr)).
 			Add(exitworktree.New(wtMgr))
 	}
 
 	// webfetch: opt-out via SEEK_NO_WEBFETCH for air-gapped /
-	// privacy-sensitive sessions. SEEK_WEBFETCH_ALLOW_HTTP opens
-	// the http:// scheme for internal docs sites. See PRD
-	// docs/prd/archive/feature-webfetch.md.
+	// privacy-sensitive sessions. SEEK_WEBFETCH_ALLOW_HTTP opens the http://
+	// scheme for internal docs sites.
 	if !envBoolTrue("SEEK_NO_WEBFETCH") {
 		wfOpts := webfetch.DefaultOptions()
 		if envBoolTrue("SEEK_WEBFETCH_ALLOW_HTTP") {
@@ -1391,36 +1127,13 @@ func run() error {
 		reg.Add(guarded(websearch.New(dsClient, tracker)))
 	}
 
-	// Load MCP servers and register their tools. Errors are non-fatal:
-	// a broken MCP server should not prevent seek from starting.
+	// Errors are non-fatal: a broken MCP server should not prevent seek from
+	// starting.
 	//
-	// mcpSection feeds sysprompt.Header.MCPSection (the fifth prompt
-	// segment). Assembled ONCE here, after LoadServers, and never
-	// recomputed — per-session static, same discipline as sessionDate
-	// below: MCP servers load at startup and never change mid-session,
-	// and a mutating prompt segment would invalidate the prefix cache.
-	// Empty when no MCP tools loaded → zero prompt bytes, so no-MCP
-	// users keep a byte-identical prefix (the sysprompt golden locks
-	// this). Also empty under an explicit `"mcp_prompt": false` — tools
-	// still register, only the guidance segment goes away (the A2 eval
-	// arm). Note: the -tools whitelist narrows the registry later and
-	// may drop MCP tools this section still names — same static-prose
-	// posture as rootTpl; the section describes what loaded, the
-	// request's tools array is the callable truth.
-	//
-	// (judge 前置④, c_xujwvq) The config now loads BEFORE any child
-	// forks and feeds checkToolsWhitelistPreMCP: every -tools name that
-	// is provably invalid here (not a built-in, not a later built-in,
-	// and no configured MCP server could supply it) exits 2 without
-	// paying a single subprocess — judge/CI lanes used to fork all
-	// configured servers only to die in applyToolsWhitelist afterwards.
-	//
-	// --isolated (judge-engine 缺口③, c_4rp2py) skips the config read
-	// AND the fork entirely: no server is started, no tool schema
-	// enters the prefix, no `mcp:` line on stderr. The precheck still
-	// runs against an EMPTY config, so `--isolated -tools x__y` fails
-	// fast with the same unknown-tool exit 2 instead of silently
-	// deferring to a load that will never happen.
+	// Assembled ONCE here, after LoadServers, and never recomputed —
+	// per-session static, same discipline as sessionDate below: MCP servers
+	// load at startup and never change mid-session, and a mutating prompt
+	// segment would invalidate the prefix cache.
 	var mcpSection string
 	mcpCfg := mcpconfig.Config{}
 	if !isolated {
@@ -1453,9 +1166,6 @@ func run() error {
 		}
 	}
 
-	// M layer + L layer, now on their own axis (judge-engine 缺口②,
-	// c_4rp2py). --no-save no longer decides this; --memory does:
-	//
 	//   off → nothing loaded, no memory tool, no hook.
 	//   ro  → L + M read through memory.OpenReadOnly (no directory
 	//         creation, no manifest bump, no pointer write) and
@@ -1465,11 +1175,9 @@ func run() error {
 	//         register.
 	//   rw  → the historical path (LoadOrCreate + the four tools).
 	//
-	// Load failures are non-fatal: a broken or read-only
-	// ~/.seek/projects/ degrades the session (no memory injection, no
-	// recall, no remember) but should not block startup. memProject is
-	// forward-declared above (the Skill stats env fn captures it by
-	// reference); only the assignment lives here.
+	// Load failures are non-fatal: a broken or read-only ~/.seek/projects/
+	// degrades the session (no memory injection, no recall, no remember) but
+	// should not block startup.
 	var memSoul *memory.Soul
 	if memLoad {
 		if memWrite {
@@ -1497,20 +1205,16 @@ func run() error {
 	}
 
 	// sessionDate is computed ONCE here and threaded through every
-	// system-prompt assembly for the life of the process (the Compose
-	// below, the /new rebuild closure, and the subagent Manager). It is
-	// deliberately NOT recomputed per turn: the date sits in the prompt
-	// prefix, so a value that ticked over at midnight (or per request)
-	// would invalidate DeepSeek's prefix cache on every turn. Held fixed,
-	// the prefix stays byte-identical and the cache holds. A new process
-	// (-resume on a later day) picks up the new date — an accepted
-	// invalidation point, same as Cwd/skill-manifest changes.
+	// system-prompt assembly for the life of the process (the Compose below,
+	// the /new rebuild closure, and the subagent Manager). It is deliberately
+	// NOT recomputed per turn: the date sits in the prompt prefix, so a value
+	// that ticked over at midnight (or per request) would invalidate
+	// DeepSeek's prefix cache on every turn.
 	sessionDate := time.Now().Format("Monday, 2006-01-02")
 
-	// Project instructions go BEFORE the skill manifest inside Compose:
-	// they describe "how this repo expects you to work" while skills are
-	// workflow templates. Ordering matches the model's likely reading
-	// priority.
+	// Project instructions go BEFORE the skill manifest inside Compose: they
+	// describe "how this repo expects you to work" while skills are workflow
+	// templates.
 	systemPrompt := sysprompt.Compose(sysprompt.Header{
 		Cwd:            abs,
 		ProjectSection: projMD.Section(),
@@ -1520,15 +1224,8 @@ func run() error {
 		AskTools:       askTools,
 	}, sysprompt.ModeLabel(initialPref, initialWorkflow))
 
-	// Build (or restore) the persistence session. -no-save makes
-	// activeSession nil so the TUI auto-save no-ops. activeSession
-	// is forward-declared above (Skill stats env fn captures it);
-	// only the assignment lives here.
-	//
-	// v3 checkpoint: a fresh activeSession may already exist —
-	// pre-constructed earlier so the checkpoint Manager could
-	// bind a stable session id. In that case we just back-fill
-	// the SystemPrompt that wasn't known at construction time.
+	// In that case we just back-fill the SystemPrompt that wasn't known at
+	// construction time.
 	var initialMsgs []deepseek.Message
 	if *noSave {
 		ephemeralSID = session.EphemeralID()
@@ -1537,13 +1234,10 @@ func run() error {
 		if loaded != nil {
 			activeSession = loaded
 			initialMsgs = loaded.Messages
-			// Replay accumulated stats into the tracker so the status
-			// bar shows cumulative figures, not just this run's. The
-			// session file stores only aggregate Usage (no per-turn
-			// breakdown), so we attribute the whole thing to the
-			// current model+tier — an approximation when a session
-			// spans multiple models or tier transitions. Subsequent
-			// turns are priced accurately at their own (model, tier).
+			// The session file stores only aggregate Usage (no per-turn
+			// breakdown), so we attribute the whole thing to the current
+			// model+tier — an approximation when a session spans multiple
+			// models or tier transitions.
 			if loaded.Usage.TotalTokens > 0 {
 				tracker.SetBase(loaded.Usage, *model, pricing.CurrentTier(time.Now()))
 			}
@@ -1554,52 +1248,33 @@ func run() error {
 			// back-fill the SystemPrompt now that it's known.
 			activeSession.SystemPrompt = systemPrompt
 		}
-		// A resumed session may carry an /effort selection from the prior
-		// run — restore it before the agent is built so the very first
-		// turn after --continue honours the user's choice. An explicit
-		// --effort wins (same "flags set after -resume win" rule the
-		// model/yolo/plan inheritance above follows).
 		// NB: guard on loaded, not activeSession — activeSession is always
-		// non-nil (either loaded or a fresh session.New), so checking it
-		// would overwrite the "max" default with the empty string from a
-		// brand-new session (see commit <fill>).
+		// non-nil (either loaded or a fresh session.New), so checking it would
+		// overwrite the "max" default with the empty string from a brand-new
+		// session (see commit <fill>).
 		if loaded != nil && !effortSet {
 			sessionEffort = activeSession.Effort
 		}
 
 	}
 
-	// Lifecycle hooks. v1 memory plugs in PrePromptHook (inject L+M
-	// <context> blocks) + SessionStartObserver (run GC) from one
-	// struct registered into the same registry — see internal/memory.
-	// Session-lifecycle hooks (SessionStart / SessionEnd) are fired
-	// from main.go because the agent doesn't know when its host
-	// program is "done".
+	// Session-lifecycle hooks (SessionStart / SessionEnd) are fired from
+	// main.go because the agent doesn't know when its host program is "done".
 	hooksReg := hooks.NewRegistry()
 
-	// v3 柱 A: register the checkpoint Manager as a SessionEnd /
-	// PreTurn observer so file-checkpoint state is cleaned up on
-	// shutdown and per-turn git-checkpoint arming refreshes each
-	// turn. Wrapped in a small adapter so the Manager's specific
-	// signatures match the hooks Observer interfaces.
+	// v3 柱 A: register the checkpoint Manager as a SessionEnd / PreTurn
+	// observer so file-checkpoint state is cleaned up on shutdown and per-turn
+	// git-checkpoint arming refreshes each turn.
 	if ckMgr != nil {
 		hooksReg.Register(&checkpointHook{m: ckMgr})
 	}
 
-	// v3 pillar B — user-configurable shell hooks. Gate() reads
-	// ~/.seek/hooks.toml (no trust prompt) and <project>/.seek/hooks.toml
-	// (trust-on-first-visit + sha256-change re-prompt), then merges +
-	// static-checks. The CLI/print paths run without a TrustPrompt so
-	// project hooks stay dormant until the user trusts them from a
-	// TUI session; this matches the PRD §3.5 "no bash before trust"
-	// guarantee — the only way `bash -c` runs is via the StaticCheck
-	// inside Gate (`bash -n`, safe) and via ShellRunner at dispatch
-	// time AFTER Register, which only happens when HasHooks is true.
-	// v3 柱 C — user-customisable keybindings. Load BEFORE constructing
-	// the TUI Options so the loaded KeyMap (or default fallback) is
-	// available at Options.Keymap. Warnings from a malformed
-	// keybindings.toml go to stderr; the file is silently ignored if
-	// absent (common case). PRD docs/prd/archive/feature-tui-ergonomics.md §4.4.
+	// The CLI/print paths run without a TrustPrompt so project hooks stay
+	// dormant until the user trusts them from a TUI session; this matches the
+	// PRD §3.5 "no bash before trust" guarantee — the only way `bash -c` runs
+	// is via the StaticCheck inside Gate (`bash -n`, safe) and via ShellRunner
+	// at dispatch time AFTER Register, which only happens when HasHooks is
+	// true. v3 柱 C — user-customisable keybindings.
 	userKeymapPath, _ := paths.UserKeybindings()
 	userKeymap, _ := keymap.Load(userKeymapPath, os.Stderr)
 
@@ -1611,13 +1286,10 @@ func run() error {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "hooks:", err)
 	}
-	// stdinTrustPrompt asks the user y/N before any project-level
-	// `bash -c` can fire. Detects TTY internally — piped/non-TTY
-	// stdin auto-refuses with a friendly warning rather than hang.
-	// Per PRD §3.5: this is the ONLY thing standing between a freshly
-	// cloned repo's hooks.toml and arbitrary shell execution; we run
-	// it BEFORE constructing ShellRunner so the contract "no `bash -c`
-	// before trust" holds even when the file is malicious.
+	// Per PRD §3.5: this is the ONLY thing standing between a freshly cloned
+	// repo's hooks.toml and arbitrary shell execution; we run it BEFORE
+	// constructing ShellRunner so the contract "no `bash -c` before trust"
+	// holds even when the file is malicious.
 	hookCfg, hookWarnings := hooksconfig.Gate(
 		userHooksPath, projectHooksPath, abs, trustStore,
 		newStdinTrustPrompt(),
@@ -1637,13 +1309,11 @@ func run() error {
 			hooks.WithVersion(tui.VersionString()),
 			hooks.WithProjectContext(paths.ProjectID(abs), abs),
 		)
-		// Declarative [deny] rules (c_ueixka) ride the same trust gate
-		// — they are lines in the same file — and go in FRONT of the
-		// shell hooks: the check is in-process string matching, so a
-		// call the rules deny must not pay for a `bash -c` first (the
-		// reasoning Merge applies to project-vs-user order). A file
-		// may declare rules and no shell hook: the two flags are
-		// independent.
+		// Declarative [deny] rules ride the same trust gate — they are lines
+		// in the same file — and go in FRONT of the shell hooks: the check is
+		// in-process string matching, so a call the rules deny must not pay
+		// for a `bash -c` first (the reasoning Merge applies to
+		// project-vs-user order).
 		if shellRunner.HasDenyRules() {
 			hooksReg.Register(shellRunner.DenyHook())
 		}
@@ -1652,20 +1322,16 @@ func run() error {
 		}
 	}
 
-	// v4 柱 D suggested-reply: a single switch (`--no-suggest` CLI flag
-	// trumps `suggest_reply: true|false` in ~/.seek/config.json; absent
-	// config field defaults to enabled). When disabled, both the
-	// Predictor and the InjectCalibration message-preparer are nil —
-	// `agent.runTurn*` no-ops the PrepareMessages hook on nil, and the
-	// TUI suggester goroutine is gated on Options.Suggester != nil.
-	// PRD docs/prd/archive/feature-suggested-reply.md §4.7.
+	// When disabled, both the Predictor and the InjectCalibration
+	// message-preparer are nil — `agent.runTurn*` no-ops the PrepareMessages
+	// hook on nil, and the TUI suggester goroutine is gated on
+	// Options.Suggester != nil.
 	appCfg, _ := config.Load()
 	suggestEnabled := !*noSuggest && appCfg.SuggestReplyEnabled() && dsClient != nil
-	// Model safety check (feature-deepseek-app-api.md §5): config-only
-	// opt-in, read ONCE here — no in-session switch, because the value
-	// rides every request body and a mid-session flip would change all
-	// subsequent requests (same discipline as language / the retired
-	// server_tools switch). DeepSeek lane only; other providers ignore it.
+	// Model safety check (feature-deepseek-app-api.md §5): config-only opt-in,
+	// read ONCE here — no in-session switch, because the value rides every
+	// request body and a mid-session flip would change all subsequent requests
+	// (same discipline as language / the retired server_tools switch).
 	safetyCheck := appCfg.SafetyCheckLevel()
 	var predictor *suggester.Predictor
 	var prepareMessages func([]deepseek.Message) []deepseek.Message
@@ -1674,11 +1340,9 @@ func run() error {
 		prepareMessages = suggester.InjectCalibration
 	}
 
-	// Auto session title: one cheap side-channel call after the first
-	// natural turn. Same switch shape as suggested-reply (CLI flag >
-	// config, default on) and DeepSeek-only — the generator needs the
-	// non-streaming Chat the first-tier client exposes. Wired as a func
-	// so the TUI tests can inject a counting fake without an HTTP server.
+	// Same switch shape as suggested-reply (CLI flag > config, default on) and
+	// DeepSeek-only — the generator needs the non-streaming Chat the
+	// first-tier client exposes.
 	autoTitleEnabled := !*noTitle && appCfg.AutoTitleEnabled() && dsClient != nil
 	var titleSuggester func(context.Context, []deepseek.Message) string
 	if autoTitleEnabled {
@@ -1687,27 +1351,9 @@ func run() error {
 		}
 	}
 
-	// v5 柱 G subagent orchestrator (feature-subagent PRD §3.7).
-	// Subagent persistence (index + transcript dir) needs an
-	// activeSession; in --no-save we skip subagent wiring entirely
-	// so the LLM can't spawn what we can't track. The `agent` tool
-	// is simply absent from the registry in that mode.
-	//
-	// Closures: ParentSidFn reads activeSession.ID live so /compact
-	// (forks a new session) is reflected; SkillManifestFn reads
-	// skills.Manifest() live so skill_commit + /new shows up in
-	// the next subagent's system prompt; ParentToolNamesFn reads
-	// reg.Names() live so plan/propose tools added below are
-	// available to subagents that want them (e.g. plan template).
-	// Declared outside the !*noSave block so the TUI Options
-	// below can pass the same pointer (or nil) without scoping
-	// gymnastics. /agents handler nil-checks it.
-	// v7 柱 N: `seek autopilot run "<goal>"` — unattended orchestration.
-	// autopilotLane/autopilotGoal were resolved right after flag.Parse
-	// (the pref posture has to be known before initialPref); everything
-	// below that is lane-specific lives here, after the full
-	// agent/subagent/worktree wiring is available. Subagents on every lane
-	// mount the same no-remote bash guard as the main agent (remoteGuard).
+	// Subagent persistence (index + transcript dir) needs an activeSession; in
+	// --no-save we skip subagent wiring entirely so the LLM can't spawn what
+	// we can't track.
 	autopilotMode := autopilotLane
 
 	var subagentMgr *subagent.Manager
@@ -1727,10 +1373,8 @@ func run() error {
 			ProjectSectionFn:  func() string { return projMD.Section() },
 			SkillManifestFn:   func() string { return skills.Manifest() },
 			ParentToolNamesFn: func() []string { return reg.Names() },
-			// Static, not a closure: the date is fixed at session start
-			// (unlike project/skill which hot-reload), and must be byte-
-			// identical to the parent's prompt so the subagent header
-			// matches. See sessionDate above.
+			// Static, not a closure: the date is fixed at session start and
+			// must be byte-identical to the parent's prompt.
 			SessionDate: sessionDate,
 			// Same static discipline: MCP servers load once at startup,
 			// so the subagent inherits the parent's MCPSection bytes
@@ -1741,20 +1385,10 @@ func run() error {
 			// 柱 K bgjob ctx-discipline lifted to agent level
 			// (feature-orchestration PRD §4.1 D1).
 			SessionCtx: ctx,
-			// P2-b D13: custom file-defined agent types become
-			// spawnable through the gate (unknown tools degrade to
-			// the general-purpose toolset with the startup warning
-			// below; everything else fails the spawn loudly). P2-c:
-			// EVERY definition routes through the typed registry —
-			// built-ins included (byte-identical to the compile-time
-			// path), config clones bring their routing knobs. The
-			// `agent` tool schema enum is generated from the same
-			// registry at startup (agenttool.CacheTypesSchema above).
 			AgentTypes: agentTypes,
-			// P3-a trigger wiring: subagent_start / subagent_stop
-			// observers fire from the Manager (parent registry — the
-			// child's own copy is a CloneWithout snapshot, so the
-			// lifecycle event fires exactly once per spawn).
+			// Fires from the Manager via the parent registry; the child's copy
+			// is a CloneWithout snapshot, so each lifecycle event fires
+			// exactly once per spawn.
 			Hooks: hooksReg,
 			Runner: buildSubagentRunner(subagentRunnerOpts{
 				client:    dsClient,
@@ -1797,11 +1431,8 @@ func run() error {
 		}
 		reg.Add(agenttool.New(subagentMgr, wtMgr))
 
-		// Background-completion delivery (feature-orchestration PRD
-		// §4.1 D2): the Notifier drains pending background notices
-		// into the PARENT Prompt as <context> Prepend messages. It
-		// lives on the parent registry only — children get it
-		// stripped via the CloneWithout closure above.
+		// bgNotifier is on the parent's hook registry only; the CloneWithout
+		// closure above strips it for children.
 		bgNotifier = subagent.NewNotifier(subagentMgr)
 		hooksReg.Register(bgNotifier)
 
@@ -1812,29 +1443,20 @@ func run() error {
 		// residue for the orphan scanner.
 		defer subagentMgr.Shutdown()
 
-		// On startup, scan the index for `started`-without-terminal
-		// sub_sids (subagents whose owning seek process crashed
-		// mid-run). Marks them `orphaned` so /agents doesn't show
-		// stale "active" rows after a crash recover. Best-effort —
-		// failure here doesn't block startup; the panel just shows
-		// the stale row until next clean shutdown.
+		// On startup, scan the index for `started`-without-terminal sub_sids
+		// (subagents whose owning seek process crashed mid-run). Marks them
+		// `orphaned` so /agents doesn't show stale "active" rows after a crash
+		// recover.
 		if indexPath, perr := paths.SubagentsIndex(abs); perr == nil {
 			if _, oerr := subagent.OrphanRecover(indexPath); oerr != nil {
 				fmt.Fprintln(os.Stderr, "subagent: orphan recover:", oerr)
 			}
 		}
 
-		// D3 resume 回灌 (M-O1.3): rehydrate the delivery queue for
-		// THIS session's background children that reached a terminal
-		// state in a prior process without their notice ever being
-		// ingested (completed-not-notified; orphaned/failed get a
-		// one-line status note). Runs AFTER OrphanRecover so crash
-		// residue folds to orphaned before selection. Delivery rides
-		// the normal path — the Notifier prepends them as <context>
-		// messages on the FIRST Prompt after resume and appends the
-		// `notified` marker, so repeated resumes never re-inject.
-		// No-op for fresh sessions (the ParentSid filter finds
-		// nothing) and when nothing is pending.
+		// Runs AFTER OrphanRecover so crash residue folds to orphaned before
+		// selection. Delivery rides the normal path — the Notifier prepends
+		// them as <context> messages on the FIRST Prompt after resume and
+		// appends the `notified` marker, so repeated resumes never re-inject.
 		if n, rerr := subagentMgr.RecoverNotices(); rerr != nil {
 			fmt.Fprintln(os.Stderr, "subagent: notice recover:", rerr)
 		} else if n > 0 {
@@ -1842,10 +1464,9 @@ func run() error {
 		}
 	}
 
-	// v7 柱 N: autopilot takes over before the TUI/print dispatch.
-	// runAutopilot nil-checks the manager/client and returns a usage error
-	// for an empty goal, so this is safe even with --no-save / missing key
-	// (and never silently falls through to the TUI).
+	// runAutopilot nil-checks the manager/client and returns a usage error for
+	// an empty goal, so this is safe even with --no-save / missing key (and
+	// never silently falls through to the TUI).
 	if autopilotMode {
 		mdl := *model
 		if mdl == "" {
@@ -1854,34 +1475,9 @@ func run() error {
 		return runAutopilot(ctx, dsClient, provider, mdl, subagentMgr, wtMgr, autopilotGoal)
 	}
 
-	// v5 柱 H auto-tick: fire any due cron jobs as a side effect
-	// of starting seek interactively. Detached goroutine so the
-	// agent loop doesn't wait for cron subprocesses. Errors
-	// stderr-only; cron tick is best-effort and never blocks the
-	// foreground path.
-	//
-	// Why side-effect-on-startup at all: most users won't bother
-	// to install a launchd / systemd / cron job to call
-	// `seek cron tick` every minute. Hooking it to every
-	// interactive launch makes routines work out of the box —
-	// "I open seek, my morning report runs". OS scheduler is
-	// still the right answer for "fire while seek isn't open";
-	// auto-tick is the right answer for "fire when seek IS open".
-	//
-	// --no-cron-tick opts out for CI / scripted invocations
-	// where the side effect would surprise. The early-dispatch
-	// CLI subcommands (skill / memory / checkpoint / hooks /
-	// worktree / cron itself) return before reaching this point,
-	// so `seek cron tick` doesn't trigger an inner auto-tick
-	// (no infinite recursion risk).
-	//
-	// The ACP headless lane skips as well (PRD M1, §2.3): its
-	// processes are short-lived spawns (paseo probes / Zed
-	// sessions) that kill the detached tick goroutine mid-run —
-	// a half-fired cron job risk for zero benefit. And this
-	// can't ride the flag: flag.Parse stops at the "acp"
-	// positional, so --no-cron-tick is inexpressible in that
-	// lane; acpLane gates independently.
+	// Auto-tick fires due cron jobs on startup, detached and best-effort. The
+	// ACP lane skips it: its short-lived processes would kill a job mid-run,
+	// and no flag can reach that lane.
 	if cronAutoTickEnabled(*noCronTick, acpLane) {
 		go func() {
 			cronStore, err := routines.OpenStore()
@@ -1890,13 +1486,7 @@ func run() error {
 				return
 			}
 			if _, err := routines.Tick(ctx, cronStore, routines.TickOptions{
-				Webhook: routinescli.WebhookDispatcherFromConfig(),
-				// Notification observer (feature-orchestration D15):
-				// pillar H's OS notifier is one of the two "surfaced
-				// outside the text plane" points. Wrapping the
-				// platform default reports every popup this process
-				// dispatches to a `notification` hook without
-				// changing delivery — errors still surface as WARN.
+				Webhook:  routinescli.WebhookDispatcherFromConfig(),
 				Notifier: hooks.NotifierObserver(hooksReg, routines.DefaultNotifier),
 			}); err != nil {
 				fmt.Fprintln(os.Stderr, "cron auto-tick:", err)
@@ -1904,13 +1494,10 @@ func run() error {
 		}()
 	}
 
-	// sessionIDFn feeds agent.Config.SessionID — ChatRequest.SessionID,
-	// emitted as x-opencode-session by the openai client (OpenCode Go
-	// lane's per-conversation routing/prompt-cache contract; inert on
-	// every other lane). Live read, not a captured value: /compact
-	// forks the session under a new ID while this agent object lives
-	// on — same pattern as planBridge.sessionID below. "" under
-	// --no-save (no session) sends no header.
+	// Live read, not a captured value: /compact forks the session under a new
+	// ID while this agent object lives on — same pattern as
+	// planBridge.sessionID below. "" under --no-save (no session) sends no
+	// header.
 	sessionIDFn := func() string {
 		if activeSession == nil {
 			return ephemeralSID
@@ -1941,10 +1528,9 @@ func run() error {
 		Hooks:           hooksReg,
 		PrepareMessages: prepareMessages,
 		SessionID:       sessionIDFn,
-		// feature-vision: resolve Asset-referenced images into data
-		// URLs at send time. Wired whenever the project assets dir is
-		// computable; nil only in pathological setups, where an
-		// unresolved image fails the request loudly at marshal time.
+		// Wired whenever the project assets dir is computable; nil only in
+		// pathological setups, where an unresolved image fails the request
+		// loudly at marshal time.
 		ImageLoader: imageAssetsLoader(abs),
 		// feature-deepseek-app-api F4: the document sibling — lazy
 		// upload / expiry re-upload of file_id from the asset library.
@@ -1954,12 +1540,10 @@ func run() error {
 		// read.view_images=false turns it off.
 		ToolImages:     readCfg.ReadViewImages(),
 		ToolImageStore: toolImageStore(abs),
-		// Deterministic turn-boundary guidance (internal/guidance):
-		// retry-loop / failure-run / silence-run, each capped and
-		// cooling down. Opt-OUT via $SEEK_GUIDANCE=0 — on by default
-		// because the rules only fire on failure shapes the model
-		// cannot see from inside a single tool result, and the trace
-		// (seek ui-trace) is what decides whether that bet was right.
+		// Opt-OUT via $SEEK_GUIDANCE=0 — on by default because the rules only
+		// fire on failure shapes the model cannot see from inside a single
+		// tool result, and the trace (seek ui-trace) is what decides whether
+		// that bet was right.
 		Guidance: guidanceFor(),
 	}
 	ag, err := agent.New(mainCfg)
@@ -1971,20 +1555,13 @@ func run() error {
 	// (print, TUI, ACP) so capability decisions are byte-identical.
 	vroute := newVisionRouter(abs)
 
-	// The submit-time document router, same three entries
-	// (feature-deepseek-app-api F3). dsClient is nil on non-DeepSeek
-	// lanes — the router then degrades every reference to an in-band
-	// lane note instead of uploading.
+	// dsClient is nil on non-DeepSeek lanes — the router then degrades every
+	// reference to an in-band lane note instead of uploading.
 	froute := fileroute.New(dsClient, abs, tracker)
 
-	// Register the plan + propose tools AFTER agent.New so both Sinks
-	// can route into ag.EmitEvent. Same deferred-registration pattern
-	// as memorytool.NewObserve below (the Registry's tool list isn't
-	// frozen until Wire() runs on the first Prompt). The plan tool is
-	// constructed first because the propose sink Seeds it on approval
-	// — both tools share that *plan.Tool pointer for the program's
-	// lifetime. See PRD docs/prd/archive/feature-plan-mode.md for the full
-	// plan-mode flow.
+	// Register plan + propose after agent.New so their sinks can reach
+	// ag.EmitEvent; the plan tool comes first because the propose sink seeds
+	// it on approval.
 	bridge := &planBridge{
 		getAgent:        func() *agent.Agent { return ag },
 		policy:          policy,
@@ -2006,31 +1583,21 @@ func run() error {
 	planTool := plantool.New(bridge)
 	bridge.planTool = planTool
 	reg.Add(planTool)
-	// propose is the plan-mode CONFIRMATION tool — its only job is the
-	// approval picker. Same lane gate as ask_user above: a lane with no
-	// picker keeps the plan tool (progress tracking is read-only bookkeeping
-	// and stays honest) but drops propose, so plan-mode guidance below
-	// speaks of a prose answer instead of a tool it cannot call.
+	// Same lane gate as ask_user above: a lane with no picker keeps the plan
+	// tool (progress tracking is read-only bookkeeping and stays honest) but
+	// drops propose, so plan-mode guidance below speaks of a prose answer
+	// instead of a tool it cannot call.
 	if askTools {
 		reg.Add(propose.New(askPolicy, bridge))
 	}
 
-	// On resume, rebuild the plan task list from the transcript so the
-	// TUI shows the user where they left off. Reconstruction here only
-	// populates `restoredPlanSteps` for the initial tui.Options seed;
-	// the planTool itself is also Restored so subsequent plan() calls
-	// from the model see the correct in-memory state. Reconstruction
-	// is a pure-read scan — no events emitted (no agent Prompt active
-	// yet, EmitEvent would no-op anyway).
-	//
-	// The reconstructed batch flag is installed BEFORE Restore on
-	// purpose: Restore routes through bridge.StepChanged, and that
-	// single path re-arms preApproved when batch mode is on with a
-	// step still in flight (cur >= 0). Skipping this line was the
-	// resume half of the c_n2k6qi gap — the approval mode lives only
-	// in the transcript's "(auto-approve-per-step)" suffix, so a
-	// prefix-only read downgraded every resumed batch plan to per-call
-	// y/N and the "plan(start) re-arms the gate" contract propose
+	// The reconstructed batch flag is installed BEFORE Restore on purpose:
+	// Restore routes through bridge.StepChanged, and that single path re-arms
+	// preApproved when batch mode is on with a step still in flight (cur >=
+	// 0). Skipping this line was the resume half of the c_n2k6qi gap — the
+	// approval mode lives only in the transcript's "(auto-approve-per-step)"
+	// suffix, so a prefix-only read downgraded every resumed batch plan to
+	// per-call y/N and the "plan(start) re-arms the gate" contract propose
 	// teaches the model stopped holding.
 	var (
 		restoredPlanSteps  []agent.PlanStep
@@ -2051,23 +1618,16 @@ func run() error {
 
 	// Register the memory hook AFTER agent.New so the M5.7 auto-distill
 	// HistoryProvider can close over ag.Messages. The Registry stores a
-	// pointer and dispatches at call-time, so deferring registration
-	// past agent.New is safe — no events fire until NotifySessionStart
-	// below.
+	// pointer and dispatches at call-time, so deferring registration past
+	// agent.New is safe — no events fire until NotifySessionStart below.
 	//
 	// --memory=ro registers the hook WITHOUT any write-side collaborator
-	// (Distiller / Dreamer / HistoryProvider): the prompt still gets the
-	// L+M snapshot, but no observe filter, no memory_observe tool, and
-	// no auto-dream can start a write. The storage layer refuses the
-	// writes too (memory.ErrReadOnly) — two independent guards, because
-	// the hook's writers each reach a different file (M JSONL, soul.md,
+	// (Distiller / Dreamer / HistoryProvider): the prompt still gets the L+M
+	// snapshot, but no observe filter, no memory_observe tool, and no
+	// auto-dream can start a write. The storage layer refuses the writes too
+	// (memory.ErrReadOnly) — two independent guards, because the hook's
+	// writers each reach a different file (M JSONL, soul.md,
 	// observe-stats.json).
-	// Background memory lane (c_eha42g): dream/distill/observe ride
-	// the subscription gateway regardless of the chat lane, so the
-	// pipeline survives default_provider moving off deepseek. ACP
-	// lanes get nil here — bot sessions stay write-silent. Resolved
-	// once, before every consumer below (memHook writers, skill
-	// auto-distill, the /distill TUI commands).
 	memLaneClient := memoryLaneClient(appCfg, acpLane)
 	memLaneModel := memoryLaneModel()
 
@@ -2083,10 +1643,6 @@ func run() error {
 			memHook.HistoryProvider = ag.Messages
 			memHook.Dreamer = &memory.Dreamer{Client: memLaneClient, Model: memLaneModel}
 
-			// Register memory_observe tool gated on $SEEK_AUTO_DISTILL.
-			// Default (unset / 1/true/yes/on) → registered so the model
-			// can save decisions in real time. Set to 0/false/no/off to
-			// disable (PRD §6 v2).
 			if autoDistillEnabled() {
 				enqueue := memHook.ObserveEnqueue()
 				reg.Add(memorytool.NewObserve(memProject, enqueue))
@@ -2095,47 +1651,24 @@ func run() error {
 		hooksReg.Register(memHook)
 	}
 
-	// M-O3.2 pre_prompt_inject: the authorized shell stdout-injection
-	// face (feature-hooks-injection §4.5 / orchestration §6 D17).
-	// Registered AFTER the in-process PrePrompt hooks (background
-	// notifier, memory) so its <context type="hook"> messages land
-	// behind them in the turn's frontier batch — the PRD's "in-process
-	// hooks 之后" ordering. ShellRunner itself stays registered early
-	// for the pre_tool deny gate; this separate face is what lets both
-	// orderings hold at once. Children inherit it via the
-	// CloneWithout-on-bgNotifier closure (inject hooks fire per child
-	// Prompt too — same shared-surface semantics as pre_tool).
+	// Registered AFTER the in-process PrePrompt hooks (background notifier,
+	// memory) so its <context type="hook"> messages land behind them in the
+	// turn's frontier batch — the PRD's "in-process hooks 之后" ordering.
 	if shellRunner != nil && shellRunner.HasInjectHooks() {
 		hooksReg.Register(shellRunner.InjectHook())
 	}
 
-	// v8·T1 `-tools` whitelist (bare-core comparison lane). Runs here —
-	// after the LAST reg.Add (memory_observe above; the D13 gate below
-	// documents why this is the final-composition point) and before the
-	// first Prompt freezes the registry via Wire(). The registry is
-	// mutated in place, so every consumer that already holds the pointer
-	// (agent.Config.Tools, RebuildAgent, ParentToolNamesFn → subagent
-	// child registries) sees the filtered set with no extra wiring.
-	// MCP bridges are loaded further up and simply drop out of the
-	// registry unless listed by registered name — the "load, then
-	// filter" order is what makes an MCP tool name validatable.
+	// Runs here — after the LAST reg.Add (memory_observe above; the D13 gate
+	// below documents why this is the final-composition point) and before the
+	// first Prompt freezes the registry via Wire().
 	if err := applyToolsWhitelist(*toolsFlag, reg, loaded, activeSession); err != nil {
 		return err
 	}
 
-	// P2-b D13 startup gate + P2-c config layer: validate every
-	// non-built-in definition against the FINAL parent registry —
-	// plan/propose land above, MCP / env-gated tools (webfetch…)
-	// vary the registry earlier, so this pass
-	// must run after the last reg.Add. File-scope types
-	// (project/user) get the full D13 check — unknown tool names are
-	// config errors: warn here (the loud half of D13); at spawn the
-	// affected type degrades to the general-purpose toolset — never
-	// silently narrowed. Config-layer clones carry only routing knobs
-	// on top of a built-in (tools are the built-in's own, already
-	// sane), so they get the provider/model lane check only. Provider
-	// and workflow errors are warned about too and hard-fail the
-	// spawn with the same message when the type is actually used.
+	// P2-b D13 startup gate + P2-c config layer: validate every non-built-in
+	// definition against the FINAL parent registry — plan/propose land above,
+	// MCP / env-gated tools (webfetch…) vary the registry earlier, so this
+	// pass must run after the last reg.Add.
 	if agentTypes != nil && agentTypes.CustomCount() > 0 {
 		for _, def := range agentTypes.List() {
 			switch def.Origin {
@@ -2167,13 +1700,9 @@ func run() error {
 		subagentWakeCh = subagentMgr.WakeCh()
 	}
 
-	// skill auto-distillation (feature-skill-distill M-SD2): the
-	// SessionStart background batch. Off unless $SEEK_AUTO_SKILL_DISTILL
-	// is truthy — the hook itself re-checks on every start, so the env
-	// can be flipped without relaunching wiring. Registered whenever the
-	// reasoner half exists (DeepSeek client + loaded skills); a nil-ish
-	// hook would no-op anyway, but keeping the Registry's Stack honest
-	// about what COULD run is worth the branch.
+	// Off unless $SEEK_AUTO_SKILL_DISTILL is truthy — the hook itself
+	// re-checks on every start, so the env can be flipped without relaunching
+	// wiring.
 	if memLaneClient != nil && skills != nil {
 		autoDistiller := &skilldistill.Distiller{Client: memLaneClient, Model: memLaneModel}
 		if v := os.Getenv(skilldistill.EnvSkillDistillModel); v != "" {
@@ -2236,17 +1765,10 @@ func run() error {
 		return runRPC(ctx, ag, tracker, *model, *yolo, *plan, activeSession, store)
 	}
 
-	// v7 柱 P: `seek acp` → speak the Agent Client Protocol over stdio.
-	// feature-vision: pasted image blocks route through the same
-	// submit-time vision router as the TUI (native attach / switch note).
-	// feature-deepseek-app-api F3: document references in the prompt
-	// text route through the same submit-time file router as the TUI.
 	// Permission posture (incl. SEEK_ACP_YOLO) was already resolved into
-	// initialPref above — nothing to flip here; runACP additionally
-	// installs the session/request_permission askFn on the non-yolo lane
-	// (P0-2, acp_approval.go). The model menu is built
-	// from the startup lane (*model already carries the env pin / loaded
-	// session's choice at this point); nil = freeform model, no dropdown.
+	// initialPref above — nothing to flip here; runACP additionally installs
+	// the session/request_permission askFn on the non-yolo lane (P0-2,
+	// acp_approval.go).
 	if acpLane {
 		return runACP(ctx, acpOptions{
 			ag:     ag,
@@ -2271,10 +1793,9 @@ func run() error {
 				planTool.Restore(steps, cur)
 			},
 			planHook: bridge.SetSubstateHook,
-			// The cancel-time plan reset (c_ypfwjz): abandon the step the
-			// cancelled turn was running. The policy gate is closed by the
-			// Prompt path itself (SetPreApproved(false)); this hook owns
-			// only the list state the client renders.
+			// The policy gate is closed by the Prompt path itself
+			// (SetPreApproved(false)); this hook owns only the list state the
+			// client renders.
 			planReset: func() ([]agent.PlanStep, bool) {
 				steps, changed := planTool.AbandonInProgress()
 				if !changed {
@@ -2303,29 +1824,20 @@ func run() error {
 		if len(os.Args) >= 3 && os.Args[2] == "run" {
 			cond = strings.TrimSpace(strings.Join(os.Args[3:], " "))
 		}
-		// Unattended loop → elevate to yolo so the agent can actually edit/
-		// run bash without per-action approval (there's no human to ask).
 		// LOCAL only: the bash no-remote guard wired above still blocks
-		// push/PR, so an overnight goal can't leave the machine. Same
-		// safety posture as autopilot.
+		// push/PR, so an overnight goal can't leave the machine.
 		policy.SetPref(permission.PrefYolo)
 		return runGoal(ctx, ag, dsClient, sessionModel, cond)
 	}
 
-	// Auto-compact trigger (the STANDING posture read): config's `auto_compact` section (or
-	// $SEEK_AUTO_COMPACT for one launch), resolved per model at call time
-	// so a /model switch moves a fraction-configured trigger with the
-	// window. Loaded once — the section is read at startup like every
-	// other standing posture; the ENV override is re-read on each call so
-	// a shell that exports it always wins.
+	// Loaded once — the section is read at startup like every other standing
+	// posture; the ENV override is re-read on each call so a shell that
+	// exports it always wins.
 	autoCompactCfg, _ := config.Load()
 	autoCompactAt := autoCompactCfg.AutoCompactThreshold
 
-	//
-	// Declared BEFORE the print/json route because BOTH lanes judge the
-	// trigger: the TUI at turn end (Options.AutoCompactAt) and print/json at
-	// process end (compact_lane.go). One resolver, so the two can never
-	// disagree about what "at_tokens: 350000" means.
+	// One resolver, so the two can never disagree about what "at_tokens:
+	// 350000" means.
 
 	// Route: --rpc → JSON-RPC 2.0 server; -json / -p / piped stdin → print; otherwise TUI.
 	if *jsonOut || *prompt != "" || stdinIsPiped() {
@@ -2345,14 +1857,10 @@ func run() error {
 		// fee, every failure in-band. Never errors.
 		text, fileParts := froute.Route(ctx, ag.Model(), text)
 		if *jsonOut {
-			// W5 c_n37tnr child half: --approval-stdin turns print mode's
-			// silence into a decision channel. The relay emits
-			// approval_request lines on the same JSONL stream and blocks
-			// on the decision line the host writes to stdin; "a" grants
-			// the per-Kind session allowlist, everything else is the
-			// usual ErrDenied tool result. The policy's PrefAsk was
-			// resolved with initialPref above (before the system prompt
-			// was composed, so the mode label matches the gate).
+			// The relay emits approval_request lines on the same JSONL stream
+			// and blocks on the decision line the host writes to stdin; "a"
+			// grants the per-Kind session allowlist, everything else is the
+			// usual ErrDenied tool result.
 			var relay *approvalRelay
 			if *approvalStdin {
 				if *prompt == "" {
@@ -2381,12 +1889,6 @@ func run() error {
 		})
 	}
 
-	// Now that we know we're entering the TUI, upgrade the policy
-	// from Deny → Ask unless --yolo was passed. This is what gives
-	// us inline y/N prompts on bash and out-of-CWD writes. --plan
-	// doesn't change pref (it sets the workflow); upgrading pref to
-	// Ask here is correct for --plan too — plan-execute uses Ask for
-	// per-call gating after approval.
 	if !*yolo {
 		policy.SetPref(permission.PrefAsk)
 	}
@@ -2410,19 +1912,9 @@ func run() error {
 		}
 	})
 
-	// ask_user channel: same pattern as approval, but the reply
-	// type is the structured askuser.Answer (chosen ids OR free
-	// text OR cancelled) rather than a bool. Buffer 4 mirrors the
-	// approval channel — never has more than one in flight today,
-	// the buffer is a defence against future parallelism. askPolicy
-	// itself was constructed earlier (before tool registration) so
-	// the askuser tool could capture it; SetAskFn registers the
-	// real callback here, now that ctx + askUserCh are in scope.
-	//
-	// Enable the policy HERE and not earlier: reaching this line means
-	// we are the TUI (every headless lane returned above), which is the
-	// only lane with a picker to render. askPolicy was born
-	// ModeDisabled for exactly this reason — see its construction site.
+	// Enable the policy HERE and not earlier: reaching this line means we are
+	// the TUI (every headless lane returned above), which is the only lane
+	// with a picker to render.
 	askPolicy.SetMode(askuser.ModeAsk)
 	askUserCh := make(chan askuser.Request, 4)
 	askPolicy.SetAskFn(func(q askuser.Question) askuser.Answer {
@@ -2440,11 +1932,9 @@ func run() error {
 		}
 	})
 
-	// v2 batch channel: parallel to askUserCh but carries a Batch +
-	// receives a []Answer. ask_user v2 (柱 I) tool uses AskBatch
-	// which goes through this path; the TUI renders a multi-question
-	// stack instead of a single picker. Buffer 4 matches the single-
-	// question channel.
+	// v2 batch channel: parallel to askUserCh but carries a Batch + receives a
+	// []Answer. ask_user v2 (柱 I) tool uses AskBatch which goes through this
+	// path; the TUI renders a multi-question stack instead of a single picker.
 	askBatchCh := make(chan askuser.BatchRequest, 4)
 	askPolicy.SetAskBatchFn(func(b askuser.Batch) []askuser.Answer {
 		resp := make(chan []askuser.Answer, 1)
@@ -2471,7 +1961,6 @@ func run() error {
 
 	sessionModel = *model
 
-	// Resolve the effective theme for the TUI.
 	effectiveTheme := strings.ToLower(*themeFlag)
 	glamourStyle := detectGlamourStyle(effectiveTheme)
 	// If auto, resolve to the concrete dark/light value.
@@ -2479,40 +1968,28 @@ func run() error {
 		effectiveTheme = glamourStyle
 	}
 
-	// /distill needs both the Project (where saved candidates land)
-	// and a Distiller (the thinking-mode round-trip). The Distiller is
-	// constructible whenever the background memory lane resolved a
-	// client (c_eha42g) — the subscription gateway speaks the same
-	// chat-completions wire the DeepSeek-shaped client needs.
-	//
-	// --memory=ro leaves it nil: /distill's whole output is a memory
-	// write, so offering it in a read-only session would be a button
-	// that always fails. nil is the TUI's documented "unavailable"
-	// signal (commands.go: "记忆不可用").
+	// --memory=ro leaves it nil: /distill's whole output is a memory write, so
+	// offering it in a read-only session would be a button that always fails.
+	// nil is the TUI's documented "unavailable" signal (commands.go: "记忆不可
+	// 用").
 	var distiller *memory.Distiller
 	if memWrite && memProject != nil && memLaneClient != nil {
 		distiller = &memory.Distiller{Client: memLaneClient, Model: memLaneModel}
 	}
 
-	// The skill segment of /distill (feature-skill-distill M-SD1) is
-	// same-shaped: needs the memory-lane client for extraction and the
-	// loaded skill registry for the L0/L2 dedup context. nil lane →
-	// /distill silently stays M-only.
 	var skillDistiller *skilldistill.Distiller
 	if memLaneClient != nil && skills != nil {
 		skillDistiller = &skilldistill.Distiller{Client: memLaneClient, Model: memLaneModel}
 	}
 
-	// 柱 M interactive push: notify a configured webhook when a long
-	// interactive turn finishes. Reuses the cron push dispatcher; the
-	// duration gate (default 60s) comes from config. nil dispatcher when
-	// no push_webhooks are set, so this is a no-op for most users.
+	// Reuses the cron push dispatcher; the duration gate (default 60s) comes
+	// from config. nil dispatcher when no push_webhooks are set, so this is a
+	// no-op for most users.
 	sessionNotifySeconds := 60
 	if cfg, cerr := config.Load(); cerr == nil {
 		sessionNotifySeconds = cfg.SessionNotifySecondsOrDefault()
 	}
 
-	// /goal judge (M-goal.2): a cheap per-turn "is the condition met?" call.
 	// Uses the session model for now (guaranteed valid); a dedicated cheap
 	// goal.judge_model lands with the headless path. nil on non-DeepSeek
 	// providers → /goal reports "unavailable" rather than crashing.
@@ -2525,16 +2002,13 @@ func run() error {
 	if activeSession != nil {
 		resumeGoal = activeSession.Goal
 	}
-	// User-interaction trace (internal/uitrace): one JSONL row per
-	// interaction fact — boundary injection, queued message, steer,
-	// withdraw, Esc, compact, goal verdict. Local-only; nil under
-	// --no-save (an ephemeral run has no session id to attribute rows
-	// to, and the file's whole purpose is cross-session ratios).
+	// Local-only; nil under --no-save (an ephemeral run has no session id to
+	// attribute rows to, and the file's whole purpose is cross-session
+	// ratios).
 	//
-	// Why the TUI writes this rather than a fold over the transcript:
-	// an injected message and a steered one are byte-identical `user`
-	// rows on disk, and a withdrawn queue leaves nothing at all. See
-	// internal/uitrace's package doc.
+	// Why the TUI writes this rather than a fold over the transcript: an
+	// injected message and a steered one are byte-identical `user` rows on
+	// disk, and a withdrawn queue leaves nothing at all.
 	var uiTrace *uitrace.Writer
 	if !*noSave {
 		if tracePath, terr := paths.UITraceLog(); terr != nil {
@@ -2544,11 +2018,9 @@ func run() error {
 		}
 	}
 
-	// Clipboard image paste (M-imgpaste.2): Ctrl+V grabs an image off the OS
-	// clipboard to a temp PNG, which the vision input router then attaches
-	// natively (feature-vision; the OCR-era pipeline is gone). The grabber
-	// command comes from SEEK_CLIPBOARD_IMAGE_CMD (else the platform default);
-	// clipimage.Grab degrades to ErrNoImage/ErrNoGrabber → text paste.
+	// The grabber command comes from SEEK_CLIPBOARD_IMAGE_CMD (else the
+	// platform default); clipimage.Grab degrades to ErrNoImage/ErrNoGrabber →
+	// text paste.
 	grabImage := func(gctx context.Context) (string, error) {
 		var cmd []string
 		if v := strings.TrimSpace(os.Getenv("SEEK_CLIPBOARD_IMAGE_CMD")); v != "" {
@@ -2616,22 +2088,19 @@ func run() error {
 		SubagentWake:          subagentWakeCh,
 
 		RebuildAgent: func() (*agent.Agent, error) {
-			// /reset rebuilds the agent; we have to re-apply project
-			// instructions AND the skill manifest, otherwise the model
-			// would forget both after a reset. AGENTS.md is loaded
-			// once at startup and reused (re-reading on /reset would
-			// surprise users who edit the file mid-session — we want
-			// the file's behaviour to be "loaded at launch", not "hot-
-			// reloaded"; documented behaviour is easier to reason
-			// about than clever).
+			// AGENTS.md is loaded once at startup and reused (re-reading on
+			// /reset would surprise users who edit the file mid-session — we
+			// want the file's behaviour to be "loaded at launch", not
+			// "hot-reloaded"; documented behaviour is easier to reason about
+			// than clever).
 			//
-			// Skills, however, ARE hot-reloaded here so that newly
-			// installed skills (via skill_commit) appear in the system
-			// prompt manifest after /new without requiring a full restart.
-			// --isolated keeps skills nil for the process lifetime: the
-			// whole point of the switch is that no skill file is read
-			// (judge-engine 缺口③, c_4rp2py), and a rebuild must not
-			// quietly reintroduce the machine-local manifest.
+			// Skills, however, ARE hot-reloaded here so that newly installed
+			// skills (via skill_commit) appear in the system prompt manifest
+			// after /new without requiring a full restart. --isolated keeps
+			// skills nil for the process lifetime: the whole point of the
+			// switch is that no skill file is read (judge-engine 缺口③,
+			// c_4rp2py), and a rebuild must not quietly reintroduce the
+			// machine-local manifest.
 			if !isolated {
 				if freshSkills, _, lerr := skill.Load(skill.LoadOptions{ProjectDir: cwd}); lerr == nil && freshSkills != nil {
 					skills = freshSkills
@@ -2663,17 +2132,14 @@ func run() error {
 		},
 		SetModel: func(m string) { sessionModel = m },
 		SetEffort: func(e string) {
-			// Mirror into the closure agent.Config builds read from.
-			// The TUI separately calls Agent.SetEffort on the live
-			// agent so the change is visible on the very next prompt
-			// without a /reset / RebuildAgent.
+			// The TUI separately calls Agent.SetEffort on the live agent so
+			// the change is visible on the very next prompt without a /reset /
+			// RebuildAgent.
 			sessionEffort = e
 		},
 		SetYolo: func(y bool) {
-			// policy.SetPref takes effect immediately for every
-			// tool's permission.Check call. The agent's per-message
-			// modeReminder keeps the model in sync without touching
-			// the system prompt (prefix-cache safe).
+			// The agent's per-message modeReminder keeps the model in sync
+			// without touching the system prompt (prefix-cache safe).
 			if y {
 				policy.SetPref(permission.PrefYolo)
 				ag.SetModeLabel("yolo")
@@ -2690,10 +2156,7 @@ func run() error {
 		// without asking for the rest of the session (ACP reject_always).
 		AlwaysDenyKind: policy.SetAlwaysDeny,
 		SetPlan: func(p bool) {
-			// /plan toggles the Workflow axis (not Pref). Entering
-			// /plan starts in the analyze substate (plan mode v2;
-			// PRD §2.4). The legacy "plan" label still works in
-			// modeReminder for back-compat.
+			// /plan toggles the Workflow axis (not Pref).
 			if p {
 				policy.SetWorkflow(permission.WorkflowPlanAnalyze)
 				ag.SetModeLabel("plan-analyze")
@@ -2703,12 +2166,9 @@ func run() error {
 			}
 		},
 		SetPlanSubstate: func(s string) {
-			// Driven by propose tool events flowing through
-			// applyAgentEvent. "execute" moves the workflow to
-			// PlanExecute (pref is untouched — typically Ask, so
-			// per-call gating applies unless preApproved is set by
-			// plan-tool start/complete). "" is symmetric with
-			// SetPlan(false).
+			// "execute" moves the workflow to PlanExecute (pref is untouched —
+			// typically Ask, so per-call gating applies unless preApproved is
+			// set by plan-tool start/complete).
 			switch s {
 			case "execute":
 				policy.SetWorkflow(permission.WorkflowPlanExecute)
@@ -2724,23 +2184,9 @@ func run() error {
 	})
 }
 
-// rebuildAgentConfig derives the /new, /reset agent's config from the
-// startup one by COPY, so session-lifetime wiring (Hooks, ImageLoader,
-// FileResolver, PrepareMessages, AskTools, SessionID, ...) cannot be
-// left behind — a second hand-written literal once dropped Hooks,
-// ImageLoader, FileResolver, PrepareMessages and Guidance (c_6bz57e).
-// The overrides are exactly the intentional per-conversation resets:
-//   - SystemPrompt: recomposed by the caller (skills hot-reload, live
-//     mode label); same Compose inputs as startup otherwise.
-//   - Model / Effort: the live /model and /effort values, not the
-//     launch flags.
-//   - InitialMessages: nil — the rebuilt agent starts a fresh history.
-//   - Guidance: a fresh Guide — its counters are per-conversation.
-//
-// Everything else is shared on purpose, including the FileResolver
-// instance: its upload cache is keyed by project asset, so reuse across
-// conversations only saves re-uploads (/new refuses to run mid-turn, so
-// two agents never use it at once).
+// The /new and /reset agent copies the startup config so session-lifetime
+// wiring can't be left behind; only the per-conversation fields are
+// overridden.
 func rebuildAgentConfig(base agent.Config, systemPrompt, model, effort string, guide agent.Guidance) agent.Config {
 	cfg := base
 	cfg.SystemPrompt = systemPrompt
@@ -2761,10 +2207,8 @@ func stdinIsPiped() bool {
 	return stat.Mode()&os.ModeCharDevice == 0
 }
 
-// runPrint preserves the M3 print-mode behaviour: stream to stdout,
-// tool indicators + stats footer to stderr. Suitable for piping.
-// The session is saved after every TurnEnd so a crash or interrupt
-// mid-run preserves progress up to the last completed turn.
+// The session is saved after every TurnEnd so a crash or interrupt mid-run
+// preserves progress up to the last completed turn.
 func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model string, yolo, plan bool, text string, images []deepseek.ImagePart, files []deepseek.FilePart, activeSession *session.Session, store *session.Store, ec endCompact) error {
 	// Mid-turn compaction (compact_midturn.go): this loop answers the
 	// CompactStart / CompactCommit / CompactEnd handshake below, so the
@@ -2799,10 +2243,6 @@ func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, mode
 		activeSession.Model = model
 		activeSession.Yolo = yolo
 		activeSession.Plan = plan
-		// In non-TUI runs (runPrint / runJSON / runRPC) there is no
-		// /effort command, so the agent's Effort is constant for the
-		// lifetime of the process. Reading it off the agent keeps the
-		// helper signature stable instead of growing another param.
 		activeSession.Effort = ag.Effort()
 		if err := store.Save(activeSession); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: failed to save session after turn %d: %v\n", turns, err)
@@ -2858,10 +2298,9 @@ func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, mode
 			midTurnEnd(ctx, e)
 
 		case agent.AgentEnd:
-			// turns/toolCalls already accumulated via TurnEnd above.
-			// A planned round-level stop (token budget / wall clock)
-			// still settles cleanly here; say so on stderr so the
-			// human reader knows the answer is not finished.
+			// A planned round-level stop (token budget / wall clock) still
+			// settles cleanly here; say so on stderr so the human reader knows
+			// the answer is not finished.
 			switch e.Finish {
 			case agent.FinishTokenBudget:
 				fmt.Fprintf(os.Stderr, "\n\x1b[33m[budget] \x1b[0mstopped: cumulative token budget reached (--max-total-tokens to raise)\n")
@@ -2924,55 +2363,16 @@ func runPrint(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, mode
 	return nil
 }
 
-// jsonLine is the flat envelope for every JSONL event. Fields are
-// omitempty so absent data doesn't clutter the output. Consumers should
-// branch on Type; all other fields are type-specific.
-//
 // The field set is as stable as the Type values: ADDING a field (e.g.
-// agent_start's model) is non-breaking — consumers decode into their
-// own structs and ignore unknown keys — while removing or repurposing
-// one is a major-version break, same discipline as the Type list below.
-//
-// Type values (stable contract — breaking changes = major version bump):
-//
-//	agent_start      — one per run; model names the model bound to this run
-//	turn_start       — one per LLM call; index is 0-based
-//	text_delta       — incremental assistant text; delta is the new chunk
-//	reasoning_delta  — incremental CoT text from thinking-mode responses
-//	tool_start       — a tool call is about to execute; id/name/args set
-//	tool_delta       — intermediate output from a streaming tool
-//	tool_end         — tool finished; result set on success, error on failure
-//	turn_end         — LLM call settled; token counts + tool_calls count +
-//	                   finish_reason (the per-turn classification; value
-//	                   "empty_response" means the upstream produced no
-//	                   content and the turn's only text_delta was the
-//	                   in-band placeholder marker — card c_jxwsfz)
-//	agent_end        — run complete; cumulative stats; session_id if saved
-//	                   (after a process-end auto-compact this names the CHILD
-//	                   session — the snapshot is on the compact line);
-//	                   finish_reason is the round outcome (final turn's
-//	                   upstream finish_reason, or "token_budget" /
-//	                   "wall_clock" when a round-level bound stopped it)
-//	compact          — process-end auto-compaction ran (trigger/session ids +
-//	                   the summariser's own usage); card c_to53xf, additive
-//	error            — fatal error; message is the error string
-//	approval_request — a gated action awaits a human decision; req_id keys
-//	                   the round-trip, kind/summary/command/diff describe it
-//	                   (W5 c_n37tnr, `--approval-stdin` only: the decision
-//	                   line arrives on stdin — cmd/seek/approval_stdin.go)
-//	approval_cancel  — that request is withdrawn (run ended first); req_id
-//	tool_image       — read-vision verdict on an image a tool read
-//	                   (docs/prd/feature-read-vision.md §8): id/name/path,
-//	                   attached:true with asset/width/height/bytes, or a
-//	                   reason when it was not attached. Additive: tool_end
-//	                   is unchanged and still carries the tool's own text
+// agent_start's model) is non-breaking — consumers decode into their own
+// structs and ignore unknown keys — while removing or repurposing one is a
+// major-version break, same discipline as the Type list below.
 type jsonLine struct {
 	Type  string `json:"type"`
 	Index int    `json:"index,omitempty"`
 	// agent_start only: model id the run is bound to (pricing consumers
 	// need it to turn turn_end usage into $ — feature-web-frontend §2.5)
-	Model string `json:"model,omitempty"`
-	// text_delta / reasoning_delta / tool_delta
+	Model     string `json:"model,omitempty"`
 	Delta     string `json:"delta,omitempty"`
 	Reasoning bool   `json:"reasoning,omitempty"`
 	// tool_start / tool_delta / tool_end
@@ -2988,47 +2388,33 @@ type jsonLine struct {
 	CompletionTokens int `json:"completion_tokens,omitempty"`
 	CacheHitTokens   int `json:"cache_hit_tokens,omitempty"`
 	ToolCalls        int `json:"tool_calls,omitempty"`
-	// turn_end: how this turn actually ended. Normally the upstream
-	// finish_reason ("stop"/"tool_calls"/"length"/"refusal"/…);
-	// "empty_response" when the upstream produced no content and the turn
-	// was booked with the in-band placeholder marker (card c_jxwsfz) —
-	// the machine-checkable signal that a `text_delta` carrying Chinese
-	// marker prose is NOT an answer. Absent (omitted) on every other line.
+	// Normally the upstream finish_reason
+	// ("stop"/"tool_calls"/"length"/"refusal"/…); "empty_response" when the
+	// upstream produced no content and the turn was booked with the in-band
+	// placeholder marker — the machine-checkable signal that a `text_delta`
+	// carrying Chinese marker prose is NOT an answer.
 	//
-	// agent_end: the round's overall outcome (AgentEnd.Finish) — the
-	// final turn's upstream finish_reason, or a seek-side planned stop:
-	// "token_budget" / "wall_clock" / "max_turns" when a round-level bound stopped the
-	// loop. Absent when the prompt was cancelled mid-turn.
+	// agent_end: the round's overall outcome (AgentEnd.Finish) — the final
+	// turn's upstream finish_reason, or a seek-side planned stop:
+	// "token_budget" / "wall_clock" / "max_turns" when a round-level bound
+	// stopped the loop. Absent when the prompt was cancelled mid-turn.
 	FinishReason string `json:"finish_reason,omitempty"`
 	// agent_end only
 	Turns     int    `json:"turns,omitempty"`
 	SessionID string `json:"session_id,omitempty"`
-	// compact only (card c_to53xf): the process-end auto-compaction that ran
-	// after the answer was already streamed. Purely additive — a consumer
-	// that does not know the type ignores the line (internal/controlplane's
-	// fold switches on known types and drops the rest), and the run's outcome
-	// is still told by agent_end. session_id on that line already names the
-	// CHILD session, so the same line is the signal that history was rewritten.
-	//
-	// trigger is "auto" today (the only producer is the process-end judgement;
-	// the TUI's trigger never reaches this stream). SnapshotID is the session
-	// holding the FULL pre-compact history — the ParentID of the child in
-	// session_id.
+	// SnapshotID is the session holding the FULL pre-compact history — the
+	// ParentID of the child in session_id.
 	Trigger    string `json:"trigger,omitempty"`
 	SnapshotID string `json:"snapshot_id,omitempty"`
-	// approval_request / approval_cancel only (W5 c_n37tnr; the field set
-	// mirrors controlplane.RunEvent 1:1 — additive, consumers ignore
-	// unknown keys). ReqID keys the decision line that comes back on
-	// stdin under --approval-stdin.
+	// ReqID keys the decision line that comes back on stdin under
+	// --approval-stdin.
 	ReqID   string `json:"req_id,omitempty"`
 	Kind    string `json:"kind,omitempty"`
 	Summary string `json:"summary,omitempty"`
 	Command string `json:"command,omitempty"`
 	Diff    string `json:"diff,omitempty"`
-	// model_migrated only: the id the provider retired and its own
-	// wording for why ("" when it sent none). `model` above carries the
-	// replacement. Additive: consumers that don't know the type ignore
-	// the line, and the run continues either way.
+	// model_migrated only: the id the provider retired and its own wording for
+	// why ("" when it sent none).
 	FromModel string `json:"from_model,omitempty"`
 	Reason    string `json:"reason,omitempty"`
 	// tool_image only (read-vision); id/name/bytes/reason are shared
@@ -3041,16 +2427,13 @@ type jsonLine struct {
 	Attached bool   `json:"attached,omitempty"`
 }
 
-// runJSON is the machine-readable output mode: one JSON object per line
-// on stdout. Human-readable diagnostics (tier, stats footer) go to
-// stderr so stdout stays parse-clean.
+// Human-readable diagnostics (tier, stats footer) go to stderr so stdout stays
+// parse-clean.
 //
-// approval is the OPTIONAL approval relay of --approval-stdin (W5 card
-// c_n37tnr): nil keeps print mode's exact previous behaviour (deny, no
-// extra lines). Non-nil wires the relay's emitter to this file's one
-// encoder — two encoders on stdout could interleave a card line inside
-// an event line — and withdraws any still-pending card when the run
-// ends so the browser never keeps a throwaway prompt up.
+// Non-nil wires the relay's emitter to this file's one encoder — two encoders
+// on stdout could interleave a card line inside an event line — and withdraws
+// any still-pending card when the run ends so the browser never keeps a
+// throwaway prompt up.
 func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model string, yolo, plan bool, text string, images []deepseek.ImagePart, files []deepseek.FilePart, activeSession *session.Session, store *session.Store, approval *approvalRelay, ec endCompact) error {
 	// Mid-turn compaction (compact_midturn.go): this loop answers the
 	// CompactStart / CompactCommit / CompactEnd handshake below, so the
@@ -3093,10 +2476,6 @@ func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model
 		activeSession.Model = model
 		activeSession.Yolo = yolo
 		activeSession.Plan = plan
-		// In non-TUI runs (runPrint / runJSON / runRPC) there is no
-		// /effort command, so the agent's Effort is constant for the
-		// lifetime of the process. Reading it off the agent keeps the
-		// helper signature stable instead of growing another param.
 		activeSession.Effort = ag.Effort()
 		if err := store.Save(activeSession); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: failed to save session after turn %d: %v\n", turns, err)
@@ -3153,12 +2532,6 @@ func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model
 			saveTurn()
 
 		case agent.AgentEnd:
-			// The round's overall outcome: the final turn's upstream
-			// finish_reason, or a seek-side planned stop — "token_budget"
-			// / "wall_clock" when a round-level bound (Config.
-			// MaxTotalTokens / MaxWallClock, wired from --max-total-tokens
-			// / --max-wall-clock) stopped the loop. Additive to the
-			// jsonLine contract; emitted on agent_end below.
 			finish = e.Finish
 
 		case agent.CompactStart:
@@ -3187,12 +2560,9 @@ func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model
 
 		case agent.ModelMigrated:
 			// The provider retired this run's model (HTTP 410) and the agent
-			// re-issued the turn on the id the gateway named. Additive
-			// contract: a consumer that ignores "model_migrated" loses only
-			// the notice — the run continues, and the NEXT agent_start / the
-			// saved session header name the new id. The local `model`
-			// variable follows so turn_end pricing and the session header
-			// do too.
+			// re-issued the turn on the id the gateway named. The local
+			// `model` variable follows so turn_end pricing and the session
+			// header do too.
 			model = e.To
 			emit(jsonLine{Type: "model_migrated", Model: e.To, FromModel: e.From, Reason: e.Reason})
 
@@ -3202,18 +2572,12 @@ func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model
 		}
 	}
 
-	// Process-end auto-compact (card c_to53xf): the point in this lane that
-	// is equivalent to the TUI's "turn ended and we are at true rest". It runs
-	// AFTER the loop (the answer has already gone out on stdout) and BEFORE
-	// agent_end, because agent_end.session_id must name the session the
+	// Compaction runs AFTER the loop (the answer is already on stdout) and
+	// BEFORE agent_end, because agent_end.session_id must name the session the
 	// conversation continues on — after a compaction that is the forked child.
-	// The control plane binds by that id (router.go "res.SessionID !=
-	// b.SessionID → b.SessionID = res.SessionID"), so nothing in
-	// internal/controlplane needs to know compaction exists.
 	//
 	// A failure here is ONE stderr warning and no change to the session: the
-	// exit code is whatever the answer already earned. The TUI's wording and
-	// the shared fork mechanics live in compact_lane.go / internal/compact.
+	// exit code is whatever the answer already earned.
 	if child, rep, err := ec.maybeCompactAtProcessEnd(ctx, ag, tracker, model, activeSession, store); err != nil {
 		warnCompactFailure(err)
 		_ = child
@@ -3247,20 +2611,16 @@ func runJSON(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model
 	return nil
 }
 
-// runRPC starts a JSON-RPC 2.0 server over stdin/stdout. The server accepts
-// requests for agent/prompt, agent/info, and session/list methods. Suitable
-// for IDE integrations and scripted automation that need more control than the
-// simple -p / --json modes.
+// runRPC starts a JSON-RPC 2.0 server over stdin/stdout.
 func runRPC(ctx context.Context, ag *agent.Agent, tracker *cache.Tracker, model string, yolo, plan bool, activeSession *session.Session, store *session.Store) error {
 	fmt.Fprintf(os.Stderr, "seek rpc: listening on stdin (JSON-RPC 2.0)\n")
 	srv := seekrpc.New(ag, tracker, store, activeSession, model, yolo)
 	return srv.Serve(ctx, os.Stdin, os.Stdout)
 }
 
-// printSessionList renders the saved-sessions inventory to stdout
-// for -list. Tabular but plain-text (no lipgloss) so it pipes cleanly
-// into grep / awk. TITLE is last so a long label never shifts the
-// fixed-width columns before it.
+// Tabular but plain-text (no lipgloss) so it pipes cleanly into grep / awk.
+// TITLE is last so a long label never shifts the fixed-width columns before
+// it.
 func printSessionList(store *session.Store) error {
 	infos, loadErrs, err := store.List()
 	if err != nil {
@@ -3273,9 +2633,8 @@ func printSessionList(store *session.Store) error {
 		fmt.Println("no saved sessions in", store.Dir())
 		return nil
 	}
-	// Human renames live in the serve-owned sessmeta store. Read them
-	// best-effort (never write — that's the serve process's job) so a
-	// damaged/missing side file can't break `seek -list`; a human rename
+	// Read them best-effort (never write — that's the serve process's job) so
+	// a damaged/missing side file can't break `seek -list`; a human rename
 	// still wins over the generated header title on this surface.
 	overrides := map[string]sessmeta.Entry{}
 	if meta, mErr := sessmeta.Open(); mErr == nil {
@@ -3308,10 +2667,8 @@ func printSessionList(store *session.Store) error {
 // tuiOCRExpander / ocrOptions were removed with 柱 Q (feature-vision
 // M-V.0): the TUI's ExpandInput hook now routes through visionRouter.
 
-// imageAssetsLoader returns the send-time Asset→data-URL loader for
-// the project's image store (feature-vision D2/D5). It is handed to
-// the agent (Config.ImageLoader) and runs on every DeepSeek-path
-// request alongside StripReasoningContent.
+// imageAssetsLoader is handed to the agent (Config.ImageLoader) and runs on every
+// DeepSeek-path request alongside StripReasoningContent.
 func imageAssetsLoader(projectAbs string) deepseek.ImageLoader {
 	dir, err := paths.ProjectAssets(projectAbs)
 	if err != nil {
@@ -3322,11 +2679,9 @@ func imageAssetsLoader(projectAbs string) deepseek.ImageLoader {
 	}
 }
 
-// fileAssetsLoader returns the send-time Asset→bytes loader for the
-// project's document store (feature-deepseek-app-api F4) — the file
-// sibling of imageAssetsLoader. Paired with fileResolver below: the
-// loader supplies the ONLY durable copy for a re-upload (the Files API
-// cannot re-download originals), the client supplies the upload.
+// Paired with fileResolver below: the loader supplies the ONLY durable copy
+// for a re-upload (the Files API cannot re-download originals), the client
+// supplies the upload.
 func fileAssetsLoader(projectAbs string) deepseek.FileLoader {
 	dir, err := paths.ProjectAssets(projectAbs)
 	if err != nil {
@@ -3337,11 +2692,10 @@ func fileAssetsLoader(projectAbs string) deepseek.FileLoader {
 	}
 }
 
-// fileResolver builds the send-time document resolver (F4). One
-// instance per session: it carries the process-scoped transport cache
-// that keeps an expired file_id from being re-parsed (and re-billed) on
-// every turn. A nil client (non-DeepSeek lane) still gets a resolver:
-// live ids pass through, unhealable parts degrade to in-band notes.
+// One instance per session: it carries the process-scoped transport cache that
+// keeps an expired file_id from being re-parsed (and re-billed) on every turn.
+// A nil client (non-DeepSeek lane) still gets a resolver: live ids pass
+// through, unhealable parts degrade to in-band notes.
 func fileResolver(projectAbs string, client *deepseek.Client) *deepseek.FileResolver {
 	load := fileAssetsLoader(projectAbs)
 	if load == nil {
@@ -3354,32 +2708,20 @@ func fileResolver(projectAbs string, client *deepseek.Client) *deepseek.FileReso
 	return deepseek.NewFileResolver(load, up)
 }
 
-// runAutopilot drives the v7 柱 N unattended loop: decompose the goal,
-// fan out to no-remote-guarded worktree subagents, aggregate, push the
-// summary. The subagents are already guarded (remote_guard leaves the
-// autopilot lane ON by default, so their manager carries the bash guard
-// for the whole run), so they produce LOCAL commits only — the user
-// reviews + pushes in the morning.
+// The subagents are already guarded (remote_guard leaves the autopilot lane ON
+// by default, so their manager carries the bash guard for the whole run), so
+// they produce LOCAL commits only — the user reviews + pushes in the morning.
 func runAutopilot(ctx context.Context, client *deepseek.Client, provider llm.Provider, model string, mgr *subagent.Manager, wtMgr *worktree.Manager, goal string) error {
 	if goal == "" {
 		return fmt.Errorf("usage: seek autopilot run \"<goal>\"")
 	}
-	// The decomposer + judge need exactly one chat surface. The
-	// first-class DeepSeek client when the session rides it; the
-	// llmChatClient adapter when the cron lane pinned a subscription
-	// provider (c_kdblc4 — the DeepSeek API key is metered, an
-	// unattended run defaults to opencode and must be able to actually
-	// RUN there, not just be pinned to it).
-	//
-	// The adapter also needs a wire identity: the OpenCode Go endpoint
-	// 400s (MissingSessionID) when x-opencode-session is absent, and
-	// the decomposer is the FIRST call of the run — so a nil id would
-	// kill the cron lane before any work happened. Minted once per
-	// run (not per call: decompose and judge are one conversation)
-	// via session.EphemeralID — the --no-save wire id, never persisted
-	// and never a session handle (the autopilot run saves no
-	// transcript of its orchestration turns). Workers get their own
-	// per-spawn sub-sid further down the chain.
+	// The adapter also needs a wire identity: the OpenCode Go endpoint 400s
+	// (MissingSessionID) when x-opencode-session is absent, and the decomposer
+	// is the FIRST call of the run — so a nil id would kill the cron lane
+	// before any work happened. Minted once per run (not per call: decompose
+	// and judge are one conversation) via session.EphemeralID — the --no-save
+	// wire id, never persisted and never a session handle (the autopilot run
+	// saves no transcript of its orchestration turns).
 	var chat autopilot.DecomposeClient
 	if client != nil {
 		chat = client
@@ -3393,11 +2735,9 @@ func runAutopilot(ctx context.Context, client *deepseek.Client, provider llm.Pro
 		return fmt.Errorf("autopilot requires a saved session in a git repo (unavailable with --no-save or outside a git project)")
 	}
 	dec := autopilot.NewDeepSeekDecomposer(chat, model)
-	// model is also the lane the worktree subagents run on (they
-	// inherit the parent session's), so the fleet prices each
-	// outcome's tokens with it (v8 柱 R R1). The same lane judges
-	// each completed task (v8 柱 R R2): the verifier is built here,
-	// on demand for this run — no resident anything.
+	// model is also the lane the worktree subagents run on (they inherit the
+	// parent session's), so the fleet prices each outcome's tokens with it (v8
+	// 柱 R R1).
 	fleet := autopilot.NewFleet(mgr, wtMgr, model, verifier.New(chat, model))
 	drv := autopilot.New(dec, fleet, autopilot.Caps{Timeout: 30 * time.Minute})
 
@@ -3407,12 +2747,10 @@ func runAutopilot(ctx context.Context, client *deepseek.Client, provider llm.Pro
 		return fmt.Errorf("autopilot: %w", err)
 	}
 	fmt.Println(rep.Body())
-	// Verdict ledger (v8 §9.5③3 wiring): persist the run as one JSONL
-	// row under SEEK_HOME so R2's verdicts finally accumulate. LOCAL
-	// only — seek holds no butler credentials and writes nothing
-	// remote; how the §9.1 pipeline later reads this row is a
-	// butler-side concern. Best-effort AFTER the report has printed:
-	// a lost ledger row must not fail an otherwise-completed run.
+	// LOCAL only — seek holds no butler credentials and writes nothing remote;
+	// how the §9.1 pipeline later reads this row is a butler-side concern.
+	// Best-effort AFTER the report has printed: a lost ledger row must not
+	// fail an otherwise-completed run.
 	if perr := persistAutopilotReport(rep, model); perr != nil {
 		fmt.Fprintf(os.Stderr, "autopilot: report ledger write skipped: %v\n", perr)
 	}
@@ -3434,30 +2772,23 @@ func persistAutopilotReport(rep autopilot.Report, model string) error {
 	return autopilot.AppendReportLine(path, rep.Line(model, time.Now().UTC()))
 }
 
-// acpBackend adapts seek's agent to the Agent Client Protocol (v7 柱 P).
 // Since ACP·P1-2 (backlog ③) one seek process serves N concurrent ACP
-// sessions: every session/new mints a fresh session and Prompt streams
-// the agent's event channel out as ACP session/update notifications.
+// sessions: every session/new mints a fresh session and Prompt streams the
+// agent's event channel out as ACP session/update notifications.
 type acpBackend struct {
 	ag     *agent.Agent
 	route  visionRouter     // feature-vision: submit-time image router
 	froute fileroute.Router // feature-deepseek-app-api F3: submit-time document router
 	policy *permission.Policy
-	// sess + store are the persistence pair behind session/load and the
-	// sessionId session/new hands out. nil/zero under --no-save, where
-	// loadSession is not advertised. sess is the live session POINTER
-	// main's closures (subagent parent-sid, x-opencode-session, the
-	// checkpoint manager) captured — LoadSession mutates it in place so
-	// those closures keep describing the conversation actually running.
+	// nil under --no-save. sess is the pointer main's closures captured, so
+	// LoadSession must mutate it in place.
 	sess  *session.Session
 	store *session.Store
-	// menu is the configOptions model select (nil ⇒ the client filters
-	// the dropdown away, pre-C behaviour). Built once at startup from
-	// the startup lane; CurrentValue is served PER SESSION (menuFor —
-	// the shared slice is never mutated in place any more, so sessions
-	// can't read each other's model pick). Only touched from the
-	// transport's serial read loop (dispatch), so no lock — prompt
-	// goroutines never read it.
+	// Built once at startup from the startup lane; CurrentValue is served PER
+	// SESSION (menuFor — the shared slice is never mutated in place any more,
+	// so sessions can't read each other's model pick). Only touched from the
+	// transport's serial read loop (dispatch), so no lock — prompt goroutines
+	// never read it.
 	menu []acp.ConfigOption
 	// laneFor builds a provider lane on demand — a closure over
 	// buildProvider so the switch path and the startup path share one
@@ -3467,55 +2798,41 @@ type acpBackend struct {
 	// live machinery (kept in step with b.installed.id; the field
 	// survives for error messages and tests).
 	sessionID string
-	// reg is the live tool registry, so session/new can register the
-	// servers a client declared in mcpServers (backlog ⑦). Never nil on
-	// the real lane — runACP gets the same registry agent.New was built
-	// with; nil only in tests that do not exercise passthrough.
+	// Never nil on the real lane — runACP gets the same registry agent.New was
+	// built with; nil only in tests that do not exercise passthrough.
 	reg *tools.Registry
 	// repeats is the session's repeat-call guard (main.go's `repeats`),
 	// wrapped around every client-declared MCP tool connected via
 	// session/new (see startACPMCP). nil in tests → connectMCP builds a
 	// private one.
 	repeats *tools.RepeatGuard
-	// mcp is the connected passthrough roster (nil = none declared).
-	// Owned by the backend because it outlives a single session/new:
-	// children are closed when the roster is replaced or the transport
-	// ends (runACP's deferred closeMCP).
+	// Owned by the backend because it outlives a single session/new: children
+	// are closed when the roster is replaced or the transport ends (runACP's
+	// deferred closeMCP).
 	mcp *acpMCP
 	// runCtx is the lane's lifecycle context (set by runACP): injected
 	// MCP children are bound to it, so a signalled process reaps them even
 	// if the deferred close is skipped. nil in tests.
 	runCtx context.Context
-	// ctxMeter emits the lane's context-window usage_update frames
-	// (c_uzlczr) and remembers the last turn's severity so the alert
-	// frame fires only on a threshold CROSSING, not on every turn above
-	// the line. Its alerts switch comes from SEEK_ACP_CTX_ALERT; the ACP
-	// lane consumes no flags, and that is a startup posture, not a
-	// per-turn knob. Only the prompt goroutine and the session/load path
-	// touch it — turns are serial on this lane (dispatch rejects a second
-	// prompt while one is registered; load is rejected mid-turn), so no
-	// lock.
+	// Only the prompt goroutine and the session/load path touch it — turns are
+	// serial on this lane (dispatch rejects a second prompt while one is
+	// registered; load is rejected mid-turn), so no lock.
 	ctxMeter acpCtxMeter
 	// ask is the ACP approval lane (acp_approval.go, P0-2): nil on the
 	// SEEK_ACP_YOLO lane and everywhere the policy isn't Ask. Prompt
 	// scopes it per-turn so a permission request dies with its turn.
 	ask *acpApproval
-	// askUser is the ACP question lane (acp_askuser.go): non-nil only when
-	// the client advertised `clientCapabilities.elicitation.form` at
-	// initialize. nil keeps ask_user/propose on ErrDisabled — the correct
-	// answer for a client that cannot render a form. Prompt scopes it
-	// per-turn for the same reason as ask.
+	// askUser is the ACP question lane (acp_askuser.go): non-nil only when the
+	// client advertised `clientCapabilities.elicitation.form` at initialize.
+	// nil keeps ask_user/propose on ErrDisabled — the correct answer for a
+	// client that cannot render a form.
 	askUser *acpAskUser
-	// askPolicy is the shared askuser policy the tools captured at
-	// registration. The lane flips it to ModeAsk when the client can
-	// render a form; leaving it Disabled is what keeps every other
-	// headless lane honest.
+	// The lane flips it to ModeAsk when the client can render a form; leaving
+	// it Disabled is what keeps every other headless lane honest.
 	askPolicy *askuser.Policy
 	// terminals is the ACP client terminal lane (acp_terminal.go, card
-	// c_jvz5cu): non-nil only on the ACP lane (constructed by main), armed
-	// at initialize iff the client advertises `terminal`. The bash tool's
-	// Runner seam is installed over it, which is why bash cards can render
-	// a real terminal stream in Paseo/Zed.
+	// c_jvz5cu): non-nil only on the ACP lane (constructed by main), armed at
+	// initialize iff the client advertises `terminal`.
 	terminals *acpTerminals
 	// compactMarker is the compaction-marker channel (acp_compact.go,
 	// internal/acp/compaction.go): armed at initialize iff the client
@@ -3540,13 +2857,10 @@ type acpBackend struct {
 	// session/load and on a session switch so plan(start|complete) acts on
 	// THIS session's approved plan. nil in tests that don't exercise it.
 	restorePlan func([]deepseek.Message)
-	// planReset is the turn-cancel hook (c_ypfwjz): it abandons whatever
-	// step was in_progress when the turn died and answers the plan
-	// snapshot + "did anything change". Prompt calls it directly (the
-	// agent's event channel is gone by then) and sends the `plan` frame
-	// itself, so the client's task list never keeps spinning on an
-	// in_progress row after session/cancel. nil in tests that don't
-	// exercise the plan tool.
+	// Prompt calls it directly (the agent's event channel is gone by then) and
+	// sends the `plan` frame itself, so the client's task list never keeps
+	// spinning on an in_progress row after session/cancel. nil in tests that
+	// don't exercise the plan tool.
 	planReset func() ([]agent.PlanStep, bool)
 
 	// --- multi-session state (ACP·P1-2, backlog ③) -------------------
@@ -3597,10 +2911,8 @@ type acpBackend struct {
 	// under mu by turnGate so every construction path (runACP's literal
 	// AND the test harnesses' literals) works unchanged.
 	turnSlot chan struct{}
-	// startDir is the process start dir (runACP), against which memory,
-	// the system prompt, skills, hooks and mcp.json were resolved. Only
-	// used for the session/new + session/load mismatch warning; "" (test
-	// literals) disables it.
+	// startDir is the process start dir (runACP), against which memory, the
+	// system prompt, skills, hooks and mcp.json were resolved.
 	startDir string
 	// imageLoad reads a stored asset back as a data URL — the SAME loader
 	// the agent re-sends history images with (imageAssetsLoader of the
@@ -3617,12 +2929,9 @@ type acpBackend struct {
 	hooks *hooks.Registry
 }
 
-// acpSession is one live ACP session's per-session state — everything
-// the acceptance calls the "four axes": cwd anchor, permission
-// workflow/grants, the history stack, and the model lane. The
-// session.Session object is the durable half (transcript); the rest is
-// runtime state that — exactly like the TUI's — dies with the process
-// and is never persisted.
+// The session.Session object is the durable half (transcript); the rest is
+// runtime state that — exactly like the TUI's — dies with the process and is
+// never persisted.
 type acpSession struct {
 	id   string // ACP sessionId == durable transcript id
 	cwd  string // anchored absolute working directory
@@ -3701,18 +3010,6 @@ func (b *acpBackend) Initialize(p acp.InitializeParams) acp.InitializeResult {
 	// shared askpolicy into ModeAsk. Everything else (print / rpc / goal /
 	// autopilot / benchmark) leaves the policy Disabled — there is no human
 	// and ErrDisabled's "rephrase as plain text" is the right instruction.
-	//
-	// Two channels, picked here because this is where the capabilities
-	// land (card c_7bqiq5):
-	//   - elicitation.form advertised → the protocol's form method, one
-	//     form per batch, free-text twin included. Zed's current shape.
-	//   - otherwise → session/request_permission, one popup per question,
-	//     the question's own rows as options plus a trailing Skip. This is
-	//     what makes Paseo work at all: it declares no elicitation
-	//     capability (and has no handler), but does implement
-	//     requestPermission.
-	// An ACP session always has a human on the other end, so both channels
-	// arm ModeAsk; the difference is only how the question travels.
 	if b.askUser != nil && b.askPolicy != nil {
 		form := p.SupportsElicitationForm()
 		b.askUser.arm(form)
@@ -3772,43 +3069,9 @@ func (b *acpBackend) Initialize(p acp.InitializeParams) acp.InitializeResult {
 	}
 }
 
-// NewSession anchors the session's working directory to p.Cwd
-// (feature-paseo-provider.md §2.2 D-1): the parameter is authoritative
-// — Paseo 0.20.x spawns one process per agent IN the agent's cwd, but
-// its model probes start at "/" and older drivers passed no cwd at all.
-// acp.AnchorSession chdirs the process AND re-anchors the shared
-// policy, so the file tools and bash (policy-anchored) and git
-// (process-anchored) all follow.
-//
-// The returned sessionId is seek's DURABLE transcript id, not the
-// project name it used to be: ACP's own contract is that the id a
-// client gets here is what it later hands back to `session/load`
-// ("The ID of the session to load"), and paseo persists exactly this
-// value as its native session id. A project-name id could never be
-// loaded — it names no file and changes when the client opens a
-// different directory. With --no-save there is no durable id, so the
-// project name stays (and Initialize stops advertising loadSession).
-// Since C, the result also carries the model configOptions menu —
-// a non-nil menu is what makes ACP clients render the dropdown.
-//
-// ACP·P1-2 (backlog ③): a second session/new MINTS a new session
-// instead of re-anchoring the live one — one seek process now serves
-// N conversations. Anchoring discipline: only the FIRST session
-// anchors the live process at new-time (the pre-P1-2 behaviour,
-// byte-for-byte); every later session is record-only
-// (acp.ResolveAnchor validates the cwd without touching the process —
-// a chdir here would yank the cwd out from under whichever session's
-// turn is running, since session/new has no in-flight check). The
-// recorded anchor becomes effective at that session's first Prompt
-// (activate runs the full AnchorSession then). The first session also
-// keeps the startup transcript's id (the pre-P1-2 rule), so the
-// single-session wire behaviour is unchanged.
-//
-// Since the MCP passthrough (backlog ⑦), p.MCPServers is connected here
-// too — see acp_mcp.go. The connection has to be made BEFORE the first
-// prompt, because the registry's wire list freezes on the first turn
-// (tools.Registry.Wire); a server connected later would never reach the
-// model.
+// Only the first session anchors the live process; a later session/new just
+// records its cwd, since a chdir would pull it from under a running turn. The
+// returned id is the durable transcript id, which session/load takes back.
 func (b *acpBackend) NewSession(p acp.NewSessionParams) (acp.NewSessionResult, error) {
 	b.mu.Lock()
 	first := b.installed == nil && len(b.sessions) == 0
@@ -3847,13 +3110,9 @@ func (b *acpBackend) NewSession(p acp.NewSessionParams) (acp.NewSessionResult, e
 	b.mu.Lock()
 	if b.sess != nil {
 		if first {
-			// Today's rule for the one live session: keep the startup
-			// transcript (its id is what the client may have persisted
-			// before), keep its CWD honest when the anchor moved. The
-			// state entry gets a PRIVATE copy of the session object so
-			// a later install of another session (which overwrites the
-			// shared slot in place) cannot clobber this session's
-			// recorded state.
+			// The state entry gets a PRIVATE copy of the session object so a
+			// later install of another session (which overwrites the shared
+			// slot in place) cannot clobber this session's recorded state.
 			b.sess.CWD = anchor.Abs
 			b.sess.Effort = st.effort
 			b.sess.ContextBudget = st.context
@@ -3865,11 +3124,8 @@ func (b *acpBackend) NewSession(p acp.NewSessionParams) (acp.NewSessionResult, e
 			}
 			st.workflow = b.policy.Workflow()
 		} else {
-			// A genuinely new conversation: fresh durable id, fresh
-			// transcript (written by saveTurn on the first completed
-			// turn), inheriting the startup lane + system prompt. The
-			// sysprompt/memory/skills stay launch-scoped — per-session
-			// is exactly the four axes (cwd/policy/history/lane).
+			// The sysprompt/memory/skills stay launch-scoped — per-session is
+			// exactly the four axes (cwd/policy/history/lane).
 			fresh := session.New(b.sess.Model, anchor.Abs, b.sess.SystemPrompt, b.sess.Yolo, b.sess.Plan)
 			// The process default, not the installed session's pick: an
 			// effort chosen in one panel must not leak into the next.
@@ -3902,22 +3158,11 @@ func (b *acpBackend) NewSession(p acp.NewSessionParams) (acp.NewSessionResult, e
 	return acp.NewSessionResult{SessionID: st.id, ConfigOptions: b.menuFor(st), Modes: acpSessionModes(st.workflow)}, nil
 }
 
-// LoadSession resumes a stored session (session/load): load, re-anchor,
-// restore the lane and history, then replay the transcript as the
-// session/update sequence the client would have seen live.
-//
-// The live session pointer is MUTATED IN PLACE (`*b.sess = *loaded`)
-// rather than reassigned: main's closures — the subagent parent-sid, the
-// x-opencode-session id, the checkpoint manager — all captured the
-// original pointer, and reassigning would leave them describing the
-// previous conversation while the agent runs the loaded one.
-//
-// ACP·P1-2: the loaded conversation is also RECORDED as its session
-// table entry and INSTALLED as the live one — load swaps which session
-// the machinery runs, exactly as it did when the process held only one
-// (semantics unchanged; the transport still rejects load while any
-// prompt is in flight, so the swap races nothing). A load of an id that
-// is already live re-reads the transcript and re-seeds, same as before.
+// The live session pointer is MUTATED IN PLACE (`*b.sess = *loaded`) rather
+// than reassigned: main's closures — the subagent parent-sid, the
+// x-opencode-session id, the checkpoint manager — all captured the original
+// pointer, and reassigning would leave them describing the previous
+// conversation while the agent runs the loaded one.
 func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.SessionUpdate)) (acp.LoadSessionResult, error) {
 	if b.store == nil || b.sess == nil {
 		return acp.LoadSessionResult{}, errors.New("session/load: persistence is off (--no-save) — no transcript to load")
@@ -3953,20 +3198,14 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 		}
 		return acp.LoadSessionResult{}, err
 	}
-	// Restore the lane the session was last using (applyLane: ResolveRoute
-	// infers the provider from the model id — the registry is keyed by
-	// wire id; a freeform id belonging to no lane keeps the current lane
-	// and just re-points the model, which is what `-resume` of such a
-	// session does).
 	if err := b.applyLane(loaded.Model); err != nil {
 		return acp.LoadSessionResult{}, fmt.Errorf("session/load: %w", err)
 	}
-	// Effort: a saved non-empty value wins; "" keeps the process default.
 	// "" is ambiguous on disk — ACP sessions written before this lane
-	// persisted effort carry "" although they ran at "max" (session.New
-	// never sets it) — so reading "" as "off" would silently downgrade
-	// every older Paseo conversation (docs/pitfalls/acp-editor-headless-
-	// lanes/acp-transcripts-carry-effort-empty-although-they-ran-at-max.md).
+	// persisted effort carry "" although they ran at "max" (session.New never
+	// sets it) — so reading "" as "off" would silently downgrade every older
+	// Paseo conversation
+	// (docs/pitfalls/acp-editor-headless-lanes/acp-transcripts-carry-effort-empty-although-they-ran-at-max.md).
 	effort := b.effortDefault
 	if loaded.Effort != "" {
 		effort = loaded.Effort
@@ -3992,10 +3231,8 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 		st.menuValue = v
 	}
 
-	// Swap the live session in place (see the doc comment) and reseed the
-	// agent. Both must happen BEFORE the replay notifications go out: the
-	// client renders the history and may prompt immediately after the
-	// response resolves.
+	// Swap and reseed BEFORE the replay notifications go out: the client may
+	// prompt as soon as the response resolves.
 	*b.sess = *loaded
 	b.sess.CWD = anchor.Abs
 	originalID := loaded.ID
@@ -4039,10 +3276,8 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 	if u, ok := acpReplayPlan(originalID, loaded.Messages); ok {
 		sendU(u)
 	}
-	// paseo re-sends the session's MCP roster on load (the array belongs
-	// to the session, not just its creation). Same connect path, same
-	// non-fatal posture — a declared server that will not start must not
-	// block the history replay that already went out.
+	// Same connect path, same non-fatal posture — a declared server that will
+	// not start must not block the history replay that already went out.
 	b.connectMCP(p.MCPServers)
 	fmt.Fprintf(os.Stderr, "acp: session loaded id=%s messages=%d cwd=%s\n", originalID, len(loaded.Messages), anchor.Abs)
 	if w := acp.StartDirMismatch(b.startDir, anchor.Abs); w != "" {
@@ -4051,15 +3286,11 @@ func (b *acpBackend) LoadSession(p acp.LoadSessionParams, sendU func(acp.Session
 	return acp.LoadSessionResult{ConfigOptions: b.menuFor(st), Modes: acpSessionModes(st.workflow)}, nil
 }
 
-// loadPermissionAxes is the permission state a session/load starts from.
-// A conversation this process already holds keeps its own (a re-load of
-// the same id is the same human's choices); any other starts clean —
-// WorkflowNone, no always-allow / always-deny. Never the shared policy's
-// current values: those belong to whichever session was installed, and
-// inheriting them handed one session's plan mode and reject_always /
-// allow_always grants to another (c_zovzdr). Not folded from the
-// transcript: grants are session-scoped runtime choices that die with
-// the process, same as the TUI's -resume.
+// A conversation this process already holds keeps its own (a re-load of the
+// same id is the same human's choices); any other starts clean — WorkflowNone,
+// no always-allow / always-deny. Never the shared policy's current values:
+// those belong to whichever session was installed, and inheriting them handed
+// one session's plan mode and reject_always / allow_always grants to another.
 func (b *acpBackend) loadPermissionAxes(id string) (permission.Workflow, []permission.Kind, []permission.Kind) {
 	b.mu.Lock()
 	prev := b.sessions[id]
@@ -4070,15 +3301,9 @@ func (b *acpBackend) loadPermissionAxes(id string) (permission.Workflow, []permi
 	return prev.workflow, prev.grants, prev.denials
 }
 
-// loadDetached is session/load's degraded path for a transcript whose
-// cwd no longer exists (Paseo resuming an archived agent whose worktree
-// was deleted: it spawns in ~ and loads with the dead cwd). Failing the
-// whole load would hide the history; anchoring anywhere else would run
-// the conversation in the wrong directory. So: replay the transcript,
-// record the session with cwdGone, and touch NOTHING in the shared
-// machine (no chdir, no reanchor, no lane, no agent reset, not
-// installed) — Prompt refuses it with a clear error until the directory
-// is back.
+// For a transcript whose cwd is gone: replay it and record cwdGone, touching
+// nothing in the shared machine; Prompt refuses it until the directory is
+// back.
 func (b *acpBackend) loadDetached(p acp.LoadSessionParams, loaded *session.Session, sendU func(acp.SessionUpdate), cause error) (acp.LoadSessionResult, error) {
 	abs, aerr := filepath.Abs(p.Cwd)
 	if aerr != nil {
@@ -4129,20 +3354,16 @@ func (b *acpBackend) loadDetached(p acp.LoadSessionParams, loaded *session.Sessi
 	return acp.LoadSessionResult{ConfigOptions: b.menuFor(st), Modes: acpSessionModes(st.workflow)}, nil
 }
 
-// cwdGoneError is the prompt-time refusal for a cwdGone session.
 func cwdGoneError(st *acpSession) error {
 	return fmt.Errorf("session %s cannot run: its working directory %s no longer exists (%w). The history was loaded for viewing only; seek will not run this session in another directory — restore the directory and prompt again, or start a new session", st.id, st.cwd, acp.ErrCwdGone)
 }
 
-// ListSessions enumerates the store's transcripts for session/list —
-// the inventory half of the persistence pair (load resumes one of
-// these). Data source is the same Store.Load scan session/load reads
-// (同源 by construction: a listed id is loadable), newest first; the
-// title is the store package's first-user-message derivation (same
-// single source as serve's /rpc session/list — no second title style).
-// Read-only and prompt-safe: no anchoring, no agent mutation, so it
-// runs inline in the read loop without the in-flight checks load and
-// set_config_option need.
+// Data source is the same Store.Load scan session/load reads (同源 by
+// construction: a listed id is loadable), newest first; the title is the store
+// package's first-user-message derivation (same single source as serve's /rpc
+// session/list — no second title style). Read-only and prompt-safe: no
+// anchoring, no agent mutation, so it runs inline in the read loop without the
+// in-flight checks load and set_config_option need.
 func (b *acpBackend) ListSessions(p acp.ListSessionsParams) (acp.ListSessionsResult, error) {
 	if b.store == nil {
 		return acp.ListSessionsResult{}, errors.New("session/list: persistence is off (--no-save) — no transcripts to list")
@@ -4173,10 +3394,8 @@ func (b *acpBackend) ListSessions(p acp.ListSessionsParams) (acp.ListSessionsRes
 	return acp.ListSessionsResult{Sessions: out}, nil
 }
 
-// migrateSessionModelLocked records a provider-forced model change on st.
 // The agent's cfg.Model is already the new id (pkg/agent mutated it before
-// emitting ModelMigrated), so only the sts that cache a model need
-// updating:
+// emitting ModelMigrated), so only the sts that cache a model need updating:
 //
 //   - st.sess.Model is what session/load replays and saveTurn writes to
 //     disk. Left behind, a resume would re-issue the retired id and hit
@@ -4209,12 +3428,10 @@ func (b *acpBackend) menuValue() string {
 	return ""
 }
 
-// menuValueForModel re-points the model dropdown at a model id after a
-// session/load. Ids are curated-per-lane, so the first option whose model
-// half matches wins; an unlisted model yields "" (the dropdown then shows
-// a lane the session isn't on — a lie the client can only avoid by
-// re-reading session/load's configOptions, which is why they are
-// returned).
+// Ids are curated-per-lane, so the first option whose model half matches wins;
+// an unlisted model yields "" (the dropdown then shows a lane the session
+// isn't on — a lie the client can only avoid by re-reading session/load's
+// configOptions, which is why they are returned).
 func (b *acpBackend) menuValueForModel(model string) string {
 	for _, opt := range b.menu {
 		if opt.ID != "model" {
@@ -4229,16 +3446,9 @@ func (b *acpBackend) menuValueForModel(model string) string {
 	return ""
 }
 
-// menuFor serves the config menu with THIS session's current value —
-// a copy, never the shared slice: mutating b.menu in place (the
-// pre-P1-2 shape) would leak one session's model pick into every other
-// session's dropdown. A nil menu serves nil (the no-dropdown wire
-// shape); a session with no recorded pick shows the startup value.
-//
-// The effort select (acp_effort.go) is appended per session when its lane
-// takes one — so a session's option set may change shape across a model
-// switch; set_config_option echoes the full set either way. The context
-// select (acp_context.go) is appended on every lane, after it.
+// menuFor serves the config menu with THIS session's current value — a copy,
+// never the shared slice: mutating b.menu in place (the pre-P1-2 shape) would
+// leak one session's model pick into every other session's dropdown.
 func (b *acpBackend) menuFor(st *acpSession) []acp.ConfigOption {
 	effort, hasEffort := b.effortOptionFor(st)
 	contextOpt, hasContext := b.contextOptionFor(st)
@@ -4259,17 +3469,13 @@ func (b *acpBackend) menuFor(st *acpSession) []acp.ConfigOption {
 	return menu
 }
 
-// SetConfigOption applies a model-dropdown pick. configId "model" is
-// the only option seek serves; value ids are "<provider>:<model>"
-// (acpModelMenu). The transport rejects the request while a prompt is
-// in flight (internal/acp dispatch — see the happens-before note
-// there), so the lane swap below races nothing.
+// The transport rejects the request while a prompt is in flight (internal/acp
+// dispatch — see the happens-before note there), so the lane swap below races
+// nothing.
 //
-// ACP·P1-2: the pick lands in the TARGET session's state; the live
-// agent is swapped only when that session is the installed one (the
-// single-session behaviour, byte-for-byte). A backgrounded session's
-// pick is applied by activate at its next turn — the lane state lives
-// in the session entry, the live agent is a register.
+// ACP·P1-2: the pick lands in the TARGET session's state; the live agent is
+// swapped only when that session is the installed one (the single-session
+// behaviour, byte-for-byte).
 func (b *acpBackend) SetConfigOption(p acp.SetConfigOptionParams) (acp.SetConfigOptionResult, error) {
 	b.mu.Lock()
 	st := b.sessions[p.SessionID]
@@ -4322,19 +3528,15 @@ func (b *acpBackend) SetConfigOption(p acp.SetConfigOptionParams) (acp.SetConfig
 	return acp.SetConfigOptionResult{ConfigOptions: b.menuFor(st)}, nil
 }
 
-// SetMode is session/set_mode's backend half (ACP·P2, backlog ④): the
-// protocol channel for what the TUI does with /plan. Exactly the
-// TUI SetPlan callback's two branches — policy.SetWorkflow on the
-// Workflow axis (never Pref) plus the agent's per-message mode label,
-// which rides the NEXT user turn (prefix-cache safe; the sysprompt's
-// baked label is never rewritten mid-session, the P0-2 desync lesson).
-// Only called between turns (transport rejects in-flight prompts), so
-// the unlocked policy flip races nothing.
+// Exactly the TUI SetPlan callback's two branches — policy.SetWorkflow on the
+// Workflow axis (never Pref) plus the agent's per-message mode label, which
+// rides the NEXT user turn (prefix-cache safe; the sysprompt's baked label is
+// never rewritten mid-session, the P0-2 desync lesson). Only called between
+// turns (transport rejects in-flight prompts), so the unlocked policy flip
+// races nothing.
 //
-// ACP·P1-2: the flip lands in the TARGET session's state; the shared
-// policy + live agent flip only when that session is installed (the
-// single-session behaviour, byte-for-byte). Mode is thus a per-session
-// axis — one session sitting in plan does not read-only another.
+// Mode is thus a per-session axis — one session sitting in plan does not
+// read-only another.
 func (b *acpBackend) SetMode(p acp.SetModeParams) error {
 	b.mu.Lock()
 	st := b.sessions[p.SessionID]
@@ -4365,17 +3567,11 @@ func (b *acpBackend) SetMode(p acp.SetModeParams) error {
 	return nil
 }
 
-// acpSessionModes is the session-mode table seek advertises on
-// session/new and session/load — the capability half of the mode
-// channel (ACP·P2). Two modes map onto the Workflow axis: "plan" ==
-// WorkflowPlanAnalyze, "default" == WorkflowNone. WorkflowPlanExecute
-// (propose approved) is deliberately NOT a third wire mode
-// (docs/design/acp-plan-execute.md D1): the protocol has no way to mark
-// a mode unselectable, and picking "execute" with no approved plan means
-// nothing — so it reads as "default" on the wire (its gating equals
-// None's outside a pre-approved step) while the agent keeps the
-// plan-execute reminder. currentModeId is derived from the live
-// workflow, so it stays honest whatever the process starts in.
+// WorkflowPlanExecute (propose approved) is deliberately NOT a third wire mode
+// (docs/design/acp-plan-execute.md D1): the protocol has no way to mark a mode
+// unselectable, and picking "execute" with no approved plan means nothing — so
+// it reads as "default" on the wire (its gating equals None's outside a
+// pre-approved step) while the agent keeps the plan-execute reminder.
 func acpSessionModes(w permission.Workflow) *acp.SessionModeState {
 	return &acp.SessionModeState{
 		CurrentModeID: acpWireMode(w),
@@ -4410,15 +3606,10 @@ func acpWorkflowLabel(w permission.Workflow) string {
 	return ""
 }
 
-// applyPlanSubstate is the ACP lane's planBridge hook: propose's outcome
-// moves the workflow axis exactly as the TUI's SetPlanSubstate does
-// ("execute" → PlanExecute, "analyze" → PlanAnalyze, "" → None), plus
-// the agent's mode reminder. It runs synchronously inside the propose
-// call (tool goroutine, turn gate held, session installed), so the
-// model's next tool call is checked under the new workflow and the
-// agent goroutine reads the new label only after the tool batch joins.
-// The per-session entry picks both up at deactivate; the wire-side
-// current_mode_update is the Prompt loop's job (acpModeAfterPlanEvent).
+// applyPlanSubstate runs synchronously inside the propose call (tool goroutine, turn gate
+// held, session installed), so the model's next tool call is checked under the
+// new workflow and the agent goroutine reads the new label only after the tool
+// batch joins.
 func (b *acpBackend) applyPlanSubstate(s string) {
 	w := permission.WorkflowNone
 	switch s {
@@ -4444,32 +3635,14 @@ func acpModeAfterPlanEvent(ev agent.Event, w permission.Workflow, wire string) (
 	return m, m != wire
 }
 
-// laneHasCredential is opencodeauth.LaneHasCredential under its old
-// name — the ACP dropdown's presence gate, shared with the web settings
-// panel so the two surfaces cannot disagree (card c_o4v4h7; the gate
-// left kernel modelcap in v8 §9.9). Kept as a thin alias so this file's
-// call sites (and their tests) read unchanged.
 func laneHasCredential(cfg config.Config, provider string) bool {
 	return opencodeauth.LaneHasCredential(cfg, provider)
 }
 
-// acpModelMenu builds the session/new configOptions model select.
-// Providers appear only when their key resolves (config.KeyFor — same
-// presence gate as buildSubagentRoutes), value ids are
-// "<provider>:<model>" so they're unique across providers and can be
-// split back without a lookup table. currentValue is matched by the
-// STARTUP model id alone — the curated ids are unique across lanes, so
-// the provider name isn't needed (and buildProvider's auto-detect
-// result isn't visible out here). A startup model outside the curated
-// set (freeform --model / env pin) yields a nil menu: a select with a
-// currentValue it doesn't list would lie to the dropdown, and the
-// client-side fallback is simply no dropdown (pre-C behaviour).
-//
-// openCodeRows, when non-empty, replaces the compiled Go-lane rows —
-// that is the refreshed catalogue (opencatalog), which can carry ids the
-// binary has never heard of and can drop ones the vendor removed. A
-// startup model that the refreshed list no longer offers therefore
-// yields nil, same as any other unlisted model.
+// A startup model outside the curated set (freeform --model / env pin) yields
+// a nil menu: a select with a currentValue it doesn't list would lie to the
+// dropdown, and the client-side fallback is simply no dropdown (pre-C
+// behaviour).
 func acpModelMenu(currentModel string, openCodeRows []pricing.OpenCodeGoModel) []acp.ConfigOption {
 	cfg, _ := config.Load()
 	var opts []acp.ConfigSelectOption
@@ -4506,20 +3679,9 @@ func acpModelMenu(currentModel string, openCodeRows []pricing.OpenCodeGoModel) [
 	}}
 }
 
-// buildACPPromptText assembles the prompt seek's agent actually sees from
-// an ACP session/prompt: the text blocks interleaved with one in-band
-// marker block per image content block, in the order the client sent
-// them (card c_4pczu3 ④) — native attach on vision models, a switch-model
-// note otherwise (feature-vision M-V.2, replacing the 柱 Q OCR path).
-// resource_link / resource blocks arrive pre-rendered by Segments (card
-// c_u2urne: "@path" reference lines and capped <context type="file">
-// paragraphs). Document references in the text then route through the
-// file router (feature-deepseek-app-api F3) — copy-at-submit + eager
-// upload, every failure in-band. Corrupt base64 / unhandled mimeType
-// degrade silently (the block is skipped). The upload needs a context,
-// so this is the one impure seam; it still touches no agent state and
-// stays unit-testable. cwd is the session's anchored working directory
-// (file:// URIs inside it render relative).
+// Builds the prompt from session/prompt blocks in the order the client sent
+// them; images and documents degrade to in-band notes. cwd is what file://
+// URIs render relative to.
 func buildACPPromptText(ctx context.Context, model, cwd string, p acp.PromptParams, vroute visionRouter, froute fileroute.Router) (string, []deepseek.ImagePart, []deepseek.FilePart) {
 	var parts []deepseek.ImagePart
 	full, scan := joinACPSegments(p.Segments(cwd), func(img *acp.ContentBlock) string {
@@ -4537,11 +3699,8 @@ func buildACPPromptText(ctx context.Context, model, cwd string, p acp.PromptPara
 		}
 		return block
 	})
-	// Only the user's prose (and reference lines) is scanned for
-	// documents — never inlined file contents (Segment.Embedded). Route
-	// preserves its input and appends one marker per document, so the
-	// appended tail moves onto the full text unchanged. Without embedded
-	// segments scan == full: byte-identical to the pre-c_u2urne path.
+	// Only the user's prose (and reference lines) is scanned for documents —
+	// never inlined file contents (Segment.Embedded).
 	routed, files := froute.Route(ctx, model, scan)
 	if tail, ok := strings.CutPrefix(routed, scan); ok {
 		return full + tail, parts, files
@@ -4564,14 +3723,12 @@ func resourceCwd(st *acpSession, procCwd string) string {
 	return procCwd
 }
 
-// joinACPSegments renders Segments into the prompt string. Text segments
-// join with a newline (PromptText's separator, kept identical so
-// text-only prompts produce the exact same bytes as before); image
-// markers (rendered by marker, "" = skip the block) and Embedded
-// resource blocks are their own paragraphs (the "[image: …" family
-// prefix is wire format — TUI replay styling + tests pin it). scan is
-// the same text minus Embedded segments: what the document router may
-// look at.
+// Text segments join with a newline (PromptText's separator, kept identical so
+// text-only prompts produce the exact same bytes as before); image markers
+// (rendered by marker, "" = skip the block) and Embedded resource blocks are
+// their own paragraphs (the "[image: …" family prefix is wire format — TUI
+// replay styling + tests pin it). scan is the same text minus Embedded
+// segments: what the document router may look at.
 func joinACPSegments(segs []acp.Segment, marker func(*acp.ContentBlock) string) (full, scan string) {
 	var fb, sb strings.Builder
 	write := func(b *strings.Builder, s string, para, lastPara bool) {
@@ -4631,23 +3788,18 @@ func imageExtForMime(m string) string {
 }
 
 func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(acp.SessionUpdate)) (acp.PromptResult, error) {
-	// turnStop emits the structured termination frame (c_vfgeam). Exactly
-	// one call per exit path, always immediately before the return — that
-	// invariant is what lets a client treat "no frame and no response" as
-	// "the process died mid-turn". sendU writes under the server's lock,
-	// and the response frame is written after Prompt returns, so ordering
-	// (frame before response) holds by construction.
+	// turnStop emits the structured termination frame. Exactly one call per
+	// exit path, always immediately before the return — that invariant is what
+	// lets a client treat "no frame and no response" as "the process died
+	// mid-turn".
 	turnStop := func(reason, detail, finish string) {
 		sendU(acp.SessionUpdate{SessionID: p.SessionID, Update: acp.NewTurnStop(reason, detail, finish)})
 	}
 
-	// ACP·P1-2: the cross-session turn gate. The shared machine (agent,
-	// policy, process cwd) serves ONE turn at a time; a prompt for
-	// another session waits here — cancelled cleanly if its ctx dies
-	// while queued (a channel, not a Mutex, precisely because Mutex
-	// acquisition cannot observe ctx cancellation). This is the whole
-	// concurrency story: sessions interleave at turn granularity and
-	// share no mutable state, they share a register.
+	// The shared machine (agent, policy, process cwd) serves ONE turn at a
+	// time; a prompt for another session waits here — cancelled cleanly if its
+	// ctx dies while queued (a channel, not a Mutex, precisely because Mutex
+	// acquisition cannot observe ctx cancellation).
 	gate := b.turnGate()
 	select {
 	case gate <- struct{}{}:
@@ -4685,12 +3837,10 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 			return acp.PromptResult{}, err
 		}
 	}
-	// Pull the turn's mutations back into the session entry (history
-	// lands there via saveTurn's slot write; workflow/grants may have
-	// moved inside the turn). Registered AFTER the gate-release defer,
-	// so it runs BEFORE the gate opens — another session's activate
-	// must not be able to interleave between the turn and the pull-back
-	// and have its slot contents land in the wrong entry.
+	// Registered AFTER the gate-release defer, so it runs BEFORE the gate
+	// opens — another session's activate must not be able to interleave
+	// between the turn and the pull-back and have its slot contents land in
+	// the wrong entry.
 	defer func() {
 		if st != nil {
 			b.deactivate(st)
@@ -4724,39 +3874,26 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 		b.askUser.beginTurn(ctx, p.SessionID)
 		defer b.askUser.endTurn()
 	}
-	// And for the terminal lane (acp_terminal.go): every terminal/* call
-	// carries this session's id, and the de-scope releases any terminal
-	// whose tool call never produced its closing update. Ordering matters:
-	// releaseAll runs AFTER every frame of the turn has been written (the
-	// defers unwind in reverse registration order), so a client that
-	// resolves the card's terminal block against its live table always
+	// Ordering matters: releaseAll runs AFTER every frame of the turn has been
+	// written (the defers unwind in reverse registration order), so a client
+	// that resolves the card's terminal block against its live table always
 	// finds it.
 	if b.terminals != nil {
 		b.terminals.beginTurn(ctx, p.SessionID)
 		defer b.terminals.endTurn()
 		defer b.terminals.releaseAll()
 	}
-	// Subagent progress bridge: install a per-turn sink that streams a
-	// running child's condensed progress into paseo's reasoning region
-	// as standard agent_thought_chunk frames (the ONLY process-text
-	// variant paseo renders from ACP). The sink rides the turn ctx into
-	// the sync subagent's runCtx; background children derive from
-	// SessionCtx and never see it. sendU serialises under the server
-	// mutex, so concurrent sibling spawns cannot interleave mid-frame.
-	// Every frame uses p.SessionID — the child's own id never leaks into
-	// the parent's stream. The sink captures turnCtx so a cancelled turn
-	// drops any late progress flush instead of writing a frame after the
-	// termination/response frames (frame-before-response invariant).
+	// The sink captures turnCtx so a cancelled turn drops any late progress
+	// flush instead of writing a frame after the termination/response frames
+	// (frame-before-response invariant).
 	ctx = withSubagentProgress(ctx, newACPProgressSink(ctx, p.SessionID, sendU))
 	var (
-		// pendingErr holds the FIRST ErrorEvent instead of returning on
-		// it: an ErrorEvent is fatal only when the stream closes without
-		// an AgentEnd behind it. The one advisory producer — the
-		// finish_reason=length truncation notice — is followed by
-		// TurnEnd + AgentEnd, and draining to the close costs nothing
-		// (the goroutine returns right after a fatal event). Holding the
-		// error also keeps the turn's streamed content flowing to the
-		// client while classification waits for the stream's verdict.
+		// pendingErr holds the FIRST ErrorEvent instead of returning on it: an
+		// ErrorEvent is fatal only when the stream closes without an AgentEnd
+		// behind it. The one advisory producer — the finish_reason=length
+		// truncation notice — is followed by TurnEnd + AgentEnd, and draining
+		// to the close costs nothing (the goroutine returns right after a
+		// fatal event).
 		pendingErr error
 		finish     string // AgentEnd.Finish — the final turn's upstream finish reason
 		sawEnd     bool
@@ -4814,12 +3951,9 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 			sawEnd = true
 			finish = e.Finish
 		case agent.ModelMigrated:
-			// The gateway retired this session's model (HTTP 410) and the
-			// agent re-issued the turn on the id it named. Keep the two
-			// surfaces a client reads in step: the session entry's model
-			// (which session/load replays and saveTurn writes to disk) and
-			// the dropdown's currentValue. The turn keeps streaming — this
-			// is not an error, so pendingErr stays untouched.
+			// Keep the two surfaces a client reads in step: the session
+			// entry's model (which session/load replays and saveTurn writes to
+			// disk) and the dropdown's currentValue.
 			b.mu.Lock()
 			b.migrateSessionModelLocked(st, e.To)
 			b.mu.Unlock()
@@ -4883,12 +4017,9 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 	// leave the gate open for the next prompt.
 	if ctx.Err() != nil {
 		b.policy.SetPreApproved(false)
-		// …and the plan list must not be left pointing at a step nobody is
-		// running (c_ypfwjz). The model's plan(complete) never arrived, the
-		// agent's event channel is gone, so this is the only place a
-		// cancelled step can be taken back to pending. Sent as a normal
-		// `plan` frame ahead of the termination frame, in the same order
-		// every other plan update of the turn took.
+		// The model's plan(complete) never arrived, the agent's event channel
+		// is gone, so this is the only place a cancelled step can be taken
+		// back to pending.
 		if b.planReset != nil {
 			if steps, changed := b.planReset(); changed {
 				sendU(acp.SessionUpdate{SessionID: p.SessionID, Update: acpPlanUpdate(steps)})
@@ -4913,11 +4044,9 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 	b.announceTitle(st, p.SessionID, sendU)
 	switch {
 	case pendingErr != nil:
-		// Fatal turn error. Classification rides the frame; the
-		// spec-side surface stays the JSON-RPC error response (the
-		// spec's error channel — its stopReason enum has no
-		// error/timeout value). A cancel-shaped error answers
-		// cancelled instead, so the client sees one truth.
+		// Classification rides the frame; the spec-side surface stays the
+		// JSON-RPC error response (the spec's error channel — its stopReason
+		// enum has no error/timeout value).
 		frameReason := acp.FrameStopFromError(pendingErr)
 		turnStop(frameReason, pendingErr.Error(), finish)
 		if frameReason == acp.FrameStopCancelled {
@@ -4938,14 +4067,11 @@ func (b *acpBackend) Prompt(ctx context.Context, p acp.PromptParams, sendU func(
 		}
 		return acp.PromptResult{StopReason: acp.StopCancelled}, nil
 	case sawEnd && finish == acp.FrameStopMaxTurns:
-		// Turn bound exhausted (pkg/agent FinishMaxTurns): a planned
-		// stop, not an error — the transcript is legal and the next
-		// prompt continues from it. The frame carries max_turns and
-		// the response answers the spec's max_turn_requests, but
-		// clients that fold every non-cancelled stopReason into
-		// "turn completed" and drop the _seek_turn_stop extension
-		// would show a finished-looking turn that just stopped — so a
-		// visible notice goes out first (acp_maxturns.go).
+		// The frame carries max_turns and the response answers the spec's
+		// max_turn_requests, but clients that fold every non-cancelled
+		// stopReason into "turn completed" and drop the _seek_turn_stop
+		// extension would show a finished-looking turn that just stopped — so
+		// a visible notice goes out first (acp_maxturns.go).
 		b.maxTurnsNotice(p.SessionID, turnCount, b.ag.MaxTurns(), sendU)
 		turnStop(acp.FrameStopMaxTurns, maxTurnsDetail(turnCount, b.ag.MaxTurns()), finish)
 		return acp.PromptResult{StopReason: acp.StopMaxTurnRequests}, nil
@@ -4981,13 +4107,8 @@ func (b *acpBackend) turnGate() chan struct{} {
 	return ch
 }
 
-// activate installs st's state into the shared machine: process+policy
-// anchor, permission axes, mode label, model lane, history, and the
-// live session slot (in-place, so main's closures — subagent parent-sid,
-// x-opencode-session, checkpoints — describe the conversation actually
-// about to run, the same trick session/load has always used). Only ever
-// called with the turn gate held, and only when st is not already the
-// installed session (the fast path — st == installed — runs zero
+// Only ever called with the turn gate held, and only when st is not already
+// the installed session (the fast path — st == installed — runs zero
 // activation machinery, which is what keeps a single-session process
 // byte-for-byte on the pre-P1-2 code path).
 func (b *acpBackend) activate(st *acpSession) error {
@@ -5036,16 +4157,9 @@ func (b *acpBackend) activate(st *acpSession) error {
 	return nil
 }
 
-// deactivate pulls the machine's post-turn state back into st's entry:
-// the durable session object (messages/model landed there via saveTurn's
-// slot write) plus the permission axes a turn can move (the plan tool
-// flips workflow inside a turn; allow_always / reject_always grow the
-// grants / denials).
-// Runs with the turn gate still held; the slot read is ADDITIONALLY
-// mu-guarded because the gate is no edge at all for the read loop —
-// session/new touches the slot mid-turn without taking the gate.
-// modeLabel follows the workflow: a propose outcome moves both inside
-// the turn (applyPlanSubstate), and the label is a pure function of it.
+// Runs with the turn gate still held; the slot read is ADDITIONALLY mu-guarded
+// because the gate is no edge at all for the read loop — session/new touches
+// the slot mid-turn without taking the gate.
 func (b *acpBackend) deactivate(st *acpSession) {
 	if st.sess != nil && b.sess != nil {
 		b.mu.Lock()
@@ -5058,38 +4172,9 @@ func (b *acpBackend) deactivate(st *acpSession) {
 	st.denials = b.policy.AlwaysDenyKinds()
 }
 
-// PromptDuringTurn implements acp.TurnInjector (card c_c26s26): the
-// client sent a session/prompt while this session already had a turn in
-// flight. The text lands in the RUNNING turn at its next inference
-// boundary — pkg/agent.QueueUserMessage's semantics, the same boundary
-// the TUI's /steer uses — so the user's second thought steers a live
-// turn instead of either cancelling it (the client's own alternative)
-// or disappearing.
-//
-// Every "can't" case returns an error, and the transport then answers
-// the between-turns rejection (never a silent swallow — that is the bug
-// card c_n3hdal describes):
-//
-//   - the in-flight turn belongs to ANOTHER session. The agent is a
-//     process-level singleton and the shared machine runs one turn at a
-//     time, so QueueUserMessage would hand this text to the wrong
-//     conversation. A quiet misroute is worse than a rejection; the
-//     client can retry between turns.
-//   - the prompt carries an image (or an image blob resource) or a
-//     document reference. Injected text is a bare string
-//     (pkg/agent/inject.go) — there is no channel for ImageParts/
-//     FileParts, and dropping them while accepting the prose would tell
-//     the model to look at something it never received.
-//   - the text is empty, or the agent's own caps reject it (8 KiB per
-//     message, 4 queued per turn) — QueueUserMessage reports those.
-//   - nothing is actually in flight any more (the transport's
-//     registration can outlive the round by a few instructions; the
-//     agent's injectActive flag is the authority).
-//
-// Wire shape chosen in the card (case A): the RESPONSE is the spec's
-// end_turn — this prompt produced no turn of its own — while the
-// _seek_turn_stop frame carries stopReason=injected, so fleet tooling
-// can tell "steered" from "ended" without a new spec enum.
+// A prompt sent mid-turn steers the running turn. Anything it can't inject
+// returns an error (never a silent drop). On success the response is end_turn
+// and the stop frame says injected.
 func (b *acpBackend) PromptDuringTurn(_ context.Context, p acp.PromptParams, sendU func(acp.SessionUpdate)) (acp.PromptResult, error) {
 	turnStop := func(reason, detail, finish string) {
 		sendU(acp.SessionUpdate{SessionID: p.SessionID, Update: acp.NewTurnStop(reason, detail, finish)})
@@ -5130,11 +4215,6 @@ func (b *acpBackend) PromptDuringTurn(_ context.Context, p acp.PromptParams, sen
 	return acp.PromptResult{StopReason: acp.StopEndTurn}, nil
 }
 
-// applyLane points the agent at model — the lane-restore half
-// session/load has always run, extracted so activate can replay a
-// switched-in session's lane from its recorded model. ResolveRoute
-// infers the provider from the model id; a freeform id belonging to no
-// lane keeps the current lane and just re-points the model.
 func (b *acpBackend) applyLane(model string) error {
 	if model == "" || model == b.ag.Model() {
 		return nil
@@ -5151,13 +4231,11 @@ func (b *acpBackend) applyLane(model string) error {
 	return nil
 }
 
-// saveTurn snapshots the live session to disk. Best-effort: a failed
-// write is a warning, never a turn failure — the answer already went to
-// the client, and losing a transcript must not lose the conversation.
-// No-op under --no-save (either pointer is nil there). The slot writes
-// are mu-guarded because session/new reads the slot from the read loop
-// without the turn gate; the disk write runs on a private copy OUTSIDE
-// mu so the lock never spans I/O.
+// Best-effort: a failed write is a warning, never a turn failure — the answer
+// already went to the client, and losing a transcript must not lose the
+// conversation. The slot writes are mu-guarded because session/new reads the
+// slot from the read loop without the turn gate; the disk write runs on a
+// private copy OUTSIDE mu so the lock never spans I/O.
 func (b *acpBackend) saveTurn() {
 	if b.sess == nil || b.store == nil {
 		return
@@ -5216,10 +4294,6 @@ func acpUpdate(sessionID, cwd string, ev agent.Event, termID func(callID string)
 			"content":       map[string]any{"type": "text", "text": e.Delta},
 		}}, true
 	case agent.ToolDelta:
-		// A streaming tool pushes both its chain-of-thought (Reasoning)
-		// and its answer text — both are thought-channel material: the
-		// process is the point ("过程"), and the final answer already
-		// lands in the tool call's rawOutput when it completes.
 		return acp.SessionUpdate{SessionID: sessionID, Update: map[string]any{
 			"sessionUpdate": "agent_thought_chunk",
 			"content":       map[string]any{"type": "text", "text": e.Delta},
@@ -5245,14 +4319,11 @@ func acpUpdate(sessionID, cwd string, ev agent.Event, termID func(callID string)
 		if e.Err != nil {
 			status = "failed"
 		}
-		// A cancelled tool call is not a success either (c_ypfwjz). ACP v1's
-		// ToolCallStatus has no "cancelled" member, so the closing frame says
-		// "failed" — the honest word for "did not finish" — and the tool's
-		// own result text (rawOutput below) carries the ", CANCELLED — the
-		// user cancelled the turn" annotation that keeps an interruption
-		// distinguishable from a real failure. Without this, a `sleep 90`
-		// killed by session/cancel reported status:"completed" and the card
-		// read as "the command ran" (evidence c_n4p44k §F4).
+		// ACP v1's ToolCallStatus has no "cancelled" member, so the closing
+		// frame says "failed" — the honest word for "did not finish" — and the
+		// tool's own result text (rawOutput below) carries the ", CANCELLED —
+		// the user cancelled the turn" annotation that keeps an interruption
+		// distinguishable from a real failure.
 		if e.Err == nil && bash.CancelledResult(e.Result) {
 			status = "failed"
 		}
@@ -5264,12 +4335,10 @@ func acpUpdate(sessionID, cwd string, ev agent.Event, termID func(callID string)
 		if content := acpToolContent(e.Name, e.Args, e.Result, e.Err); content != nil {
 			u["content"] = content
 		}
-		// Terminal content block (c_jvz5cu): the client renders a real
-		// terminal stream for a bash card only when the closing update
-		// references a terminal IT created — and only while that terminal is
-		// still in its table (release after this frame, never before).
-		// The block is additive: rawOutput below stays the model-text
-		// fallback for clients without the terminal channel.
+		// Terminal content block: the client renders a real terminal stream
+		// for a bash card only when the closing update references a terminal
+		// IT created — and only while that terminal is still in its table
+		// (release after this frame, never before).
 		if termID != nil {
 			if tid := termID(e.CallID); tid != "" {
 				block := map[string]any{"type": "terminal", "terminalId": tid}
@@ -5294,13 +4363,6 @@ func acpUpdate(sessionID, cwd string, ev agent.Event, termID func(callID string)
 		// protocol's own `plan` update, full list every time.
 		return acp.SessionUpdate{SessionID: sessionID, Update: acpPlanUpdate(e.Steps)}, true
 	case agent.ModelMigrated:
-		// seek extension frame: the gateway retired this session's model
-		// and the agent re-issued the turn on the id it named. No standard
-		// ACP sessionUpdate carries a model change (the dropdown value is
-		// served by session/load / set_config_option), so this rides the
-		// same "_seek_*" extension channel as _seek_turn_stop — a client
-		// that ignores unknown variants loses only the notice, never the
-		// turn (which keeps streaming normally).
 		return acp.SessionUpdate{SessionID: sessionID, Update: map[string]any{
 			"sessionUpdate": "_seek_model_migrated",
 			"from":          e.From,
@@ -5311,26 +4373,16 @@ func acpUpdate(sessionID, cwd string, ev agent.Event, termID func(callID string)
 	return acp.SessionUpdate{}, false
 }
 
-// Byte cap for ACP tool-call raw payloads. Tool results can be a whole
-// file; the wire copy exists for the client's collapsible card, not for
-// re-transporting the file — the model still receives the full result
-// through the normal tool-result message, so this cap never touches the
-// prompt path (prefix-cache unfazed).
+// Tool results can be a whole file; the wire copy exists for the client's
+// collapsible card, not for re-transporting the file — the model still
+// receives the full result through the normal tool-result message, so this cap
+// never touches the prompt path (prefix-cache unfazed).
 const acpRawCap = 16 << 10
 
-// acpTerminalMeta is the `_meta` object of a terminal-carrying
-// tool_call_update (card c_jvz5cu ④): the terminal's id and the two
-// display facts its content block cannot hold — the command the terminal
-// ran and the directory it ran in. The terminal's real argv is an
-// `env -i … /bin/sh -c` wrapper (acp_terminal.go), and rawInput carries
-// the command only as opaque tool JSON; this is the terminal-scoped,
-// already-parsed copy.
-//
-// Nested under "seek" on purpose: an update's `_meta` is one shared
-// namespace and clients read their own extensions straight off it (Zed
-// reads `terminal_output` / `terminal_exit` there), so a bare key could
-// be mistaken for someone else's. Same convention as usage_update's
-// `_meta.seek.ctx` (acp_usage.go).
+// Nested under "seek" on purpose: an update's `_meta` is one shared namespace
+// and clients read their own extensions straight off it (Zed reads
+// `terminal_output` / `terminal_exit` there), so a bare key could be mistaken
+// for someone else's.
 func acpTerminalMeta(terminalID, args, cwd string) map[string]any {
 	var a struct {
 		Command string `json:"command"`
@@ -5359,13 +4411,12 @@ func acpTruncate(s string, max int) string {
 	return s[:cut] + "\n…[truncated]"
 }
 
-// acpRawValue coerces a wire payload to the shape clients render best:
-// paseo's own mock agent (the known-good pattern against its UI) sends
-// rawInput/rawOutput as JSON OBJECTS, which its detail panel
-// pretty-prints into the "Input"/"Output" sections. Anything that
-// parses as JSON rides as the parsed value; plain text stays a string.
-// Truncation happens BEFORE the call, so a cut JSON string that no
-// longer parses simply degrades to the truncated-string form.
+// acpRawValue coerces a wire payload to the shape clients render best: paseo's
+// own mock agent (the known-good pattern against its UI) sends
+// rawInput/rawOutput as JSON OBJECTS, which its detail panel pretty-prints
+// into the "Input"/"Output" sections. Truncation happens BEFORE the call, so a
+// cut JSON string that no longer parses simply degrades to the
+// truncated-string form.
 func acpRawValue(s string) any {
 	var v any
 	if err := json.Unmarshal([]byte(s), &v); err == nil {
@@ -5374,22 +4425,13 @@ func acpRawValue(s string) any {
 	return s
 }
 
-// acpToolOutput shapes a tool result as the object each paseo detail
-// builder reads. Paseo runs rawOutput through readRecord (non-object →
-// null) before its kind builders, so a bare string left every
-// execute/read/search/fetch card with only the command line and an empty
-// body (card c_7caqcj; checked against Paseo.app's bundled acp-agent.ts):
+// Paseo runs rawOutput through readRecord (non-object → null) before its kind
+// builders, so a bare string left every execute/read/search/fetch card with
+// only the command line and an empty body (card c_7caqcj; checked against
+// Paseo.app's bundled acp-agent.ts):
 //
-//	execute (bash/git/monitor) → {"output", "exitCode"?}  readString ["output","text"]
-//	read / search              → {"content"}              readString ["content","text"]
-//	fetch (webfetch)           → {"result"}               readString ["result","text","content"]
-//	failure                    → {"error"}                readErrorMessage ["message","error"]
-//	edit / think / other       → acpRawValue (the diff block or the
-//	                             default builder renders these; it shows
-//	                             a string or a parsed JSON value as-is)
-//
-// rawOutput is schema-unknown, so an object validates exactly like a
-// string — unlike a text content block, it cannot poison the update.
+// rawOutput is schema-unknown, so an object validates exactly like a string —
+// unlike a text content block, it cannot poison the update.
 func acpToolOutput(name, result string, err error) any {
 	if err != nil {
 		return map[string]any{"error": acpTruncate(err.Error(), acpRawCap)}
@@ -5415,10 +4457,8 @@ func acpToolOutput(name, result string, err error) any {
 	return acpRawValue(text)
 }
 
-// bashExitCode reads N off the bash tool's result header
-// ("$ cmd\n(exit=N, elapsed=…"; N is -1 for a killed command). Only the
-// header is trusted — a body that merely contains "(exit=" (git log of
-// a commit message, a denial note) yields no code, never a wrong one.
+// Only the bash result header is trusted: a body that merely contains "(exit="
+// yields no code, never a wrong one.
 func bashExitCode(result string) (int, bool) {
 	if !strings.HasPrefix(result, "$ ") {
 		return 0, false
@@ -5440,10 +4480,6 @@ func bashExitCode(result string) (int, bool) {
 	return n, true
 }
 
-// acpToolTitle builds the human title from the tool's args — the one
-// line a client shows collapsed. A bare tool name ("read") says
-// nothing; "read notes.txt" or "bash go test ./..." does. Extraction
-// is best-effort per known arg names, degrading to the bare name.
 func acpToolTitle(name, args string) string {
 	var a map[string]any
 	if err := json.Unmarshal([]byte(args), &a); err != nil {
@@ -5481,10 +4517,8 @@ func acpToolTitle(name, args string) string {
 	return name + " " + what
 }
 
-// acpToolKind maps seek tool names to ACP ToolKind values (clients pick
-// icons / UI treatment by them). Default "other" covers memory_*,
-// worktree, subagent and anything new — the map only needs the names a
-// client would treat specially.
+// Default "other" covers memory_*, worktree, subagent and anything new — the
+// map only needs the names a client would treat specially.
 func acpToolKind(name string) string {
 	switch name {
 	case "read", "list_dir":
@@ -5504,10 +4538,6 @@ func acpToolKind(name string) string {
 	}
 }
 
-// acpToolLocations derives the follow-along location(s) from a tool's
-// args: any tool carrying a "path" (read/edit/write/list_dir/grep/…)
-// gets one entry, made absolute against cwd (schema: "the absolute
-// file path"); read's "offset" (1-based line) rides as the line hint.
 // Args without a path (bash, propose, …) and unparseable args get nil —
 // fail-soft, the location is UX sugar, never correctness.
 func acpToolLocations(args, cwd string) []map[string]any {
@@ -5529,25 +4559,13 @@ func acpToolLocations(args, cwd string) []map[string]any {
 	return []map[string]any{loc}
 }
 
-// acpToolContent builds the tool_call_update content blocks — diff
-// blocks for successful edits ONLY. Diff has no conflicting
-// discriminator field, so it validates against every SDK generation;
-// it is the one content variant that reaches clients.
-//
 // Text content blocks are NOT SENT AT ALL, and that is load-bearing
-// (2026-11-19, user-reported stuck spinners): paseo's runtime zod is
-// `content: z.array(zToolCallContent)` with NO skip-invalid wrapper —
-// one item failing the (never-satisfiable) text union makes the ENTIRE
-// tool_call_update fail validation, so status:"completed" and
-// rawOutput never land and the call spins forever. A bad content item
-// doesn't degrade to "no preview", it poisons the whole update. Result
-// detail rides rawOutput — kind-shaped by acpToolOutput as of
-// 2026-12-03, because a bare string renders an empty body on paseo —
-// for every tool; failures carry their error text there too. Do not
-// reintroduce text blocks without a client that provably parses them.
-// (Correction, c_a4k65o: that 2026-11 send was the FLAT {type:"content",
-// text}; the nested {type:"content",content:{…}} validates — read-vision
-// images ride it, acp_toolimage.go.)
+// (2026-11-19, user-reported stuck spinners): paseo's runtime zod is `content:
+// z.array(zToolCallContent)` with NO skip-invalid wrapper — one item failing
+// the (never-satisfiable) text union makes the ENTIRE tool_call_update fail
+// validation, so status:"completed" and rawOutput never land and the call
+// spins forever. Do not reintroduce text blocks without a client that provably
+// parses them.
 func acpToolContent(name, args, result string, err error) []map[string]any {
 	if name != "edit" || err != nil {
 		return nil
@@ -5568,10 +4586,7 @@ func acpToolContent(name, args, result string, err error) []map[string]any {
 	}}
 }
 
-// runGoal drives the headless `/goal` loop (M-goal.3): a single agent works
-// across turns toward a completion condition, judged each turn by a cheap
-// DeepSeek call, until met / capped / stalled. Progress goes to stderr; the
-// final report to stdout (cron/webhook-friendly).
+// Progress goes to stderr; the final report to stdout (cron/webhook-friendly).
 func runGoal(ctx context.Context, ag *agent.Agent, client *deepseek.Client, model, condition string) error {
 	if condition == "" {
 		return fmt.Errorf("usage: seek goal run \"<condition>\"")
@@ -5621,10 +4636,8 @@ type acpOptions struct {
 	froute fileroute.Router
 	policy *permission.Policy
 	menu   []acp.ConfigOption
-	// reg is the tool registry the agent already runs on. session/new
-	// registers client-declared MCP servers into it (backlog ⑦); it must
-	// be the SAME registry, because the tool list freezes on the first
-	// turn and the agent dispatches through this one.
+	// Must be the same registry the agent dispatches through: the tool list
+	// freezes on the first turn.
 	reg *tools.Registry
 	// sess/store back session/load + the durable sessionId. Both nil
 	// under --no-save, which is what makes Initialize stop advertising
@@ -5639,26 +4652,14 @@ type acpOptions struct {
 	// switches it to ModeAsk only when the client advertises form
 	// elicitation (see runACP); nil in tests that don't exercise ask_user.
 	askPolicy *askuser.Policy
-	// terminals is the client terminal lane (acp_terminal.go, c_jvz5cu).
-	// nil in tests that don't exercise the terminal channel; runACP
-	// attaches the server to it and Initialize arms it from the client's
-	// capability advertisement.
 	terminals *acpTerminals
 	// skills / restorePlan / imageLoad: see the acpBackend fields of the
 	// same names.
 	skills      *skill.Set
 	restorePlan func([]deepseek.Message)
 	imageLoad   deepseek.ImageLoader
-	// planHook installs the lane's synchronous propose-outcome hook on
-	// the plan bridge (planBridge.SetSubstateHook): approve → plan-execute,
-	// adjust → plan-analyze, cancel → none. nil in tests that do not
-	// exercise propose. docs/design/acp-plan-execute.md.
-	planHook func(func(string))
-	// planReset is the turn-cancel hook the lane's Prompt calls after a
-	// cancelled turn (see acpBackend.planReset): abandon the in_progress
-	// step and answer the snapshot. nil in tests that do not exercise the
-	// plan tool.
-	planReset func() ([]agent.PlanStep, bool)
+	planHook    func(func(string))
+	planReset   func() ([]agent.PlanStep, bool)
 	// autoCompactAt / hooks: see the acpBackend fields of the same names.
 	autoCompactAt func(model string) int
 	hooks         *hooks.Registry
@@ -5669,13 +4670,8 @@ type acpOptions struct {
 }
 
 // runACP serves the Agent Client Protocol over stdio (v7 柱 P) so any ACP
-// editor (Zed, …) can drive seek. stdout is the protocol channel — all
-// logging goes to stderr. The shared permission policy the whole tool
-// registry was built on is re-anchored by session/new to the client's
-// cwd (D-1). A nil menu hides the client's model dropdown;
-// session/set_config_option swaps the agent's lane between turns. When a
-// session store is present the lane also serves session/load, resuming a
-// past conversation by transcript id.
+// editor (Zed, …) can drive seek. stdout is the protocol channel — all logging
+// goes to stderr.
 func runACP(ctx context.Context, o acpOptions) error {
 	var r io.Reader = os.Stdin
 	var w io.Writer = os.Stdout
@@ -5685,11 +4681,10 @@ func runACP(ctx context.Context, o acpOptions) error {
 	// session's cwd resolves elsewhere.
 	startDir, _ := os.Getwd()
 	// Opt-in protocol trace for debugging the Zed (or any ACP client)
-	// handshake: SEEK_ACP_LOG=/path records raw incoming ("<<") and
-	// outgoing (">>") JSON-RPC. Off by default — no overhead/noise. The
-	// real stdio stream is untouched; only a tee copy is tagged + logged.
-	// Every line carries a timestamp + pid (many processes share one
-	// path) and the file rotates by size at open (acp.TraceLogMaxBytes).
+	// handshake: SEEK_ACP_LOG=/path records raw incoming ("<<") and outgoing
+	// (">>") JSON-RPC. Every line carries a timestamp + pid (many processes
+	// share one path) and the file rotates by size at open
+	// (acp.TraceLogMaxBytes).
 	if lp := strings.TrimSpace(os.Getenv("SEEK_ACP_LOG")); lp != "" {
 		if tl, err := acp.OpenTraceLog(lp, acp.TraceLogMaxBytes); err == nil {
 			defer tl.Close()
@@ -5700,10 +4695,6 @@ func runACP(ctx context.Context, o acpOptions) error {
 			fmt.Fprintf(os.Stderr, "acp: SEEK_ACP_LOG %s: %v (trace disabled)\n", lp, err)
 		}
 	}
-	// The server is built first so the ask lane can hold a reference to it
-	// (its Call lane is how a question reaches the editor). backend is
-	// filled in below and handed to the server via Serve-time wiring —
-	// NewServer takes it eagerly, so the pointer is what matters.
 	b := &acpBackend{
 		ag:     o.ag,
 		route:  o.vroute,
@@ -5726,15 +4717,13 @@ func runACP(ctx context.Context, o acpOptions) error {
 		},
 		sess:  o.sess,
 		store: o.store,
-		// Context-window alert switch (c_uzlczr). Resolved here, once,
-		// from env — flags cannot reach this lane (flag.Parse stops at the
-		// "acp" positional), same reason SEEK_ACP_YOLO is read as env a
-		// few hundred lines above.
+		// Resolved here, once, from env — flags cannot reach this lane
+		// (flag.Parse stops at the "acp" positional), same reason
+		// SEEK_ACP_YOLO is read as env a few hundred lines above.
 		ctxMeter: acpCtxMeter{alerts: acp.CtxAlertFromEnv(os.Getenv)},
-		// Ask lane (acp_askuser.go). Constructed unconditionally but only
-		// ARMED at initialize, and only for a client that advertises form
-		// elicitation — Initialize owns that decision because the
-		// capability arrives on the handshake.
+		// Constructed unconditionally but only ARMED at initialize, and only
+		// for a client that advertises form elicitation — Initialize owns that
+		// decision because the capability arrives on the handshake.
 		askUser:       newACPAskUser(nil, acpAskTimeoutFromEnv(os.Getenv)),
 		askPolicy:     o.askPolicy,
 		terminals:     o.terminals,
@@ -5767,17 +4756,13 @@ func runACP(ctx context.Context, o acpOptions) error {
 	if b.terminals != nil {
 		b.terminals.attach(srv)
 	}
-	// Session end = transport end (stdin EOF, or the process ctx being
-	// cancelled). Client-injected MCP children are reaped HERE, not at
-	// process exit: they belong to the session, which is why this is a
-	// defer rather than the mcp.json path's live-forever posture.
+	// Client-injected MCP children are reaped HERE, not at process exit: they
+	// belong to the session, which is why this is a defer rather than the
+	// mcp.json path's live-forever posture.
 	defer func() { _ = b.closeMCP() }()
-	// ACP·P0-2: install the approval askFn on the non-yolo lane. The
-	// policy was born PrefAsk (initialPref), so until this lands a
-	// dangerous action would fall to prefGate's deny branch — the
-	// pre-P0-2 posture; nothing runs between here and Serve anyway.
-	// On the yolo lane the askFn stays unset: prefGate never consults
-	// it under PrefYolo and no request can be sent (P0-2 ③).
+	// The policy was born PrefAsk (initialPref), so until this lands a
+	// dangerous action would fall to prefGate's deny branch — the pre-P0-2
+	// posture; nothing runs between here and Serve anyway.
 	if !o.yolo && o.policy != nil {
 		ask := newACPApproval(srv, o.policy.SetAlwaysAllow, o.policy.SetAlwaysDeny, acpPermissionTimeoutFromEnv(os.Getenv))
 		b.ask = ask
@@ -5828,25 +4813,17 @@ func truncate(s string, n int) string {
 	return string(b) + "…"
 }
 
-// detectGlamourStyle picks "dark" or "light" for the TUI's Markdown
-// renderer. We do this BEFORE entering bubbletea's alt-screen so that
-// lipgloss v2's OSC 11 background-colour query/response handshake
-// completes synchronously while we still own stdin. If we let glamour
-// do the equivalent under bubbletea, the terminal's response (e.g.
-// "]11;rgb:fae0/fae0/fae0\[1;1R") leaks straight into the textarea as
-// garbage text.
+// We do this BEFORE entering bubbletea's alt-screen so that lipgloss v2's OSC
+// 11 background-colour query/response handshake completes synchronously while
+// we still own stdin. If we let glamour do the equivalent under bubbletea, the
+// terminal's response (e.g. "]11;rgb:fae0/fae0/fae0\[1;1R") leaks straight
+// into the textarea as garbage text.
 //
-// stdin must be a real terminal for the query — lipgloss v2's Windows
-// path opens CONIN$ when it isn't, switches the console to raw mode,
-// and waits for an OSC reply that a non-interactive console never
-// sends; its 2s CancelReader timeout does not interrupt ReadConsole on
-// every console host, so the process hangs forever (go test under a
-// piped-stdin shell died exactly here). The TUI needs a tty stdin
-// anyway; without one, skip the query and assume dark — the same
-// fallback HasDarkBackground itself uses on query failure.
-//
-// --theme overrides the detection. SEEK_STYLE=dark|light is a fallback
-// when --theme=auto (the default).
+// stdin must be a real terminal for the query — lipgloss v2's Windows path
+// opens CONIN$ when it isn't, switches the console to raw mode, and waits for
+// an OSC reply that a non-interactive console never sends; its 2s CancelReader
+// timeout does not interrupt ReadConsole on every console host, so the process
+// hangs forever (go test under a piped-stdin shell died exactly here).
 func detectGlamourStyle(theme string) string {
 	if theme == "dark" || theme == "light" {
 		return theme
@@ -5910,39 +4887,19 @@ func runUpgradeCheck() error {
 	return nil
 }
 
-// loadGateConfig reads ~/.seek/config.json for the gate. A parse error is
-// IGNORED here (the gate only needs key presence + default_provider; a
-// corrupted file is buildProvider/Save's problem to report moments later),
-// matching buildProvider's own `cfg, _ := config.Load()` posture.
+// A parse error is IGNORED here (the gate only needs key presence +
+// default_provider; a corrupted file is buildProvider/Save's problem to report
+// moments later), matching buildProvider's own `cfg, _ := config.Load()`
+// posture.
 func loadGateConfig() config.Config {
 	cfg, _ := config.Load()
 	return cfg
 }
 
-// resolveProviderName returns the provider buildProvider would actually
-// construct for the given flag value: the explicit flag wins; otherwise
-// auto-detect runs in the documented priority order (DeepSeek key first,
-// then the second-tier lanes' keys, then cfg.DefaultProvider, then
-// "deepseek" as the last resort). Extracted so the ACP startup gate
-// (acpStartupLaneGate, c_dxrjjl) can ask "which lane will this process
-// land on?" BEFORE buildProvider builds anything — the gate must see the
-// auto-detect outcome, not just the pin, because the misrouting this
-// guards against happens exactly when a host passes a model id alone.
-//
-// cfg is passed in rather than loaded here so the two callers share one
-// config read (a malformed file degrades to env-only for both).
-// resolveProviderName maps the startup inputs to the provider lane to
-// build. Order (c_tnujb6): flag > cfg.DefaultProvider > key-presence
-// auto-detect > "deepseek". An explicit default_provider used to sit
-// BELOW key-presence detection, which meant that with any key saved —
-// and a normal ~/.seek/config.json saves several — the field could
-// never fire: the operator's declared default was permanently shadowed
-// by whichever key happened to be on disk, and interactive sessions
-// kept billing the per-token DeepSeek lane after the default moved to
-// a subscription lane. A default_provider naming a keyless or unknown
-// provider now fails loud in buildProvider's key check instead of
-// silently falling back onto a different lane — an explicit choice
-// that can't be honored is an error, not a guess.
+// Order: flag > cfg.DefaultProvider > key-presence auto-detect > "deepseek". A
+// default_provider naming a keyless or unknown provider now fails loud in
+// buildProvider's key check instead of silently falling back onto a different
+// lane — an explicit choice that can't be honored is an error, not a guess.
 func resolveProviderName(provFlag string, cfg config.Config) string {
 	if provFlag != "" {
 		return provFlag
@@ -5970,17 +4927,11 @@ func resolveProviderName(provFlag string, cfg config.Config) string {
 
 // buildProvider selects and constructs the LLM provider based on the
 // --provider flag, env vars, and ~/.seek/config.json (in that order).
-// Returns:
 //
-//	provider    llm.Provider — non-nil for second-tier providers
-//	dsClient    *deepseek.Client — non-nil for DeepSeek (first-class path)
-//	provLabel   string — human name for TUI banner ("" = DeepSeek, no banner)
-//	modelDefault string — sensible default model for the chosen provider
-//
-// Auth resolution (per provider): the canonical env var beats the
-// config-file entry — see config.KeyFor. That order means CI and
-// short-lived `KEY=... seek` invocations always win over what got
-// written to disk by a previous setup wizard.
+// Auth resolution (per provider): the canonical env var beats the config-file
+// entry — see config.KeyFor. That order means CI and short-lived `KEY=...
+// seek` invocations always win over what got written to disk by a previous
+// setup wizard.
 func buildProvider(provFlag, baseURLFlag, provName string) (
 	provider llm.Provider, dsClient *deepseek.Client, provLabel, modelDefault string, err error,
 ) {
@@ -5989,11 +4940,10 @@ func buildProvider(provFlag, baseURLFlag, provName string) (
 	// the place that aggressively reports config issues.)
 	cfg, _ := config.Load()
 
-	// Effective provider name. The resolution order (flag >
-	// cfg.DefaultProvider > key-presence auto-detect > "deepseek")
-	// lives in resolveProviderName so the ACP startup gate can share
-	// it — a second copy here would let the gate and the built lane
-	// disagree.
+	// The resolution order (flag > cfg.DefaultProvider > key-presence
+	// auto-detect > "deepseek") lives in resolveProviderName so the ACP
+	// startup gate can share it — a second copy here would let the gate and
+	// the built lane disagree.
 	provFlag = resolveProviderName(provFlag, cfg)
 
 	switch provFlag {
@@ -6032,17 +4982,11 @@ func buildProvider(provFlag, baseURLFlag, provName string) (
 		return geminiprov.New(apiKey), nil, "Gemini", "gemini-2.0-flash", nil
 
 	case "glm":
-		// Zhipu GLM lane (open.bigmodel.cn). Both endpoints speak OpenAI
-		// Chat Completions — including streaming tool_calls deltas — so
-		// the lane rides the compatible adapter with a pinned default
-		// base URL. Endpoint precedence: providers.glm.base_url /
-		// GLM_BASE_URL > --base-url > glmBaseURL. The override matters
-		// because Zhipu bills a Coding Plan subscription ONLY on
-		// /api/coding/paas/v4: a coding-plan key pointed at the default
-		// /api/paas/v4 path charges the recharge balance (or fails with
-		// error 1113 「余额不足或无可用资源包」). Expected degradation vs
-		// DeepSeek: no cache metadata, reasoning_content deltas are
-		// silently skipped by the openai client's wire types.
+		// Endpoint precedence: providers.glm.base_url / GLM_BASE_URL >
+		// --base-url > glmBaseURL. The override matters because Zhipu bills a
+		// Coding Plan subscription ONLY on /api/coding/paas/v4: a coding-plan
+		// key pointed at the default /api/paas/v4 path charges the recharge
+		// balance (or fails with error 1113 「余额不足或无可用资源包」).
 		apiKey := config.KeyFor(cfg, "glm")
 		if apiKey == "" {
 			return nil, nil, "", "", fmt.Errorf("no GLM API key — set GLM_API_KEY or add providers.glm.api_key to ~/.seek/config.json")
@@ -6050,31 +4994,17 @@ func buildProvider(provFlag, baseURLFlag, provName string) (
 		return newGLMProvider(cfg, apiKey, baseURLFlag), nil, "GLM", "glm-5.3", nil
 
 	case "opencode":
-		// OpenCode Go subscription lane (opencode.ai/inference/go):
-		// a flat $10/month plan over an open-weight + frontier model
-		// pool, billed per request window (5h/week/month) — never per
-		// token. OpenAI Chat-Completions wire, so it rides the
-		// compatible adapter like GLM. The Go endpoint's client
-		// contract: a self-identifying User-Agent plus a stable
-		// x-opencode-session header per conversation — both injected by
-		// the openai client from ChatRequest.SessionID; omitting the
-		// session header is a hard 400 MissingSessionID (verified
+		// The Go endpoint's client contract: a self-identifying User-Agent
+		// plus a stable x-opencode-session header per conversation — both
+		// injected by the openai client from ChatRequest.SessionID; omitting
+		// the session header is a hard 400 MissingSessionID (verified
 		// 2026-11-18), and a generic UA is the documented per-token
-		// degradation path. Default model deepseek-v4.1-flash was
-		// confirmed in GET /v1/models (public): recommended_api
-		// chat-completions, tools + reasoning (effort low/high/max),
-		// 1M context / 384K output. The menu offers the whole
-		// Chat-Completions slice of the Go pool (pricing.OpenCodeGoModels
-		// — 20 ids, of which 4 are the time-limited zero-price rows:
-		// the docs define "free" as an opencode-go model with no input
-		// price, same gateway and key, just unmetered). --base-url
-		// overrides the endpoint.
+		// degradation path.
 		//
-		// Credential precedence: an explicit API key (env or config)
-		// always wins over the stored browser login — an operator who
-		// pinned a key must not be silently switched onto OAuth by a
-		// login performed earlier. With neither, the error names both
-		// routes instead of just the env var.
+		// Credential precedence: an explicit API key (env or config) always
+		// wins over the stored browser login — an operator who pinned a key
+		// must not be silently switched onto OAuth by a login performed
+		// earlier.
 		if apiKey := config.KeyFor(cfg, "opencode"); apiKey != "" {
 			return newOpenCodeProvider(cfg, apiKey, baseURLFlag), nil, "OpenCode", "deepseek-v4.1-flash", nil
 		}
@@ -6085,28 +5015,7 @@ func buildProvider(provFlag, baseURLFlag, provName string) (
 		return provider, nil, "OpenCode", "deepseek-v4.1-flash", nil
 
 	case "opendesign":
-		// OpenDesign Cloud lane (amr-link.open-design.ai/v1): a
-		// subscription gateway over a mixed model pool, billed against a
-		// monthly allowance ($120/mo on the Go tier, with 7-day and
-		// 5-hour windows) — never per token, exactly like the OpenCode Go
-		// lane next door, which is why the two ride the same compatible
-		// adapter and share rate cards for the ids they have in common.
-		//
-		// Wire: one host serves all three chat standards (Chat
-		// Completions / Responses / Anthropic Messages) on the same base
-		// path; seek speaks Chat Completions because that is what the
-		// compatible adapter implements, and the gateway answers every
-		// model on it (verified 2026-11-24 with a live POST per id).
 		// Requests are signed `Authorization: Bearer sk-amr-…`.
-		//
-		// No x-opencode-session equivalent: the gateway needs no routing
-		// header, so a request carries only UA + bearer. The session id
-		// still rides ChatRequest.SessionID — inert here, as on every
-		// non-OpenCode lane.
-		//
-		// Endpoint precedence matches glm/opencode:
-		// OPENDESIGN_BASE_URL / providers.opendesign.base_url >
-		// --base-url > opendesignBaseURL.
 		apiKey := config.KeyFor(cfg, "opendesign")
 		if apiKey == "" {
 			return nil, nil, "", "", fmt.Errorf("no OpenDesign API key — set OPENDESIGN_API_KEY or add providers.opendesign.api_key to ~/.seek/config.json (create one at https://open-design.ai/cloud/api-keys)")
@@ -6135,36 +5044,21 @@ func buildProvider(provFlag, baseURLFlag, provName string) (
 	}
 }
 
-// glmBaseURL is the default endpoint for --provider=glm: Zhipu's
-// pay-as-you-go OpenAI-compatible Chat Completions path. It is NOT the
-// Coding Plan endpoint — a subscription is billed only on
-// glmCodingPlanBaseURL; a coding-plan key sent to paas/v4 charges the
-// recharge balance, or fails with error 1113 when that balance is empty.
-// The default stays pay-as-you-go (the majority of keys are pay-as-you-
-// go; flipping it would break them in the opposite direction) and
-// Coding Plan users override per lane via providers.glm.base_url /
-// GLM_BASE_URL / --base-url. Full chat-completions path, matching the
-// openai client's expectation that baseURL is the POST target.
+// glmBaseURL is the default endpoint for --provider=glm: Zhipu's pay-as-you-go
+// OpenAI-compatible Chat Completions path. It is NOT the Coding Plan endpoint
+// — a subscription is billed only on glmCodingPlanBaseURL; a coding-plan key
+// sent to paas/v4 charges the recharge balance, or fails with error 1113 when
+// that balance is empty.
 const glmBaseURL = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
 
-// glmCodingPlanBaseURL is Zhipu's GLM Coding Plan subscription endpoint
-// (one of the three OpenAI-compatible Base URLs Zhipu documents:
-// /api/anthropic, /api/coding/paas/v4, /api/v1). Not wired as a default —
-// named here so docs, the setup wizard tip, and future 1113 diagnostics
-// all point at one string. Value for providers.glm.base_url / GLM_BASE_URL.
+// glmCodingPlanBaseURL is Zhipu's GLM Coding Plan subscription endpoint (one
+// of the three OpenAI-compatible Base URLs Zhipu documents: /api/anthropic,
+// /api/coding/paas/v4, /api/v1).
 const glmCodingPlanBaseURL = "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions"
 
-// glmEndpoint resolves the effective GLM POST target. Precedence is
-// per-provider override > --base-url flag > compiled default:
-//
-//	providers.glm.base_url / GLM_BASE_URL  ← the Coding Plan preset
-//	--base-url                             ← one-off / proxy
-//	glmBaseURL (pay-as-you-go)             ← the majority
-//
 // The config-file/env layer deliberately beats the flag: it is the
-// per-provider statement of intent written once, while --base-url is a
-// generic override shared by every lane. Pure function so the precedence
-// is unit-testable without a live endpoint.
+// per-provider statement of intent written once, while --base-url is a generic
+// override shared by every lane.
 func glmEndpoint(cfg config.Config, baseURLFlag string) string {
 	base := glmBaseURL
 	if baseURLFlag != "" {
@@ -6184,33 +5078,23 @@ func newGLMProvider(cfg config.Config, apiKey, baseURLFlag string) llm.Provider 
 	return compatible.New(apiKey, glmEndpoint(cfg, baseURLFlag), "GLM")
 }
 
-// opencodeBaseURL is the default endpoint for --provider=opencode: the
-// OpenCode Go plan's inference gateway, OpenAI-compatible. Same
-// full-POST-target shape as glmBaseURL. Verified 2026-11-18 against
-// GET https://opencode.ai/inference/go/v1/models (public, no key): each
-// chat model carries api.chat-completions.base_url =
-// "https://opencode.ai/inference/go/openai/v1", so the POST target is
-// that base plus /chat/completions. Two aliases also route (docs table
-// lists /inference/openai/v1/chat/completions, and the older
-// /inference/go/v1/chat/completions) — keep the /go/openai one so the
-// request is scoped to the Go plan, which is what the lane bills
-// against. --base-url overrides.
+// Two aliases also route (docs table lists
+// /inference/openai/v1/chat/completions, and the older
+// /inference/go/v1/chat/completions) — keep the /go/openai one so the request
+// is scoped to the Go plan, which is what the lane bills against.
 const opencodeBaseURL = "https://opencode.ai/inference/go/openai/v1/chat/completions"
 
-// openCatalog is the OpenCode Go gateway's live model catalogue: the
-// compiled baseline (pricing.OpenCodeGoModels) unless a cache or a
-// refresh says otherwise. nil when this machine carries no OpenCode
-// credential at all (nothing could ever refresh it) — readers must treat
-// nil as "use the compiled list". Populated once by initOpenCatalog; the
-// background refresh installs new snapshots under the catalogue's own
-// lock.
+// openCatalog is the OpenCode Go gateway's live model catalogue: the compiled
+// baseline (pricing.OpenCodeGoModels) unless a cache or a refresh says
+// otherwise. nil when this machine carries no OpenCode credential at all
+// (nothing could ever refresh it) — readers must treat nil as "use the
+// compiled list".
 var openCatalog *opencatalog.Catalogue
 
-// openCatalogRefresh is the background fetch, split out as a seam: any
-// test that exercises the startup gate WILL have a credential and
-// therefore reach here, and a unit test must never spawn a real request
-// to opencode.ai (nor leave a goroutine racing the package globals).
-// Production assigns the goroutine exactly as it always did.
+// openCatalogRefresh is the background fetch, split out as a seam: any test
+// that exercises the startup gate WILL have a credential and therefore reach
+// here, and a unit test must never spawn a real request to opencode.ai (nor
+// leave a goroutine racing the package globals).
 var openCatalogRefresh = func(c *opencatalog.Catalogue) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -6219,49 +5103,24 @@ var openCatalogRefresh = func(c *opencatalog.Catalogue) {
 	}()
 }
 
-// initCatalogueAtStartup answers ONE question at startup: should this
-// process install the OpenCode Go catalogue now?
-//
 // The answer is "yes iff this MACHINE has an OpenCode credential" —
-// deliberately not "iff this process launched on the OpenCode lane"
-// (card c_nfeloo). The catalogue is not a lane decoration: Snapshot.
-// Install pushes the gateway's own catalogue into the pricing/budget
-// tables AND into modelcap's vision/files grants (opencatalog.go), and
-// modelcap's static table only covers each lane's DEFAULT models. Catalogue
-// -only ids (hy4-flash-free, hungerg-free, longcat-2.5, …) are vision-
-// capable solely because of those grants, and modelcap answers
-// deny-by-default for ids it has never heard of. Gating the install on
-// the launch lane therefore meant: launch on deepseek, switch the
-// session onto opencode:hy4-flash-free (exactly what ACP hosts do
-// through session/set_config_option), paste a screenshot → a
-// "当前模型不支持图片输入" note instead of the image. Same gate also
-// left the ACP dropdown's opencode rows nil (compiled baseline only), so
-// catalogue-only ids never appeared in it.
-//
-// Why not initialise lazily on lane switch: that would put a synchronous
-// disk read + a background HTTP refresh on SetConfigOption's request
-// path, and the TUI's /model picker (which switches models inside one
-// lane) would still miss it.
-//
-// cfg is the caller's already-loaded config (main's loadGateConfig) so
-// the gate does not add a config read of its own; initOpenCatalog still
-// re-reads it on its own best-effort path.
+// deliberately not "iff this process launched on the OpenCode lane". Install
+// pushes the gateway's own catalogue into the pricing/budget tables AND into
+// modelcap's vision/files grants (opencatalog.go), and modelcap's static table
+// only covers each lane's DEFAULT models.
 func initCatalogueAtStartup(cfg config.Config) {
 	if !laneHasCredential(cfg, "opencode") {
-		// No key and no stored browser login: no refresh is possible,
-		// and installing the cached snapshot would advertise models this
-		// process could never call. Behaviour is exactly what it was
-		// before this gate: compiled baseline, static capability table.
+		// No key and no stored browser login: no refresh is possible, and
+		// installing the cached snapshot would advertise models this process
+		// could never call.
 		return
 	}
 	initOpenCatalog()
 }
 
-// initOpenCatalog seeds the process-wide catalogue at startup: a usable
-// disk snapshot first (so a warm start is offline-complete), then one
-// keyed refresh in the background. Every failure is silent by design —
-// the compiled baseline is already installed, and a menu that lags the
-// vendor by a release is better than a startup that waits on HTTP.
+// Every failure is silent by design — the compiled baseline is already
+// installed, and a menu that lags the vendor by a release is better than a
+// startup that waits on HTTP.
 func initOpenCatalog() {
 	openCatalog = opencatalog.New()
 	if !opencatalog.Enabled() {
@@ -6347,11 +5206,9 @@ func newOpenCodeOAuthProvider(cfg config.Config, baseURLFlag string) (llm.Provid
 	return c, nil
 }
 
-// opencodeEndpoint resolves the lane's POST target with the same
-// precedence as glmEndpoint: env (OPENCODE_BASE_URL) / providers.opencode
-// .base_url > --base-url > the compiled default. baseURLFlag alone used
-// to be honoured here while config-file overrides were silently dropped —
-// the GLM lane already grew this exit after its own children diverged.
+// opencodeEndpoint resolves the lane's POST target with the same precedence as
+// glmEndpoint: env (OPENCODE_BASE_URL) / providers.opencode .base_url >
+// --base-url > the compiled default.
 func opencodeEndpoint(cfg config.Config, baseURLFlag string) string {
 	base := opencodeBaseURL
 	if baseURLFlag != "" {
@@ -6375,26 +5232,14 @@ func newOpenCodeProvider(cfg config.Config, apiKey, baseURLFlag string) llm.Prov
 	return c
 }
 
-// opendesignBaseURL is the default endpoint for --provider=opendesign:
-// the OpenDesign Cloud gateway's Chat Completions target, OpenAI-
-// compatible, full POST URL like every other pinned lane. Verified
-// 2026-11-24: `GET https://amr-link.open-design.ai/v1/models` with a
-// real sk-amr key answers 14 rows; `POST /v1/chat/completions` streams
-// for all of them. The same base also serves /responses and /messages —
-// seek uses /chat/completions only, because that is the compatible
-// adapter's wire.
-//
-// The control plane (plan, wallet, allowance windows) is a DIFFERENT
-// host, amr-api.open-design.ai, and a different credential kind
-// (vela_ctrl_…). seek never touches it: the lane needs inference, and a
-// usage bar for this subscription is not wired yet.
+// The control plane (plan, wallet, allowance windows) is a DIFFERENT host,
+// amr-api.open-design.ai, and a different credential kind (vela_ctrl_…). seek
+// never touches it: the lane needs inference, and a usage bar for this
+// subscription is not wired yet.
 const opendesignBaseURL = "https://amr-link.open-design.ai/v1/chat/completions"
 
-// opendesignEndpoint resolves the lane's POST target with the same
-// precedence as glmEndpoint / opencodeEndpoint: env
-// (OPENDESIGN_BASE_URL) / providers.opendesign.base_url > --base-url >
-// the compiled default. Routed through one function so a proxy/mirror
-// override can't apply to the parent session and miss a child.
+// Routed through one function so a proxy/mirror override can't apply to the
+// parent session and miss a child.
 func opendesignEndpoint(cfg config.Config, baseURLFlag string) string {
 	base := opendesignBaseURL
 	if baseURLFlag != "" {
@@ -6412,20 +5257,13 @@ func newOpenDesignProvider(cfg config.Config, apiKey, baseURLFlag string) llm.Pr
 	return compatible.New(apiKey, opendesignEndpoint(cfg, baseURLFlag), "OpenDesign")
 }
 
-// mcpSectionFromBridges assembles the sysprompt MCPSection content (the
-// fifth prompt segment) from the bridges LoadServers produced. It is
-// the single assembly path (MCP-D3): the copy itself lives in
-// mcptool.PromptSection — tier-1 mcp.json "hint" verbatim, tier-2
-// built-in curated copy, tier-3 bare listing — so this layer only maps
-// bridges onto mcptool.ServerInfo. Tools keep bridge registration order
-// (the same order the model sees in the tools array); PromptSection
-// sorts servers by name, so mcp.json map iteration order never reaches
-// the prompt bytes.
+// Tools keep bridge registration order (the same order the model sees in the
+// tools array); PromptSection sorts servers by name, so mcp.json map iteration
+// order never reaches the prompt bytes.
 //
-// Empty string when no bridges loaded, or when mcp.json sets an
-// explicit `"mcp_prompt": false`: tools stay registered (the A2
-// "tool exists, no guidance" eval arm), only the prompt guidance is
-// suppressed.
+// Empty string when no bridges loaded, or when mcp.json sets an explicit
+// `"mcp_prompt": false`: tools stay registered (the A2 "tool exists, no
+// guidance" eval arm), only the prompt guidance is suppressed.
 func mcpSectionFromBridges(bridges []*mcptool.Bridge, cfg mcpconfig.Config) string {
 	if len(bridges) == 0 || !cfg.PromptEnabled() {
 		return ""
@@ -6454,14 +5292,12 @@ func mcpSectionFromBridges(bridges []*mcptool.Bridge, cfg mcpconfig.Config) stri
 	return mcptool.PromptSection(servers)
 }
 
-// cronAutoTickEnabled is the single gate for the startup cron auto-tick
-// goroutine (v5 柱 H). False when --no-cron-tick opts out, or when the
-// ACP headless lane runs: those processes are short-lived spawns (paseo
-// probes / Zed sessions) that kill the detached tick goroutine mid-run —
-// half-fired cron job risk, zero benefit (docs/prd/archive/feature-paseo-provider.md
-// §2.3). The two axes are independent because --no-cron-tick cannot
-// substitute for acpLane: flag.Parse stops at the "acp" positional, so
-// the flag never reaches that lane.
+// False when --no-cron-tick opts out, or when the ACP headless lane runs:
+// those processes are short-lived spawns (paseo probes / Zed sessions) that
+// kill the detached tick goroutine mid-run — half-fired cron job risk, zero
+// benefit (docs/prd/archive/feature-paseo-provider.md §2.3). The two axes are
+// independent because --no-cron-tick cannot substitute for acpLane: flag.Parse
+// stops at the "acp" positional, so the flag never reaches that lane.
 func cronAutoTickEnabled(noCronTickFlag, acpLane bool) bool {
 	return !noCronTickFlag && !acpLane
 }
@@ -6473,28 +5309,22 @@ func cronAutoTickEnabled(noCronTickFlag, acpLane bool) bool {
 // shape as keyscli.ErrUsage.
 var errToolsUsage = errors.New("tools usage")
 
-// errFlagUsage is the sentinel behind exit code 2 for a bad flag VALUE
-// (--effort=turbo, --temperature=abc). The human-readable complaint is
-// printed to stderr by the validation site before returning this, so
-// main() routes it straight to os.Exit(2) — the same "usage error" lane
-// errToolsUsage and keyscli.ErrUsage use, so a CI caller can tell a typo
-// from a runtime failure.
+// The human-readable complaint is printed to stderr by the validation site
+// before returning this, so main() routes it straight to os.Exit(2) — the same
+// "usage error" lane errToolsUsage and keyscli.ErrUsage use, so a CI caller
+// can tell a typo from a runtime failure.
 var errFlagUsage = errors.New("flag usage")
 
-// effortLevels are the wire values --effort accepts, keyed by the token
-// the user types. "off" maps to "" (no reasoning_effort key at all,
-// i.e. the model's own default) — the same normalization the TUI's
-// /effort uses, so a CLI run and a TUI session land on identical bytes.
+// "off" maps to "" (no reasoning_effort key at all, i.e. the model's own
+// default) — the same normalization the TUI's /effort uses, so a CLI run and a
+// TUI session land on identical bytes.
 //
-// Four rungs, one more than the TUI's /effort picker: DeepSeek's
-// current create-chat-completion reference documents
-// `reasoning_effort: none | low | high | max` (medium/xhigh are compat
-// aliases mapping to high; 2026-11-24 re-read of the vendor docs). The
-// CLI takes `low` because a one-shot judge batch wants the cheapest
+// The CLI takes `low` because a one-shot judge batch wants the cheapest
 // REASONING rung, and that rung exists on the wire — the TUI keeps its
-// three-rung surface so an interactive session can't silently pin a
-// depth nobody picked (docs/pitfalls/deepseek-api/
-// reasoning-effort-values-are-high-max-... records the earlier reading).
+// three-rung surface so an interactive session can't silently pin a depth
+// nobody picked
+// (docs/pitfalls/deepseek-api/reasoning-effort-values-are-high-max-... records
+// the earlier reading).
 var effortLevels = map[string]string{
 	"off":  "",
 	"none": "", // accepted alias, mirrors the TUI's /effort off|none
@@ -6503,10 +5333,9 @@ var effortLevels = map[string]string{
 	"max":  "max",
 }
 
-// parseEffortFlag validates the --effort value and returns the wire
-// form ("" = no override). An absent (or explicitly empty) flag yields ""
-// plus a nil error; callers distinguish absent from `--effort off` via
-// flag.Visit, never via this return value.
+// An absent (or explicitly empty) flag yields "" plus a nil error; callers
+// distinguish absent from `--effort off` via flag.Visit, never via this return
+// value.
 func parseEffortFlag(v string) (string, error) {
 	tok := strings.ToLower(strings.TrimSpace(v))
 	if tok == "" {
@@ -6519,19 +5348,12 @@ func parseEffortFlag(v string) (string, error) {
 	return level, nil
 }
 
-// parseTemperatureFlag validates --temperature and returns the pointer
-// the request builders want: nil for absent (no temperature key on the
-// wire — a request that never sets it stays byte-identical to its
-// pre-knob form, so the prefix cache keeps hitting), a pointer to 0 for
-// an explicit `--temperature 0`, which is a real, different request
-// (it is the determinism pin the judge lane wants).
-//
-// Range is 0..2 — the ENVELOPE of the documented ranges, not their
-// intersection: Gemini 0..2, OpenAI 0..2, Anthropic 0..1. seek does not
-// narrow to the tightest vendor, because a 2 on Anthropic then gets that
-// vendor's own honest 400 instead of a silently clamped number (clamping
-// would make "the vendor rejected the value" look like "seek quietly
-// rewrote it").
+// parseTemperatureFlag validates --temperature and returns the pointer the
+// request builders want: nil for absent (no temperature key on the wire — a
+// request that never sets it stays byte-identical to its pre-knob form, so the
+// prefix cache keeps hitting), a pointer to 0 for an explicit `--temperature
+// 0`, which is a real, different request (it is the determinism pin the judge
+// lane wants).
 func parseTemperatureFlag(v string) (*float64, error) {
 	tok := strings.TrimSpace(v)
 	if tok == "" {
@@ -6547,10 +5369,7 @@ func parseTemperatureFlag(v string) (*float64, error) {
 	return &f, nil
 }
 
-// parseToolsFlag splits the comma-separated -tools value into clean
-// tool names: surrounding whitespace trimmed, empty segments dropped,
-// duplicates collapsed (first occurrence keeps order). Empty input
-// (absent flag, "", or "," ) yields nil — the "no whitelist, full
+// Empty input (absent flag, "", or "," ) yields nil — the "no whitelist, full
 // default registry" contract.
 func parseToolsFlag(v string) []string {
 	var out []string
@@ -6566,27 +5385,21 @@ func parseToolsFlag(v string) []string {
 	return out
 }
 
-// toolsNoneSentinel is the one `-tools` value that means "zero tools".
-// It is a sentinel, not a tool name: the registry is emptied outright,
-// so the model request carries no `tools` field at all (judge-engine
-// PRD §2.2 缺口① — a program consumer needs a HARD empty tool surface).
-// Empty/absent keeps meaning "full default registry": that is a
-// published contract (flag help says so, the v8·T1 bare-core ablation
-// lane depends on it), so only this explicit word empties anything.
+// toolsNoneSentinel is a sentinel, not a tool name: the registry is emptied outright, so the
+// model request carries no `tools` field at all (judge-engine PRD §2.2 缺口① —
+// a program consumer needs a HARD empty tool surface). Empty/absent keeps
+// meaning "full default registry": that is a published contract (flag help
+// says so, the v8·T1 bare-core ablation lane depends on it), so only this
+// explicit word empties anything.
 const toolsNoneSentinel = "none"
 
-// applyToolsWhitelist implements the v8·T1 `-tools` flag against the
-// FINAL registry composition (call it after the last reg.Add):
+// applyToolsWhitelist implements the v8·T1 `-tools` flag against the FINAL
+// registry composition (call it after the last reg.Add):
 //
 //   - toolsNoneSentinel ("none") alone: the whole registry is cleared →
 //     the request carries no tools array. Combined with any tool name it
 //     is a usage error (exit 2): the sentinel decides the whole value,
 //     it must never be silently folded into or out of a list.
-//
-//   - non-empty value: every listed name must be registered (MCP tools
-//     validate by their registered name); unknown names print the
-//     offender list + available list to stderr and return errToolsUsage
-//     → exit 2. Survivors narrow the registry in place.
 //
 //   - resume: if the loaded session recorded a tool set (session.Tools)
 //     that differs from what this run will use, warn once on stderr —
@@ -6594,16 +5407,12 @@ const toolsNoneSentinel = "none"
 //     one accepted cache invalidation, mirroring the -resume-new-day
 //     posture. Sessions saved before the field existed have no record;
 //     we skip the warning rather than guess.
-//
-//   - bookkeeping: the live session's Tools field is (re)written so
-//     saves carry the current set and the NEXT resume compares against
-//     it. Under --no-save there is no session to record — nothing to do.
 func applyToolsWhitelist(flagVal string, reg *tools.Registry, resumed, active *session.Session) error {
 	names := parseToolsFlag(flagVal)
-	// Zero-tool sentinel (judge-engine PRD §2.2 缺口①). It decides the
-	// WHOLE value: `none` alone empties the registry; `none,read` is a
-	// caller error, not a whitelist that happens to contain "none" — the
-	// point of a sentinel is that no tool-shaped parsing can dilute it.
+	// The sentinel decides the WHOLE value: `none` alone empties the registry;
+	// `none,read` is a caller error, not a whitelist that happens to contain
+	// "none" — the point of a sentinel is that no tool-shaped parsing can
+	// dilute it.
 	if slices.Contains(names, toolsNoneSentinel) {
 		if len(names) > 1 {
 			fmt.Fprintf(os.Stderr, "-tools: %q is a sentinel, not a tool — it must be the only value (got %q)\n",
@@ -6642,9 +5451,8 @@ func applyToolsWhitelist(flagVal string, reg *tools.Registry, resumed, active *s
 	return nil
 }
 
-// equalToolSets compares two tool-name collections as sets. Both sides
-// come from reg.Names() in practice (sorted), but the session header
-// round-trips through JSON — compare by membership so an order change
+// Both sides come from reg.Names() in practice (sorted), but the session
+// header round-trips through JSON — compare by membership so an order change
 // can never fabricate a "tool set changed" warning.
 func equalToolSets(a, b []string) bool {
 	if len(a) != len(b) {

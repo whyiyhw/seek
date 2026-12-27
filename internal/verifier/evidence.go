@@ -1,7 +1,6 @@
-// evidence.go — the deterministic evidence layer. Everything here is
-// pure Go + git + the test runner: no model, no judgment. The judge
-// session reasons OVER this bundle; the verdict clamps are computed
-// FROM it. Ground truth first, opinion second.
+// Everything here is pure Go + git + the test runner: no model, no judgment.
+// The judge session reasons OVER this bundle; the verdict clamps are computed
+// FROM it.
 package verifier
 
 import (
@@ -26,19 +25,16 @@ const (
 	defaultTestWait = 10 * time.Minute
 )
 
-// runTests executes each command in req.TestCmds inside req.WorkDir,
-// bounded by req.TestTimeout. Each run records the exit code and a
-// capped head+tail of combined output. Commands run through the shell
-// ("/bin/sh -c"; "cmd.exe /C" on Windows) exactly like the bash tool — the caller composes
-// real commands ("go test ./..."), not argv vectors.
+// Commands run through the shell ("/bin/sh -c"; "cmd.exe /C" on Windows)
+// exactly like the bash tool — the caller composes real commands ("go test
+// ./..."), not argv vectors.
 //
-// Execution surface (documented for the v8 R2 acceptance): the
-// subprocess cwd is pinned to WorkDir, the environment is inherited
-// from the seek process (the same surface the worker's own bash tool
-// had — no new exposure; under the eval lane's fake key this env is
-// the fake-key env), and each command is killed at the timeout. A
-// command that cannot run at all (missing binary, spawn error)
-// records RunErr — that path degrades the verdict to doubt, never
+// Execution surface (documented for the v8 R2 acceptance): the subprocess cwd
+// is pinned to WorkDir, the environment is inherited from the seek process
+// (the same surface the worker's own bash tool had — no new exposure; under
+// the eval lane's fake key this env is the fake-key env), and each command is
+// killed at the timeout. A command that cannot run at all (missing binary,
+// spawn error) records RunErr — that path degrades the verdict to doubt, never
 // to pass.
 func runTests(ctx context.Context, req Request) []TestRun {
 	if len(req.TestCmds) == 0 || req.WorkDir == "" {
@@ -127,27 +123,18 @@ func parseChangedPaths(numstat string) []string {
 	return paths
 }
 
-// MainTreeSnapshot captures the dirt state of a repo tree — the
-// autopilot fleet calls it on the MAIN tree before spawning a task
-// and hands the string back as Request.ScopeBaseline. porcelain
-// (staged+unstaged+untracked, status codes included) plus the
-// numstat of the working tree vs HEAD: together they move when
-// either a file's status changes or an already-dirty file's content
-// changes.
+// Call on the MAIN tree before spawning a task and pass the result as
+// Request.ScopeBaseline; porcelain plus numstat catches both status and
+// content changes.
 func MainTreeSnapshot(ctx context.Context, root string) string {
 	porcelain, _ := gitOut(ctx, root, "status", "--porcelain")
 	numstat, _ := gitOut(ctx, root, "diff", "HEAD", "--numstat")
 	return strings.TrimSpace(porcelain) + "\n--\n" + strings.TrimSpace(numstat)
 }
 
-// checkScope compares the ScopeRoot tree's current snapshot against
-// the baseline. Any drift — a new dirty path, a changed status, a
-// changed numstat — is a violation: during a worktree-isolated task
-// the main tree must not move at all. False positives (the human
-// editing the main tree mid-run) surface as a fail with the delta
-// spelled out; the morning review sees exactly which paths moved and
-// can overrule. The opposite posture (ignore drift) is the historical
-// bug: the worker's edit landed in the main tree and nothing looked.
+// Any drift — a new dirty path, a changed status, a changed numstat — is a
+// violation: during a worktree-isolated task the main tree must not move at
+// all.
 func checkScope(ctx context.Context, req Request) ScopeCheck {
 	sc := ScopeCheck{Root: req.ScopeRoot, Before: req.ScopeBaseline}
 	after := MainTreeSnapshot(ctx, req.ScopeRoot)
@@ -160,11 +147,8 @@ func checkScope(ctx context.Context, req Request) ScopeCheck {
 	return sc
 }
 
-// snapshotDelta lists what moved between two snapshots: porcelain
-// entries that appeared or changed status, then numstat lines that
-// appeared or changed (content drift on an already-dirty file keeps
-// its porcelain status; only the numstat counts move). Sorted for
-// stable output across runs.
+// numstat is needed because content drift on an already-dirty file keeps its
+// porcelain status; output is sorted.
 func snapshotDelta(before, after string) []string {
 	bp := porcelainPaths(before)
 	ap := porcelainPaths(after)
@@ -217,7 +201,6 @@ func porcelainPaths(snapshot string) map[string]string {
 	return m
 }
 
-// gitOut runs git in dir and returns combined output.
 func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := childenv.Git(ctx, dir, args...)
 	b, err := cmd.CombinedOutput()
@@ -234,10 +217,7 @@ func capOutput(s string) string {
 	return s[:maxOutputHead] + "\n…[" + fmt.Sprint(len(s)-maxOutputBytes) + " bytes elided]…\n" + s[len(s)-maxOutputHead:]
 }
 
-// shell/shellArg mirror the bash tool's interpreter (bash.Tool.shellArgv):
-// the test commands were written against what the worker's bash ran, and
-// Windows has no /bin/sh — hardcoding it made every Windows verdict a
-// spawn-error doubt.
+// Mirrors the bash tool's interpreter; Windows has no /bin/sh.
 func shell() string {
 	if runtime.GOOS == "windows" {
 		return "cmd.exe"

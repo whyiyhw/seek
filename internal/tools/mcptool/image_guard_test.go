@@ -175,7 +175,6 @@ func TestBridge_GuardGate(t *testing.T) {
 		t.Errorf("calls = %d, want 1", calls)
 	}
 
-	// readOnlyHint → no ask.
 	if _, err := ro.Execute(context.Background(), json.RawMessage(`{}`)); err != nil {
 		t.Fatalf("readOnlyHint tool denied: %v", err)
 	}
@@ -230,8 +229,6 @@ func TestLoadServers_GuardWiring(t *testing.T) {
 		}
 	}
 }
-
-// --- agent integration: MCP image block → attached user image message ---
 
 type testStore struct {
 	mu sync.Mutex

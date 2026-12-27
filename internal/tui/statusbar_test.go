@@ -31,11 +31,6 @@ func stripANSI(s string) string {
 	return sb.String()
 }
 
-// TestStatusBar_SubagentBadge pins the v5 柱 G status-bar
-// indicator (PRD §4.3). Non-zero count shows "agents N";
-// zero count suppresses entirely. Label-first ASCII form —
-// no ⤴ glyph — so the bar stays free of ambiguous-width
-// characters (the soft-wrap/banner-ghost pitfall class).
 func TestStatusBar_SubagentBadge(t *testing.T) {
 	// Zero — no badge.
 	zero := stripANSI(RenderStatusBar(StatusSnapshot{
@@ -47,7 +42,6 @@ func TestStatusBar_SubagentBadge(t *testing.T) {
 		t.Errorf("agent label leaked with zero active: %q", zero)
 	}
 
-	// One.
 	one := stripANSI(RenderStatusBar(StatusSnapshot{
 		Model:           "deepseek-flash",
 		Width:           120,
@@ -60,7 +54,6 @@ func TestStatusBar_SubagentBadge(t *testing.T) {
 		t.Errorf("ambiguous-width glyph leaked into the bar: %q", one)
 	}
 
-	// Three.
 	three := stripANSI(RenderStatusBar(StatusSnapshot{
 		Model:           "deepseek-flash",
 		Width:           120,
@@ -71,11 +64,6 @@ func TestStatusBar_SubagentBadge(t *testing.T) {
 	}
 }
 
-// TestStatusBar_BackgroundDoneBadge pins the M-O1.2 TUI-half badge
-// state migration (feature-orchestration PRD §4.1 D2): "bg done M"
-// appears while background completions await ingest, coexists with
-// the running "agents N" badge, and is suppressed at zero. ASCII
-// label, same width-oracle rule as the agents badge.
 func TestStatusBar_BackgroundDoneBadge(t *testing.T) {
 	base := func(active, done int) string {
 		return stripANSI(RenderStatusBar(StatusSnapshot{
@@ -91,7 +79,6 @@ func TestStatusBar_BackgroundDoneBadge(t *testing.T) {
 		t.Errorf("labels leaked at rest: %q", got)
 	}
 
-	// Running only — no done badge yet (nothing finished).
 	if got := base(2, 0); !strings.Contains(got, "agents 2") || strings.Contains(got, "bg done") {
 		t.Errorf("running state should show only 'agents 2': %q", got)
 	}
@@ -107,10 +94,6 @@ func TestStatusBar_BackgroundDoneBadge(t *testing.T) {
 	}
 }
 
-// TestStatusBar_CronBadge pins the v5 柱 H status-bar
-// indicator: "cron N" when N > 0; suppressed at zero.
-// Label-first ASCII form — no ⏰ glyph — same rationale as
-// the agent badge.
 func TestStatusBar_CronBadge(t *testing.T) {
 	// Zero → no badge.
 	zero := stripANSI(RenderStatusBar(StatusSnapshot{
@@ -121,7 +104,6 @@ func TestStatusBar_CronBadge(t *testing.T) {
 		t.Errorf("cron label leaked at count=0: %q", zero)
 	}
 
-	// One.
 	one := stripANSI(RenderStatusBar(StatusSnapshot{
 		Model:           "deepseek-flash",
 		Width:           120,
@@ -134,7 +116,6 @@ func TestStatusBar_CronBadge(t *testing.T) {
 		t.Errorf("ambiguous-width glyph leaked into the bar: %q", one)
 	}
 
-	// Many.
 	many := stripANSI(RenderStatusBar(StatusSnapshot{
 		Model:           "deepseek-flash",
 		Width:           120,
@@ -148,11 +129,6 @@ func TestStatusBar_CronBadge(t *testing.T) {
 	}
 }
 
-// TestStatusBar_EffortBadge pins the effort segment across the three
-// levels an interactive session can reach plus "low", which only a
-// `seek --effort low` batch run can pin (card c_trrsn7: print mode had
-// no way to leave the max default). Empty = no segment at all — the
-// bar must not claim an effort nobody chose.
 func TestStatusBar_EffortBadge(t *testing.T) {
 	bar := func(effort string) string {
 		return stripANSI(RenderStatusBar(StatusSnapshot{
@@ -171,12 +147,6 @@ func TestStatusBar_EffortBadge(t *testing.T) {
 	}
 }
 
-// TestStatusBar_UpgradeAvailable verifies the "new <tag>" segment lands
-// in the bar when a newer release was detected at startup. Empty
-// UpgradeAvailable must produce no upgrade segment — otherwise we'd
-// leave a stray "new" with no version. (The old "↑ " prefix was
-// retired: U+2191 is East-Asian-ambiguous, the same width-oracle class
-// as the ⤴ glyph this bar already bans.)
 func TestStatusBar_UpgradeAvailable(t *testing.T) {
 	with := stripANSI(RenderStatusBar(StatusSnapshot{
 		Model:            "deepseek-flash",
@@ -212,9 +182,6 @@ func TestStatusBar_Idle_Standard(t *testing.T) {
 			t.Errorf("missing %q in: %q", frag, bar)
 		}
 	}
-	// "○ idle" is retired: idle is the resting state, and the segment's
-	// absence is the signal — the ● streaming label appearing IS the
-	// event.
 	if strings.Contains(bar, "idle") {
 		t.Errorf("idle segment retired — absence is the signal; got %q", bar)
 	}
@@ -247,7 +214,6 @@ func TestStatusBar_Idle_Plan(t *testing.T) {
 	if !strings.Contains(bar, "PLAN") {
 		t.Errorf("missing PLAN badge in: %q", bar)
 	}
-	// PLAN and YOLO are mutually exclusive — PLAN badge means no YOLO badge.
 	if strings.Contains(bar, "YOLO") {
 		t.Error("PLAN mode should not show YOLO badge")
 	}
@@ -318,7 +284,6 @@ func TestStatusBar_OffPeak(t *testing.T) {
 	if !strings.Contains(bar, "off-peak") {
 		t.Errorf("missing off-peak label: %q", bar)
 	}
-	// No "off-peak in" countdown during off-peak — the badge alone.
 	if strings.Contains(bar, "off-peak in ") {
 		t.Errorf("countdown should not show during off-peak: %q", bar)
 	}
@@ -326,11 +291,6 @@ func TestStatusBar_OffPeak(t *testing.T) {
 
 func TestStatusBar_Cost(t *testing.T) {
 	at := time.Date(2026, time.January, 15, 9, 0, 0, 0, pricing.Shanghai)
-	// CumulativeCost is a pre-computed input into the bar, not
-	// re-derived from Usage × current rates at render time. The bar
-	// just formats whatever number the tracker locked in. Tests for
-	// the locked-in math live in internal/cache/cache_test.go
-	// (TestTracker_CumulativeCostLockedInAtRecord).
 	bar := stripANSI(RenderStatusBar(StatusSnapshot{
 		Model: deepseek.ModelV41Flash,
 		Tier:  pricing.TierStandard,
@@ -352,10 +312,6 @@ func TestStatusBar_Cost(t *testing.T) {
 	}
 }
 
-// TestCacheTinted pins the ≥80% green floor: a low-but-nonzero hit
-// ratio (12%) must not read as healthy, and a fresh session (no
-// cache-accounted tokens at all, HitRatio 0) must stay uncoloured
-// rather than triggering a warning tint on every session start.
 func TestCacheTinted(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -478,10 +434,6 @@ func TestFormatDuration(t *testing.T) {
 	}
 }
 
-// TestRenderStatusBar_FoldsLowPriorityWhenNarrow pins the adaptive-fold
-// contract: at a wide width every segment is present; at a narrow width
-// the bar sheds low/medium-priority metrics, keeps the pinned identity
-// (the model id) + mode badge, and never wraps to a second line.
 func TestRenderStatusBar_FoldsLowPriorityWhenNarrow(t *testing.T) {
 	t.Parallel()
 	rich := StatusSnapshot{
@@ -528,19 +480,12 @@ func TestRenderStatusBar_FoldsLowPriorityWhenNarrow(t *testing.T) {
 	}
 }
 
-// TestRenderStatusBar_NeverExceedsTerminalWidth pins the ghost-banner
-// fix: whatever the width oracle disagreement on ambiguous glyphs (☀️/○
-// render wider on CJK-locale terminals than lipgloss measures), the
-// bar's physically-rendered width must stay within the frame width — a
-// soft-wrapped status line desyncs bubbletea's frame line-count and
-// ghosts the previous frame's top block (the duplicated welcome banner
-// after a /model switch to the longer vision-exp id).
+// A status line wider than the frame soft-wraps and ghosts the previous
+// frame's top block.
 func TestRenderStatusBar_NeverExceedsTerminalWidth(t *testing.T) {
 	for _, w := range []int{40, 60, 80, 90, 100, 110, 120, 140, 180} {
-		// Critical ctx is pinned, so at the small widths the pin stack
-		// alone overflows the budget: the contract is that the bar
-		// TRUNCATES (MaxWidth backstop) and stays one line — a wrapped
-		// bar would desync bubbletea's frame accounting.
+		// Pinned segments alone overflow at small widths: the bar must
+		// truncate and stay one line.
 		s := StatusSnapshot{
 			Model: "deepseek-flash", Effort: "max",
 			Tier: pricing.TierStandard, NextTier: pricing.TierOffPeak,
@@ -560,12 +505,8 @@ func TestRenderStatusBar_NeverExceedsTerminalWidth(t *testing.T) {
 	}
 }
 
-// TestStatusBar_NoRetiredEmojiGlyphs pins the ASCII-only bar contract:
-// the glyphs retired for width-oracle reasons (☀️ VS16 measures 1
-// renders 2; ⤴/⚠/↑ East-Asian-ambiguous; 🌙/⏰/🎯 font-dependent Wide)
-// must never reappear in ANY bar state. Renders a maximal snapshot —
-// every badge lit, ctx at critical, standard tier with countdown — so
-// a regression in any segment trips the test.
+// The banned glyphs measure differently in lipgloss and the terminal (VS16,
+// East-Asian-ambiguous or font-dependent width).
 func TestStatusBar_NoRetiredEmojiGlyphs(t *testing.T) {
 	at := time.Date(2026, time.January, 15, 9, 0, 0, 0, pricing.Shanghai)
 	nt, na := pricing.NextTransition(at)
@@ -592,10 +533,6 @@ func TestStatusBar_NoRetiredEmojiGlyphs(t *testing.T) {
 	}
 }
 
-// TestRenderModelPicker_RowsFitNarrowTerminal: every picker row —
-// including the "(current)" suffix on the longest id — must fit a
-// 100-col terminal. An overlong row wraps in the popup and desyncs the
-// frame (same failure class as the status bar).
 func TestRenderModelPicker_RowsFitNarrowTerminal(t *testing.T) {
 	m := testModel().Build()
 	m.opts.Model = "deepseek-flash"

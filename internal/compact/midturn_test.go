@@ -104,7 +104,6 @@ func TestInPlaceMidTurn_ShapeArchiveAndPlanState(t *testing.T) {
 		t.Fatalf("tail reasoning = %q, want think-tail", h[len(h)-4].ReasoningContent)
 	}
 
-	// Folded plan state is identical before and after.
 	s1, c1, b1 := plan.ReconstructFromTranscript(full)
 	s2, c2, b2 := plan.ReconstructFromTranscript(h)
 	if !reflect.DeepEqual(s1, s2) || c1 != c2 || b1 != b2 {

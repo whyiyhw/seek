@@ -26,8 +26,6 @@ func TestConvertPromptCarriesFlipExamples(t *testing.T) {
 	}
 }
 
-// ---------- happy path ----------
-
 func TestConvertToSkill_HappyPath(t *testing.T) {
 	fake := chatWith(`{"description": "When a future session touches X, apply the recorded decision before acting."}`)
 	d := &Distiller{Client: fake}
@@ -55,8 +53,6 @@ func TestConvertToSkill_HappyPath(t *testing.T) {
 		t.Errorf("user message missing candidate fields")
 	}
 }
-
-// ---------- transport / parse failures ----------
 
 func TestConvertToSkill_ChatError(t *testing.T) {
 	d := &Distiller{Client: &fakeChatClient{err: context.Canceled}}
@@ -86,8 +82,6 @@ func TestConvertToSkill_FencedJSON(t *testing.T) {
 		t.Errorf("description = %q", got.Description)
 	}
 }
-
-// ---------- mechanical guardrails (§8.1) ----------
 
 func TestConvertToSkill_DescriptionEqualsTaglineRejected(t *testing.T) {
 	tagline := "sessions are JSONL"
@@ -126,12 +120,6 @@ func TestConvertToSkill_BadNameRejectedBeforeCall(t *testing.T) {
 	}
 }
 
-// ---------- L2 novelty (§3.5: same thresholds as the funnel) ----------
-
-// Fixture arithmetic (see distill_test.go's boundary notes): with an
-// empty body the compared text normalizes to the description verbatim,
-// so "abcdef" vs "zabcde" → 3/5 = 0.60 (REJECT) and "abcdefgh" vs
-// "zabcdefz" → 4/8 = 0.50 (GREY) hold by hand-count.
 func TestConvertToSkill_L2SameNameReject(t *testing.T) {
 	set := skill.NewSet()
 	set.Add(&skill.Skill{Name: "dup-name", Description: "unrelated"})
@@ -201,8 +189,6 @@ func TestConvertToSkill_L2OverlapAgainstMIndex(t *testing.T) {
 		t.Errorf("M-index overlap must REJECT with the M-layer reason: %+v", l2)
 	}
 }
-
-// ---------- render ----------
 
 func TestRenderProjectSkillMD_RoundTrip(t *testing.T) {
 	md, err := RenderProjectSkillMD(

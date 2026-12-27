@@ -11,11 +11,9 @@ import (
 	"github.com/whyiyhw/seek/internal/agenttypes"
 )
 
-// The P2-c dynamic-schema tests (feature-orchestration.md §5 D12,
-// M-O2.2). The schema package var is process-global state: every test
-// that caches a non-default registry restores the built-ins default
-// via t.Cleanup so test order can't leak bytes across cases. No
-// t.Parallel() for the same reason.
+// The schema package var is process-global state: every test that caches a
+// non-default registry restores the built-ins default via t.Cleanup so test
+// order can't leak bytes across cases. No t.Parallel() for the same reason.
 
 // restoreDefaultSchema resets the package vars to the built-ins-only
 // default (the "no agents files + empty config" startup state).
@@ -42,12 +40,6 @@ func loadRegistry(t *testing.T) []*agenttypes.Definition {
 	return set.List()
 }
 
-// TestSchema_DefaultIsBuiltinsOnly: without a CacheTypesSchema call
-// (the "no agents files + empty config" startup), the schema enum is
-// exactly the three built-ins and the description lists each — the
-// acceptance-#5 guarantee that the default registry keeps the
-// pre-P2-c enum MEMBERS (the prose wording is now generated from
-// agenttypes.Builtins, a D12-sanctioned one-time change).
 func TestSchema_DefaultIsBuiltinsOnly(t *testing.T) {
 	restoreDefaultSchema(t)
 
@@ -134,11 +126,6 @@ func TestCacheTypesSchema_EnumCarriesFileTypes(t *testing.T) {
 	}
 }
 
-// TestCacheTypesSchema_ByteIdenticalAcrossLaunches: two independent
-// Load() passes over the SAME config (dirs + config layer) must
-// yield byte-identical schemas — the D12 acceptance口径 "同配置多次
-// 启动间字节一致". A map-iteration or readdir ordering bug would
-// surface here as a byte diff.
 func TestCacheTypesSchema_ByteIdenticalAcrossLaunches(t *testing.T) {
 	restoreDefaultSchema(t)
 

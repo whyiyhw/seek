@@ -49,7 +49,6 @@ func TestSkillDrafts_ListsRowsWithInstallHint(t *testing.T) {
 		t.Fatalf("drafts: %v", err)
 	}
 	text := out.String()
-	// Oldest first.
 	if strings.Index(text, "fix-tui-bug") > strings.Index(text, "repro-flaky-first") {
 		t.Errorf("drafts must list oldest first:\n%s", text)
 	}
@@ -119,8 +118,6 @@ func TestSkillDrafts_RmRequiresName(t *testing.T) {
 	}
 }
 
-// ---------- review flow: show / approve / reject (card c_jvn3ky) ----------
-
 // richDraftMD is a draft whose description near-duplicates an
 // installed skill — the shape `drafts show`'s nearest-skill diff
 // exists for.
@@ -140,12 +137,6 @@ func seedRichDraft(t *testing.T, userDir, name, desc string, side skillmgr.Draft
 
 const reviewFlowDesc = "When fixing TUI state machine bugs where a modal key handler swallows keys after exit, follow this reproduction-first sequence of steps."
 
-// TestSkillDrafts_FullReviewFlow is the card's acceptance test: fake
-// drafts drive the whole inbox — list (name / source session /
-// produced-at / funnel verdict), show (full text + nearest-skill
-// diff), approve (existing skillmgr install chain + draft removal) —
-// with the load-bearing wall asserted on BOTH sides: the draft is
-// invisible to skill.Load before approve, and visible exactly after.
 func TestSkillDrafts_FullReviewFlow(t *testing.T) {
 	userDir := withSeekHome(t)
 
@@ -222,7 +213,6 @@ func TestSkillDrafts_FullReviewFlow(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(userDir, "fix-tui-modal-keys", ".install.json")); err != nil {
 		t.Errorf("user-scope install must write .install.json: %v", err)
 	}
-	// The draft left the inbox.
 	drafts, err := (&skillmgr.DraftStore{UserDir: userDir}).ListDrafts()
 	if err != nil || len(drafts) != 0 {
 		t.Errorf("approved draft must leave the inbox: %v %+v", err, drafts)

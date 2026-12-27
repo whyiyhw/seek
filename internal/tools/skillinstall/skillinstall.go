@@ -1,24 +1,17 @@
-// Package skillinstall exposes two tools that, together, let the LLM
-// install a skill at the user's request:
+// Package skillinstall exposes two tools that, together, let the LLM install a
+// skill at the user's request:
 //
 //   - skill_fetch  — downloads + validates a skill source into /tmp.
 //     No permission gate; only writes under os.TempDir().
 //   - skill_commit — moves a staged skill into ~/.seek/skills/<name>/.
 //     Gated by permission.Policy (ModeAsk → user y/N prompt).
 //
-// The two-stage flow is deliberate: between fetch and commit the
-// model can (and should) use read/grep to inspect the staged files —
-// SKILL.md body, any scripts/ contents, etc. — and judge whether the
-// source is legitimately what the user asked for. Squashing it into
-// a single skill_install would force the user-approval step to act
-// on metadata alone, which is not enough signal for the kinds of
-// "did the model grab the right repo?" mistakes we want to catch.
+// The two-stage flow is deliberate: between fetch and commit the model can
+// (and should) use read/grep to inspect the staged files — SKILL.md body, any
+// scripts/ contents, etc. — and judge whether the source is legitimately what
+// the user asked for.
 //
-// The installed skill is NOT hot-loaded into the running session. The
-// loader is intentionally a startup-only operation (PRD v2 §3) so the
-// prefix cache for the live conversation stays stable. skill_commit's
-// result text explicitly tells the model to instruct the user to /new
-// (TUI) or restart (CLI) before the new skill becomes available.
+// The installed skill is NOT hot-loaded into the running session.
 package skillinstall
 
 import (
@@ -34,8 +27,6 @@ import (
 	"github.com/whyiyhw/seek/internal/skillmgr"
 	"github.com/whyiyhw/seek/internal/tools"
 )
-
-// --- skill_fetch ---------------------------------------------------------
 
 const fetchName = "skill_fetch"
 
@@ -122,8 +113,6 @@ func (FetchTool) Execute(_ context.Context, raw json.RawMessage) (string, error)
 	return string(out), nil
 }
 
-// --- skill_commit --------------------------------------------------------
-
 const commitName = "skill_commit"
 
 var commitSchema = []byte(`{
@@ -188,11 +177,7 @@ func (t CommitTool) Execute(_ context.Context, raw json.RawMessage) (string, err
 		return "", errors.New(commitName + ": no permission policy configured")
 	}
 
-	// Re-derive the staging tree from the path — Commit re-validates
-	// internally, but we also need to feed it the Source/Force/etc.
-	// the model passed. The simplest path: load the staged SKILL.md
-	// to reconstruct the StageResult fields Commit needs. We trust
-	// the validation inside Commit to reject a bogus staging_path.
+	// We trust the validation inside Commit to reject a bogus staging_path.
 	stage, err := loadStagedForCommit(a)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", commitName, err)
@@ -217,18 +202,12 @@ func (t CommitTool) Execute(_ context.Context, raw json.RawMessage) (string, err
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", commitName, err)
 	}
-	// Commit renames pkg/ away but leaves its seek-skill-staging-<n>/
-	// parent in os.TempDir(). The CLI path (skillmgr.Install) always
-	// deferred that cleanup; this tool path did not, so every successful
-	// skill_fetch + skill_commit leaked one empty dir. Failure paths keep
-	// the tree on purpose — a refused or mis-argued commit can be retried
-	// (force, other scope) only because the staged files are still there.
+	// Commit renames pkg/ away but leaves its seek-skill-staging-<n>/ parent in
+	// os.TempDir(). Failure paths keep the tree on purpose — a refused or
+	// mis-argued commit can be retried (force, other scope) only because the
+	// staged files are still there.
 	_ = os.RemoveAll(filepath.Dir(stage.StagingDir))
 
-	// Mention /new EXPLICITLY in the result text. The LLM will pass
-	// it through to the user; without this hint, install completes
-	// silently and the user later calls Skill(name=...) and hits
-	// "not found", confused.
 	scopeHint := "at user scope (~/.seek/skills/, available in every seek session on this machine)"
 	if a.Scope == "project" {
 		scopeHint = "at project scope (<cwd>/.seek/skills/, shared via git with anyone who clones this repo)"
@@ -243,10 +222,9 @@ func (t CommitTool) Execute(_ context.Context, raw json.RawMessage) (string, err
 }
 
 // loadStagedForCommit reconstructs the minimal StageResult that
-// skillmgr.Commit needs, by parsing what's already in the staging
-// dir. We don't re-run Stage (which would re-fetch from the network)
-// — we trust the directory the previous fetch left behind. The
-// Source / Name / Force / Scope fields come from the caller's args.
+// skillmgr.Commit needs, by parsing what's already in the staging dir. We
+// don't re-run Stage (which would re-fetch from the network) — we trust the
+// directory the previous fetch left behind.
 func loadStagedForCommit(a commitArgs) (*skillmgr.StageResult, error) {
 	// Quick read of SKILL.md to confirm the name matches what the
 	// model passed — guards against the model passing one staging
@@ -283,10 +261,8 @@ func loadStagedForCommit(a commitArgs) (*skillmgr.StageResult, error) {
 	return stage, nil
 }
 
-// peekStagedName parses the SKILL.md frontmatter in staging just
-// enough to recover the skill name and source-type-from-sidecar (or
-// from re-detection). Kept narrow on purpose — anything more is
-// duplicating skill.Parse for no benefit.
+// peekStagedName parses the SKILL.md frontmatter in staging just enough to
+// recover the skill name and source-type-from-sidecar (or from re-detection).
 func peekStagedName(stagingDir string) (string, skillmgr.SourceType, error) {
 	// Prefer SKILL.md uppercase, fall back to lowercase.
 	for _, fname := range []string{"SKILL.md", "skill.md"} {
@@ -308,27 +284,16 @@ func peekStagedName(stagingDir string) (string, skillmgr.SourceType, error) {
 	return "", skillmgr.SourceAuto, errors.New("staged package has no SKILL.md or skill.md")
 }
 
-// computeTarget renders the install path string for the approval
-// prompt. The path the user sees in the y/N prompt MUST match where
-// Commit will actually write — otherwise the approval is for a
-// different action than the one that runs.
-//
-// Project scope: <cwd>/.seek/skills/<name>/. User scope: shown as
-// "~/.seek/skills/<name>/" (the tilde is friendlier than the absolute
-// path; Commit itself does the real path resolution via paths.UserSkills).
+// computeTarget renders the install path string for the approval prompt. The
+// path the user sees in the y/N prompt MUST match where Commit will actually
+// write — otherwise the approval is for a different action than the one that
+// runs.
 func computeTarget(stage *skillmgr.StageResult) (string, error) {
 	if stage.Project {
 		return filepath.Join(stage.ProjectDir, ".seek", "skills", stage.Name) + "/", nil
 	}
 	return "~/.seek/skills/" + stage.Name + "/", nil
 }
-
-// readFile + frontmatterName are tiny duplications of skill package
-// internals. Importing internal/skill from a tool package is allowed
-// (it's a sibling, not a cycle), but the parse-name-only path is
-// 12 lines and the dependency direction is cleaner this way: the
-// tool depends on skillmgr (which already depends on skill),
-// not directly on skill.
 
 func readFile(p string) ([]byte, error) {
 	f, err := openFile(p)
@@ -344,7 +309,6 @@ func frontmatterName(data []byte) (string, error) {
 	if !strings.HasPrefix(s, "---\n") && !strings.HasPrefix(s, "---\r\n") {
 		return "", errors.New("no frontmatter delimiter")
 	}
-	// Find closing ---
 	rest := s[4:]
 	before, _, ok := strings.Cut(rest, "\n---")
 	if !ok {

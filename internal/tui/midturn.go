@@ -1,21 +1,16 @@
 package tui
 
-// midturn.go — the TUI's half of mid-turn compaction
-// (docs/design/midturn-compact.md; the agent side is pkg/agent/midturn.go).
-//
 // The agent blocks its round on a CompactStart → CompactCommit → CompactEnd
 // handshake while it is mid-turn. This file answers all three from the same
-// Update goroutine that consumes the event stream, which is also the
-// goroutine the per-turn persist runs on — so the fork-snapshot's "parent on
-// disk first, then reset the agent" order holds exactly as at the turn end
-// (handleCompactDone). The lane forks (ForkSnapshotMidTurn): the full history
-// stays in the parent session and the conversation moves to a child whose
-// history is the mid-turn bootstrap layout.
+// Update goroutine that consumes the event stream, which is also the goroutine
+// the per-turn persist runs on — so the fork-snapshot's "parent on disk first,
+// then reset the agent" order holds exactly as at the turn end
+// (handleCompactDone).
 //
 // The PreCompact hook is the one thing that must NOT run on the Update
-// goroutine (a shell hook may block for its timeout — see startCompactCmd):
-// it rides a tea.Cmd that calls Ready() when done, which is what releases
-// the agent's summariser call.
+// goroutine (a shell hook may block for its timeout — see startCompactCmd): it
+// rides a tea.Cmd that calls Ready() when done, which is what releases the
+// agent's summariser call.
 
 import (
 	"context"
@@ -33,10 +28,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/agent"
 )
 
-// modeReminderer is an OPTIONAL sibling interface for the per-turn mode
-// reminder suffix (pkg/agent.Agent.ModeReminder). The mid-turn continuation
-// turn appends it last, like every other machine-written user turn. Fakes
-// without it contribute "" — same optional shape as filePrompter.
 type modeReminderer interface {
 	ModeReminder() string
 }
@@ -78,9 +69,7 @@ func (m *Model) handleMidTurnCompactStart(e agent.CompactStart) []tea.Cmd {
 }
 
 // handleMidTurnCompactCommit answers agent.CompactCommit synchronously: the
-// agent's round is blocked until Ack. On success the fork-snapshot has
-// already archived the full history under the parent id and reset the agent
-// onto the mid-turn bootstrap layout, so the turn keeps running by itself.
+// agent's round is blocked until Ack.
 func (m *Model) handleMidTurnCompactCommit(e agent.CompactCommit) []tea.Cmd {
 	if m.midTurnCanceled() {
 		e.Ack(context.Canceled)

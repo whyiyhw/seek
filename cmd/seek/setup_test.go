@@ -226,10 +226,6 @@ func TestPromptProvider_AcceptsNameForNewLanes(t *testing.T) {
 }
 
 func TestPromptProvider_HintShowsDynamicRange(t *testing.T) {
-	// The retry hints must state the real menu size, derived from
-	// len(providerOptions) — a hardcoded range would lie the moment a
-	// provider is added. Expected range is computed, not hardcoded, so
-	// this test also stays truthful if rows are added later.
 	wantRange := fmt.Sprintf("1–%d", len(providerOptions))
 	_, out, err := drive(t,
 		func(s *bufio.Scanner, b *bytes.Buffer) (string, error) {
@@ -613,12 +609,9 @@ func TestAuthCommand_NonTTYDoesNotHangOnPrompt(t *testing.T) {
 }
 
 func TestStartupKeyPromptAllowed_LaneClasses(t *testing.T) {
-	// A terminal is NOT the only condition: unattended lanes must never
-	// block on a paste prompt even when a human typed the command in a
-	// terminal (an embedding host or cron child can hand them a
-	// terminal-shaped stdin). The verb is the first POSITIONAL
-	// (flag.Args()[0]) so a flag-led shape cannot smuggle an unattended
-	// lane past the gate.
+	// Unattended lanes must never block on a paste prompt, even with a
+	// terminal-shaped stdin. The verb is the first positional arg, so leading
+	// flags cannot bypass the gate.
 	cases := []struct {
 		name      string
 		isTTY     bool
@@ -646,11 +639,8 @@ func TestStartupKeyPromptAllowed_LaneClasses(t *testing.T) {
 }
 
 func TestStdinIsTTY_DevNullIsNotATerminal(t *testing.T) {
-	// The unattended shape (`seek --provider=X < /dev/null` from cron / a
-	// service manager) hands us a CHARACTER device that no human can type
-	// into. A ModeCharDevice check reads that as interactive and hangs the
-	// spawn on a paste prompt — the regression c_rg4nl2's acceptance item 2
-	// is about. isatty is the predicate: /dev/null must be false.
+	// /dev/null is a character device, so only isatty correctly reports false
+	// for it.
 	if runtime.GOOS == "windows" {
 		t.Skip("NUL is not /dev/null; the Windows shape is covered by IsCygwinTerminal")
 	}
@@ -668,10 +658,8 @@ func TestStdinIsTTY_DevNullIsNotATerminal(t *testing.T) {
 }
 
 func TestFirstPositional_FlagLedVerbLane(t *testing.T) {
-	// `seek --provider=opendesign goal run "c"`: flag.Parse stops at "goal"
-	// and leaves ["goal","run","c"] — the discriminator is that list's head,
-	// NOT os.Args[1] (which is the flag). Getting this wrong is how a paste
-	// prompt reached an unattended lane (c_rg4nl2 pty smoke).
+	// flag.Parse stops at "goal", so the lane is the head of flag.Args(), not
+	// os.Args[1].
 	cases := []struct {
 		args []string
 		want string

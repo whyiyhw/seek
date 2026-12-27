@@ -9,12 +9,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// tryFlockNB attempts a non-blocking exclusive lock on f via
-// LockFileEx (the Windows equivalent of flock). We lock the
-// entire file (offset 0, length max) with LOCKFILE_FAIL_IMMEDIATELY
-// — that's the "fail fast" flag matching Unix LOCK_NB. The lock
-// is keyed by the underlying handle, so the matching Unlock
-// must use the same handle (we keep f.Fd() stable until Close).
+// The lock is keyed by handle, so unlock must use the same one.
 func tryFlockNB(f *os.File) (bool, error) {
 	var ol windows.Overlapped
 	err := windows.LockFileEx(
@@ -28,10 +23,6 @@ func tryFlockNB(f *os.File) (bool, error) {
 	if err == nil {
 		return true, nil
 	}
-	// ERROR_LOCK_VIOLATION is what LockFileEx returns when the
-	// region is held by another handle (after FAIL_IMMEDIATELY
-	// stops it from blocking). Treat as the skip-silently signal,
-	// matching Unix EWOULDBLOCK semantics.
 	if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
 		return false, nil
 	}

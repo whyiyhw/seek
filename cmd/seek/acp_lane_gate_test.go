@@ -1,21 +1,5 @@
 package main
 
-// c_dxrjjl acceptance, model×lane consistency on the ACP startup path.
-//
-// Background (measured 2026-11-25): a paseo-driven `seek acp` child was
-// spawned with the session model only (`deepseek-v4.1-flash-eco`, an
-// OpenDesign Cloud gateway wire id) and no provider pin, so the lane fell
-// to buildProvider's auto-detect (deepseek) and the official API answered
-// `invalid_request_error: The supported API model names are deepseek-flash,
-// deepseek-v4-pro, but you passed deepseek-v4.1-flash-eco`. The same id on
-// amr-link.open-design.ai answers 200 — the model was never gone; the
-// request was on the wrong lane.
-//
-// The gate under test is acpStartupLaneGate. Three shapes matter:
-//   - unknown id (a compatible endpoint's own namespace) → never refused;
-//   - gateway id + the gateway's own lane → allowed;
-//   - gateway id + a lane that cannot serve it → refused, naming the lane.
-
 import (
 	"context"
 	"errors"
@@ -90,21 +74,18 @@ func TestACPStartupLaneGate(t *testing.T) {
 			cfg:     odKey(),
 		},
 		{
-			// The OpenDesign lane's DEFAULT model is a shared id, which
-			// LaneOf resolves to the Go lane (the older claim). Serves()
-			// is what keeps this legal — LaneOf alone would refuse the
-			// lane's own default model.
+			// Serves() is what keeps this legal — LaneOf alone would refuse
+			// the lane's own default model.
 			name:    "openDesign default (shared id) allowed",
 			model:   pricing.ModelOpenDesignV41Flash,
 			provPin: "opendesign",
 			cfg:     odKey(),
 		},
 		{
-			// A gateway deepseek id is refused on the official lane even
-			// when it LOOKS like the same vendor family: the API's
-			// accepted names are a closed set (deepseek-flash,
-			// deepseek-v4-pro), which is the failure this gate exists
-			// for. Same id on its own lane is a pass (next row).
+			// A gateway deepseek id is refused on the official lane even when
+			// it LOOKS like the same vendor family: the API's accepted names
+			// are a closed set (deepseek-flash, deepseek-v4-pro), which is the
+			// failure this gate exists for.
 			name:    "gateway fleet id + auto-detect deepseek refused",
 			model:   "deepseek-v4.1-flash",
 			cfg:     dsKey(),
@@ -182,8 +163,6 @@ func TestACPStartupLaneGate(t *testing.T) {
 	}
 }
 
-// TestACPStartupLaneGate_AutoDetectMatchesBuildProvider pins the shared
-// resolution: the gate must predict the lane buildProvider would build.
 // Two copies of the priority chain would let the gate and the built lane
 // disagree, which is the class of bug this card closes.
 func TestACPStartupLaneGate_AutoDetectMatchesBuildProvider(t *testing.T) {
@@ -215,11 +194,6 @@ func TestACPStartupLaneGate_AutoDetectMatchesBuildProvider(t *testing.T) {
 	}
 }
 
-// TestResolveProviderName_DefaultProviderShadowsKeys pins the c_tnujb6
-// order: an explicit default_provider declaration beats key-presence
-// auto-detection. The old order put the field BELOW the switch, so with
-// a normal multi-key config it could never fire — the declared default
-// was permanently shadowed by whichever key sat on disk.
 func TestResolveProviderName_DefaultProviderShadowsKeys(t *testing.T) {
 	t.Setenv("SEEK_HOME", t.TempDir())
 	t.Setenv("DEEPSEEK_API_KEY", "k")
@@ -252,19 +226,11 @@ func TestResolveProviderName_DefaultProviderShadowsKeys(t *testing.T) {
 		t.Fatalf("default_provider=opendesign legalizes eco despite deepseek key: %v", err)
 	}
 
-	// The --provider flag still outranks the config default.
 	if got := resolveProviderName("glm", cfg); got != "glm" {
 		t.Fatalf("flag must outrank default_provider, got %q", got)
 	}
 }
 
-// TestACPStartupLaneGate_OpenDesignLaneServesEco is ACCEPTANCE ②'s
-// construction-level half: with SEEK_ACP_PROVIDER=opendesign + the eco
-// model, the lane that gets built is the OpenDesign gateway and the
-// request that leaves carries the eco id — httptest backend, no real key.
-// This proves the gate is not merely permitting a pair the lane would fail
-// to serve. Endpoint override rides providers.opendesign.base_url, the
-// same resolver production uses.
 func TestACPStartupLaneGate_OpenDesignLaneServesEco(t *testing.T) {
 	const eco = "deepseek-v4.1-flash-eco"
 	t.Setenv("SEEK_HOME", t.TempDir())
@@ -277,10 +243,6 @@ func TestACPStartupLaneGate_OpenDesignLaneServesEco(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	// The gate passes the correct pin, and — the point of this test — the
-	// gate can PASS and the lane still serves: the two halves are asserted
-	// independently so a gate that approved a pair the builder rejects
-	// would fail here.
 	if err := acpStartupLaneGate(eco, "opendesign", loadGateConfig()); err != nil {
 		t.Fatalf("gate refused opendesign+eco: %v", err)
 	}
@@ -314,10 +276,6 @@ func TestACPStartupLaneGate_OpenDesignLaneServesEco(t *testing.T) {
 	}
 }
 
-// TestACPStartupLaneGate_ExitsThroughTheRealBinary is the end-to-end
-// shape: the compiled binary on the `seek acp` lane with the model pinned
-// and no provider pin exits non-zero and says which lane the id belongs to.
-// No backend is needed — the launch dies at the gate, before any request.
 func TestACPStartupLaneGate_ExitsThroughTheRealBinary(t *testing.T) {
 	workDir := t.TempDir()
 	bin := buildSeekBin(t)
@@ -391,13 +349,6 @@ func TestLaneOfServesCompanion(t *testing.T) {
 	}
 }
 
-// TestACPLoadSession_RestoresOpenDesignLane is the resume half of the same
-// defect: a transcript whose recorded model is the eco id used to restore on
-// the CURRENT lane (ResolveRoute had no OpenDesign entry, so applyLane fell
-// through to SetModel) — which is exactly the paseo "restart the session and
-// it still 400s" shape. With the lane in the routing table the load now
-// points the agent at the gateway, and the restore even names the correct
-// default when the recorded id is the lane's own.
 func TestACPLoadSession_RestoresOpenDesignLane(t *testing.T) {
 	const eco = "deepseek-v4.1-flash-eco"
 	dir := t.TempDir()

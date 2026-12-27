@@ -111,11 +111,8 @@ func TestRunGC_MarksStaleAndPersists(t *testing.T) {
 	now := time.Now().UTC()
 	old := now.Add(-90 * day) // way past grace, single recall → stale
 
-	// Plant directly (NOT via Add) — Add() bumps UpdatedAt to now, which
-	// would dominate the max(CreatedAt, UpdatedAt, LastRecalledAt)
-	// anchor and keep the entry "fresh". Production GC fires against
-	// entries that were written long ago, where UpdatedAt is actually
-	// historical.
+	// Plant directly: Add() bumps UpdatedAt to now, which would keep the entry
+	// fresh.
 	plantEntry(t, p, Entry{
 		Name:           "old-entry",
 		Tagline:        "fades",
@@ -223,13 +220,11 @@ func TestRunGC_AutoSourcedGracePeriod(t *testing.T) {
 		t.Fatalf("RunGC: %v", err)
 	}
 
-	// Recent entry should be skipped (grace period).
 	recent, _ := p.Get("auto-recent")
 	if recent.Stale {
 		t.Errorf("auto_sourced entry within grace period should not be stale")
 	}
 
-	// Old entry with no recall should be marked stale — no hard exemption.
 	oldEntry, _ := p.Get("auto-old")
 	if !oldEntry.Stale {
 		t.Errorf("auto_sourced entry past grace period with no recall should be marked stale, got Stale=%v", oldEntry.Stale)

@@ -13,10 +13,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/llm"
 )
 
-// TestClassifyFailureCause_Table pins the error → cause mapping for the
-// shapes seen in the real index (429 / route mismatch / empty / balance)
-// plus the typed-error paths that messages cannot carry (llm.HTTPStatusError
-// wrapped inside another error, deepseek.APIError with a status code).
 func TestClassifyFailureCause_Table(t *testing.T) {
 	cases := []struct {
 		name string
@@ -53,10 +49,6 @@ func TestClassifyFailureCause_Table(t *testing.T) {
 	}
 }
 
-// TestSpawn_FailureIndexesCause: a 429 from the Runner lands as a `failed`
-// EVENT carrying both the closed-enum wire reason (spawn_error, unchanged)
-// AND the cause; the folded Subagent exposes the same cause. The parent's
-// tool-result text still says reason=spawn_error — the wire contract.
 func TestSpawn_FailureIndexesCause(t *testing.T) {
 	runner := func(ctx context.Context, j RunnerJob) (RunnerResult, error) {
 		return RunnerResult{}, &llm.HTTPStatusError{Provider: "openai", Status: 429, Body: "quota"}

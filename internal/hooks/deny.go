@@ -1,23 +1,5 @@
-// Declarative deny: the [deny] section of hooks.toml compiled onto
-// PreToolUseHook (c_ueixka).
-//
-// [deny] is data — two lists of literals (hooksconfig.Deny) — where the
-// only way to say "never read the deploy key, never run git clean" used
-// to be a [[pre_tool]] shell hook a reviewer cannot audit. This file is
-// the whole enforcement: a literal-substring match over the tool call's
-// arguments, in-process, no exec.
-//
-// Where it sits in the deny chain: registered BEFORE ShellRunner in the
-// preToolUse slot, so (a) a call the rules deny never pays for a
-// `bash -c` — the reasoning Merge applies to project-vs-user order —
-// and (b) it sees the model's original arguments, not a later hook's
-// rewrite. The deny POINT does not move: Registry.ApplyPreToolUse is
-// still the one place a PreToolUseOut.Deny becomes a refused call.
-//
-// What this is not: a sandbox. Anything that avoids the literal —
-// `$HOME` for `~`, `-f -d -x` for `-fdx`, a wrapper script — passes.
-// The rules make an owner's intent reviewable and deny its plain
-// spelling; isolation is the OS sandbox's job (internal/sandbox).
+// Declarative deny: the [deny] section of hooks.toml, a literal-substring
+// match. Registered before ShellRunner, so it sees the model's original args.
 
 package hooks
 
@@ -33,11 +15,6 @@ import (
 
 var _ PreToolUseHook = (*DenyRunner)(nil)
 
-// DenyRunner adapts ShellRunner's [deny] rules onto the PreToolUseHook
-// interface. Its own type (not a method set on ShellRunner) for the
-// same reason as InjectRunner: registration order is a wiring decision.
-// The runner underneath supplies the audit log and session id; it runs
-// no shell and is not dispatched itself when it has no shell hook.
 type DenyRunner struct {
 	r     *ShellRunner
 	rules []compiledDeny
@@ -79,11 +56,8 @@ func newDenyRunner(r *ShellRunner, home string) *DenyRunner {
 	return d
 }
 
-// canon puts a rule and a subject in one comparable form: `~/` becomes
-// the home dir, so a rule written with `~` matches an absolute path
-// argument and an absolute rule matches a `~` in a command; `\`
-// becomes `/`, so a rule written with forward slashes also matches
-// Windows path arguments.
+// canon makes a rule and a subject comparable: `~/` becomes the home dir and
+// `\` becomes `/`, so Windows paths match forward-slash rules.
 func (d *DenyRunner) canon(s string) string {
 	if d.home != "" && strings.Contains(s, "~/") {
 		s = strings.ReplaceAll(s, "~/", d.home+"/")
@@ -91,21 +65,11 @@ func (d *DenyRunner) canon(s string) string {
 	return strings.ReplaceAll(s, `\`, "/")
 }
 
-// denyPathKeys are the argument names whose value names a file or
-// directory on disk (read / write / edit / grep / listdir all use
-// "path"). Keyed by argument name, not by tool: a new tool that takes
-// a path is covered without a change here.
 var denyPathKeys = []string{"path", "file_path"}
 
-// denySubjects pulls what the rules are matched against out of a tool
-// call: the path arguments, and the command text — the bash tool's
-// `command`, plus the read-only git tool's query rebuilt as one
-// `git <subcommand> <args…>` line, so `git show HEAD:.env` is caught
-// like `cat .env` would be.
-//
 // Free-text arguments (edit bodies, prompts, URLs, MCP payloads) are
-// deliberately not read: a rule like `.env` must not veto editing a
-// script that merely mentions the file.
+// deliberately not read: a rule like `.env` must not veto editing a script
+// that merely mentions the file.
 func denySubjects(in PreToolUseIn) (paths, commands []string) {
 	var args map[string]json.RawMessage
 	if err := json.Unmarshal(in.Args, &args); err != nil {
@@ -166,10 +130,8 @@ func (d *DenyRunner) match(in PreToolUseIn) (hooksconfig.DenyRule, bool) {
 	return hooksconfig.DenyRule{}, false
 }
 
-// containsLiteral reports whether any subject contains the pattern. An
-// empty pattern matches nothing: hooksconfig.Deny.Rules never emits
-// one, and a matcher able to deny every call because of a blank string
-// is not a risk worth keeping.
+// An empty pattern matches nothing, so a blank string can never deny every
+// call.
 func containsLiteral(subjects []string, pattern string) bool {
 	if pattern == "" {
 		return false
@@ -193,10 +155,8 @@ func (d *DenyRunner) OnPreToolUse(_ context.Context, in PreToolUseIn) (PreToolUs
 	if !ok {
 		return PreToolUseOut{}, nil
 	}
-	// Same shape as a pre_tool shell hook that exited non-zero, so
-	// `seek hooks audit --denied` lists declarative denials too. The
-	// matching arguments are NOT recorded: a denied command may carry
-	// the very secret its rule exists to keep out of logs.
+	// The matching arguments are not recorded: a denied command may carry the
+	// very secret its rule exists to keep out of logs.
 	d.r.writeAudit(hooksconfig.AuditEntry{
 		Event:    hooksconfig.EventPreTool,
 		Hook:     rule.String(),
@@ -208,12 +168,8 @@ func (d *DenyRunner) OnPreToolUse(_ context.Context, in PreToolUseIn) (PreToolUs
 	return PreToolUseOut{Deny: denyText(rule)}, nil
 }
 
-// denyText is the tool result the model sees in place of the call. It
-// names the rule — the same label as in the toml, the trust prompt and
-// the audit log — and says plainly that the rule is a declaration, not
-// a boundary. The honest framing is also the useful one: "the owner
-// forbade this" is what keeps a model from hunting a spelling that
-// slips past.
+// The text says plainly the rule is a declaration, not a boundary: "the owner
+// forbade this" keeps a model from hunting a spelling that slips past.
 func denyText(rule hooksconfig.DenyRule) string {
 	return fmt.Sprintf("denied by hooks.toml %s: this call would touch a path or run a command "+
 		"the file's owner declared off-limits. The rule matches literally and is a declaration, "+

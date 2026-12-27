@@ -1,16 +1,5 @@
 package friction
 
-// Table-driven acceptance for Fold (card c_2i6sm6): the five required
-// input classes — empty session / text-only turns / orphan tool_calls /
-// malformed arguments JSON / identical call thrice — plus the
-// attribution and equality-key edges the criteria pin: Denied ⊆ Errors
-// with both prefixes built from the producers' constants (never a
-// re-typed literal), key-order-insensitive repeat equality, and the
-// unknown-ToolCallID tool message skipped.
-//
-// Everything is in-memory []deepseek.Message: no filesystem, no
-// ~/.seek/sessions anywhere near this file.
-
 import (
 	"errors"
 	"fmt"
@@ -33,7 +22,6 @@ func deniedErr(kind string) string {
 	return toolErr(fmt.Errorf("%w: user declined %s", permission.ErrDenied, kind))
 }
 
-// call is an assistant tool_call; result is its tool-role answer.
 func call(id, name, args string) deepseek.Message {
 	return deepseek.Message{
 		Role: deepseek.RoleAssistant,
@@ -161,10 +149,6 @@ func TestFold(t *testing.T) {
 			},
 		},
 		{
-			// RepeatGuard's equality key canonicalises key order and
-			// whitespace; the fold must agree or live sessions (whose
-			// arguments the model re-serialises slightly differently)
-			// would undercount.
 			name: "repeat equality is key-order and whitespace insensitive",
 			msgs: []deepseek.Message{
 				call("c1", "read", `{"path":"x.go","offset":10}`),
@@ -204,11 +188,6 @@ func TestFold(t *testing.T) {
 	}
 }
 
-// Denied ⊆ Errors is the documented invariant: a denial lands on the
-// transcript wrapped in the tool-error prefix, so it must score both
-// counters — and a non-denial error string that merely CONTAINS the
-// denial text later on must not score Denied (prefix match, not
-// substring match).
 func TestDeniedIsSubsetOfErrors(t *testing.T) {
 	msgs := []deepseek.Message{
 		call("c1", "bash", `{"command":"ls"}`),

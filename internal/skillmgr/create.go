@@ -35,20 +35,12 @@ type CreateResult struct {
 	Dir  string
 }
 
-// Create scaffolds a new skill package on disk. PRD v2 §5.1:
+// Create scaffolds a new skill package on disk.
 //
-//	<target>/<name>/
-//	├── SKILL.md      # frontmatter (name, description, version=0.1.0)
-//	│                 # + when-to-use / steps / references TODOs
-//	├── references/   # .gitkeep so the empty dir survives version
-//	│   └── .gitkeep  # control round-trips
-//	└── README.md     # human-facing intro template
-//
-// Refuses if the target directory already exists; there is no
-// --force here (PRD §5.1: "creating implies new — use install
-// --force to overwrite existing"). The kebab-case name regex is
-// applied before any filesystem work so invalid names never see
-// a stray mkdir.
+// Refuses if the target directory already exists; there is no --force here
+// (PRD §5.1: "creating implies new — use install --force to overwrite
+// existing"). The kebab-case name regex is applied before any filesystem work
+// so invalid names never see a stray mkdir.
 func Create(opts CreateOptions) (*CreateResult, error) {
 	if opts.Name == "" {
 		return nil, errors.New("skillmgr: create: Name is required")
@@ -66,10 +58,6 @@ func Create(opts CreateOptions) (*CreateResult, error) {
 	}
 	target := filepath.Join(parent, opts.Name)
 
-	// Refuse-if-exists is load-bearing: this is the "new skill"
-	// path, and silently overwriting an existing dir would be very
-	// surprising. The user can switch to install --force if that's
-	// what they want.
 	if _, err := os.Stat(target); err == nil {
 		return nil, fmt.Errorf("skillmgr: create: %s already exists; choose a different name or delete the existing directory", target)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -128,10 +116,6 @@ func resolveCreateParent(opts CreateOptions) (string, error) {
 	return resolveUserDir(opts.UserDir)
 }
 
-// writeSkillTemplate emits a SKILL.md that's immediately loadable
-// (frontmatter passes the parser's required-field checks) AND gives
-// the author concrete TODO anchors so they don't have to start from
-// a blank page.
 func writeSkillTemplate(target string, opts CreateOptions) error {
 	const tmpl = `---
 name: %s

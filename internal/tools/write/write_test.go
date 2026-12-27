@@ -98,8 +98,6 @@ func TestWrite_MissingPath(t *testing.T) {
 	}
 }
 
-// --- Failure modes that weren't covered before -----------------------
-
 func TestWrite_BadJSONArguments(t *testing.T) {
 	// LLM-produced JSON occasionally lands malformed (truncated mid-
 	// stream, escape-character drift, etc.). The tool must surface
@@ -115,10 +113,6 @@ func TestWrite_BadJSONArguments(t *testing.T) {
 }
 
 func TestWrite_MkdirFailsWhenParentIsAFile(t *testing.T) {
-	// A common LLM mistake: trying to write to "config/settings.json"
-	// when "config" is already a regular file. os.MkdirAll fails with
-	// "not a directory"; the tool must surface that cleanly without
-	// panicking or partially-applying.
 	dir := t.TempDir()
 	p, _ := permission.New(dir, permission.PrefDeny)
 	blocker := filepath.Join(dir, "blocker")
@@ -180,10 +174,6 @@ func TestWrite_LargeContent(t *testing.T) {
 	}
 }
 
-// TestWrite_SchemaIsByteStable pins PRD §4.8.1's cache-stability rule:
-// every Schema() call must return identical bytes so DeepSeek's prefix
-// cache hits across turns. If we ever switch from a package-level
-// []byte constant to a built-on-demand schema, this catches it.
 func TestWrite_SchemaIsByteStable(t *testing.T) {
 	tool := New(nil)
 	a := string(tool.Schema())
@@ -200,10 +190,6 @@ func TestWrite_SchemaIsByteStable(t *testing.T) {
 	}
 }
 
-// TestWrite_SymlinkInsideCWDPointingOutsideIsDenied cross-references
-// permission.TestIsWithin_SymlinkInsideCWDPointingOutsideIsDenied.
-// The policy now resolves symlinks so a symlink inside CWD that points
-// outside is correctly denied.
 func TestWrite_SymlinkInsideCWDPointingOutsideIsDenied(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
@@ -221,11 +207,6 @@ func TestWrite_SymlinkInsideCWDPointingOutsideIsDenied(t *testing.T) {
 	}
 }
 
-// TestWrite_RelativePath_AnchoredToPolicyCWD locks the worktree-isolation
-// fix found by autopilot e2e: a RELATIVE path must resolve against the
-// policy's CWD (the worktree for an isolation:"worktree" subagent), NOT
-// the process working directory. Before the fix, a subagent writing
-// "README.md" hit the MAIN tree.
 func TestWrite_RelativePath_AnchoredToPolicyCWD(t *testing.T) {
 	dir := t.TempDir()
 	p, _ := permission.New(dir, permission.PrefYolo)
@@ -242,8 +223,6 @@ func TestWrite_RelativePath_AnchoredToPolicyCWD(t *testing.T) {
 		t.Fatal("relative write leaked into process cwd — worktree isolation broken")
 	}
 }
-
-// ---- blind-overwrite guard (internal/fsobserve) ----
 
 func guardedWrite(t *testing.T, dir string) (Tool, *fsobserve.Store) {
 	t.Helper()
@@ -390,11 +369,6 @@ func TestWrite_GuardRunsAfterPermissionCheck(t *testing.T) {
 	}
 }
 
-// TestWrite_ReadThenWrite_Integration proves the two tools agree on the
-// observation key. Both resolve through policy.Resolve, but if that ever
-// diverged (symlink handling, relative-vs-absolute), the guard would
-// refuse every write forever and the unit tests above — which call
-// Observe directly — would not notice.
 func TestWrite_ReadThenWrite_Integration(t *testing.T) {
 	dir := t.TempDir()
 	p, _ := permission.New(dir, permission.PrefYolo)
@@ -448,17 +422,10 @@ func TestWrite_RelativePathMatchesAbsoluteObservation(t *testing.T) {
 	}
 }
 
-// ---- writeGuarded: the syscall-level half of the guard ----
-//
-// These drive writeGuarded directly with a hand-built plan, because the
-// races they cover happen BETWEEN Plan and the write — a window that
-// cannot be opened from outside Execute.
+// These drive writeGuarded directly with a hand-built plan, because the races
+// they cover happen BETWEEN Plan and the write — a window that cannot be
+// opened from outside Execute.
 
-// TestWriteGuarded_ExclusiveCreateRefusesRaceWinner is the O_EXCL case:
-// the plan said the target was absent, but it exists by the time we
-// write. A plain os.WriteFile would silently clobber it — that is the
-// blind overwrite the guard exists to prevent, arriving through the
-// check-then-write window instead of through the model.
 func TestWriteGuarded_ExclusiveCreateRefusesRaceWinner(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "appeared.go")

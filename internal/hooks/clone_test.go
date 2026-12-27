@@ -5,14 +5,6 @@ import (
 	"testing"
 )
 
-// TestCloneWithout_ExcludesHookAndIsolatesFutureRegistrations: the
-// clone drops exactly the excluded hook instance (pointer identity)
-// from every slot it occupies, keeps everything else in order, and
-// is isolated from later Register calls on the original — the two
-// properties the subagent child-registry wiring depends on
-// (children see the parent hook surface minus the background
-// Notifier, and hooks registered after the closure was made still
-// show up because the closure resolves per spawn).
 func TestCloneWithout_ExcludesHookAndIsolatesFutureRegistrations(t *testing.T) {
 	r := NewRegistry()
 

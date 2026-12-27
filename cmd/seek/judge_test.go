@@ -1,23 +1,5 @@
 package main
 
-// judge_test.go — the CLI half of card c_jdo7rp (PRD
-// docs/prd/feature-judge-engine.md §3.1 command shape + §3.4 exit codes).
-//
-// Two layers:
-//
-//   - parseJudgeFlags drives the flag surface directly (no subprocess):
-//     the accepted shape, the REQUIRED --rubric, the --parallel ceiling,
-//     unknown flags, and the positional-mixing trap the autopilot lane
-//     documented (flag.Parse stops at the first positional).
-//   - the E2E tests compile the real binary and run it against an
-//     OpenAI-compatible fake backend under a hermetic SEEK_HOME, which is
-//     where exit codes, line integrity and the no-MCP-fork guarantee can
-//     actually be observed.
-//
-// judgeStream itself has two direct tests (cancellation and a write
-// failure) because those paths are cheap to reach in-process and
-// expensive to provoke through a subprocess.
-
 import (
 	"bufio"
 	"bytes"
@@ -40,8 +22,6 @@ import (
 	"github.com/whyiyhw/seek/internal/judge"
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
-
-// ---- flag shape ------------------------------------------------------
 
 // TestParseJudgeFlags_Table pins the command shape the PRD publishes:
 // `seek judge --rubric x` must parse, and every ambiguity must be a
@@ -106,10 +86,6 @@ func TestParseJudgeFlags_Table(t *testing.T) {
 			errHint: "between 1 and",
 		},
 		{
-			// --isolated is ACCEPTED (PRD §3.1 / §6-6, card c_zjvbvt): it
-			// declares the guarantee this lane already keeps, so it must
-			// parse and change nothing. The "unknown flag" shape is
-			// covered by the next case with a genuinely undefined name.
 			name: "isolated accepted",
 			args: []string{"--rubric", "r", "--isolated"},
 			check: func(t *testing.T, o judgeOptions) {
@@ -138,10 +114,6 @@ func TestParseJudgeFlags_Table(t *testing.T) {
 			},
 		},
 		{
-			// The autopilot-lane trap: a positional makes flag.Parse stop,
-			// so `--rubric y` behind it would never be seen. Rejecting is
-			// the only honest reading — judging a batch the caller did not
-			// describe is worse than refusing.
 			name:    "positional mixed in",
 			args:    []string{"items.jsonl", "--rubric", "r"},
 			wantErr: true,
@@ -195,12 +167,6 @@ func TestJudgeHelp_DocumentsExitCodes(t *testing.T) {
 	}
 }
 
-// ---- fake backend ----------------------------------------------------
-
-// judgeBackend is an OpenAI-compatible SSE backend that answers each
-// judging call with a synthetic verdict derived from the ENTRY TEXT, so
-// concurrent calls can be attributed without relying on arrival order.
-//
 // Marker contract (the test inputs embed them):
 //
 //	ITEM<id>-KEEP / -DROP / -GRAY  → the matching verdict
@@ -307,12 +273,6 @@ func (b *judgeBackend) capturedBodies() [][]byte {
 	return append([][]byte(nil), b.bodies...)
 }
 
-// ---- e2e harness -----------------------------------------------------
-
-// runJudgeE2E runs `seek judge …` in a hermetic env: SEEK_HOME and HOME
-// both point at workDir, so no MCP config / skills / project-md / git
-// state can leak in from this machine. extra rides after the fixed
-// provider flags; stdinData feeds the process's stdin.
 func runJudgeE2E(t *testing.T, backendURL, workDir string, stdinData string, extra ...string) (stdout, stderr string, exitCode int) {
 	t.Helper()
 	bin := buildSeekBin(t)
@@ -333,7 +293,7 @@ func runJudgeE2E(t *testing.T, backendURL, workDir string, stdinData string, ext
 		"HOME="+workDir,
 		"OPENAI_API_KEY=e2e-key",
 		// Same seam as startACPChild: the startup catalogue gate keys off
-		// the OpenCode CREDENTIAL (c_nfeloo), so an ambient
+		// the OpenCode CREDENTIAL, so an ambient
 		// OPENCODE_API_KEY in the developer's shell must not make these
 		// children fetch the catalogue from opencode.ai.
 		"OPENCODE_API_KEY=",
@@ -443,8 +403,6 @@ func fieldFloat(t *testing.T, obj map[string]json.RawMessage, key string) float6
 	}
 	return n
 }
-
-// ---- acceptance ①: happy batch + partial failure ----------------------
 
 // TestJudgeE2E_ThreeItemsExitZero: 3 input lines → 3 verdict rows + a
 // trailing _meta, exit 0. Also pins the id echo (the caller joins on id,
@@ -581,12 +539,6 @@ func TestJudgeE2E_MalformedInputLineIsolated(t *testing.T) {
 	}
 }
 
-// ---- acceptance ②: usage errors are exit 2 ---------------------------
-
-// TestJudgeE2E_UsageErrorsExitTwo covers the shapes the card names:
-// missing / unreadable --rubric, --parallel out of range, an unknown
-// flag, and a positional mixed into the flags. All must exit 2 with a
-// clear stderr AND must not reach the backend.
 func TestJudgeE2E_UsageErrorsExitTwo(t *testing.T) {
 	workDir := t.TempDir()
 	rubric := writeRubric(t, workDir)
@@ -623,12 +575,6 @@ func TestJudgeE2E_UsageErrorsExitTwo(t *testing.T) {
 	}
 }
 
-// ---- acceptance ①/②/③: --max-cost budget gate (card c_qjuags) -------
-
-// TestJudgeE2E_MaxCostStopsEarlyExitsThree: with the backend pricing each
-// call above the cap, the lane stops dispatching new entries, finishes the
-// ones already in flight, writes a COMPLETE file (every judged row + _meta),
-// and exits 3 — never 1. The _meta counters must reconcile with the rows.
 func TestJudgeE2E_MaxCostStopsEarlyExitsThree(t *testing.T) {
 	workDir := t.TempDir()
 	rubric := writeRubric(t, workDir)
@@ -639,10 +585,9 @@ func TestJudgeE2E_MaxCostStopsEarlyExitsThree(t *testing.T) {
 	for i := 1; i <= 8; i++ {
 		fmt.Fprintf(&in, `{"id":"a%d","text":"ITEM%d-KEEP"}`+"\n", i, i)
 	}
-	// 0.30 is below one call's price (~$0.42 peak / ~$0.21 off-peak), so
-	// the FIRST emitted row trips the gate; --parallel 1 leaves at most
-	// one extra entry in flight. Eight inputs means "stopped early" is
-	// unambiguous.
+	// 0.30 is below one call's price (~$0.42 peak / ~$0.21 off-peak), so the
+	// FIRST emitted row trips the gate; --parallel 1 leaves at most one extra
+	// entry in flight.
 	stdout, stderr, code := runJudgeE2E(t, b.srv.URL, workDir, in.String(),
 		"--rubric", rubric, "--parallel", "1", "--max-cost", "0.30")
 	if code != 3 {
@@ -660,7 +605,6 @@ func TestJudgeE2E_MaxCostStopsEarlyExitsThree(t *testing.T) {
 	if n < 1 {
 		t.Fatalf("backend saw 0 requests — the budget gate tripped before any judgment")
 	}
-	// Every dispatched entry has its row on disk, plus one _meta line.
 	if len(lines) != n+1 {
 		t.Fatalf("got %d lines, want %d rows + _meta (backend saw %d calls)", len(lines), n, n)
 	}
@@ -684,11 +628,6 @@ func TestJudgeE2E_MaxCostStopsEarlyExitsThree(t *testing.T) {
 	}
 }
 
-// TestJudgeE2E_MaxCostDrainsInFlight: with --parallel 4 and a delayed
-// backend, all four entries are in flight when the first result trips the
-// cap. Every in-flight entry must still finish AND get its row on disk —
-// "stop dispatching" never means "drop work already started" (card
-// acceptance ①: 在飞条等收尾). Nothing beyond the in-flight four is begun.
 func TestJudgeE2E_MaxCostDrainsInFlight(t *testing.T) {
 	workDir := t.TempDir()
 	rubric := writeRubric(t, workDir)
@@ -709,12 +648,10 @@ func TestJudgeE2E_MaxCostDrainsInFlight(t *testing.T) {
 	if maxInFlight < 2 {
 		t.Fatalf("max in flight = %d — the test did not exercise real overlap", maxInFlight)
 	}
-	// In-flight entries drain; the rest are never dispatched. The exact
-	// count depends on how many workers grabbed a queued job before the
-	// emitter folded the first over-cap result and closed the gate — all
+	// The exact count depends on how many workers grabbed a queued job before
+	// the emitter folded the first over-cap result and closed the gate — all
 	// of those are legitimately "in flight at the cap" and MUST be fully
-	// drained. What the contract pins: dispatch stopped WELL short of the
-	// 12 inputs, and every call that did start has its row on disk.
+	// drained.
 	if n < 1 || n >= 12 {
 		t.Fatalf("backend saw %d requests for 12 inputs — the gate did not stop early", n)
 	}
@@ -800,13 +737,6 @@ func TestJudgeE2E_MaxCostInvalidExitsTwo(t *testing.T) {
 	}
 }
 
-// ---- acceptance ③: bounded concurrency, whole lines ------------------
-
-// TestJudgeE2E_ParallelBoundedWholeLines: with --parallel 4 and a slow
-// backend, at most 4 calls are ever in flight (the cap is a constant,
-// not a suggestion) and >1 really overlaps; every output line is valid
-// JSON (no interleaved half lines), the row order still follows the
-// input, and _meta is last.
 func TestJudgeE2E_ParallelBoundedWholeLines(t *testing.T) {
 	workDir := t.TempDir()
 	rubric := writeRubric(t, workDir)
@@ -866,12 +796,6 @@ func TestJudgeE2E_ParallelOneIsSerial(t *testing.T) {
 	}
 }
 
-// ---- acceptance ④: the judge lane forks nothing ----------------------
-
-// TestJudgeE2E_SpawnsNoMCPServer is the c_xujwvq precedent applied to
-// this lane: with an mcp.json that WOULD fork a child, `seek judge` must
-// never load MCP at all. The evidence is the child's pid file staying
-// absent (a fork writes it), plus no "mcp: loaded" line.
 func TestJudgeE2E_SpawnsNoMCPServer(t *testing.T) {
 	workDir := t.TempDir()
 	pidFile := filepath.Join(workDir, "mcp-child.pid")
@@ -902,8 +826,6 @@ func TestJudgeE2E_SpawnsNoMCPServer(t *testing.T) {
 		}
 	}
 }
-
-// ---- file I/O shape --------------------------------------------------
 
 // TestJudgeE2E_FileInFileOut pins the two file forms: --in/--out as
 // paths, and the default "-" (stdin/stdout) shape. Both must produce
@@ -951,12 +873,6 @@ func TestJudgeE2E_FileInFileOut(t *testing.T) {
 	}
 }
 
-// ---- persistence: the judge lane leaves no trace ---------------------
-
-// treeSnapshot records every file (path + size) under root, so a run's
-// footprint can be diffed without hashing 11k files (the real ~/.seek on
-// this machine is large; Size + path is enough to spot a NEW file, and a
-// new file is the thing acceptance ④ forbids).
 func treeSnapshot(t *testing.T, root string) map[string]int64 {
 	t.Helper()
 	snap := make(map[string]int64)
@@ -995,13 +911,8 @@ func diffSnapshots(before, after map[string]int64) []string {
 	return out
 }
 
-// TestJudgeE2E_LeavesSeekHomeUntouched is acceptance ④ (PRD §6 test bar:
-// 零状态 — "跑完 ~/.seek 除 --memory=rw 外无任何新增文件") against a
-// SEEDED home rather than an empty one. An empty SEEK_HOME proves
-// nothing: the lane could create ~/.seek/sessions/ and still show a
-// single entry. Here the home already holds the machine-local state a
-// seeded user has (soul.md, a skill, mcp.json, AGENTS.md, a project
-// memory dir), and the judge run must add nothing and overwrite nothing.
+// An empty SEEK_HOME proves nothing: the lane could create ~/.seek/sessions/
+// and still show a single entry.
 func TestJudgeE2E_LeavesSeekHomeUntouched(t *testing.T) {
 	workDir := t.TempDir()
 	seedMemoryFixture(t, workDir) // soul.md + skills/ + mcp.json + AGENTS.md
@@ -1052,8 +963,6 @@ func TestJudgeE2E_EmptyInputStillEmitsMeta(t *testing.T) {
 	}
 }
 
-// ---- judgeStream paths reachable only in-process ---------------------
-
 // chatterFunc adapts a function to judge.Chatter.
 type chatterFunc func(context.Context, *deepseek.ChatRequest) (*deepseek.ChatResponse, error)
 
@@ -1061,16 +970,6 @@ func (f chatterFunc) Chat(ctx context.Context, req *deepseek.ChatRequest) (*deep
 	return f(ctx, req)
 }
 
-// TestJudgeStream_InterruptedMidFlightKeepsEveryLineLegal is the PRD §6
-// test bar's cancellation clause at the CLI layer: the ctx dies WHILE a
-// call is in flight (the Esc/Ctrl-C shape), and the file that lands on
-// disk must still be a complete, parseable JSONL — one row per input line
-// (in-flight rows become "not judged"), then `_meta`.
-//
-// Unlike the pre-cancelled test below this one exercises the real path: a
-// worker is mid-call when the ctx fires. That is exactly where a half
-// line could be written (a partial emit), and where an in-flight row
-// could silently vanish from the file.
 func TestJudgeStream_InterruptedMidFlightKeepsEveryLineLegal(t *testing.T) {
 	started := make(chan struct{})
 	var once sync.Once
@@ -1124,10 +1023,6 @@ func TestJudgeStream_InterruptedMidFlightKeepsEveryLineLegal(t *testing.T) {
 	}
 }
 
-// TestJudgeStream_CancelledContextEmitsARowForEveryEntry keeps the "no
-// input is silently lost" half of the kernel contract intact on the CLI
-// path: a pre-cancelled ctx still produces one row per entry and a
-// _meta, it just never calls the model.
 func TestJudgeStream_CancelledContextEmitsARowForEveryEntry(t *testing.T) {
 	var calls atomic.Int32
 	chat := chatterFunc(func(context.Context, *deepseek.ChatRequest) (*deepseek.ChatResponse, error) {
@@ -1205,10 +1100,6 @@ func TestJudgeStream_WriteFailureIsReported(t *testing.T) {
 	}
 }
 
-// TestJudgeStream_FidelityWithResultJSONL: the streamed file and the
-// buffered Result.JSONL() must be byte-identical for the same rows —
-// that is the promise behind exporting judge.MarshalRow / MarshalMeta.
-// A drift here would mean two output shapes sharing one PRD contract.
 func TestJudgeStream_FidelityWithResultJSONL(t *testing.T) {
 	entries := judge.ParseEntries([]byte(strings.Join([]string{
 		`{"id":"a1","text":"ITEM1-KEEP","meta":{"k":"v"},"}`,

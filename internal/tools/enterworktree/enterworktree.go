@@ -1,13 +1,5 @@
-// Package enterworktree implements the `enter_worktree` tool — the
-// LLM-facing surface over worktree.Manager.Create. Mirrors the
-// thin-wrapper pattern of internal/tools/agent: schema + Execute
-// here, all logic in internal/worktree.
-//
-// PRD docs/prd/archive/feature-subagent.md §3.8 — the worktree integration
-// half of v5 柱 G. The model can call this directly (e.g.
-// "spawn a worktree so I can try this refactor without touching
-// my working copy"), and internal/tools/agent's isolation flow
-// (M11.1 phase 2) calls Manager.Create under the same code path.
+// Package enterworktree implements the `enter_worktree` tool — the LLM-facing
+// surface over worktree.Manager.Create.
 package enterworktree
 
 import (
@@ -44,12 +36,8 @@ type Args struct {
 	Base   string `json:"base,omitempty"`
 }
 
-// Tool is the LLM-facing wrapper. Constructed with New(mgr); the
-// manager carries all the heavy state (git command runner +
-// active worktree map). nil manager means "host program didn't
-// wire worktree" (e.g. running outside a git repo) — in that
-// case the tool isn't registered at all, so New(nil) is a
-// programmer error.
+// New(nil) is a programmer error: without a worktree manager the tool is not
+// registered at all.
 type Tool struct {
 	mgr *worktree.Manager
 }
@@ -93,11 +81,6 @@ func (t *Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error)
 	return fmt.Sprintf("[worktree: created path=%s branch=%s base=%s]", wt.Path, wt.Branch, wt.Base), nil
 }
 
-// Compile-time assertions: Tool satisfies tools.Tool. We do NOT
-// mark this ReadOnly — Create mutates the filesystem (new dir)
-// and git state (new branch + ref). Parallel-dispatch of two
-// enter_worktree calls would create two separate worktrees with
-// no shared state, so it COULD be safe — but PRD §8 risk table
-// notes orphan-worktree on crash mid-creation, and serial
-// dispatch keeps the orphan-recovery scan simple.
+// Not marked ReadOnly: Create mutates the filesystem and git state, and serial
+// dispatch keeps orphan-worktree recovery simple.
 var _ tools.Tool = (*Tool)(nil)

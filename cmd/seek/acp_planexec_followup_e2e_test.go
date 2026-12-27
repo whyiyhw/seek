@@ -1,33 +1,5 @@
 package main
 
-// acp_planexec_followup_e2e_test.go — the three edges the first
-// plan-exec batch (acp_planexec_e2e_test.go) left unpinned, from the
-// web-Gemini red-team of docs/design/acp-plan-execute.md (card
-// c_c3g5np; each finding was verified against the code before this
-// test was written — two of the three "P0"s it reported were wrong,
-// and these tests exist precisely to pin the correct behaviour):
-//
-//  1. adjust from DEFAULT mode: the hook moves the workflow to
-//     plan-analyze synchronously (planbridge.go substate("analyze"))
-//     and the wire moves default → plan (acpModeAfterPlanEvent
-//     announces on AdjustRequested too). The design doc's §3 diagram
-//     only drew the adjust-inside-plan case.
-//  2. set_mode default while a plan is executing: SetMode stores
-//     WorkflowNone unconditionally (main.go, the ModeDefault case)
-//     and SetWorkflow clears exec state — the plan-execute reminder
-//     dies with it. There IS an exit from plan-execute, and this
-//     pins it (the reminder is the observable: in-cwd writes are
-//     prefGate-safe under every pref, so no permission question
-//     marks the transition).
-//  3. session/cancel while the propose form is pending in plan mode:
-//     the design promises the client is told the mode it landed in
-//     (§5: non-answers "回到 default 模式，并通知客户端"). Whether the
-//     queued current_mode_update survives the prompt loop's ctx exit
-//     is exactly what this test checks empirically.
-//
-// Same sandbox rules as the first batch: real binary, httptest
-// backend, temp SEEK_HOME/HOME, no keys, no network.
-
 import (
 	"encoding/json"
 	"os"
@@ -81,20 +53,9 @@ func TestACPPlanExecFollowupE2E_AdjustFromDefaultAnnouncesPlan(t *testing.T) {
 	}
 }
 
-// 2. set_mode default mid-plan is the documented exit from
-// plan-execute: SetMode stores WorkflowNone unconditionally and
-// SetWorkflow clears exec state + grants. The observable is the
-// plan-execute reminder: after approve it rides the next user message
-// (the first batch pins that); after the client switches back to
-// default it must be gone, and the wire ack must say default.
-// (Writes inside cwd are prefGate-safe in every pref — permission.go
-// treats in-cwd write/edit as not dangerous — so a permission question
-// is NOT the observable here; the reminder is the state that set_mode
-// actually resets.)
 func TestACPPlanExecFollowupE2E_SetModeDefaultExitsPlanExecute(t *testing.T) {
 	c, b, sid, target := planExecSetup(t, true)
 
-	// Turn 1: approve → plan-execute, wire reads default, write lands.
 	tr1 := c.drivePlanExecTurn(t, 4, sid, c.answerFormWith(t, "approve"))
 	if !tr1.toolOutcome("wrote 14 bytes") {
 		t.Fatalf("turn 1 write did not land:\n%s", strings.Join(tr1.toolUpdates, "\n"))
@@ -123,10 +84,6 @@ func TestACPPlanExecFollowupE2E_SetModeDefaultExitsPlanExecute(t *testing.T) {
 	}
 }
 
-// 3. session/cancel while the propose form is pending in plan mode:
-// the turn cancels AND the client is told it landed back in default
-// (§5's promise). If the queued mode update is swallowed by the
-// prompt loop's ctx exit, this test says so.
 func TestACPPlanExecFollowupE2E_CancelWhilePendingAnnouncesDefault(t *testing.T) {
 	c, _, sid, _ := planExecSetup(t, true)
 

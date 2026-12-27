@@ -42,10 +42,6 @@ func TestLimit_KnownModelAndFallback(t *testing.T) {
 	}
 }
 
-// TestLimit_OpenCodeGoCatalogue pins the lane against the other half of
-// the same invariant pricing tests: every model the lane's menus offer
-// must have an explicit window. A missing entry silently falls to
-// Default (128K), which would nag /compact at an eighth of a 1M window.
 func TestLimit_OpenCodeGoCatalogue(t *testing.T) {
 	for _, m := range pricing.OpenCodeGoModels {
 		got, ok := contextLimits[m.ID]
@@ -75,10 +71,8 @@ func TestLimit_OpenDesignCatalogue(t *testing.T) {
 	}
 }
 
-// TestOutputLimit_Table pins the completion-cap table and its
-// override/absence semantics. The load-bearing property is the ZERO
-// value: an unknown model must report ok=false, never 0, because a
-// caller that clamps to 0 sends no tokens at all (card c_rnhce7).
+// An unknown model must report ok=false, never 0: a caller that clamps to 0
+// sends no tokens.
 func TestOutputLimit_Table(t *testing.T) {
 	cases := []struct {
 		model  string
@@ -169,10 +163,6 @@ func TestFraction(t *testing.T) {
 	}
 }
 
-// TestAutoCompactAt pins the trigger resolution: an explicit token count
-// wins and ignores the model; a fraction scales the live window; zero /
-// negative means off; and a fraction above 1 is NOT clamped (a trigger
-// past the window simply never fires — the safe direction for a typo).
 func TestAutoCompactAt(t *testing.T) {
 	m := "deepseek-flash" // 1M
 	cases := []struct {
@@ -198,11 +188,6 @@ func TestAutoCompactAt(t *testing.T) {
 	}
 }
 
-// TestClassifyAt_MatchesCompiledFractions pins ClassifyAt to Classify
-// when no trigger is configured — the two paths must not drift, or the
-// status bar's colours would change for users who never touch the
-// setting. The warn point is 0.8 × critical, which reproduces the
-// compiled 0.60/0.75 pair exactly.
 func TestClassifyAt_MatchesCompiledFractions(t *testing.T) {
 	m := "deepseek-flash"
 	limit := Limit(m)

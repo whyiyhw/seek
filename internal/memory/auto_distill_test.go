@@ -19,7 +19,6 @@ func TestAutoDistill_GatedOffByDefault(t *testing.T) {
 		Project:   p,
 		Distiller: &Distiller{Client: &fakeChatClient{}},
 	}
-	// OnSessionEnd is a no-op in v2.
 	h.OnSessionEnd(context.Background(), hooks.SessionEndEvent{})
 	if len(p.Entries()) != 0 {
 		t.Errorf("v2 OnSessionEnd is no-op; expected 0 entries, got %d", len(p.Entries()))
@@ -136,7 +135,6 @@ func TestAutoDistill_NilDistillerOrHistorySafety(t *testing.T) {
 	cwd, _ := withMemoryEnv(t)
 	p, _ := LoadOrCreate(cwd)
 
-	// Missing Distiller: ObserveEnqueue returns nil.
 	h := &Hook{Project: p}
 	if fn := h.ObserveEnqueue(); fn != nil {
 		t.Errorf("ObserveEnqueue should return nil when Distiller is nil")
@@ -245,7 +243,6 @@ func TestObserveEnqueue_PerNameDedup(t *testing.T) {
 		t.Errorf("should be the first call's result, got tagline=%q", result.Tagline)
 	}
 
-	// No second result — the second call was silently merged.
 	select {
 	case r := <-resultChan:
 		t.Errorf("second call should not produce a result, got %+v", r)

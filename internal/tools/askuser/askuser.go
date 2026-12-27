@@ -1,13 +1,5 @@
-// Package askuser implements the ask_user tool: the model emits a
-// Question with 2-4 options, the TUI shows a picker, the user
-// arrow-keys + Enters their answer, and the tool returns the
-// structured result. PRD reference: TUI choice picker (M9.x).
-//
-// Wire model: the tool holds an *askuser.Policy (in
-// internal/askuser, NOT this package — same name, different role:
-// that one is the cross-package channel + state, this one is the
-// LLM-facing schema and JSON shape). cmd/seek constructs the policy
-// once at startup and injects it into the tool's constructor.
+// Package askuser implements the ask_user tool; it is the LLM-facing schema,
+// while the channel and state live in internal/askuser.
 package askuser
 
 import (
@@ -21,16 +13,9 @@ import (
 
 const toolName = "ask_user"
 
-// schemaBytes is the JSON Schema the LLM sees. Supports two input
-// forms (v1 single + v2 batch); the Execute function branches on
-// which fields the model populated. The schema is intentionally
-// permissive on additionalProperties (omitted globally) so the
-// model picks whichever form is closer to its training and we
-// don't get false "unknown field" rejections from validators.
-//
-// The "options" array is constrained to 2-4 items by minItems /
-// maxItems in both forms; the tool's Execute re-validates so the
-// LLM gets a clear error if it tried to bypass the schema.
+// additionalProperties is left out on purpose so validators do not reject
+// either input form as unknown fields; Execute re-validates the 2-4 option
+// limit.
 var schemaBytes = []byte(`{
   "type": "object",
   "properties": {
@@ -141,11 +126,8 @@ type option struct {
 	Preview     string `json:"preview"` // v2
 }
 
-// args carries both v1 and v2 fields. Execute branches on which
-// is populated. Both forms are permitted in the schema so the
-// model picks whichever matches its training; we don't reject
-// "unknown field" combinations because some validators send both
-// (e.g. an LLM that hedged).
+// Sending both forms is permitted: some models hedge, so they are not
+// rejected.
 type args struct {
 	// v1 fields:
 	Question    string   `json:"question"`
@@ -163,11 +145,8 @@ type v2Question struct {
 	MultiSelect bool     `json:"multi_select"`
 }
 
-// result is the JSON the LLM sees back for the v1 single-question
-// form. Exactly one of ChosenIDs / FreeText is non-empty;
-// Cancelled=true means neither. Multi-select answers populate
-// ChosenIDs with the toggled subset; single-select answers
-// populate it with one entry.
+// Exactly one of ChosenIDs / FreeText is non-empty; Cancelled=true means
+// neither.
 type result struct {
 	ChosenIDs []string `json:"chosen_ids,omitempty"`
 	FreeText  string   `json:"free_text,omitempty"`
@@ -196,11 +175,8 @@ func toOptions(in []option) []auser.Option {
 }
 
 func (t Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
-	// We don't use UnmarshalStrict here — both v1 and v2 share the
-	// same args struct, so any "unknown field" would be a real
-	// schema violation rather than the v1/v2 hedging that DOES need
-	// to flow through. Strict parsing happens via the per-form
-	// validation below.
+	// No UnmarshalStrict: a call mixing the v1 and v2 forms must flow through;
+	// the per-form validation below is the strict part.
 	var a args
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return "", fmt.Errorf("%s: bad arguments: %w", toolName, err)
@@ -217,11 +193,7 @@ func (t Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 	return t.executeSingle(a)
 }
 
-// executeSingle handles the v1 single-question form. Internally it
-// still wraps the question into a 1-element Batch so the TUI sees
-// a uniform shape — but the result JSON keeps the v1 unwrapped
-// {chosen_ids, free_text, cancelled} layout for backward compat
-// with skills / prompts trained on v1.
+// The result keeps the v1 unwrapped layout: skills and prompts depend on it.
 func (t Tool) executeSingle(a args) (string, error) {
 	q := auser.Question{
 		Question:    a.Question,

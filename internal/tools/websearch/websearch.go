@@ -81,7 +81,6 @@ func New(client *deepseek.Client, cost CostSink) *Tool {
 	return &Tool{client: client, cost: cost}
 }
 
-// Name / Description / Schema satisfy tools.Tool.
 func (*Tool) Name() string            { return toolName }
 func (*Tool) Description() string     { return description }
 func (*Tool) Schema() json.RawMessage { return schemaBytes }

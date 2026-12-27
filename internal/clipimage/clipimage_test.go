@@ -74,7 +74,6 @@ func TestGrab_NoImage_NonZeroExit(t *testing.T) {
 }
 
 func TestGrab_NoGrabber(t *testing.T) {
-	// No explicit command + no platform default → ErrNoGrabber.
 	orig := defaultGrabCommand
 	defaultGrabCommand = func() ([]string, string) { return nil, "" }
 	defer func() { defaultGrabCommand = orig }()
@@ -84,10 +83,6 @@ func TestGrab_NoGrabber(t *testing.T) {
 	}
 }
 
-// TestGrab_OutEnvDeliversPath: when the default names an outEnv, Grab must
-// pass the reserved path through that env var and NOT append it to argv — the
-// Windows default depends on this (argv would be re-parsed as PowerShell
-// command text, splitting any path with a space).
 func TestGrab_OutEnvDeliversPath(t *testing.T) {
 	orig := defaultGrabCommand
 	// Fake "windows-like" default: writes $FAKE_OUT to the file at that path.
@@ -127,10 +122,6 @@ func TestDefaultGrabCommand_Platform(t *testing.T) {
 	}
 }
 
-// TestDefaultGrabCommandFor_Platforms pins every branch on every host — the
-// switch is on a goos PARAMETER, not runtime.GOOS, so a Linux CI box still
-// exercises the Windows entry (the branch that was missing until the Windows
-// default landed: Ctrl+V silently pasted nothing there).
 func TestDefaultGrabCommandFor_Platforms(t *testing.T) {
 	tests := []struct {
 		goos   string
@@ -160,14 +151,6 @@ func TestDefaultGrabCommandFor_Platforms(t *testing.T) {
 	}
 }
 
-// TestDefaultGrabCommandFor_WindowsShape guards the contract the Windows
-// default depends on: the output path CANNOT ride on argv, because
-// `powershell -Command` re-parses everything after -Command as command TEXT —
-// a path with a space (C:\Users\John Smith\…) splits, and an apostrophe
-// (C:\Users\O'Brien\…) is a parse error. So: the argv must NOT invite a
-// trailing path (outEnv is set) and the script must read the env var, or the
-// grab writes nowhere and Ctrl+V degrades to text paste. See docs/pitfalls.md
-// "PowerShell `-Command`: everything after it is command TEXT".
 func TestDefaultGrabCommandFor_WindowsShape(t *testing.T) {
 	got, outEnv := defaultGrabCommandFor("windows")
 	if len(got) < 2 {

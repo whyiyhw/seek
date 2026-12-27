@@ -1,9 +1,9 @@
-// Package webfetch implements the `webfetch` tool: a narrow,
-// opinionated HTTP GET path the agent can use in plan-analyze (and
-// anywhere else) to read external documentation without opening the
-// broad attack surface of letting the model run curl.
+// Package webfetch implements the `webfetch` tool: a narrow, opinionated HTTP
+// GET path the agent can use in plan-analyze (and anywhere else) to read
+// external documentation without opening the broad attack surface of letting
+// the model run curl.
 //
-// validate.go is the URL / IP gate. It runs in two phases:
+// It runs in two phases:
 //
 //   - Pre-request (ValidateRequestURL): parse the URL, check the
 //     scheme / hostname / port. No DNS. Catches obvious junk before
@@ -17,13 +17,9 @@
 //     would race with us; we do the lookup ourselves once and pin
 //     the connection to the validated IP.
 //
-// The validator is also called by the Tool's CheckRedirect hook —
-// every 30x hop re-runs URL + IP validation. A server that 302s us
-// to `http://10.0.0.1/` is just as dangerous as a model that types
-// the URL directly.
-//
-// See docs/prd/archive/feature-webfetch.md §2.3 for the full SSRF defense
-// layering and rationale.
+// The validator is also called by the Tool's CheckRedirect hook — every 30x
+// hop re-runs URL + IP validation. A server that 302s us to `http://10.0.0.1/`
+// is just as dangerous as a model that types the URL directly.
 package webfetch
 
 import (
@@ -46,10 +42,9 @@ type ValidationOptions struct {
 	AllowHTTP bool
 
 	// AllowedPorts is the set of TCP ports webfetch will dial. Anything
-	// outside this set is rejected up-front to prevent the model from
-	// pointing at local services (Redis 6379, Postgres 5432, SSH 22, …)
-	// via a URL with an explicit port. Defaults to the typical web
-	// stack: 80, 443, 8080, 8443. A nil slice means "default set".
+	// outside this set is rejected up-front to prevent the model from pointing
+	// at local services (Redis 6379, Postgres 5432, SSH 22, …) via a URL with
+	// an explicit port. A nil slice means "default set".
 	AllowedPorts []int
 }
 
@@ -109,10 +104,6 @@ func ValidateRequestURL(rawURL string, opts ValidationOptions) (*url.URL, error)
 		return nil, fmt.Errorf("%w: hostname %q is in the SSRF blacklist", ErrBlockedHost, host)
 	}
 
-	// Port resolution. Explicit port → parse + check; missing port →
-	// derive from scheme and check that's in the allowlist too (it
-	// will be for https/http, but defensive against future scheme
-	// additions).
 	port := portFor(u)
 	allowed := opts.AllowedPorts
 	if allowed == nil {
@@ -126,23 +117,14 @@ func ValidateRequestURL(rawURL string, opts ValidationOptions) (*url.URL, error)
 }
 
 // ValidateIP returns nil if ip is publicly routable, or a wrapped
-// ErrBlockedTarget describing the rejection category. This is the
-// "what the host actually resolves to" layer of the SSRF gate;
-// hostname-level checks in ValidateRequestURL are necessary but not
-// sufficient (DNS rebinding, attacker-controlled domains, IPv4-mapped
-// IPv6 loopback, etc. all bypass hostname-only filters).
+// ErrBlockedTarget describing the rejection category. This is the "what the
+// host actually resolves to" layer of the SSRF gate; hostname-level checks in
+// ValidateRequestURL are necessary but not sufficient (DNS rebinding,
+// attacker-controlled domains, IPv4-mapped IPv6 loopback, etc. all bypass
+// hostname-only filters).
 //
-// Rejection categories (PRD §2.3 Layer 4):
-//   - Loopback: 127.0.0.0/8, ::1
-//   - Link-local: 169.254.0.0/16, fe80::/10
-//   - Private (RFC1918, RFC4193): 10/8, 172.16/12, 192.168/16, fc00::/7
-//   - CGNAT: 100.64.0.0/10
-//   - Unspecified: 0.0.0.0, ::
-//   - Multicast / broadcast: 224.0.0.0/4, 255.255.255.255, ff00::/8
-//
-// IPv4-mapped IPv6 addresses (::ffff:a.b.c.d) are normalised to IPv4
-// before classification so ::ffff:127.0.0.1 is correctly identified
-// as loopback.
+// IPv4-mapped IPv6 addresses (::ffff:a.b.c.d) are normalised to IPv4 before
+// classification so ::ffff:127.0.0.1 is correctly identified as loopback.
 func ValidateIP(ip net.IP) error {
 	if ip == nil {
 		return fmt.Errorf("%w: nil IP", ErrBlockedTarget)

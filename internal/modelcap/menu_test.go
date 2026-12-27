@@ -1,10 +1,5 @@
 package modelcap
 
-// Menu-table tests (c_o4v4h7): the web settings panel's model dropdown
-// and the ACP dropdown both render modelcap.Menus(), so the table has to
-// stay in lockstep with the lane→id truth it is derived from. These
-// tests are the drift guard that came with the move out of cmd/seek.
-
 import (
 	"testing"
 
@@ -12,10 +7,6 @@ import (
 	"github.com/whyiyhw/seek/internal/pricing"
 )
 
-// TestMenus_CoversEveryLaneWithAMenu pins the table's shape: every lane
-// that can be named in config.json and has a curated menu appears
-// exactly once, gateway rows come from pricing's one slice (not a
-// hand-copied list), and the ordering the ACP dropdown relies on holds.
 func TestMenus_CoversEveryLaneWithAMenu(t *testing.T) {
 	wantOrder := []string{"deepseek", "anthropic", "openai", "gemini", "glm", LaneOpenCode, LaneOpenDesign}
 	if len(Menus()) != len(wantOrder) {

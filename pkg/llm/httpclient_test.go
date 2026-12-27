@@ -8,11 +8,6 @@ import (
 	"time"
 )
 
-// TestNewHTTPClient_HandshakeBudget pins the shared second-tier client:
-// every OpenAI-compatible / Anthropic / Gemini adapter builds on it, so the
-// handshake budget here is literally the budget all of those lanes get
-// (card c_3j2ovf — the stdlib's 10s default killed whole rounds on a slow
-// proxy tunnel).
 func TestNewHTTPClient_HandshakeBudget(t *testing.T) {
 	hc := NewHTTPClient()
 	tr, ok := hc.Transport.(*http.Transport)

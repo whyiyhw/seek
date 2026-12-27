@@ -1,30 +1,5 @@
 package main
 
-// Terminal-channel acceptance (card c_jvz5cu): an in-process fake ACP
-// client that implements all five terminal/* methods against REAL child
-// processes, wired to the production pieces (`acpTerminals`, `acpUpdate`,
-// bash's Runner seam). Four assertions, in the card's own words:
-//
-//	① the closing bash card carries a `{type:"terminal", terminalId}`
-//	   block whose id is the one terminal/create returned;
-//	② the exit code survives to the model-visible result string;
-//	③ terminal/release arrives AFTER that update frame (an early release
-//	   blanks Paseo's card, because its extractTerminalContent resolves the
-//	   block against its own live terminal table);
-//	④ a client that answers create with -32601 trips the circuit breaker:
-//	   the command runs locally and the result is byte-identical to a
-//	   local-only tool.
-//
-// Rework 2026-12-06 added: credential-scrub equivalence (the client's
-// terminal is spawned from THIS process's environment, credentials
-// planted, the command's whole `env` compared against local execution),
-// the fail-closed platform lane, the update's `_meta`, and the two kill
-// paths (timeout, turn cancel).
-//
-// Sandbox-only: pipes + os/exec inside the test process, no network, no
-// keys. The real-binary e2e stays in acp_approval_e2e_test.go's harness
-// family; this pair exercises the lane wiring directly.
-
 import (
 	"bytes"
 	"context"
@@ -247,9 +222,8 @@ func (c *fakeTerminalClient) handle(m map[string]json.RawMessage) {
 }
 
 // startFakeTerm spawns the argv the agent asked for the way a real client
-// does: from the CLIENT'S OWN environment (this process's), plus whatever
-// the client adds for its terminals — never from anything the agent sent.
-// That asymmetry is the whole point of the credential tests below.
+// does: from the CLIENT'S OWN environment (this process's), plus whatever the
+// client adds for its terminals — never from anything the agent sent.
 func startFakeTerm(tid, command string, args []string, cwd string, clientEnv []string) (*fakeTerm, error) {
 	cmd := exec.Command(command, args...)
 	if cwd != "" {
@@ -676,7 +650,6 @@ func TestACPTerminal_UnadvertisedCapabilityStaysLocal(t *testing.T) {
 	if h.client.creates != 0 {
 		t.Fatalf("terminal/create sent to a client that did not advertise terminal: %d", h.client.creates)
 	}
-	// No terminal block either.
 	if upd != nil {
 		if content, _ := upd.Update.(map[string]any)["content"].([]map[string]any); len(content) > 0 {
 			for _, block := range content {
@@ -688,13 +661,10 @@ func TestACPTerminal_UnadvertisedCapabilityStaysLocal(t *testing.T) {
 	}
 }
 
-// --- credential-scrub equivalence (rework 2026-12-06, acceptance ⑧) ---
-
-// plantedEnv puts a credential-shaped variable in this process's
-// environment. In the in-process pair that is simultaneously the agent's
-// environment (what the local path scrubs) and the client's (what a real
-// client's terminal inherits) — exactly the relationship `seek acp` has
-// with the process that spawned it.
+// In the in-process pair that is simultaneously the agent's environment (what
+// the local path scrubs) and the client's (what a real client's terminal
+// inherits) — exactly the relationship `seek acp` has with the process that
+// spawned it.
 func plantedEnv(t *testing.T, name, value string) {
 	t.Helper()
 	t.Setenv(name, value)
@@ -730,7 +700,6 @@ func (c *fakeTerminalClient) methodCalls() []string {
 	return out
 }
 
-// counts is the client's create/kill/release tally.
 func (c *fakeTerminalClient) counts() (creates, kills, releases int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -770,11 +739,6 @@ func (h *terminalHarness) localResult(t *testing.T, command string, passthrough 
 	return res
 }
 
-// TestACPTerminal_CreateRebuildsTheScrubbedEnvironment pins the wire
-// shape of a delegated command (R1): the client is asked to spawn
-// `<env> -i -- KEY=VAL … /bin/sh -c <command>` — never the bare shell —
-// and the entries between `--` and the shell are exactly what the local
-// path would have handed its child.
 func TestACPTerminal_CreateRebuildsTheScrubbedEnvironment(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX argv asserted")
@@ -817,11 +781,6 @@ func TestACPTerminal_CreateRebuildsTheScrubbedEnvironment(t *testing.T) {
 	}
 }
 
-// TestACPTerminal_DelegatedCommandCannotSeeCredentials is acceptance ⑧:
-// a command running in the CLIENT's terminal sees exactly the environment
-// the local path would have given it. Credentials are invisible, the
-// passthrough list is honoured, and — the blunt check — the whole
-// environment is the local one, entry for entry.
 func TestACPTerminal_DelegatedCommandCannotSeeCredentials(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX argv asserted")
@@ -872,10 +831,6 @@ func TestACPTerminal_DelegatedCommandCannotSeeCredentials(t *testing.T) {
 	}
 }
 
-// TestACPTerminal_PlatformWithoutEnvRunsLocally is the fail-closed half
-// of the contract: where the scrubbed environment cannot be rebuilt
-// (no `env` binary), an advertising client still gets NO terminal/create —
-// the command runs locally, scrubbed, with a byte-identical result.
 func TestACPTerminal_PlatformWithoutEnvRunsLocally(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX argv asserted")
@@ -910,12 +865,6 @@ func TestACPTerminal_PlatformWithoutEnvRunsLocally(t *testing.T) {
 	}
 }
 
-// --- tool_call_update `_meta` (rework 2026-12-06, R2 / card ④) ---
-
-// TestACPTerminal_UpdateCarriesMeta: the terminal-carrying
-// tool_call_update carries both halves of card ④ — the protocol's
-// `{type:"terminal", terminalId}` content block and the update's own
-// `_meta` — and a tool call that ran nowhere near a terminal gets neither.
 func TestACPTerminal_UpdateCarriesMeta(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX argv asserted")
@@ -984,12 +933,6 @@ func TestACPTerminal_UpdateCarriesMeta(t *testing.T) {
 	}
 }
 
-// --- timeout / cancel → terminal/kill (rework 2026-12-06, R3) ---
-
-// TestACPTerminal_TimeoutKillsClientTerminal: a command that outlives its
-// deadline is killed ON THE CLIENT, the result says so the way the local
-// path does (TIMED OUT, no exit code), and the release still trails the
-// update that carries the terminal.
 func TestACPTerminal_TimeoutKillsClientTerminal(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX argv asserted")
@@ -1008,14 +951,9 @@ func TestACPTerminal_TimeoutKillsClientTerminal(t *testing.T) {
 		t.Fatalf("timeout result must read like the local path's (exit=-1, … TIMED OUT), got %q", res)
 	}
 	h.assertKilledAndReleasedAfterUpdate(t, upd)
-	// The client's process is really gone — not just reported as killed.
 	h.assertTerminalDead(t)
 }
 
-// TestACPTerminal_CancelKillsClientTerminal: Esc in the client cancels the
-// turn while the command runs. The runner must kill the client's process
-// (so it does not outlive the turn) WITHOUT reporting a timeout, and the
-// closing update still precedes the release.
 func TestACPTerminal_CancelKillsClientTerminal(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX argv asserted")
@@ -1088,8 +1026,6 @@ func (h *terminalHarness) assertTerminalDead(t *testing.T) {
 		t.Fatal("the client's terminal process is still running after terminal/kill")
 	}
 }
-
-// --- pure helpers ---
 
 func TestTerminalEnvPath(t *testing.T) {
 	if got := terminalEnvPath("windows"); got != "" {

@@ -1,24 +1,5 @@
 package controlplane
 
-// W5 attachment intake (card c_56yrcj; feature-web-frontend §13.1) —
-// the acceptance surface: the three browser entries all end in one
-// POST /attach, so what has to hold is the server half of that wire.
-// Every case here is sandbox (httptest + a temp serve dir): no real
-// ~/.seek, no network, no browser.
-//
-// The load-bearing assertions are:
-//
-//   - auth: the SAME stack as /msg (401 without a credential, 403 for a
-//     cookie without the §5.2 write gate) — an attachment ends up
-//     driving a seek run, so it is write surface;
-//   - the staged path is a working @-reference: imgrefs/filerefs
-//     tokenize the prompt on whitespace, so the returned path must
-//     survive BOTH detectors verbatim (that is the whole protocol
-//     between the page and the child process);
-//   - caps and magic checks fail EARLY with an attributable message
-//     instead of becoming an in-band note seconds into a run;
-//   - the response rides the same CSP/gzip stack as every other route.
-
 import (
 	"bytes"
 	"compress/gzip"
@@ -89,10 +70,6 @@ func decodeAttach(t *testing.T, resp *http.Response) attachResponse {
 	return out
 }
 
-// TestWeb_AttachAuthIsWriteSurface: /attach takes the /msg gate
-// verbatim — an upload that later drives a run must not be reachable
-// with a bare cookie (§5.2), and the script face (query token) keeps
-// working unchanged.
 func TestWeb_AttachAuthIsWriteSurface(t *testing.T) {
 	fe, _, tok := newTestWeb(t)
 	srv := httptest.NewServer(fe.handler())
@@ -149,12 +126,6 @@ func TestWeb_AttachAuthIsWriteSurface(t *testing.T) {
 	}
 }
 
-// TestWeb_AttachStagesUsableReference is the card's core contract: the
-// 201 path is a token the child's EXISTING routers claim. Both the
-// image detector (vision lane) and the document detector (Files API
-// lane) must find it — that is what makes the web channel inherit
-// modelcap's second-tier capability decision and the file pipeline
-// with no new code.
 func TestWeb_AttachStagesUsableReference(t *testing.T) {
 	fe, _, tok := newTestWeb(t)
 	srv := httptest.NewServer(fe.handler())
@@ -173,10 +144,8 @@ func TestWeb_AttachStagesUsableReference(t *testing.T) {
 		t.Fatalf("image response = %+v, want ok image with bytes", got)
 	}
 	// Staging must stay inside the frontend's own staging root (which
-	// newTestWeb derives from a temp StorePath) — and that root must not
-	// be the machine's real ~/.seek. A frontend that resolved its attach
-	// dir off the real home would pass every assertion below while seeding
-	// files on the developer's machine (butler c_7vpiz5, 坑8).
+	// newTestWeb derives from a temp StorePath) — and that root must not be
+	// the machine's real ~/.seek.
 	if !strings.HasPrefix(got.Path, fe.attachDir+string(filepath.Separator)) {
 		t.Fatalf("staged %q escaped the staging root %q", got.Path, fe.attachDir)
 	}
@@ -228,11 +197,6 @@ func TestWeb_AttachStagesUsableReference(t *testing.T) {
 	}
 }
 
-// TestWeb_AttachSizeCaps: caps mirror the DOWNSTREAM lanes (images at
-// assets.MaxAssetBytes, documents at deepseek.FileMaxBytes) and the
-// refusal is a 413 naming the cap — the card's "超限提示正确" row.
-// The image cap is a var so the gate is exercised without a 32 MiB
-// fixture (the same lever assets' own test uses).
 func TestWeb_AttachSizeCaps(t *testing.T) {
 	old := assets.MaxAssetBytes
 	assets.MaxAssetBytes = 8
@@ -325,11 +289,6 @@ func TestWeb_AttachRejectsBadFiles(t *testing.T) {
 	}
 }
 
-// TestWeb_AttachMethodAndTransport: the route rides the ordinary
-// pipeline — non-POST is 405, and the response carries CSP + the gzip
-// transport (the pitfall row "gzip must keep the wrapper's optional
-// interfaces" is about SSE; /attach is a plain JSON response and simply
-// must not break the middleware).
 func TestWeb_AttachMethodAndTransport(t *testing.T) {
 	fe, _, tok := newTestWeb(t)
 	srv := httptest.NewServer(fe.handler())
@@ -404,11 +363,6 @@ func TestWeb_AttachPrunesStagingDir(t *testing.T) {
 	}
 }
 
-// TestWeb_AttachNameSanitising pins the token-safety transform in
-// isolation (the end-to-end assertion above runs it through the real
-// detectors; this table nails the edges). The returned base KEEPS the
-// extension — the child's routers key their tables off it — so the
-// assertions are about the stem plus that preserved suffix.
 func TestWeb_AttachNameSanitising(t *testing.T) {
 	for _, tc := range []struct {
 		raw, stem, ext string
@@ -441,10 +395,6 @@ func TestWeb_AttachNameSanitising(t *testing.T) {
 	}
 }
 
-// TestWeb_PageAttachmentUI pins the browser half against the embedded
-// page the way the other W-series page contracts are pinned: the three
-// entries, the shared upload path, the tray, and the @-token handoff.
-// A rename on either side strands the feature silently (a dead 📎).
 func TestWeb_PageAttachmentUI(t *testing.T) {
 	page := string(webPage)
 	for _, need := range []string{

@@ -1,30 +1,5 @@
-// Package agentsmgr owns the write path for typed-agent definition
-// files — the agent-type counterpart of internal/skillmgr
-// (feature-orchestration.md §5, M-O2.3 / D10).
-//
-// The loader in internal/agenttypes is intentionally read-only; this
-// package is the ONLY one that mutates the filesystem under
-// ~/.seek/agents/ (or <project>/.seek/agents/ for --project). Same red
-// line as skillmgr/skillstats for skills: hand-editing the files works
-// (they're plain Markdown), but seek itself funnels every write
-// through here so validation runs before anything lands on disk.
-//
-// Scope discipline is the package's second contract: every write AND
-// delete stays inside one of the two loader-visible scope
-// directories. There is deliberately no --into knob (skillmgr.Create
-// has one) — an arbitrary target parent would place definitions where
-// the loader never looks, which is worse than refusing. Both Create
-// and Remove gate the name through agenttypes' kebab-case rule before
-// any filesystem call and re-assert the resolved path sits inside the
-// scope dir (filepath.Rel) as belt-and-braces.
-//
-// What this package does NOT own:
-//   - Parsing/validation rules — agenttypes.Parse is the single
-//     authority. Create serialises, round-trips through Parse, and
-//     refuses to write anything Parse would reject (a scaffold that
-//     loads with a startup warning would be a bug factory).
-//   - CLI wiring — that's internal/agentscli, which translates flags
-//     into these options.
+// Package agentsmgr is the only writer of typed-agent definition files; every
+// write and delete stays inside the two loader-visible scope directories.
 package agentsmgr
 
 import (
@@ -38,10 +13,7 @@ import (
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
-// CreateOptions controls Create. Name + Description are the minimum
-// inputs (same required fields agenttypes.Parse enforces); Body is
-// optional — empty scaffolds a TODO role prompt. Everything else maps
-// 1:1 onto the D11 frontmatter contract and is optional.
+// CreateOptions controls Create; Name and Description are required.
 type CreateOptions struct {
 	Name        string
 	Description string
@@ -53,10 +25,8 @@ type CreateOptions struct {
 	Workflow    string
 	MaxTurns    int
 
-	// Project=true writes <ProjectDir>/.seek/agents/<name>.md (the
-	// checked-in, team-shared scope); default writes the user scope
-	// (<UserDir> override, else ~/.seek/agents/). These are the only
-	// two writable locations — see the package doc.
+	// Project=true writes <ProjectDir>/.seek/agents/<name>.md; the default is
+	// the user scope.
 	Project    bool
 	ProjectDir string // base for --project (default ".")
 	UserDir    string // base for non-project (default ~/.seek/agents/)
@@ -68,12 +38,8 @@ type CreateResult struct {
 	Path string // absolute path of the created .md file
 }
 
-// Create scaffolds one agent-definition file. Validation order is
-// load-bearing: the full file content is built in memory and round-
-// tripped through agenttypes.Parse BEFORE any filesystem work, so an
-// illegal shape (bad name, missing description, forbidden tool,
-// loosening workflow, ...) never creates a directory entry — the
-// failure mode is a plain error, not a file that loads with a warning.
+// Create scaffolds a definition file, round-tripping it through
+// agenttypes.Parse before any filesystem work.
 func Create(opts CreateOptions) (*CreateResult, error) {
 	if opts.Name == "" {
 		return nil, errors.New("agentsmgr: create: Name is required")
@@ -87,10 +53,6 @@ func Create(opts CreateOptions) (*CreateResult, error) {
 	}
 
 	data := []byte(serialize(opts.Name, opts.Description, body, opts))
-	// Single validation authority: anything Parse rejects, Create
-	// rejects. fileStem = Name so the name-fallback path agrees with
-	// the filename even if the frontmatter name were absent (it never
-	// is — serialize always writes it).
 	if _, err := agenttypes.Parse(data, opts.Name, "create"); err != nil {
 		return nil, fmt.Errorf("agentsmgr: create: %w", err)
 	}
@@ -100,19 +62,12 @@ func Create(opts CreateOptions) (*CreateResult, error) {
 		return nil, err
 	}
 	target := filepath.Join(dir, opts.Name+".md")
-	// Belt-and-braces on top of Parse's kebab-case name check: the
-	// final path must sit inside the scope dir. Parse already rejects
-	// separators and dots, so this can only fire if the two checks
-	// ever drift apart — cheap insurance for the "writes never leave
-	// the scope" contract.
 	if rel, err := filepath.Rel(dir, target); err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
 		return nil, fmt.Errorf("agentsmgr: create: target %q escapes scope dir %q", target, dir)
 	}
 
-	// Lstat (not Stat): a dangling symlink at the target must count
-	// as "exists" — Stat reports ENOENT for it and the WriteFile
-	// below would happily write THROUGH the link to wherever it
-	// points. Refusing is the only safe answer for a create path.
+	// Lstat, not Stat: a dangling symlink must count as existing, or WriteFile
+	// would write through it.
 	if _, err := os.Lstat(target); err == nil {
 		return nil, fmt.Errorf("agentsmgr: create: %s already exists (agent types are single files; edit or delete it, there is no --force)", target)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -145,17 +100,8 @@ type RemoveResult struct {
 	Path string
 }
 
-// Remove deletes a user-scope agent definition. Project-scope files
-// are deliberately not reachable from here — they are checked in and
-// shared by the team, so removal goes through git like any other
-// source edit (same stance as skillmgr.Uninstall).
-//
-// Name validation is the same authority Create inherits from Parse
-// (agenttypes.ValidName): kebab-case admits no separators, dots, or
-// backslashes, so a "../escape" name is refused here, before any
-// filesystem call — Remove takes a raw CLI argument, and without this
-// gate filepath.Join would happily resolve it outside the scope dir
-// and os.Remove would delete an arbitrary .md.
+// Remove deletes a user-scope definition only. The name is validated before
+// any filesystem call, so "../x" cannot delete a file outside the scope.
 func Remove(opts RemoveOptions) (*RemoveResult, error) {
 	if opts.Name == "" {
 		return nil, errors.New("agentsmgr: remove: Name is required")
@@ -177,10 +123,6 @@ func Remove(opts RemoveOptions) (*RemoveResult, error) {
 		dir = p
 	}
 	target := filepath.Join(dir, opts.Name+".md")
-	// Belt-and-braces twin of Create's check: whatever the name rule
-	// admits, the resolved path must stay inside the scope dir. Only
-	// fires if the two checks ever drift apart — cheap insurance for
-	// the "deletes never leave the scope" contract.
 	if rel, err := filepath.Rel(dir, target); err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
 		return nil, fmt.Errorf("agentsmgr: remove: target %q escapes scope dir %q", target, dir)
 	}
@@ -218,13 +160,8 @@ func resolveScopeDir(opts CreateOptions) (string, error) {
 	return p, nil
 }
 
-// serialize renders the D11 frontmatter contract plus body. Only
-// non-empty optional keys are written so the file a user reads lists
-// exactly what was configured. The description is flattened to one
-// line and bracket-quoted when needed so frontmatter.Split reads it
-// back as a scalar (a value starting with `[` parses as an inline
-// list — Parse's round-trip in Create is the net that catches any
-// shape we fail to sanitise here).
+// serialize renders frontmatter and body; description is flattened and quoted
+// so it reads back as a scalar, not a list.
 func serialize(name, description, body string, opts CreateOptions) string {
 	var b strings.Builder
 	b.WriteString("---\n")

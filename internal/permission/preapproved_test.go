@@ -20,10 +20,6 @@ func TestPreApproved_BypassesAskFnForWrites(t *testing.T) {
 		askCalls.Add(1)
 		return false // would deny, but we expect not to be called
 	})
-	// preApproved is only consulted inside WorkflowPlanExecute — the
-	// flag's "owner" workflow. Outside that workflow, setting it is
-	// a no-op (Check ignores it). This explicit setup makes the
-	// workflow-scoping contract part of the test.
 	p.SetWorkflow(WorkflowPlanExecute)
 	p.SetPreApproved(true)
 
@@ -42,10 +38,8 @@ func TestPreApproved_BypassesAskFnForWrites(t *testing.T) {
 	}
 }
 
-// TestPreApproved_DoesNotBypassMemoryOrSkillInstall: only bash / write
-// / edit are pre-approved. Memory writes and skill installs still go
-// through the gate even in batch mode — those are durable side
-// effects outside the project repo that the user should always see.
+// Memory writes and skill installs are durable side effects outside the repo,
+// so the user always sees them.
 func TestPreApproved_DoesNotBypassMemoryOrSkillInstall(t *testing.T) {
 	t.Parallel()
 	p, _ := New(t.TempDir(), PrefAsk)
@@ -107,11 +101,6 @@ func TestPreApproved_ToggleFalse(t *testing.T) {
 	}
 }
 
-// TestPreApproved_PlanAnalyzeStillReadOnly: WorkflowPlanAnalyze
-// denies writes unconditionally, even with preApproved=true. The
-// flag is only meant to operate inside WorkflowPlanExecute. This
-// defensive test guards against the future when someone wires
-// preApproved into the wrong workflow by mistake.
 func TestPreApproved_PlanAnalyzeStillReadOnly(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -124,11 +113,6 @@ func TestPreApproved_PlanAnalyzeStillReadOnly(t *testing.T) {
 	}
 }
 
-// TestReadOnlyBash_GloballyAllowed: a bash command with Action.ReadOnly
-// set is whitelisted by the tool (strict pattern + no shell metachars)
-// — by construction it has no side effects. The Policy honours that
-// regardless of workflow OR pref, so `go vet ./...` doesn't nag y/N
-// in Ask mode and isn't deny'd under PrefDeny print-mode.
 func TestReadOnlyBash_GloballyAllowed(t *testing.T) {
 	t.Parallel()
 	matrix := []struct {
@@ -164,10 +148,6 @@ func TestReadOnlyBash_GloballyAllowed(t *testing.T) {
 	}
 }
 
-// TestPlanAnalyze_AllowsReadOnlyBash: the ReadOnly flag (set by the
-// bash tool when the command matches the inspector whitelist) lets
-// `go vet ./...` and friends through plan-analyze. Without the flag,
-// the same command is still denied.
 func TestPlanAnalyze_AllowsReadOnlyBash(t *testing.T) {
 	t.Parallel()
 	p, _ := New(t.TempDir(), PrefAsk)
@@ -180,10 +160,6 @@ func TestPlanAnalyze_AllowsReadOnlyBash(t *testing.T) {
 	}
 }
 
-// TestPreApproved_ConcurrentCheckAndToggle exercises the mutex under
-// -race. Mirrors the goroutine pattern in plan-execute: tool dispatch
-// calls Check on the agent goroutine while the TUI cancellation path
-// calls SetPreApproved(false) from the bubbletea goroutine.
 func TestPreApproved_ConcurrentCheckAndToggle(t *testing.T) {
 	t.Parallel()
 	p, _ := New(t.TempDir(), PrefAsk)

@@ -1,18 +1,5 @@
-// tts.go — the standalone TTS API (POST /v1/tools/tts), part of the
-// tool-API family opened 2026-11-13. HTTP-integral BY DESIGN: the whole
-// text goes up as one JSON request and the synthesized audio comes back
-// as one raw byte stream — no JSON envelope, no request_id, nothing to
-// correlate. The WebSocket variant (wss://…/tts, segment streaming,
-// opus) is deliberately not modelled: seek's voice frontend plays whole
-// announcements (PRD feature-deepseek-app-api §4.3), and the API offers
-// no interrupt/resume anyway. Billing is per BILLING CHARACTER (Han
-// runes count 2) — pricing lives in internal/pricing.TTSCost, not the
-// ModelPricing token table.
-//
-// Same key / base URL as chat; same retryCall policy as Search and ASR
-// (transient 5xx / 429 / transport retry once, other 4xx fail fast). A
-// stream that dies mid-body surfaces as a transport error on the read
-// and is retried like any other blip.
+// Standalone TTS API (POST /v1/tools/tts): one JSON request, raw audio bytes
+// back with no envelope; billed per billing character.
 package deepseek
 
 import (
@@ -27,19 +14,9 @@ import (
 // /guides/tts), versioned under /v1 like the rest of the tool family.
 const endpointTTS = "/v1/tools/tts"
 
-// TTS constraints from the published reference: at most 10,000 billing
-// characters per request (Han characters count as two) and a request
-// body of at most 64 KiB; voices stella (default) and tide; output
-// wav or pcm (24 kHz 16-bit mono) — opus exists on the WebSocket
-// variant only. Speed control and interrupt/resume do not exist.
-//
-// The 64 KiB body cap is SHADOWED by the char cap: 10,000 billing
-// chars marshal to ≤ ~60 KB even at worst-case \uXXXX escape
-// inflation (6 bytes per 1-byte control char), so no enforceable
-// request can exceed it. TTSMaxBodyBytes stays as the published
-// constraint's documentation — and as the tripwire to re-derive the
-// shadow math if a future field (a longer voice list, SSML tags)
-// ever changes the per-char inflation.
+// TTS limits: 10,000 billing characters (Han count 2) and a 64 KiB body, which
+// the char cap already makes unreachable; output wav or pcm (24 kHz 16-bit
+// mono).
 const (
 	TTSMaxBillableChars = 10_000
 	TTSMaxBodyBytes     = 64 << 10
@@ -52,11 +29,8 @@ const (
 	TTSVoiceTide   = "tide"
 )
 
-// Output container formats on the HTTP endpoint. WAV is a RIFF/WAVE
-// file (self-describing); PCM is headerless raw samples — 24 kHz
-// 16-bit mono, so only the requester knows the shape. Empty Format
-// lets the server default apply; pass it explicitly when the bytes'
-// interpretation matters to the caller.
+// Output formats: WAV is self-describing; PCM is headerless 24 kHz 16-bit
+// mono. Empty Format takes the server default.
 const (
 	TTSAudioWAV = "wav"
 	TTSAudioPCM = "pcm"
@@ -75,16 +49,9 @@ type TTSRequest struct {
 	Format string `json:"format,omitempty"`
 }
 
-// TTS synthesizes one clip and returns the raw audio bytes (wav file
-// or headerless pcm, per req.Format). Transient failures (5xx, 429,
-// transport — including a stream that dies mid-body) retry once via
-// the same retryCall policy as Chat, Search and ASR; other 4xx are
-// configuration errors (oversize text, bad voice/format, auth) and
-// fail fast. Like Search and ASR, only a 2xx counts as billable —
-// cost accounting must key off this returning nil and price
-// TTSBillableChars(req.Text) via pricing.TTSCost, not off "a request
-// was attempted". The response carries no billing fields, so the
-// caller-side counter below is the only local source of the number.
+// TTS synthesizes one clip and returns the raw audio bytes. Only a nil error
+// is billable: price TTSBillableChars(req.Text), as the response carries no
+// billing fields.
 func (c *Client) TTS(ctx context.Context, req *TTSRequest) ([]byte, error) {
 	if req == nil {
 		return nil, errors.New("deepseek: nil tts request")
@@ -94,11 +61,8 @@ func (c *Client) TTS(ctx context.Context, req *TTSRequest) ([]byte, error) {
 	} else if n > TTSMaxBillableChars {
 		return nil, fmt.Errorf("deepseek: tts text must be ≤%d billing characters (Han counts 2), got %d", TTSMaxBillableChars, n)
 	}
-	// No 64 KiB body gate: the char cap shadows it completely — 10,000
-	// billing chars marshal to at most ~60 KB (a 1-byte control char
-	// escapes to six \uXXXX bytes, the worst inflation; every other
-	// rune is ≤ its escape), so a body over the cap cannot be built
-	// through the public fields. See TTSMaxBodyBytes.
+	// No 64 KiB body gate: 10,000 billing chars marshal to at most ~60 KB, so
+	// the char cap covers it.
 	switch req.VoiceID {
 	case "", TTSVoiceStella, TTSVoiceTide:
 	default:
@@ -117,10 +81,7 @@ func (c *Client) TTS(ctx context.Context, req *TTSRequest) ([]byte, error) {
 		}
 		defer func() { _ = resp.Body.Close() }()
 
-		// The 2xx body IS the audio — read it whole before the status
-		// check so an error body is available to parseAPIError either
-		// way (same shape as Search/ASR, just without the JSON decode
-		// on success).
+		// Read before the status check so an error body reaches parseAPIError.
 		body, err := io.ReadAll(resp.Body)
 		if err != nil {
 			return nil, fmt.Errorf("deepseek: read tts audio: %w", err)
@@ -135,14 +96,8 @@ func (c *Client) TTS(ctx context.Context, req *TTSRequest) ([]byte, error) {
 	})
 }
 
-// TTSBillableChars returns text's billing character count: every rune
-// counts one, Han characters count two (汉字算 2 字符 — the published
-// billing rule). It powers both the client-side ≤10,000 pre-check and
-// the caller's cost accounting (pricing.TTSCost takes this number).
-// The server stays the billing authority; if its rune weighting ever
-// diverges from this reading of the rule, the divergence shows up as
-// a gap in the real-API bill reconciliation smoke, not as a rejected
-// request.
+// TTSBillableChars returns text's billing character count: every rune counts
+// one, Han characters count two (汉字算 2 字符 — the published billing rule).
 func TTSBillableChars(text string) int {
 	n := 0
 	for _, r := range text {

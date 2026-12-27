@@ -1,33 +1,5 @@
 package main
 
-// asktools_mount_test.go pins the mount set of the two picker tools
-// (card c_agq2v4, tools-subtraction 4/4).
-//
-// The premise: askPolicy is born ModeDisabled and every headless lane
-// leaves it there, so ask_user/propose can only ever answer ErrDisabled
-// there — the schema bytes ride every request for nothing and any call
-// costs a turn. The 2026-12-09 OpenDesign three-arm ablation (c_bf4q4x)
-// measured the consequence: a registry without those two tools (plus
-// references/schedule_wakeup, since deleted) passed 55/60 against the
-// full registry's 51/60 at 85% of the median cost.
-//
-// So the mount set is now lane-gated (asktools_lane.go):
-//
-//	headless (-p / -json / piped / rpc / benchmark / dream / goal /
-//	          autopilot)  → neither tool, and the prompt drops the
-//	          ask_user description + plan-mode reminders speak prose
-//	TUI                       → both tools, prompt bytes unchanged
-//	ACP                       → both tools ALWAYS (the lane arms the
-//	          policy at initialize iff the client can render a form,
-//	          and a client that cannot keeps ErrDisabled — which only
-//	          works if the tools are mounted so the model gets a
-//	          structured "rephrase" instead of "unknown tool")
-//
-// Everything here drives the REAL binary against an httptest backend and
-// asserts on the WIRE (the request body's tools array, and the system
-// prompt it carries) — the two things the prefix cache and the model
-// actually see. Sandbox-only: fake key, temp SEEK_HOME/HOME, no network.
-
 import (
 	"encoding/json"
 	"go/ast"
@@ -177,10 +149,6 @@ func hermeticEnv(workDir string, extra ...string) []string {
 	return append(env, extra...)
 }
 
-// TestAskToolsMount_PrintLaneHasNeither is acceptance ①: a -p run's
-// request body carries no ask_user and no propose, and the system prompt
-// it carries does not describe the picker (no instruction pointing at a
-// tool that does not exist).
 func TestAskToolsMount_PrintLaneHasNeither(t *testing.T) {
 	workDir := t.TempDir()
 	b := newToolsCapture(t)
@@ -252,21 +220,11 @@ func TestAskToolsMount_PlanLaneSpeaksProse(t *testing.T) {
 	if strings.Contains(sp, "- ask_user(question") {
 		t.Errorf("plan lane's system prompt still describes ask_user:\n%s", sp)
 	}
-	// Second half of the same assertion: NOTHING the model sees may point it
-	// at the unmounted picker. The system prompt and the per-turn user
-	// message are the only two carriers; both are checked here, because the
-	// pre-fix wording lived in both ("Call propose(problem, steps) …" in the
-	// plan-analyze reminder, the ask_user block in the prompt).
-	//
-	// The reminder WORDING itself (prose vs propose()) is pinned as a unit
-	// test in pkg/agent (modeReminderFor): the headless print lane sets no
-	// per-message mode label, so the wire carries the system prompt's mode
-	// line only.
-	// Scope: the "Available tools:" block — the only prompt segment this
-	// card owns. The SKILLS manifest appended after it carries the skills'
-	// own description text (the plan-mode skill's one-liner mentions
-	// ask_user); that is user content, mounted only when the model asks for
-	// it, and rewriting vendored text is not this lane's business.
+	// Scope: the "Available tools:" block — the only prompt segment this card
+	// owns. The SKILLS manifest appended after it carries the skills' own
+	// description text (the plan-mode skill's one-liner mentions ask_user);
+	// that is user content, mounted only when the model asks for it, and
+	// rewriting vendored text is not this lane's business.
 	toolsBlock := sp
 	if i := strings.Index(toolsBlock, "Available tools:"); i >= 0 {
 		if j := strings.Index(toolsBlock[i:], "\n\nWorkflow:"); j >= 0 {
@@ -283,11 +241,6 @@ func TestAskToolsMount_PlanLaneSpeaksProse(t *testing.T) {
 	}
 }
 
-// TestAskToolsMount_ACPLaneHasBoth is the ACP half of acceptance ① at
-// the wire level: an ACP session whose client advertises elicitation.form
-// must carry both tools in the request body (the lane arms the policy at
-// initialize; if the tools were unmounted the handshake could arm
-// nothing).
 func TestAskToolsMount_ACPLaneHasBoth(t *testing.T) {
 	workDir := t.TempDir()
 	b := newToolsCapture(t)
@@ -346,14 +299,11 @@ func TestMountsAskTools_LaneMatrix(t *testing.T) {
 	}
 }
 
-// TestAgentConfigsCarryAskTools is a source guard: every agent.Config
-// literal in main.go builds a TOP-LEVEL agent over the process registry,
-// so each must pass AskTools explicitly. A missing field is a silent
-// zero-value false — the TUI RebuildAgent path (/reset, /new) once did
-// exactly that, and a later /plan then told the model "no approval
-// picker" while propose was mounted. (The rebuild now copies the startup
-// config — rebuildAgentConfig; subagents live in subagent_glue.go and
-// never carry ask_user, so they are out of scope here.)
+// TestAgentConfigsCarryAskTools is a source guard: every agent.Config literal
+// in main.go builds a TOP-LEVEL agent over the process registry, so each must
+// pass AskTools explicitly. A missing field is a silent zero-value false — the
+// TUI RebuildAgent path (/reset, /new) once did exactly that, and a later
+// /plan then told the model "no approval picker" while propose was mounted.
 func TestAgentConfigsCarryAskTools(t *testing.T) {
 	src, err := os.ReadFile("main.go")
 	if err != nil {

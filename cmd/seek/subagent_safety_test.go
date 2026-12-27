@@ -17,11 +17,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// TestBuildSubagentRunner_InheritsSafetyCheck pins that a child on the
-// DeepSeek lane sends the session's safety_check: the operator's opt-in
-// (often a compliance duty, docs/guide-config.md) covers every request
-// the process makes, not only the parent's. And with it off the key stays
-// absent from the child's body (prefix-cache byte discipline).
 func TestBuildSubagentRunner_InheritsSafetyCheck(t *testing.T) {
 	for _, tc := range []struct {
 		level string

@@ -1,17 +1,12 @@
 package controlplane
 
-// Default-build proof of the D-F1 dependency isolation (PRD §3 D-F1,
-// risk "frontend SDK 拖重核心二进制"): under DEFAULT tags the feishu
-// package must compile to nothing but its doc file. This runs in
-// ordinary CI — the tagged counterpart lives in
-// internal/controlplane/feishu/frontend_feishu_test.go and only
-// compiles under `-tags feishu`.
+// Default-build proof of the D-F1 dependency isolation (PRD §3 D-F1, risk
+// "frontend SDK 拖重核心二进制"): under DEFAULT tags the feishu package must
+// compile to nothing but its doc file.
 //
-// The check is mechanical via go/build (stdlib): it evaluates the same
-// //go:build constraints the toolchain does, per file, without
-// spawning a build. If someone adds an untagged .go file to the feishu
-// package — exactly how an SDK import would sneak into the default
-// seek binary — GoFiles stops being [doc.go] and this test fails.
+// If someone adds an untagged .go file to the feishu package — exactly how an
+// SDK import would sneak into the default seek binary — GoFiles stops being
+// [doc.go] and this test fails.
 
 import (
 	"go/build"

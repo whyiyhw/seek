@@ -1,20 +1,6 @@
-// Package autopilot is the deterministic orchestration driver for v7 柱 N:
-// decompose a goal into scoped tasks, fan them out to parallel
-// worktree-isolated subagents, and aggregate the outcomes into a report.
-//
-// The control flow lives here in Go (not a free-form model skill)
-// because autopilot runs UNATTENDED — no human to course-correct — so
-// fan-out, caps, and aggregation must be deterministic, bounded, and
-// testable (PRD feature-autopilot.md §4 D1). The model's freedom is
-// confined to one decompose call plus the per-task work inside each
-// worktree.
-//
-// This package owns ONLY the orchestration logic. The two things it
-// delegates — turning a goal into tasks (Decomposer) and running one
-// task in an isolated worktree subagent (Fleet) — are narrow interfaces
-// so the driver is unit-testable with fakes (no real LLM / subagent /
-// worktree). The concrete adapters that wrap deepseek + subagent.Manager
-// + the worktree manager are wired at M-A.3/M-A.4.
+// Package autopilot is the deterministic driver for unattended runs: decompose
+// a goal, fan tasks out to worktree-isolated subagents, aggregate. Control
+// flow lives in Go so fan-out and caps are bounded.
 package autopilot
 
 import (
@@ -59,16 +45,10 @@ type Outcome struct {
 	// changed. Filled by the production Fleet; zero is a legitimate
 	// value ("nothing to report"), never a sentinel for error.
 
-	// Tokens is the subagent's total token burn, prompt + completion
-	// with cache hits included in prompt — the same convention as the
-	// subagent wire-format footer. 0 on failure paths: Manager rolls
-	// Tokens up only on the completed Result.
+	// Tokens is prompt + completion, cache hits included in prompt; 0 on
+	// failure paths.
 	Tokens int
-	// CostUSD prices Tokens at the subagent's model via
-	// internal/pricing. 0 when the model can't be priced (lane not
-	// wired / empty model id) — the report never guesses a cost it
-	// can't derive; unknown-but-nonempty model ids follow pricing's
-	// documented Flash-card fallback.
+	// CostUSD is 0 when the model can't be priced; a cost is never guessed.
 	CostUSD float64
 	// Diff footprint of the local commit (git show --numstat of
 	// Commit). All zero when there is no commit (clean tree, failed
@@ -77,13 +57,8 @@ type Outcome struct {
 	Insertions int
 	Deletions  int
 
-	// Verdict is the independent verifier's judgment of this task
-	// against its DoneWhen (v8 柱 R R2): per-assertion rows with
-	// grounded evidence, mechanical invariants, overall
-	// pass/fail/doubt. Nil when no verifier was wired (nil fleet
-	// verifier) — never on a judge failure, which lands as doubt.
-	// The verdict OBSERVES; it does not flip Status — autopilot's
-	// morning review remains the merge gate.
+	// Verdict is nil when no verifier was wired, never on a judge failure
+	// (that is doubt). It does not change Status.
 	Verdict *verifier.Verdict
 }
 
@@ -130,9 +105,8 @@ type Decomposer interface {
 }
 
 // Fleet runs one task to completion in an isolated worktree subagent and
-// returns its Outcome. The real implementation wraps subagent.Manager +
-// the worktree manager; tests inject a fake. A Fleet implementation must
-// honour ctx cancellation (return a failed/canceled Outcome promptly).
+// returns its Outcome. A Fleet implementation must honour ctx cancellation
+// (return a failed/canceled Outcome promptly).
 type Fleet interface {
 	Run(ctx context.Context, t Task) Outcome
 }
@@ -149,11 +123,8 @@ func New(d Decomposer, f Fleet, caps Caps) *Driver {
 	return &Driver{decomposer: d, fleet: f, caps: caps.withDefaults()}
 }
 
-// Run executes the full loop: decompose → parallel fan-out (bounded by
-// caps) → aggregate. It does NOT abort the whole run on a single task
-// failure — failed tasks are recorded and the rest proceed (PRD §8
-// "部分失败"). Cancelling ctx (kill-switch) propagates to each in-flight
-// Fleet.Run, which should return a failed/canceled Outcome promptly.
+// Run decomposes, fans out and aggregates; one task's failure does not abort
+// the run, and cancelling ctx reaches every in-flight task.
 func (d *Driver) Run(ctx context.Context, goal string) (Report, error) {
 	if d.caps.Timeout > 0 {
 		var cancel context.CancelFunc

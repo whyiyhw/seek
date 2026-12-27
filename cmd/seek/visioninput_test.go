@@ -41,10 +41,6 @@ func writePNG(t *testing.T, dir, name string) string {
 	return p
 }
 
-// TestVisionMarker_Family pins the wire-format contract: every marker
-// this package produces starts with "[image: " so a single replay
-// styling rule (dimImageMarkers) covers all generations. Variants may
-// only extend AFTER the family prefix (AGENTS.md wire-format rule).
 func TestVisionMarker_Family(t *testing.T) {
 	vr := visionRouter{assetsDir: t.TempDir()}
 	data := tinyPNG(t)
@@ -82,7 +78,6 @@ func TestVisionRouter_Route(t *testing.T) {
 		t.Fatalf("stat gate bypassed: %q %v", got, parts)
 	}
 
-	// Vision model → attach + marker with dimensions from the PNG.
 	got, parts = vr.route(deepseek.ModelV41Flash, "look "+img)
 	if !strings.HasPrefix(got, "look "+img) {
 		t.Fatalf("original text must be preserved: %q", got)
@@ -107,11 +102,6 @@ func TestVisionRouter_Route(t *testing.T) {
 	}
 }
 
-// TestVisionRouter_OpenCodeLaneAttaches: the regression this whole change
-// exists for. deepseek-v4.1-flash is the OpenCode Go lane's id for the
-// same vision-capable model; before internal/modelcap the router asked
-// pkg/deepseek's one-id allow-list, answered "no vision", and replaced
-// the user's pasted screenshot with a switch-model note.
 func TestVisionRouter_OpenCodeLaneAttaches(t *testing.T) {
 	dir := t.TempDir()
 	vr := visionRouter{assetsDir: t.TempDir()}

@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// [deny] — declarative deny rules (c_ueixka). Acceptance ① of the
+// [deny] — declarative deny rules. Acceptance ① of the
 // card lives here (parse N rules; sha256 change re-asks trust), as
 // does ③ (a TOML without [deny] decodes exactly as before).
 
@@ -211,7 +211,6 @@ func TestGate_DenyRules_ShaChangeReasksTrust(t *testing.T) {
 	if !store.IsTrusted("/abs", sha1) {
 		t.Fatalf("approved sha not recorded")
 	}
-	// Unchanged file: no second prompt.
 	prompt.called = 0
 	_, _ = Gate("", projPath, "/abs", store, prompt, func(string) error { return nil })
 	if prompt.called != 0 {

@@ -1,20 +1,6 @@
-// elicitation.go is the protocol half of `elicitation/create` — the ACP
-// method that lets an agent ask the human a structured question (a form)
-// through the client, instead of dying on "no interactive channel".
-//
-// Why this exists: ask_user / propose were born ModeDisabled and only the
-// TUI ever opted in, so every headless lane answers ErrDisabled ("rephrase
-// as plain text"). That posture is right for print/rpc/goal — there is no
-// human — but WRONG for the ACP lane, which always has one: the editor.
-// What ACP lacked until this method was a way to reach them; with
-// `elicitation/create` (form mode, gated on
-// `clientCapabilities.elicitation.form`) it no longer does.
-//
-// Same layering as permission.go: this file owns the WIRE TYPES and the
-// outcome decoding; the askuser.Policy wiring lives one layer up in
-// cmd/seek (acp_askuser.go). Wire shape read from the locally bundled SDK
-// (@agentclientprotocol/sdk 1.9.0, schema/types.gen.d.ts — the pitfall
-// lesson "reverse the local SDK schema FIRST" applied).
+// elicitation.go holds the wire types for `elicitation/create`, the ACP method
+// for asking the human a structured question, gated on
+// `clientCapabilities.elicitation.form`.
 package acp
 
 import "encoding/json"
@@ -29,12 +15,8 @@ const MethodElicitationCreate = "elicitation/create"
 // question, and a client that only advertises `form` would reject it.
 const ElicitationModeForm = "form"
 
-// Elicitation action vocabulary (schema: CreateElicitationResponse).
-// "accept" carries content matching the requested schema; "decline" is a
-// deliberate refusal; "cancel" is the user backing out. seek maps decline
-// and cancel identically (Cancelled), because the askuser.Answer shape has
-// one "no answer" bit — but the distinction is kept on the wire so a
-// client's own UX can differ.
+// Elicitation action vocabulary. seek maps decline and cancel identically
+// (Cancelled).
 const (
 	ElicitationAccept  = "accept"
 	ElicitationDecline = "decline"
@@ -42,15 +24,7 @@ const (
 )
 
 // ClientCapabilities is the subset of the client's initialize params seek
-// reads. Decoding is lenient (unknown fields are ignored by
-// encoding/json), so a client with more capabilities than this struct
-// describes loses nothing.
-//
-// The struct is deliberately small: seek gates on `elicitation.form`
-// (the ask_user lane), `terminal` (the terminal channel — see
-// SupportsTerminal in terminal.go) and `session.compaction` (the
-// experimental compaction_update channel — see compaction.go). fs is
-// carried for trace readability only; nothing reads it.
+// reads.
 type ClientCapabilities struct {
 	Elicitation *ElicitationCapabilities `json:"elicitation,omitempty"`
 	// Terminal is the client's terminal-channel advertisement (schema:
@@ -66,15 +40,11 @@ type ClientCapabilities struct {
 	Meta map[string]json.RawMessage `json:"_meta,omitempty"`
 }
 
-// ClientSessionCapabilities mirrors ClientSessionCapabilities. The members
-// are OBJECTS where presence ({} on the wire) means supported; a JSON null
-// or an omitted member decodes to a nil pointer — both spell "not
-// advertised" in the schema.
+// ClientSessionCapabilities members are objects where presence ({}) means
+// supported; null or omitted means not advertised.
 type ClientSessionCapabilities struct {
-	// Compaction gates the experimental compaction_update /
-	// compaction_summary_chunk session updates (compaction.go). Raw JSON
-	// object so only presence is read; the schema's CompactionCapabilities
-	// is an open record (`z.record(z.string(), z.unknown())`).
+	// Compaction gates the experimental compaction updates; only the object's
+	// presence is read.
 	Compaction json.RawMessage `json:"compaction,omitempty"`
 }
 
@@ -97,14 +67,8 @@ type ElicitationFormCapabilities struct{}
 type ElicitationURLCapabilities struct{}
 
 // SupportsElicitationForm reports whether the client advertised form-based
-// elicitation. This is the gate for the whole ask_user lane on ACP —
-// advertising the capability is the client's promise that it will render
-// the form and answer, and a request sent to a client that did not would
-// be answered -32601 (method not found) or hang.
-//
-// Mirrors the zcode bridge's own check
-// (`this.clientCapabilities.elicitation?.form != null`), which is the
-// reference implementation for this protocol in the same fleet.
+// elicitation; a request to a client that did not would fail with -32601 or
+// hang.
 func (c ClientCapabilities) SupportsElicitationForm() bool {
 	return c.Elicitation != nil && c.Elicitation.Form != nil
 }
@@ -128,38 +92,29 @@ type CreateElicitationParams struct {
 	RequestedSchema ElicitationSchema `json:"requestedSchema"`
 }
 
-// ElicitationSchema is the form description (schema: ElicitationSchema) —
-// a JSON Schema object whose properties must be primitive types. seek only
-// ever emits `string` (single-select via oneOf, free text) and `array`
-// (multi-select), which is the subset the schema calls out for
-// multiple-choice questions.
+// ElicitationSchema is the form description: a JSON Schema object whose
+// properties must be primitive types.
 type ElicitationSchema struct {
 	// Type is the schema discriminator; always "object".
 	Type string `json:"type"`
 	// Title is an optional form title.
-	Title string `json:"title,omitempty"`
-	// Properties is the field set, keyed by field name.
+	Title      string                               `json:"title,omitempty"`
 	Properties map[string]ElicitationPropertySchema `json:"properties,omitempty"`
-	// Required names the fields the client must fill. seek leaves it empty
-	// on purpose: the free-text "other" field is an ALTERNATIVE to the
-	// enumerated one, so requiring the enum would make "type your own"
-	// unanswerable.
+	// Required is left empty on purpose: the free-text "other" field is an
+	// alternative to the enum, so requiring the enum would make typing your
+	// own unanswerable.
 	Required []string `json:"required,omitempty"`
 }
 
-// ElicitationPropertySchema is one form field. One Go struct covers the
-// schema's variants (string / number / integer / boolean / array) rather
-// than a union type: seek emits two of them, and the unused fields fall
-// out via omitempty.
+// ElicitationPropertySchema is one form field.
 type ElicitationPropertySchema struct {
 	// Type is the JSON Schema type: "string" or "array" here.
 	Type string `json:"type"`
 	// Title is the field label.
 	Title string `json:"title,omitempty"`
 	// Description is secondary text under the label.
-	Description string `json:"description,omitempty"`
-	// Enum lists allowed values for an untitled single-select.
-	Enum []string `json:"enum,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Enum        []string `json:"enum,omitempty"`
 	// OneOf lists TITLED single-select options (schema: EnumOption). seek
 	// prefers this over Enum for single-select because it carries the
 	// human label and the muted description.
@@ -179,35 +134,9 @@ type EnumOption struct {
 	Description string `json:"description,omitempty"`
 }
 
-// ElicitationItems describes the elements of an array field (multi-select).
-//
-// The schema's MultiSelectItems is a UNION of tagged shapes, and a client
-// validates `items` against exactly one of them:
-//
-//   - UntitledMultiSelectItems = {type:"string", enum:[ids]} — ids only, so
-//     every row renders as a bare id;
-//   - TitledMultiSelectItems   = {anyOf:[EnumOption…]} — a const + title per
-//     row, and NO `type` field at all (only the untitled branch owns it);
-//   - the forward-compatibility catch-all {type:string; [k]:unknown} — the
-//     tag "string" is reserved for the untitled branch, so any OTHER type
-//     string parks the payload here, unvalidated.
-//
-// seek emits the TITLED branch (card c_w5afz4) so the human reads the option
-// labels instead of raw ids. Both fields therefore carry omitempty:
-// TitledMultiSelectItems has no `type` member, so a zero-value `Type` would
-// put `"type":""` on the wire.
-//
-// Emitting that empty tag is NOT harmless, and it is NOT rejected: `""` is a
-// type value that is not "string", so SDK 1.9.0 / 1.4.0 route the payload to
-// MultiSelectItems' THIRD union branch — the forward-compatibility catch-all
-// `{type: string; [k]: unknown}` — where the titled branch is never consulted
-// and `anyOf` survives only as unvalidated catch-all payload (proved by them
-// accepting `{anyOf:"garbage", type:""}`). A client that dispatches on the
-// parsed variant tag therefore treats the field as a custom/unknown variant;
-// one that reads raw JSON by field presence still finds `anyOf`. SDK 0.22.1
-// has no catch-all: it strips the tag and lands in titled. Same bytes, a
-// meaning that depends on the client — never serialize a branch's member you
-// did not mean to send.
+// ElicitationItems describes a multi-select's elements. The titled (anyOf)
+// branch must have no `type` key: `"type":""` routes it to the schema's
+// unvalidated catch-all branch on some SDK versions, hence omitempty.
 type ElicitationItems struct {
 	Type  string       `json:"type,omitempty"`
 	Enum  []string     `json:"enum,omitempty"`
@@ -215,10 +144,6 @@ type ElicitationItems struct {
 }
 
 // ElicitationResponse is the decoded reply to one elicitation/create call.
-// Content is kept raw and read through the typed accessors: the schema
-// allows string / number / boolean / array-of-string values, and seek only
-// ever asks for two of those shapes, so decoding into `any` and classifying
-// on read keeps one parser instead of four.
 type ElicitationResponse struct {
 	// Action is "accept" / "decline" / "cancel" (or "" for an unknown
 	// spelling, which callers must treat as no answer).
@@ -245,10 +170,8 @@ func (r ElicitationResponse) String(key string) string {
 	return s
 }
 
-// Strings returns content[key] as a string slice, or nil when absent / not
-// an array. Elements that are not strings are dropped rather than failing
-// the whole answer — a partially-garbled multi-select still tells us what
-// the user picked.
+// Strings returns content[key] as a string slice, or nil when absent or not an
+// array; non-string elements are dropped.
 func (r ElicitationResponse) Strings(key string) []string {
 	raw, ok := r.Content[key]
 	if !ok {
@@ -261,11 +184,8 @@ func (r ElicitationResponse) Strings(key string) []string {
 	return out
 }
 
-// ParseElicitationResponse decodes one elicitation/create reply body (the
-// Call result). A malformed body or an unknown action decodes to an empty
-// Action, which every caller treats as "no answer" — the same
-// conservative posture as ParsePermissionOutcome ("anything unrecognised
-// is a refusal").
+// ParseElicitationResponse decodes an elicitation/create reply; a malformed
+// body or unknown action gives an empty Action, meaning no answer.
 func ParseElicitationResponse(raw []byte) ElicitationResponse {
 	var body struct {
 		Action  string                     `json:"action"`

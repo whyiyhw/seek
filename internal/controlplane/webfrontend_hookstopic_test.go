@@ -1,17 +1,5 @@
 package controlplane
 
-// W5 c_xz2bey hooks-topic tests (card acceptance ①/②'s server half):
-// push e2e over a hand-seeded audit log (verbatim lines, no history
-// replay, corrupt lines swallowed), the EMPTY stream (no audit file at
-// all — connection stays up and silent, later creation pushes), the
-// unbound-conv leg (hooks is global — no /bind prerequisite, unlike
-// subagents), conv/topic coexistence, shared global follow refcount +
-// the disconnect leaktest (same caliber as TestWeb_TopicFollowDisconnectLeak),
-// and heartbeat/retry head integrity — the tailscale --tcp SSE posture
-// (PRD §12 open question) must not regress: the frame preamble a proxy
-// or forwarded connection relies on stays `retry: 3000` + per-event
-// flush, and the topic stream never disturbs the 15s `: ping` beat.
-
 import (
 	"bufio"
 	"context"
@@ -87,11 +75,6 @@ func wantHooksFrame(t *testing.T, tap <-chan sseMsg, hook string) string {
 	}
 }
 
-// TestWeb_TopicHooksPush is the push e2e: history in the log at
-// subscribe time never replays (snapshot comes from hooks/audit/tail);
-// appended entries push as `event: hooks` frames carrying the audit
-// line VERBATIM; a corrupt appended line is swallowed by the follower.
-// Unbound conv is fine — the audit log is global, no /bind needed.
 func TestWeb_TopicHooksPush(t *testing.T) {
 	fe, _, tok := newTestWeb(t)
 	fastHooksPoll(t)
@@ -122,11 +105,6 @@ func TestWeb_TopicHooksPush(t *testing.T) {
 	}
 }
 
-// TestWeb_TopicHooksEmptyStream is acceptance ①'s empty-stream case:
-// no audit file at all — subscribe succeeds, the stream carries
-// nothing (the 15s heartbeat would be the only traffic; this window
-// sits far inside it), and the log's later CREATION (empty file, then
-// appended lines) pushes — anchor 0 on a missing file.
 func TestWeb_TopicHooksEmptyStream(t *testing.T) {
 	fe, _, tok := newTestWeb(t)
 	fastHooksPoll(t)
@@ -146,12 +124,6 @@ func TestWeb_TopicHooksEmptyStream(t *testing.T) {
 	}
 }
 
-// TestWeb_TopicHooksHeadIntegrity pins acceptance ④'s non-regression
-// half the server owns: the topic stream opens with the exact SSE
-// preamble every existing consumer (and the tailscale --tcp forward)
-// sees — `retry: 3000` first, then per-event writes — and headers
-// carry the no-buffering posture. The heartbeat itself stays 15s (too
-// slow to wait for here; its code path is shared and untouched).
 func TestWeb_TopicHooksHeadIntegrity(t *testing.T) {
 	fe, _, tok := newTestWeb(t)
 	fastHooksPoll(t)
@@ -220,11 +192,6 @@ func TestWeb_TopicHooksCoexistence(t *testing.T) {
 	wantFramesQuiet(t, tap, 150*time.Millisecond)
 }
 
-// TestWeb_TopicHooksSharedRefcountAndLeak is acceptance ②'s server
-// half + the inspect-rpc #6 leaktest caliber: two tabs share ONE
-// global follow; the follow outlives the first disconnect and leaves
-// with the last; every handler and follower goroutine exits after the
-// hang-up (nothing stranded, < 100ms class — polled at 5ms).
 func TestWeb_TopicHooksSharedRefcountAndLeak(t *testing.T) {
 	fe, _, tok := newTestWeb(t)
 	fastHooksPoll(t)
@@ -247,7 +214,6 @@ func TestWeb_TopicHooksSharedRefcountAndLeak(t *testing.T) {
 	wantHooksFrame(t, tap1, "lint")
 	wantHooksFrame(t, tap2, "lint")
 
-	// First disconnect: follow survives with its second subscriber.
 	resp1.Body.Close()
 	if _, ok := topicSubs(fe, audit); !ok {
 		t.Fatal("follow must survive its first disconnect")
@@ -271,10 +237,6 @@ func TestWeb_TopicHooksSharedRefcountAndLeak(t *testing.T) {
 	wantHooksFrame(t, tap3, "lint")
 }
 
-// waitHooksHubEmpty blocks until the audit follow is gone and no
-// handler/hooksFollowLoop goroutine remains — the leaktest caliber of
-// TestWeb_TopicFollowDisconnectLeak ("followLoop" also matches
-// "hooksFollowLoop", so the shared stack scan covers both loops).
 func waitHooksHubEmpty(t *testing.T, f *WebFrontend, audit string) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)

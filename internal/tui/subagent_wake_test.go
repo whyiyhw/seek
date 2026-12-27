@@ -11,11 +11,6 @@ import (
 	"github.com/whyiyhw/seek/internal/subagent"
 )
 
-// Background-completion wake tests (feature-orchestration PRD §4.1
-// D2): the wake signal fires subagentWakeMsg, the handler re-arms,
-// and the UI hint PEEKS the inbox instead of draining it (delivery
-// belongs to the Notifier PrePrompt hook).
-
 // newWakeModel builds a Model with a real Manager (SessionCtx
 // wired, instant runner) and its wake channel attached.
 func newWakeModel(t *testing.T) (*Model, *subagent.Manager) {
@@ -85,10 +80,6 @@ func TestSubagentWake_CmdReceivesSignal(t *testing.T) {
 	}
 }
 
-// TestSubagentWake_UpdateHandlesAndRearms: Update routes
-// subagentWakeMsg to handleSubagentWake — hint Cmd + re-arm Cmd
-// while the notice stays in the inbox for the Notifier (peek, not
-// drain).
 func TestSubagentWake_UpdateHandlesAndRearms(t *testing.T) {
 	m, mgr := newWakeModel(t)
 

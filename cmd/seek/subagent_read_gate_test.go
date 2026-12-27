@@ -1,9 +1,7 @@
 package main
 
-// A sub-agent's grep and list_dir must run on the CHILD policy. Projecting
-// the parent's instances instead (what the runner's default branch does)
-// would search the main tree from inside a worktree, and judge "outside"
-// against the wrong directory.
+// A sub-agent's grep and list_dir must run on the child policy, or they search
+// the main tree from inside a worktree.
 
 import (
 	"context"

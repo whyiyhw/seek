@@ -24,10 +24,9 @@ func denialText(t *testing.T) string {
 	}
 }
 
-// TestDiagnoseSandbox_NoConfinementNeverBlames is the load-bearing gate.
-// "Permission denied" is one of the most common strings in ordinary
-// tooling output; blaming a sandbox that was never applied would be a
-// confidently wrong hint, which is worse than no hint.
+// "Permission denied" is one of the most common strings in ordinary tooling
+// output; blaming a sandbox that was never applied would be a confidently
+// wrong hint, which is worse than no hint.
 func TestDiagnoseSandbox_NoConfinementNeverBlames(t *testing.T) {
 	diag, hint := diagnoseSandbox(nil, 1, "cp: /etc/hosts: Permission denied\nOperation not permitted\n")
 	if diag != sandboxDiagNone || hint != "" {
@@ -69,11 +68,6 @@ func TestDiagnoseSandbox_UnrelatedFailureIsNotDiagnosed(t *testing.T) {
 	}
 }
 
-// TestDiagnoseSandbox_RunnerFailureBeatsDenial: the Linux trampoline
-// fails closed with exit 127 and a "seek sandbox:" marker, and its
-// stderr can also contain an errno phrase. Reporting that as a denial
-// would tell the model the command ran and was refused, when in fact it
-// never ran at all.
 func TestDiagnoseSandbox_RunnerFailureBeatsDenial(t *testing.T) {
 	opt := &sandbox.Options{WritableDirs: []string{"/w"}}
 	out := "seek sandbox: landlock: operation not permitted\n"
@@ -86,10 +80,6 @@ func TestDiagnoseSandbox_RunnerFailureBeatsDenial(t *testing.T) {
 	}
 }
 
-// TestDiagnoseSandbox_ExitCodeAloneIsNotRunnerFailure: 127 is also the
-// shell's "command not found". Without the marker requirement, every
-// typo'd command under a sandbox would be reported as seek's jail
-// breaking.
 func TestDiagnoseSandbox_ExitCodeAloneIsNotRunnerFailure(t *testing.T) {
 	opt := &sandbox.Options{WritableDirs: []string{"/w"}}
 	out := "sh: nosuchcmd: command not found\n"
@@ -132,18 +122,6 @@ func TestDiagnoseSandbox_CaseInsensitive(t *testing.T) {
 	}
 }
 
-// TestDiagnoseSandbox_BenignNoticeIsNotRunnerFailure is the guard for the
-// exact defect dsh shipped and wrote up in postmortem 0004: their
-// launcher printed `landlock-run: partial enforcement (older Landlock
-// ABI)` on a successful path, their classifier substring-matched
-// `landlock-run: ` over the whole output plus "any nonzero exit", and
-// ripgrep's exit 1 — which means "no matches found", a SUCCESS — was
-// reported as sandbox infrastructure failure.
-//
-// This test pins the shape that prevents it: per-line matching with
-// exact informational exclusions. It fails the moment someone adds a
-// benign `seek sandbox:` line without registering it in
-// benignSandboxNotices.
 func TestDiagnoseSandbox_BenignNoticeIsNotRunnerFailure(t *testing.T) {
 	const notice = "seek sandbox: partial enforcement (older landlock abi)"
 	// Temporarily register the notice the way a future change would.
@@ -195,10 +173,6 @@ func TestBenignNotices_AreExactNotPrefixes(t *testing.T) {
 	}
 }
 
-// TestBenignSandboxNotices_MatchesReality documents the current contract:
-// every `seek sandbox:` line the trampoline prints today is fatal, so the
-// exclusion list is legitimately empty. If that stops being true and the
-// list is not updated, the tests above are the ones that fire.
 func TestBenignSandboxNotices_MatchesReality(t *testing.T) {
 	if len(benignSandboxNotices) != 0 {
 		t.Skip("exclusions registered; the contract note below no longer applies verbatim")

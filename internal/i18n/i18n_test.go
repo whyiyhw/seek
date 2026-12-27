@@ -47,7 +47,6 @@ func TestResolvePrecedence(t *testing.T) {
 		t.Errorf("Resolve with LANG=zh_CN.UTF-8 = %q, want zh", got)
 	}
 
-	// LC_ALL beats LANG.
 	t.Setenv("LC_ALL", "en_US")
 	if got := Resolve(""); got != LangEn {
 		t.Errorf("Resolve with LC_ALL=en_US LANG=zh_CN = %q, want en", got)
@@ -64,7 +63,6 @@ func TestResolvePrecedence(t *testing.T) {
 		t.Errorf("Resolve(config=zh) over en locale = %q, want zh", got)
 	}
 
-	// SEEK_LANG beats config.
 	t.Setenv("SEEK_LANG", "zh")
 	if got := Resolve("en"); got != LangZh {
 		t.Errorf("Resolve with SEEK_LANG=zh config=en = %q, want zh", got)
@@ -146,11 +144,6 @@ func TestTArgs(t *testing.T) {
 	}
 }
 
-// TestCatalogueParity is the drift guard: every catalogue carries
-// exactly the English key set — no missing translations, no orphaned
-// ones — and every value is non-empty. A key that exists only in zh
-// would be unreachable dead text; one missing from zh silently renders
-// English, which is exactly the drift this test makes loud.
 func TestCatalogueParity(t *testing.T) {
 	for name, msgs := range map[string]map[string]string{"zh": messagesZh} {
 		for k, v := range msgs {
@@ -171,10 +164,6 @@ func TestCatalogueParity(t *testing.T) {
 	}
 }
 
-// TestCataloguePlaceholderParity keeps format verbs in step across
-// catalogues: a translation that drops or adds a %s/%d breaks only at
-// runtime, deep inside some /lang path. Compare the per-key verb
-// multisets instead.
 func TestCataloguePlaceholderParity(t *testing.T) {
 	verbs := func(s string) string {
 		var out []string
@@ -243,10 +232,6 @@ func TestConcurrentSwapAndRead(t *testing.T) {
 	wg.Wait()
 }
 
-// TestTranslationSmoke renders every catalogued key through both
-// bundles with synthetic args where the template has verbs, so a bad
-// format string (e.g. a translator writing %d where English has %s)
-// fails here rather than at some UI call site.
 func TestTranslationSmoke(t *testing.T) {
 	for _, b := range []*Bundle{New("en"), New("zh")} {
 		for k, template := range messagesEn {

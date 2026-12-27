@@ -77,7 +77,6 @@ func TestAgentWorker_SurfacesErrorEvent(t *testing.T) {
 func TestAgentWorker_CanceledCtx(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	// No ErrorEvent in the stream — cancellation is inferred from ctx.
 	a := &fakePromptAgent{}
 	if _, err := NewAgentWorker(a).RunTurn(ctx, "x"); err == nil {
 		t.Fatal("a canceled ctx with no ErrorEvent should still surface an error")

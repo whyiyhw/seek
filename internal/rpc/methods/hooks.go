@@ -1,25 +1,7 @@
 package methods
 
-// The hooks method set (W4.6): hooks/list + hooks/audit/tail, the
-// inspect-rpc §3.1 sketch's last M12.0 rows absorbed by feature-web-
-// frontend §3.3. Everything reads what the disk already holds — the
-// merged hooks.toml view and the append-only audit JSONL — which is
-// why, unlike the CLI's `seek hooks list`, this family runs NO trust
-// gate and NO bash -n static check: the Gate belongs to the seek
-// subprocess that would execute the hooks, and a read-only plane must
-// not prompt or spawn shells. A syntax-skipped hook therefore lists
-// as configured here and shows up in the audit tail as a static-skip
-// entry with its reason — the two views compose instead of duplicating
-// the check.
-//
-// hooks/audit/tail is one-shot only: follow=true answers -32602
-// pointing at the delivered follow surface — the web /events SSE
-// `hooks` topic (W5 c_xz2bey; inspect-rpc §6 #6/#7 thereby closed).
-// Rejecting beats silently ignoring — a follow client would sit
-// waiting for events a snapshot reply never brings. POST /rpc stays
-// one-shot by design; the follow lives on the GET /events?topic=hooks
-// stream, whose frames carry the audit line verbatim (same rows this
-// method returns).
+// The hooks family only reads disk: it runs no trust gate and no bash -n
+// check, because a read-only plane must not prompt or spawn shells.
 
 import (
 	"context"
@@ -35,12 +17,10 @@ import (
 	"github.com/whyiyhw/seek/internal/session"
 )
 
-// Hooks is the hooks/list + hooks/audit/tail family. Only the audit
-// project filter needs the sessions store (session_id → header CWD →
-// project bucket); it resolves lazily on first use with the same
-// stickiness rationale as Sessions — wiring stays side-effect-free,
-// and a plane that never filters by project never creates a sessions
-// dir.
+// Only the audit project filter needs the sessions store (session_id → header
+// CWD → project bucket); it resolves lazily on first use with the same
+// stickiness rationale as Sessions — wiring stays side-effect-free, and a
+// plane that never filters by project never creates a sessions dir.
 type Hooks struct {
 	resolve func() (*session.Store, error)
 
@@ -73,16 +53,8 @@ func (h *Hooks) RegisterAll(r *rpc.Registry) {
 	r.Register("hooks/audit/tail", h.auditTail)
 }
 
-// hooks/list — the merged configured view (project file first, user
-// file second, dispatch order preserved; event-group order across
-// groups, same as `seek hooks list`). Field names follow the §3.1
-// sketch (name/event/command/source); tool and timeout_ms ride along
-// additively — result-field additions are contract-OK.
-//
-// project_id 缺省: the newest-manifest proxy like memory/list — but a
-// machine with no projects on disk still gets the USER plane listed
-// rather than -32003. Hooks exist at two levels and the user file
-// stands on its own; an explicit unknown project_id keeps §3.5 codes.
+// With no projects on disk the user-level hooks are still listed rather than
+// -32003; an explicit unknown project_id keeps its error.
 
 type hooksListParams struct {
 	ProjectID string `json:"project_id,omitempty"`
@@ -154,21 +126,14 @@ func (h *Hooks) list(ctx context.Context, params json.RawMessage) (any, error) {
 	return hooksListResult{Hooks: out}, nil
 }
 
-// hooks/audit/tail — the read-only slice of the global audit JSONL
-// (~/.seek/hooks-audit.jsonl, one AuditEntry per line, wire format
-// verbatim per v3 §3.6). Params beyond the sketch's from_ts /
-// project_id / follow: limit is an addition (optional params are
-// contract-OK) because a one-shot browse must not return an unbounded
-// file — the family's own messages-limit discipline. Entries come
-// back oldest→newest of the returned (tail) window.
+// Entries come back oldest→newest of the returned (tail) window.
 //
-// from_ts is an absolute RFC3339 cutoff (entries at or after it
-// stay); entries whose own ts fails to parse are KEPT — same
-// fail-open rule as `seek hooks audit --since`, so a hand-edited line
-// never hides its neighbours. project_id attributes each entry via
-// its session's header CWD (the same bucketing as project/list, fork
-// sessions included — a /branch run's hook executions did happen in
-// that project); entries whose session is gone or unattributable do
+// from_ts is an absolute RFC3339 cutoff (entries at or after it stay); entries
+// whose own ts fails to parse are KEPT — same fail-open rule as `seek hooks
+// audit --since`, so a hand-edited line never hides its neighbours. project_id
+// attributes each entry via its session's header CWD (the same bucketing as
+// project/list, fork sessions included — a /branch run's hook executions did
+// happen in that project); entries whose session is gone or unattributable do
 // not match, they don't fail the call.
 
 const (
@@ -263,12 +228,10 @@ func (h *Hooks) filterByProject(entries []hooksconfig.AuditEntry, projectID stri
 	return keep, nil
 }
 
-// sessionInProject reports whether session sid ran inside projectID.
-// Any failure — empty id, traversal-shaped id (the store's own path
-// rule rejects it before touching the filesystem), missing or
-// unreadable header — reads as unattributable, never as an error: a
-// browse view must not die because one audit line names a session
-// whose transcript is gone.
+// Any failure — empty id, traversal-shaped id (the store's own path rule
+// rejects it before touching the filesystem), missing or unreadable header —
+// reads as unattributable, never as an error: a browse view must not die
+// because one audit line names a session whose transcript is gone.
 func sessionInProject(store *session.Store, sid, projectID string) bool {
 	if sid == "" {
 		return false

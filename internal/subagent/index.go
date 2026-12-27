@@ -15,13 +15,10 @@ import (
 	"github.com/whyiyhw/seek/internal/paths"
 )
 
-// event is the on-disk record of one lifecycle transition. See
-// docs/prd/archive/feature-subagent.md §3.4 for the per-event-kind schema.
+// event is the on-disk record of one lifecycle transition.
 //
-// The Kind field is exported as "event" in JSON so the on-disk
-// representation matches the PRD examples verbatim. New event kinds
-// added in future must keep the (Kind, SubSid, TS) triple required;
-// other fields are kind-specific and may be optional.
+// New event kinds added in future must keep the (Kind, SubSid, TS) triple
+// required; other fields are kind-specific and may be optional.
 type event struct {
 	Kind         string    `json:"event"`
 	SubSid       string    `json:"sub_sid"`
@@ -48,27 +45,18 @@ type event struct {
 	Cause string `json:"cause,omitempty"`
 }
 
-// indexLock serialises concurrent append callers to a single index
-// file. Concurrent Spawn calls on a Manager (LLM emitting parallel
-// `agent` tool calls in one turn) write to the same subagents.jsonl;
-// without a mutex, two appends could interleave and corrupt a line.
+// indexLock serialises concurrent append callers to a single index file.
+// Concurrent Spawn calls on a Manager (LLM emitting parallel `agent` tool
+// calls in one turn) write to the same subagents.jsonl; without a mutex, two
+// appends could interleave and corrupt a line.
 //
-// One lock per process is enough because the file is project-scoped
-// and a single seek process owns one project at a time. Cross-process
-// races (two seek instances on the same project) fall back to OS
-// O_APPEND atomicity for single-write() syscalls (we batch the JSON
-// line + newline into one Write so this holds; see appendEvent).
+// Cross-process races (two seek instances on the same project) fall back to OS
+// O_APPEND atomicity for single-write() syscalls (we batch the JSON line +
+// newline into one Write so this holds; see appendEvent).
 var indexLock sync.Mutex
 
-// appendEvent writes one event to path. Creates the file (and any
-// missing parent directories) lazily. Each line is a single
-// json.Marshal + "\n", written in one Write call so O_APPEND's
-// per-syscall atomicity prevents cross-process interleave.
-//
-// Lazy directory creation: callers Spawn before the first event
-// without ensuring ProjectDir exists; we MkdirAll here so the index
-// path "just works" for fresh projects. The created dirs match the
-// permission model of internal/paths helpers (0o755).
+// Each line is a single json.Marshal + "\n", written in one Write call so
+// O_APPEND's per-syscall atomicity prevents cross-process interleave.
 func appendEvent(path string, e event) error {
 	if e.Kind == "" || e.SubSid == "" {
 		return fmt.Errorf("subagent: appendEvent: kind and sub_sid required")
@@ -99,14 +87,11 @@ func appendEvent(path string, e event) error {
 	return nil
 }
 
-// readEvents returns every event line in path in file order. ENOENT
-// returns an empty slice + nil error (fresh project has no index).
-// Other I/O errors propagate.
+// ENOENT returns an empty slice + nil error (fresh project has no index).
 //
-// Malformed lines (not valid JSON) are SKIPPED with no error — this
-// matches plan-mode's reconstruct.go tolerance: a single bad event
-// shouldn't crash list / panel rendering. The skipped count isn't
-// surfaced; tests can wedge invariants via the folder if needed.
+// Malformed lines (not valid JSON) are SKIPPED with no error — this matches
+// plan-mode's reconstruct.go tolerance: a single bad event shouldn't crash
+// list / panel rendering.
 func readEvents(path string) ([]event, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -139,9 +124,8 @@ func readEvents(path string) ([]event, error) {
 	return out, nil
 }
 
-// foldEvents collapses the event stream into the current Subagent
-// state per sub_sid, per docs/prd/archive/feature-subagent.md §3.4 folding
-// rules:
+// foldEvents collapses the event stream into the current Subagent state per
+// sub_sid, per docs/prd/archive/feature-subagent.md §3.4 folding rules:
 //
 //   - The `started` event seeds immutable fields (ParentSid, Type,
 //     Description, WorktreePath, StartedAt, Background).
@@ -152,13 +136,8 @@ func readEvents(path string) ([]event, error) {
 //   - Events for unknown sub_sid (no preceding started) are skipped
 //     — the index is logically inconsistent there.
 //
-// The returned slice is sorted by StartedAt descending (newest
-// first), which is what `/agents` and `seek subagent list` want
-// for default presentation.
-//
-// The per-event rules live in applyEvent (shared with Follower.Poll,
-// the W3.2 incremental tail-follow) — whole-file fold and incremental
-// follow cannot drift apart if there is only one fold core.
+// The returned slice is sorted by StartedAt descending (newest first), which
+// is what `/agents` and `seek subagent list` want for default presentation.
 func foldEvents(events []event) []Subagent {
 	bySid := make(map[string]*Subagent, len(events))
 	order := make([]string, 0, len(events))
@@ -292,17 +271,12 @@ func ListProject(projectAbsPath string, f ListFilter) ([]Subagent, error) {
 	return out, nil
 }
 
-// OrphanRecover scans path for `started` events whose sub_sid has
-// no terminal event, and appends a `orphaned` event for each. This
-// is the seek-startup hook called on resume to clean up subagents
-// whose owning process crashed (see PRD §8 risk "resume 时 zombie 子").
+// OrphanRecover scans path for `started` events whose sub_sid has no terminal
+// event, and appends a `orphaned` event for each.
 //
-// Returns the list of sub_sids that were marked orphaned. Empty
-// list + nil error is the steady-state happy path.
-//
-// Safe to call repeatedly — once a sub_sid has an `orphaned` event,
-// the folder sees a terminal state and no further orphan event is
-// emitted for that sub_sid.
+// Safe to call repeatedly — once a sub_sid has an `orphaned` event, the folder
+// sees a terminal state and no further orphan event is emitted for that
+// sub_sid.
 func OrphanRecover(path string) ([]string, error) {
 	events, err := readEvents(path)
 	if err != nil {

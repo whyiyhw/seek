@@ -65,7 +65,6 @@ func TestBindingStore_RoundTrip(t *testing.T) {
 	if len(got) != len(put) {
 		t.Fatalf("reloaded %d bindings, want %d: %+v", len(got), len(put), got)
 	}
-	// List is sorted by ConvID.
 	wantOrder := []ConvID{"feishu:oc_a", "feishu:oc_b", "telegram:oc_a"}
 	for i, b := range got {
 		if b.ConvID != wantOrder[i] {
@@ -178,7 +177,6 @@ func TestBindingStore_Delete(t *testing.T) {
 	if _, err := s.Get(conv); !errors.Is(err, ErrBindingNotFound) {
 		t.Fatalf("Get after Delete: err = %v, want ErrBindingNotFound", err)
 	}
-	// Deleting an absent binding surfaces ErrBindingNotFound.
 	if err := s.Delete(conv); !errors.Is(err, ErrBindingNotFound) {
 		t.Fatalf("Delete absent: err = %v, want ErrBindingNotFound", err)
 	}
@@ -302,10 +300,6 @@ func TestBindingStore_DuplicateLastWins(t *testing.T) {
 	}
 }
 
-// TestBindingStore_ConcurrentPuts races Put/Delete/Get from many
-// goroutines. -race CI mode is the point; the assertion is that the
-// final file is valid JSON and consistent with a sequential replay of
-// the surviving bindings.
 func TestBindingStore_ConcurrentPuts(t *testing.T) {
 	s := OpenBindingStoreAt(filepath.Join(t.TempDir(), "bindings.json"))
 	const workers, perWorker = 8, 6

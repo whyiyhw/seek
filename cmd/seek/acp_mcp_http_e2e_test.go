@@ -1,16 +1,5 @@
 package main
 
-// Card c_fiy3hm end to end through the REAL binary: `seek acp` gets the
-// roster Paseo sends — an http McpServer with a bearer header — and the
-// model is offered mcp__paseo__echo; a tool call the fake model makes
-// round-trips to the fake MCP server and its answer reaches the next
-// model request. initialize must advertise mcpCapabilities.http (Paseo
-// strips its http server from the roster when http === false), and an
-// unreachable http server must not fail session/new.
-//
-// Sandbox-only: httptest backends + temp SEEK_HOME/HOME, no keys, no
-// network.
-
 import (
 	"encoding/json"
 	"fmt"
@@ -162,10 +151,6 @@ func TestACPMCPHTTPE2E_UnreachableServerStillOpensSession(t *testing.T) {
 	}
 }
 
-// Prefix cache: a session whose roster contributes nothing (here: one
-// unreachable http server) sends the model the SAME bytes as a session
-// that declared no roster at all — the transport adds no prompt, tool or
-// ordering bytes of its own.
 func TestACPMCPHTTPE2E_NoToolsMeansIdenticalRequestBytes(t *testing.T) {
 	workDir := t.TempDir()
 	dead := httptest.NewServer(http.NotFoundHandler())

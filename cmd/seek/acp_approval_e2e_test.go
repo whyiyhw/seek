@@ -1,30 +1,5 @@
 package main
 
-// ACP·P0-2 acceptance ① end to end through the REAL binary (backlog ①):
-// `seek acp` against the same fake OpenAI-compatible backend the print
-// lane's approval e2e uses (approval_e2e_test.go), with the lane pinned
-// via env (SEEK_ACP_PROVIDER=glm + GLM_BASE_URL — flags can't reach the
-// ACP lane). The test IS the ACP client: it drives
-// initialize/session/new/session/prompt, then answers the
-// session/request_permission frame seek sends mid-turn.
-//
-// Five lanes:
-//
-//	① allow_once → the gated bash RUNS (tool_call_update carries the
-//	   echoed marker) and the turn ends end_turn.
-//	② reject_once → the tool result is the ErrDenied text; the run
-//	   still completes cleanly (a denial never kills the turn).
-//	③ timeout (SEEK_ACP_PERMISSION_TIMEOUT=1, no answer) → default
-//	   DENY after the deadline; the run completes.
-//	④ SEEK_ACP_YOLO=1 → no permission frame is ever sent (the
-//	   short-circuit's priority); bash just runs. P0-2 ③.
-//	⑤ reject_always (card c_4v62el) → the next bash in the same turn AND
-//	   in the next turn is denied WITHOUT a second permission frame, its
-//	   tool result saying why; an out-of-cwd read is still asked.
-//
-// Sandbox-only: httptest backend + temp SEEK_HOME/HOME, no keys, no
-// network.
-
 import (
 	"bufio"
 	"encoding/json"
@@ -85,11 +60,9 @@ func startACPChild(t *testing.T, backendURL, workDir string, extraEnv ...string)
 		"OPENAI_API_KEY=",
 		"GEMINI_API_KEY=",
 		// The startup catalogue gate now keys off the CREDENTIAL, not the
-		// launch lane (c_nfeloo): an ambient OPENCODE_API_KEY in the
-		// developer's shell would otherwise make these children read the
-		// catalogue cache and refresh from opencode.ai. SEEK_HOME/HOME
-		// already isolate the stored browser login; this closes the env
-		// half of the same seam.
+		// launch lane: an ambient OPENCODE_API_KEY in the developer's shell
+		// would otherwise make these children read the catalogue cache and
+		// refresh from opencode.ai.
 		"OPENCODE_API_KEY=",
 		"SEEK_NO_WEBFETCH=1",
 		"SEEK_NO_WEBSEARCH=1",
@@ -141,7 +114,6 @@ func startACPChild(t *testing.T, backendURL, workDir string, extraEnv ...string)
 	return c
 }
 
-// rpc writes one JSON-RPC request line.
 func (c *acpChild) rpc(t *testing.T, id int, method string, params any) {
 	t.Helper()
 	pb, _ := json.Marshal(params)
@@ -208,7 +180,6 @@ func rawEq(raw json.RawMessage, want string) bool {
 	return json.Unmarshal(raw, &n) == nil && n.String() == want
 }
 
-// isPermissionRequest matches a session/request_permission frame.
 func isPermissionRequest(m map[string]json.RawMessage) bool {
 	return rawEq(m["method"], "session/request_permission")
 }
@@ -227,10 +198,6 @@ func (c *acpChild) answerPermission(t *testing.T, frame map[string]json.RawMessa
 	}
 }
 
-// runOneTurn sends the prompt that triggers the fake backend's single
-// bash call and returns after the turn's response frame arrives. The
-// caller handles the permission frame IN BETWEEN (prompt responses are
-// async: they land only when the turn ends).
 func (c *acpChild) runOneTurn(t *testing.T, sessionID string, handlePerm func(frame map[string]json.RawMessage)) {
 	t.Helper()
 	c.rpc(t, 3, "session/prompt", map[string]any{
@@ -261,8 +228,6 @@ func (c *acpChild) runOneTurn(t *testing.T, sessionID string, handlePerm func(fr
 	}
 }
 
-// awaitTurnEnd waits for the prompt response (id 3) and returns its
-// stopReason.
 func (c *acpChild) awaitTurnEnd(t *testing.T) string {
 	t.Helper()
 	m := c.waitWhere(t, "session/prompt response", 90*time.Second, func(m map[string]json.RawMessage) bool {
@@ -277,8 +242,6 @@ func (c *acpChild) awaitTurnEnd(t *testing.T) string {
 	return res.StopReason
 }
 
-// awaitToolOutcome waits for the bash tool_call_update whose rawOutput
-// contains marker, and returns it.
 func (c *acpChild) awaitToolOutcome(t *testing.T, marker string) {
 	t.Helper()
 	c.waitWhere(t, "tool_call_update containing "+marker, 60*time.Second, func(m map[string]json.RawMessage) bool {
@@ -425,15 +388,13 @@ func newRejectAlwaysBackend(t *testing.T, outsidePath string) *httptest.Server {
 	return srv
 }
 
-// driveRejectAlwaysTurn consumes frames until the prompt response with
-// respID has landed AND a tool_call_update carrying the session-deny text
-// has been seen. Order-agnostic on purpose: session/update frames ride the
-// agent's event channel (drained by Prompt's loop) while request_permission
-// is written straight from the tool goroutine, so a later tool's permission
-// frame can overtake an earlier tool's updates on the wire. Any permission
-// frame for bash (kind "execute") fails — the denied Kind must never be
-// re-asked; any other permission frame is answered reject_once and its
-// kind returned in asked.
+// Order-agnostic on purpose: session/update frames ride the agent's event
+// channel (drained by Prompt's loop) while request_permission is written
+// straight from the tool goroutine, so a later tool's permission frame can
+// overtake an earlier tool's updates on the wire. Any permission frame for
+// bash (kind "execute") fails — the denied Kind must never be re-asked; any
+// other permission frame is answered reject_once and its kind returned in
+// asked.
 func (c *acpChild) driveRejectAlwaysTurn(t *testing.T, respID, sessionDeny string) (asked []string, result json.RawMessage) {
 	t.Helper()
 	sawDeny, sawResp := false, false
@@ -477,7 +438,6 @@ func TestACPApprovalE2E_RejectAlwaysDeniesKindForSession(t *testing.T) {
 	sid := c.handshake(t, workDir)
 
 	const sessionDeny = "for the rest of this session"
-	// bash #1: the asked one — answered reject_always.
 	c.runOneTurn(t, sid, func(frame map[string]json.RawMessage) {
 		c.answerPermission(t, frame, "reject_always")
 	})

@@ -24,10 +24,6 @@ func newTestRegistry(names ...string) *Registry {
 	return r
 }
 
-// Whitelist keeps exactly the listed tools: Names() reflects the
-// filter, Lookup() of a dropped tool goes nil, and Wire() — the bytes
-// actually sent to the backend — carries only survivors (v8·T1
-// acceptance: the tools array is exactly the whitelist).
 func TestWhitelist_KeepsOnlyListed(t *testing.T) {
 	reg := newTestRegistry("read", "edit", "write", "bash", "grep", "monitor", "git")
 
@@ -76,10 +72,6 @@ func TestWhitelist_EmptyKeepIsNoop(t *testing.T) {
 	}
 }
 
-// Names absent from the registry are ignored by the filter itself —
-// loud validation is the caller's job (cmd/seek exits 2 first). This
-// keeps Whitelist safe for callers that derive the keep list from
-// config that may name tools a particular build doesn't register.
 func TestWhitelist_UnknownNamesIgnored(t *testing.T) {
 	reg := newTestRegistry("read", "edit", "bash")
 
@@ -105,11 +97,6 @@ func TestWhitelist_DuplicateKeepEntries(t *testing.T) {
 	}
 }
 
-// Clear is the `-tools=none` sentinel's registry half: zero tools, and
-// Wire() carries nothing (the request then has no `tools` field at all).
-// Kept distinct from Whitelist's empty-keep no-op on purpose — the two
-// contracts ("absent = full registry" vs "none = zero tools") must never
-// collapse into each other.
 func TestClear_EmptiesRegistryAndWire(t *testing.T) {
 	reg := newTestRegistry("read", "edit", "bash")
 

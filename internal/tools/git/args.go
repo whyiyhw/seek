@@ -8,10 +8,10 @@ import (
 	"strings"
 )
 
-// Argument rules. The subcommand whitelist alone does not make a call
-// read-only: options decide what `branch`, `tag`, `reflog` and `ls-remote` do,
-// and a few options make even `diff` or `blame` leave the project. This tool
-// runs unasked in every mode, so whatever gets through here is ungated.
+// The subcommand whitelist alone does not make a call read-only: options
+// decide what `branch`, `tag`, `reflog` and `ls-remote` do, and a few options
+// make even `diff` or `blame` leave the project. This tool runs unasked in
+// every mode, so whatever gets through here is ungated.
 //
 // git accepts any unambiguous abbreviation of a long option ("--forc"), so a
 // refusal must match abbreviations too, and an allowlist must demand the full
@@ -251,8 +251,6 @@ func comparesPlainFiles(arg string) bool {
 	return arg == devNull || len(arg) > 2 && strings.HasPrefix("--no-index", arg)
 }
 
-// outsideProject reports whether arg, read as a path, leads out of the working
-// directory.
 func outsideProject(arg string) bool {
 	cwd, err := os.Getwd()
 	return err != nil || leadsOutOf(cwd, cwd, arg)

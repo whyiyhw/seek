@@ -1,21 +1,5 @@
 package tui
 
-// Mid-turn injection, TUI half (pkg/agent/inject.go + the
-// midTurnInjector seam). What these pin:
-//
-//  1. Enter / Alt+Enter during a stream try the agent's boundary queue
-//     FIRST, and only fall back to queuedText / steerStream when the
-//     agent says no. The fallback must stay byte-identical to the
-//     pre-feature behaviour — that is the compatibility promise for
-//     every fake agent and every lane that hasn't opted in.
-//  2. A rejected injection (caps, no round in flight) does not lose the
-//     user's text: it lands in queuedText, exactly as before.
-//  3. Esc clears injectedPreview — "Esc stops everything" includes the
-//     UI echo of a queued injection.
-//  4. agent.InjectedMessage clears the preview and commits the block to
-//     scrollback, so the user can see where their text went in.
-//  5. renderQueueHint distinguishes injected from queued/steering.
-
 import (
 	"strings"
 	"testing"

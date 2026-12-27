@@ -1,10 +1,5 @@
-// Session titling — deriving a one-line label for a stored transcript
-// (headers carry no title field). Extracted from internal/rpc/methods
-// (2026-11-21, c_chzxgg) when ACP's session/list needed the same
-// derivation: the label is a fact about the transcript, so its single
-// source lives with the store that reads transcripts — two surfaces
-// (serve's /rpc session/list, ACP's session/list) must not grow two
-// title styles.
+// Session titling — deriving a one-line label for a stored transcript (headers
+// carry no title field).
 package session
 
 import (
@@ -31,17 +26,10 @@ const (
 	firstUserScanLines = 32
 )
 
-// ResolveTitle applies the title fallback chain shared by every list
-// surface (serve /rpc, ACP, `seek -list`):
+// ResolveTitle applies the title fallback chain shared by every list surface
+// (serve /rpc, ACP, `seek -list`):
 //
 //	human override (sessmeta rename) > generated header Title > derived first user line
-//
-// It is a pure function: callers supply the override they own (serve
-// reads sessmeta, the CLI reads it best-effort, a browse-only embedder
-// passes "") and this package — the single authority on first-user
-// derivation — decides the precedence. Empty override + empty header
-// title degrade to the exact derivation that existed before generated
-// titles, so every old fixture keeps its label byte-for-byte.
 func ResolveTitle(dir, id, headerTitle, override string) string {
 	if override != "" {
 		return override
@@ -100,8 +88,6 @@ func FirstUserTitle(dir, id string) string {
 	}
 }
 
-// oneLineTitle flattens content to its first line, trimmed and capped
-// at TitleMaxRunes with an ellipsis.
 func oneLineTitle(content string) string {
 	if i := strings.IndexByte(content, '\n'); i >= 0 {
 		content = content[:i]

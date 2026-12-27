@@ -1,7 +1,5 @@
-// Package keyscli implements the `seek keys` family of subcommands —
-// list / check / actions. Dispatched ahead of flag.Parse in
-// cmd/seek/main.go so flags like --json don't collide with seek's
-// top-level binary flags. PRD docs/prd/archive/feature-tui-ergonomics.md §5.1.
+// Package keyscli implements the `seek keys` subcommands, dispatched before
+// flag.Parse so flags don't collide with the top-level ones.
 package keyscli
 
 import (
@@ -37,17 +35,9 @@ Flags (where applicable):
 See PRD docs/prd/archive/feature-tui-ergonomics.md for the full spec.
 `
 
-// ErrUsage is returned by Run when the user invokes the command in a
-// way that the dispatcher should treat as a USAGE error (exit code 2
-// per POSIX convention + PRD §5.1) rather than a generic error
-// (exit 1). cmd/seek/main.go inspects the returned error to map back
-// to the right exit code; everything else is a plain Errorf.
+// ErrUsage maps to exit code 2.
 var ErrUsage = errors.New("usage")
 
-// Run dispatches `seek keys <sub> ...`. args is os.Args[2:] (the slice
-// AFTER the binary name and "keys"). Returns nil on success, ErrUsage
-// (or a wrapping error) for usage/validation issues, and a generic
-// error for system failures.
 func Run(args []string, out, errOut io.Writer) error {
 	if len(args) == 0 {
 		fmt.Fprint(errOut, helpText)

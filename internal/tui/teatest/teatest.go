@@ -1,12 +1,9 @@
 // Package teatest is a minimal local replacement for the upstream
-// github.com/charmbracelet/x/exp/teatest test harness, rebuilt against
-// Bubble Tea v2 (charm.land/bubbletea/v2).
+// github.com/charmbracelet/x/exp/teatest test harness, rebuilt against Bubble
+// Tea v2 (charm.land/bubbletea/v2).
 //
-// Upstream teatest still pins bubbletea v1 (as of 2026-08), so the two
-// cannot coexist in one module graph. This package implements the small
-// subset the seek TUI's render tests need (NewTestModel, Send, Output,
-// WaitFor, WaitFinished, FinalOutput) with the same semantics, using the
-// v2 Program API. Remove it when upstream teatest ships a v2.
+// Upstream teatest still pins bubbletea v1 (as of 2026-08), so the two cannot
+// coexist in one module graph. Remove it when upstream teatest ships a v2.
 package teatest
 
 import (
@@ -25,17 +22,14 @@ type TestModelOptions struct {
 	size tea.WindowSizeMsg
 }
 
-// TestOption is a functional option.
 type TestOption func(opts *TestModelOptions)
 
-// WithInitialTermSize sets the initial terminal size for the program.
 func WithInitialTermSize(x, y int) TestOption {
 	return func(opts *TestModelOptions) {
 		opts.size = tea.WindowSizeMsg{Width: x, Height: y}
 	}
 }
 
-// WaitingForContext is the context for a WaitFor.
 type WaitingForContext struct {
 	Duration      time.Duration
 	CheckInterval time.Duration
@@ -195,7 +189,6 @@ type FinalOpts struct {
 	onTimeout func(tb testing.TB)
 }
 
-// FinalOpt changes FinalOpts.
 type FinalOpt func(opts *FinalOpts)
 
 // WithFinalTimeout allows to set a timeout for how long FinalModel and
@@ -242,7 +235,6 @@ func (tm *TestModel) FinalOutput(tb testing.TB, opts ...FinalOpt) io.Reader {
 	return tm.Output()
 }
 
-// Output returns the program's current output io.Reader.
 func (tm *TestModel) Output() io.Reader {
 	return tm.out
 }

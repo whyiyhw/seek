@@ -1,33 +1,5 @@
 package controlplane
 
-// 对话区三处语义缺口（卡 c_tbg7zi，2026-12-18 拍板）。
-//
-// 背景（page-review 证据 06/20 亮暗桌面 + dom-chat-rich.html L1099）：对话区三处
-// 对不上 references/accessibility-baseline.md：
-//
-//	① 工具调用折叠钮没有状态：dom 里 <button class="tcall"> 负责切换 .tdetail，
-//	  但钮上没有 aria-expanded / aria-controls——4.1.2 Name/Role/Value（A）要求
-//	  状态可编程判定，「参数/结果」块开着还是收着读屏不知道。
-//	② 整轮「复制全文」键盘够不到：.turn-meta 默认 display:none，只有 .msg:hover /
-//	  :focus-within 才显示；纯文本消息（如 data-mi="6"，里面只有 <p> 和这个钮）
-//	  没有任何可聚焦后代，键盘永远唤不出它——2.1.1 Keyboard（A）。
-//	  注意 visibility:hidden 同样把元素移出 Tab 序，修法只认 display 之外的隐藏
-//	  （opacity / 低强调常显）。
-//	③ 消息区无播报语义：#hist 只是 div，新消息不会被动播报——工艺约定项
-//	  （非 AA 硬性），建议 role="log" aria-live="polite"。
-//
-// 顺手核对（卡面明说要一并看）：
-//
-//	④ ≤480px 的 #hk-pause 把文字 span 设成 display:none（只剩 ‖ 图标），名字只能
-//	  来自 aria-label——静态标记要有，且暂停/恢复两态的 JS 写点都得跟着改。
-//	⑤ .md-tbl 横滚区可聚焦、能键盘滚动：div 的 overflow-x 没有键盘入口，右缘被
-//	  渐隐的那几列只有溢出的表该进 Tab 序（不进溢出的表不白占 Tab 站），且焦点要
-//	看得见（2.4.13）。
-//
-// 断言分两半：静态侧（本文件，源码字面量 + 单写点不变量）与真实可访问树 / Tab
-// 序（scripts/web-tree-headless.mjs 的无头断言）。无头那半要真浏览器，静态这半
-// 只能证明接线在、写点唯一，抓不住「真按 Tab 到不到」。
-
 import (
 	"fmt"
 	"strings"
@@ -159,15 +131,13 @@ func TestWeb_PageChatSemantics(t *testing.T) {
 	}
 }
 
-// TestWeb_ChatSemanticsGuardDetects: constructed regressions, one per failure
-// shape the guard exists for. Every case transforms the real page (no fixture
-// files — the guard can never rot behind a stale sample) and must both
-// actually change it and go red naming the lost piece.
+// Every case transforms the real page (no fixture files — the guard can never
+// rot behind a stale sample) and must both actually change it and go red
+// naming the lost piece.
 func TestWeb_ChatSemanticsGuardDetects(t *testing.T) {
 	t.Parallel()
 	page := string(webPage)
 	for _, tc := range []struct{ name, from, to, want string }{
-		// ---- ① tcall / tdetail ----
 		{
 			name: "aria-controls 被摘",
 			from: "  row.setAttribute('aria-controls', detail.id);\n", to: "",
@@ -196,7 +166,6 @@ func TestWeb_ChatSemanticsGuardDetects(t *testing.T) {
 			to:   "    if (detail.hidden) { buildTreeDetail(detail, id, args); detail.hidden = false; }\n    else detail.hidden = true;",
 			want: "绕过 setExpanded 的第二个写点",
 		},
-		// ---- ② turn-meta ----
 		{
 			name: "退回 display:none 隐藏",
 			from: "  .turn-meta { display: flex; opacity: 0; pointer-events: none;",
@@ -233,7 +202,6 @@ func TestWeb_ChatSemanticsGuardDetects(t *testing.T) {
 			to:   `<div id="hist" role="log" hidden>`,
 			want: "role=\"log\"",
 		},
-		// ---- ④ #hk-pause ----
 		{
 			name: "静态标记的 aria-label 被摘",
 			from: `aria-label="暂停实时追加" aria-pressed="false"`,

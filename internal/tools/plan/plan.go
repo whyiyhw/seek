@@ -1,30 +1,18 @@
-// Package plan implements the `plan` tool: a structured task list that
-// tracks execution progress against a plan the user has approved via
-// `propose`. The tool exposes start / complete / skip actions on
-// 1-based step indices; mutations are reflected to the TUI through a
-// Sink (typically wired to agent.EmitEvent in cmd/seek).
+// Package plan implements the `plan` tool: a structured task list that tracks
+// execution progress against a plan the user has approved via `propose`.
 //
-// State model. The tool holds an authoritative in-memory list of steps
-// (each {Text, Status}) plus a currentIdx pointing at the
-// in_progress step (-1 = none). Seed replaces the list wholesale —
-// called by the propose Sink on user approval. Each Execute mutates
-// one slot and emits a snapshot through the Sink. The Sink call
-// happens AFTER the mutex is released to avoid re-entrancy deadlocks
-// if a future Sink implementation calls back into Snapshot.
+// The Sink call happens AFTER the mutex is released to avoid re-entrancy
+// deadlocks if a future Sink implementation calls back into Snapshot.
 //
-// Concurrency. Execute is called from the agent's single Prompt
-// goroutine, but Snapshot is read by TUI tests on a separate goroutine
-// and the resume path (Phase B) seeds from a non-agent goroutine.
-// Hence the mutex.
+// Execute is called from the agent's single Prompt goroutine, but Snapshot is
+// read by TUI tests on a separate goroutine and the resume path (Phase B)
+// seeds from a non-agent goroutine.
 //
-// State persistence. The tool itself does NOT write to disk. PlanState
-// is reconstructed on session resume by scanning the transcript for
-// the last `[plan: approved]` result and forward-applying every plan
-// tool call that followed it (see Phase B). Keeping state derivable
-// from the message log avoids a second source of truth and dodges
-// session schema migrations (CLAUDE.md: "Session format is JSONL …").
-//
-// See docs/prd/archive/feature-plan-mode.md for the full plan-mode workflow.
+// PlanState is reconstructed on session resume by scanning the transcript for
+// the last `[plan: approved]` result and forward-applying every plan tool call
+// that followed it (see Phase B). Keeping state derivable from the message log
+// avoids a second source of truth and dodges session schema migrations
+// (CLAUDE.md: "Session format is JSONL …").
 package plan
 
 import (
@@ -111,13 +99,10 @@ func New(sink Sink) *Tool {
 	return &Tool{sink: sink, currentIdx: -1}
 }
 
-// Name implements tools.Tool.
 func (*Tool) Name() string { return toolName }
 
-// Description implements tools.Tool.
 func (*Tool) Description() string { return description }
 
-// Schema implements tools.Tool.
 func (*Tool) Schema() json.RawMessage { return schemaBytes }
 
 // Seed replaces the active plan with the given step texts, all
@@ -158,15 +143,14 @@ func (t *Tool) Snapshot() ([]Step, int) {
 	return snapshot(t.steps), t.currentIdx
 }
 
-// Restore replaces the tool's state with the given steps and current
-// index — used by the resume path to rehydrate after
-// ReconstructFromTranscript. Unlike Seed (which forces every step to
-// pending), Restore preserves per-step Status verbatim. The sink IS
-// notified so the TUI re-renders.
+// Restore replaces the tool's state with the given steps and current index —
+// used by the resume path to rehydrate after ReconstructFromTranscript. Unlike
+// Seed (which forces every step to pending), Restore preserves per-step Status
+// verbatim.
 //
-// currentIdx must satisfy -1 <= currentIdx < len(steps); out-of-range
-// values are clamped to -1 (defensive: a corrupted transcript should
-// not panic). Passing nil or empty steps is equivalent to Clear.
+// currentIdx must satisfy -1 <= currentIdx < len(steps); out-of-range values
+// are clamped to -1 (defensive: a corrupted transcript should not panic).
+// Passing nil or empty steps is equivalent to Clear.
 func (t *Tool) Restore(steps []Step, currentIdx int) {
 	t.mu.Lock()
 	if len(steps) == 0 {
@@ -188,7 +172,7 @@ func (t *Tool) Restore(steps []Step, currentIdx int) {
 	}
 }
 
-// AbandonInProgress is the turn-cancel hook (c_ypfwjz): a step that was
+// AbandonInProgress is the turn-cancel hook: a step that was
 // in_progress when the turn died (Esc / session/cancel) never got its
 // plan(complete), so it is reset to pending and the active marker cleared
 // — otherwise the client's task list spins on an in_progress row until the
@@ -226,7 +210,6 @@ type args struct {
 	Index  int    `json:"index"`
 }
 
-// Execute implements tools.Tool.
 func (t *Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 	var a args
 	if err := tools.UnmarshalStrict(toolName, raw, &a, "action", "index"); err != nil {

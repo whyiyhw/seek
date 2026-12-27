@@ -11,12 +11,7 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// Candidate is one distillation result — a project-level decision the
-// reasoner thought worth committing to M. Users review candidates one
-// by one (y/n/e) before they land in memory.jsonl.
-//
-// JSON tags match what the LLM emits and what memory.Entry expects, so
-// an approved Candidate can be inlined into an Entry without renaming.
+// JSON tags match both the LLM output and memory.Entry.
 type Candidate struct {
 	Name    string   `json:"name"`
 	Tagline string   `json:"tagline"`
@@ -29,12 +24,8 @@ type Candidate struct {
 // model starts grasping at straws.
 const DefaultMaxCandidates = 3
 
-// DistillSystemPrompt frames thinking mode's task. Bilingual reflects
-// PRD §6's intent and keeps the rule list specific enough that the
-// model rejects user-trait noise instead of leaking it into M.
-//
 // The "respond with [] if nothing qualifies" instruction is load-bearing:
-// without it, the model invents weak candidates to fill the quota.
+// without it the model invents weak candidates.
 const DistillSystemPrompt = `You are a session-distillation engine.
 
 You will read the conversation history of one seek session and extract
@@ -64,15 +55,6 @@ Respond with ONLY a JSON array of objects matching the schema. No
 prose, no markdown fences, no commentary. The orchestrator will
 parse your output directly.`
 
-// BuildDistillUserMessage renders the user-role message that goes to
-// thinking mode. The system prompt is fixed (DistillSystemPrompt); this
-// is the per-call variant carrying the conversation transcript + the
-// candidate cap.
-//
-// The transcript is rendered as plain prose ("user: ...", "assistant:
-// ...") rather than re-serialising the deepseek.Message objects. The
-// reasoner doesn't need tool_call structure for distillation — it needs
-// to read what happened.
 func BuildDistillUserMessage(history []deepseek.Message, maxCandidates int) string {
 	if maxCandidates <= 0 {
 		maxCandidates = DefaultMaxCandidates
@@ -81,12 +63,8 @@ func BuildDistillUserMessage(history []deepseek.Message, maxCandidates int) stri
 	fmt.Fprintf(&sb, "Extract up to %d candidates from this session.\n\n", maxCandidates)
 	sb.WriteString("=== conversation ===\n")
 	for _, m := range history {
-		// System messages aren't conversation — skip. The reasoner
-		// already has its own framing in DistillSystemPrompt.
-		// Machine-written user messages (guidance hints, auto-continue,
-		// injected context, read-vision images …) are not the user: a
-		// hint recorded as a "user preference" is the failure this
-		// guards (card c_eegyfs).
+		// Machine-written user messages are not the user: a hint must not be
+		// recorded as a user preference.
 		if m.Role == deepseek.RoleSystem || agent.IsMachineUserMessage(m) {
 			continue
 		}
@@ -112,14 +90,7 @@ func truncate(s string, n int) string {
 	return s[:n] + "…"
 }
 
-// ParseCandidates extracts candidates from thinking mode's raw response.
-// Tolerant of formatting variations the model produces despite the
-// "JSON only" instruction: markdown ` ```json ` fences, single object
-// instead of an array, leading "Here are the candidates:" prose.
-//
-// Returns (nil, nil) for an explicit empty array — that's a valid
-// "nothing to distill" verdict. Returns an error for non-JSON garbage
-// so the caller can show the raw text and let the user retry.
+// Returns (nil, nil) for an explicit empty array, an error for non-JSON.
 func ParseCandidates(raw string) ([]Candidate, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -189,15 +160,6 @@ type chatClient interface {
 	Chat(ctx context.Context, req *deepseek.ChatRequest) (*deepseek.ChatResponse, error)
 }
 
-// Distiller orchestrates one /distill pass: prompt construction →
-// thinking-mode call → response parse → return Candidate slice.
-//
-// Model defaults to ModelV41Flash with Thinking enabled per PRD §6 —
-// distillation explicitly asks for chain-of-thought because picking
-// which decisions are worth preserving is exactly the reasoning
-// work thinking mode is good at. (Pre-2026-05 this used the
-// deepseek-reasoner alias, which routed to the same backend; the
-// switch predates the 2026-07-24 alias removal.)
 type Distiller struct {
 	Client chatClient
 	Model  string // default deepseek.ModelV41Flash (+ Thinking)

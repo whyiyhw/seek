@@ -53,11 +53,6 @@ func TestMemoryMode_String(t *testing.T) {
 	}
 }
 
-// resolveMemoryMode is where --isolated folds into the memory axis.
-// The table pins every combination the CLI accepts, including the two
-// shapes that must exit 2: --isolated cannot coexist with a memory mode
-// that LOADS memory (that would make the "same command, same bytes on
-// any machine" promise false).
 func TestResolveMemoryMode_Table(t *testing.T) {
 	cases := []struct {
 		name        string

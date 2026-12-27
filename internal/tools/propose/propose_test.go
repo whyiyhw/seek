@@ -10,10 +10,6 @@ import (
 	auser "github.com/whyiyhw/seek/internal/askuser"
 )
 
-// validArgs is the canonical "well-formed args" fixture reused by
-// happy-path tests. Sized at 3 steps so it's also covered by the
-// approved-result step echoing checks. Carries done_when because the
-// tool now rejects a plan without completion conditions.
 const validArgs = `{
 	"problem": "Refactor auth middleware for per-request token store",
 	"done_when": [
@@ -55,8 +51,6 @@ func (s *recordingSink) Cancelled() {
 	s.cancelled = true
 	s.callCount++
 }
-
-// --- Happy paths ---------------------------------------------------
 
 func TestExecute_Approve(t *testing.T) {
 	policy := newPolicyReturning(auser.Answer{ChosenIDs: []string{"approve"}})
@@ -154,8 +148,6 @@ func TestExecute_CancelByEsc(t *testing.T) {
 	}
 }
 
-// --- Sink optionality ----------------------------------------------
-
 func TestExecute_NilSinkOK(t *testing.T) {
 	// P1 tool must work without a sink — P2 wires the real one.
 	policy := newPolicyReturning(auser.Answer{ChosenIDs: []string{"approve"}})
@@ -189,8 +181,6 @@ func TestExecute_NilSinkAllBranches(t *testing.T) {
 		})
 	}
 }
-
-// --- Schema validation ---------------------------------------------
 
 func TestExecute_RejectsUnknownField(t *testing.T) {
 	policy := newPolicyReturning(auser.Answer{ChosenIDs: []string{"approve"}})
@@ -266,8 +256,6 @@ func TestExecute_RejectsEmptyStepInList(t *testing.T) {
 	}
 }
 
-// --- Policy plumbing -----------------------------------------------
-
 func TestExecute_NilPolicyErrors(t *testing.T) {
 	_, err := New(nil, nil).Execute(context.Background(), json.RawMessage(validArgs))
 	if err == nil {
@@ -288,8 +276,6 @@ func TestExecute_PolicyDisabledPropagates(t *testing.T) {
 		t.Errorf("expected ErrDisabled, got: %v", err)
 	}
 }
-
-// --- Picker question shape -----------------------------------------
 
 func TestQuestion_IncludesSteps(t *testing.T) {
 	var captured auser.Question
@@ -399,13 +385,7 @@ func TestExecute_ApproveLegacyHasBatchFalse(t *testing.T) {
 	}
 }
 
-// --- Misc ----------------------------------------------------------
-
 func TestSchema_DeterministicBytes(t *testing.T) {
-	// Per CLAUDE.md / PRD §4.8.1: schemas are package-level []byte
-	// constants so identical bytes appear in every turn (DeepSeek's
-	// prefix cache requirement). Calling Schema() twice must return
-	// the same slice header pointing at the same bytes.
 	tool := New(nil, nil)
 	a := tool.Schema()
 	b := tool.Schema()

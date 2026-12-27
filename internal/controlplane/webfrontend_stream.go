@@ -1,45 +1,15 @@
 package controlplane
 
-// W1.4 streaming wiring (card c_qcmul4; feature-web-frontend.md §2.4
-// seam 1 landing + §2.5 event family): WebFrontend implements the
-// OPTIONAL StreamSender extension, so the router drives prompts
-// through Executor.RunStream and forwards each live jsonLine event
-// here. This file translates that stream into the /events SSE family:
+// The run id is minted on the conv's first stream event of a message and popped
+// by the run-closing Send, which happens after RunStream returns (the executor
+// joins its stdout reader first), so per conv the order is always events…reply
+// — the executor's per-conv gate serialises consecutive runs, making "at most
+// one live run per conv" a structural property, not a hopeful one.
 //
-//	delta  {run, text}                      ← text_delta (non-reasoning)
-//	tool   {run, id, name, phase, ok}       ← tool_start / tool_end
-//	usage  {run, prompt, completion,
-//	        cache_hit, cost_usd,
-//	        model?, lane?, ctx_limit?}      ← turn_end; $ computed
-//	                                          SERVER-side (below); the
-//	                                          last three feed the top-bar
-//	                                          ContextMeter (W5 c_oyp2qf)
-//	reply  {"conv","text"} + run/session_id ← Send close-out (the MVP
-//	                                          envelope, purely extended)
-//	approval {id, conv, run, kind, summary,
-//	          command, diff, state, decision} ← approval_request /
-//	          approval_cancel run events + decide/cancel receipts — the
-//	          approval hub owns the family (webfrontend_approval.go);
-//	          W5 c_n37tnr
-//
-// Run lifecycle: the run id is a SERVER-minted random id (§2.5 —
-// deliberately NOT Inbound.EventID, which web leaves empty so the
-// plane never dedups browser messages). It is minted on the conv's
-// first stream event of a message and popped by the run-closing Send,
-// which happens after RunStream returns (the executor joins its stdout
-// reader first), so per conv the wire order is always
-// events…reply — the executor's per-conv gate serialises consecutive
-// runs, making "at most one live run per conv" a structural property,
-// not a hopeful one. A command ack that lands while a run is live
-// (only /cancel can — it deliberately bypasses the gate) carries the
-// run id and closes the bubble; the run's own terminal reply then
-// arrives run-less. Clients are run-idempotent per §2.4, so either
-// closing order renders correctly.
-//
-// Filtering follows the §2.5 table exactly: reasoning_delta,
-// tool_delta, turn_start, agent_start and agent_end are consumed (run
-// metadata) or dropped, never forwarded; tool args/results stay
-// server-side (tool_end.result can be huge — the UI shows name+state).
+// Filtering follows the §2.5 table exactly: reasoning_delta, tool_delta,
+// turn_start, agent_start and agent_end are consumed (run metadata) or
+// dropped, never forwarded; tool args/results stay server-side
+// (tool_end.result can be huge — the UI shows name+state).
 
 import (
 	"context"
@@ -81,10 +51,8 @@ func mintRunID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// SendStream implements StreamSender: fold run metadata, translate the
-// event, broadcast to the conv's subscribers. Best-effort like Send —
-// broadcast drops for slow clients and returns nil, so a full
-// subscriber buffer never feeds back into the run (the StreamSender
+// Best-effort like Send — broadcast drops for slow clients and returns nil, so
+// a full subscriber buffer never feeds back into the run (the StreamSender
 // contract: errors are the router's to log, never the run's to feel).
 func (f *WebFrontend) SendStream(ctx context.Context, conv ConvID, ev RunEvent) error {
 	f.mu.Lock()
@@ -100,11 +68,9 @@ func (f *WebFrontend) SendStream(ctx context.Context, conv ConvID, ev RunEvent) 
 	case "agent_start":
 		run.model = ev.Model
 	case "model_migrated":
-		// The provider retired the model mid-run (HTTP 410) and the child
-		// re-issued the turn on the id it named. Re-point the run's model
-		// so the ContextMeter's lane chip and every later turn_end's $
-		// pricing follow the model that is actually running — the
-		// agent_start value is stale from here on.
+		// Re-point the run's model so the ContextMeter's lane chip and every
+		// later turn_end's $ pricing follow the model that is actually running
+		// — the agent_start value is stale from here on.
 		if ev.Model != "" {
 			run.model = ev.Model
 		}
@@ -128,14 +94,12 @@ func (f *WebFrontend) SendStream(ctx context.Context, conv ConvID, ev RunEvent) 
 		}
 		fr = sseFrame{name: "delta", data: webJSON(webDeltaEvent{Run: run.id, Text: ev.Delta})}
 	case "approval_request":
-		// W5 c_n37tnr: the additive approval seam. The hub broadcasts
-		// the card frame itself. The decide callback is the run's stdin
-		// writer when the executor filed one (ApprovalRouter.Route ran
-		// just before this emit, off the stdout reader); for a producer
-		// that speaks the event without that seam (sandbox stubs, the
-		// pre-child contract) the callback is nil and the decision
-		// still reads back through approval/decide — it just has no
-		// child to reach.
+		// The decide callback is the run's stdin writer when the executor
+		// filed one (ApprovalRouter.Route ran just before this emit, off the
+		// stdout reader); for a producer that speaks the event without that
+		// seam (sandbox stubs, the pre-child contract) the callback is nil and
+		// the decision still reads back through approval/decide — it just has
+		// no child to reach.
 		f.RequestApproval(conv, ApprovalPayload{
 			ID: ev.ReqID, Run: run.id, Kind: ev.Kind,
 			Summary: ev.Summary, Command: ev.Command, Diff: ev.Diff,
@@ -149,12 +113,6 @@ func (f *WebFrontend) SendStream(ctx context.Context, conv ConvID, ev RunEvent) 
 	case "tool_end":
 		fr = sseFrame{name: "tool", data: webJSON(webToolEvent{Run: run.id, ID: ev.ID, Name: ev.Name, Phase: "end", OK: ev.Error == ""})}
 	case "turn_end":
-		// W5 c_oyp2qf: the usage row also carries the ContextMeter's
-		// inputs — model + its lane label (modelcap, the display
-		// authority) + the context window (budget, same-source as the
-		// TUI status bar). All three additive and empty without a
-		// model-bearing agent_start, so pre-W5 frames stay byte-shape
-		// compatible.
 		_, laneLbl := modelcap.LaneOf(run.model)
 		ctxLimit := 0
 		if run.model != "" {
@@ -180,10 +138,8 @@ func (f *WebFrontend) SendStream(ctx context.Context, conv ConvID, ev RunEvent) 
 	return nil
 }
 
-// popRun removes and returns the conv's live run (nil when none) —
-// the Send close-out's half of the lifecycle. Deleting on the FIRST
-// run-bearing Send is what makes a /cancel ack close the bubble even
-// though a second (run-less) reply follows.
+// Deleting on the FIRST run-bearing Send is what makes a /cancel ack close the
+// bubble even though a second (run-less) reply follows.
 func (f *WebFrontend) popRun(conv ConvID) *webRun {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -192,13 +148,8 @@ func (f *WebFrontend) popRun(conv ConvID) *webRun {
 	return run
 }
 
-// ---- §2.5 event payloads ----
-
-// webReplyEvent is the reply close-out envelope: the MVP
-// {"conv","text"} shape with the run additions appended (pure
-// addition — a pre-W1.4 client JSON-decodes it and simply never reads
-// the new keys; the no-run path in Send keeps marshalling the original
-// map, byte-identical).
+// Reply close-out: the {"conv","text"} shape with run fields appended; the
+// no-run path in Send stays byte-identical.
 type webReplyEvent struct {
 	Conv      string `json:"conv"`
 	Text      string `json:"text"`
@@ -223,10 +174,8 @@ type webToolEvent struct {
 	OK    bool   `json:"ok,omitempty"` // end only
 }
 
-// webModelMigratedEvent is the model-retirement notice: the provider
-// retired `from` mid-run and the child re-issued the turn on `to`. A
-// notice, not an error — the run keeps streaming. reason is the
-// provider's own wording ("" when it sent none).
+// webModelMigratedEvent is the model-retirement notice: the provider retired
+// `from` mid-run and the child re-issued the turn on `to`.
 type webModelMigratedEvent struct {
 	Run    string `json:"run"`
 	From   string `json:"from"`
@@ -252,12 +201,9 @@ type webUsageEvent struct {
 	CtxLimit   int     `json:"ctx_limit,omitempty"`
 }
 
-// turnCostUSD prices one turn_end event at the tier in effect at now —
-// the same per-turn math seek itself runs when it Records usage
-// (cmd/seek runJSON), so the web $ matches the CLI footer by
-// construction. Miss is derived as prompt − cache_hit (deepseek.Usage
-// invariant: PromptTokens = hit + miss), clamped at zero so a contract
-// slip can't go negative.
+// Miss is derived as prompt − cache_hit (deepseek.Usage invariant:
+// PromptTokens = hit + miss), clamped at zero so a contract slip can't go
+// negative.
 func turnCostUSD(model string, ev RunEvent, now time.Time) float64 {
 	miss := ev.PromptTokens - ev.CacheHitTokens
 	if miss < 0 {
@@ -271,10 +217,6 @@ func turnCostUSD(model string, ev RunEvent, now time.Time) float64 {
 	})
 }
 
-// webJSON marshals v, falling back to a valid tiny JSON object. The
-// payload structs are made of strings/ints/bools — json.Marshal cannot
-// fail on them; the fallback keeps a future field with a MarshalJSON
-// bug from emitting a garbage SSE line.
 func webJSON(v any) string {
 	b, err := json.Marshal(v)
 	if err != nil {

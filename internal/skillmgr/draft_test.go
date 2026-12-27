@@ -1,10 +1,5 @@
 package skillmgr
 
-// Draft-store tests (feature-skill-distill M-SD1). The load-bearing
-// one is TestDraftsInvisibleToLoader: the entire human-review-gate
-// design rests on the loader skipping dot directories, and this test
-// is the pin that fails if that wall ever cracks (PRD §8 #3).
-
 import (
 	"encoding/json"
 	"os"
@@ -153,11 +148,6 @@ func TestDeleteDraft_PathEscapeRefused(t *testing.T) {
 	}
 }
 
-// PRD §8 #3 — THE load-bearing invisibility pin. With drafts in
-// .drafts/, skill.Load over the same user tree must produce exactly
-// the same set (names AND descriptions AND sources) as with .drafts/
-// absent. If this test ever fails, the human-review gate is broken:
-// drafts would leak into manifests of every future session.
 func TestDraftsInvisibleToLoader(t *testing.T) {
 	proj := t.TempDir()
 	userDir := t.TempDir()
@@ -288,8 +278,6 @@ func TestListDrafts_SurfacesProvenance(t *testing.T) {
 	}
 }
 
-// ---------- M-SD2: weak-inbox filtering, StrengthenDraft, GC ----------
-
 // The inbox hides weak drafts (single-session evidence hasn't earned a
 // human's attention); ListAllDrafts still surfaces them for GC and L4
 // merge-matching. PRD §4 L4.
@@ -374,7 +362,6 @@ func TestStrengthenDraft(t *testing.T) {
 		t.Errorf("SKILL.md must not change on strengthen")
 	}
 
-	// Strengthening a missing draft errors; a bad name is refused.
 	if _, err := store.StrengthenDraft("no-such-draft", DraftSource{}, nil, nil); err == nil {
 		t.Error("missing draft must error")
 	}
@@ -383,11 +370,6 @@ func TestStrengthenDraft(t *testing.T) {
 	}
 }
 
-// TestStrengthenDraft_SameSessionNoRecount: recurrence counts
-// sessions, not observations. The same session re-entering the
-// distill window (touched session, reset watermark) must not push a
-// single-session pattern to reviewable on its own — the strengthen is
-// a full no-op.
 func TestStrengthenDraft_SameSessionNoRecount(t *testing.T) {
 	store := &DraftStore{UserDir: t.TempDir(), Now: pinnedClock(t)}
 	if _, err := store.WriteDraft(validDraftMD("once-only"), DraftSidecar{

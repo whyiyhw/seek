@@ -1,24 +1,7 @@
-// vision.go — multimodal (vision) message plumbing: the ImagePart type,
-// the model allow-list, wire-form marshalling, and the send-time
-// asset→data-URL resolution. feature-vision PRD
-// (docs/prd/archive/feature-vision.md) D1–D3.
-//
-// This file is also the DUAL-FORM serialisation station for document
-// parts: Message.Files rides the same two forms as Images (files.go
-// owns the Files API client; only the shared marshalling lives here).
-//
-// Two serialisation forms coexist BY DESIGN:
-//
-//   - session/transcript form (the default struct marshal): `content`
-//     stays a plain string, images ride the sibling `images` field as
-//     Asset references. Text-only messages are byte-identical to the
-//     pre-vision encoding — load-bearing for old-session compatibility
-//     and DeepSeek's prefix cache.
-//   - wire form (ChatRequest.MarshalJSON): image-bearing user messages
-//     get array-form `content` ([{type:text},{type:image_url},…]) and
-//     the `images` / `predicted_next` fields never cross the API.
-//     File-bearing messages are the same station one step later:
-//     [{type:file,file_id:…}] parts join the array (files.go / F1).
+// Vision plumbing with two serialisation forms by design: session form keeps
+// `content` a string with `images`/`files` as siblings; wire form
+// (ChatRequest.MarshalJSON) uses array content. Text-only bytes must not
+// change (prefix cache).
 
 package deepseek
 
@@ -28,50 +11,30 @@ import (
 	"strings"
 )
 
-// ImagePart is one image attached to a user message. Exactly one of
-// Asset / URL is populated:
-//
-//   - Asset: the durable form recorded in the session JSONL — a
-//     content-addressed file name under the project assets dir
-//     (internal/assets). The API never sees it.
-//   - URL: the sendable form — a data: URL produced by ResolveImages
-//     just before the request, or an external https URL for callers
-//     that already have one.
+// ImagePart is one image on a user message; exactly one of Asset (session
+// JSONL only) or URL (sendable) is set.
 type ImagePart struct {
 	Asset string `json:"asset,omitempty"`
 	URL   string `json:"url,omitempty"`
 }
 
-// IsVisionModel was removed: "does this model accept images" is no
-// longer a DeepSeek-only fact. The single authority is
-// internal/modelcap.Vision, which knows every lane's ids (the static
-// table) plus the OpenCode catalogue's live `modalities.input`. Keeping
-// a second copy here is how the OpenCode lane ended up telling users
-// their vision model couldn't see images (the bug that motivated the
-// move) — pkg/deepseek cannot import internal/, so the fact could not
-// be shared from here.
+// Vision capability lives only in internal/modelcap.Vision; do not add a model
+// list here.
 
 // ImageLoader resolves a persisted asset name to a sendable data: URL.
 // Implemented by callers (the agent layer owns the assets directory) —
 // pkg/deepseek stays free of filesystem concerns.
 type ImageLoader func(asset string) (dataURL string, err error)
 
-// assetMissingNote is appended to a message's Content when its asset
-// can't be loaded. Same wire-format family as the OCR-era injection
-// blocks ("[image: " prefix) so a single replay styling rule covers
-// both generations. Never fatal — the conversation continues.
+// Appended to Content when an asset can't load; the "[image: " prefix is wire
+// format shared with replay styling.
 func assetMissingNote(asset, why string) string {
 	return fmt.Sprintf("\n\n[image: %s — 本地资产缺失: %s]", asset, why)
 }
 
-// ResolveImages returns a request-ready copy of msgs in which every
-// Asset-only image part is materialised into a data: URL via load.
-// Load failures NEVER abort the send (never-error philosophy): the
-// part is dropped and an in-band note is appended to that message's
-// Content so the model — and the transcript — see what happened.
-// Messages without images pass through untouched; the input slice is
-// never mutated (mirrors StripReasoningContent's copy semantics, and
-// runs at the same send-time station).
+// ResolveImages returns a request copy with Asset-only images turned into
+// data: URLs; load failures drop the part with an in-band note, never abort.
+// The input is not mutated.
 func ResolveImages(msgs []Message, load ImageLoader) []Message {
 	has := false
 	for _, m := range msgs {
@@ -115,11 +78,8 @@ func ResolveImages(msgs []Message, load ImageLoader) []Message {
 	return out
 }
 
-// WithoutImages returns a copy of msgs with every Images field
-// cleared. The in-band marker text inside Content is untouched, so
-// the conversation stays self-describing. Used by side-channel
-// one-shot calls (Summarise / compact) that shouldn't pay for — or
-// depend on resolving — image bytes.
+// WithoutImages returns a copy of msgs with Images cleared, for side-channel
+// calls (Summarise / compact); markers in Content remain.
 func WithoutImages(msgs []Message) []Message {
 	has := false
 	for _, m := range msgs {
@@ -153,11 +113,8 @@ type wireContentPart struct {
 	FileID   string        `json:"file_id,omitempty"`
 }
 
-// wireMessage is the on-wire form of Message: identical fields except
-// `content` (array of parts when the message carries images or files)
-// and the fields that NEVER cross the API boundary — PredictedNext
-// (session-only UX hint) and Images / Files (seek's persistence
-// shapes; their parts are inlined into content instead).
+// wireMessage is the on-wire Message: array `content` for attachments;
+// PredictedNext, Images and Files never cross the API.
 type wireMessage struct {
 	Role             string          `json:"role"`
 	Content          json.RawMessage `json:"content,omitempty"`
@@ -167,11 +124,8 @@ type wireMessage struct {
 	ReasoningContent string          `json:"reasoning_content,omitempty"`
 }
 
-// toWire converts one Message. An Asset-only part at this point means
-// the caller skipped ResolveImages / ResolveFiles — fail the marshal
-// loudly rather than silently dropping an attachment the user made.
-// Part order within one message: text first, then image_url parts,
-// then file parts.
+// An Asset-only part here means ResolveImages / ResolveFiles was skipped: fail
+// loudly rather than drop an attachment. Order: text, images, files.
 func toWire(m Message) (wireMessage, error) {
 	w := wireMessage{
 		Role:             m.Role,
@@ -220,13 +174,8 @@ func toWire(m Message) (wireMessage, error) {
 	return w, nil
 }
 
-// MarshalJSON renders the API request form: Messages are converted to
-// wireMessage (array-form content for attachment-bearing user
-// messages; session-only fields stripped). Text-only MESSAGES render
-// byte-identically to the pre-vision encoding — pinned by
-// TestMessageWire_TextOnly_Bytes — because that is what becomes prompt
-// tokens (and what DeepSeek's prefix cache keys on). Request-object key
-// order may differ; the API and cache are insensitive to it.
+// MarshalJSON renders the API request form; text-only messages must stay
+// byte-identical (prefix cache).
 func (r ChatRequest) MarshalJSON() ([]byte, error) {
 	wireMsgs := make([]wireMessage, 0, len(r.Messages))
 	for _, m := range r.Messages {
@@ -244,14 +193,12 @@ func (r ChatRequest) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
-// UnmarshalJSON accepts BOTH content forms so a session line remains
-// loadable regardless of what wrote it: a plain string (seek's native
-// form — attachments ride the sibling `images` / `files` fields) or an
-// array of parts (the wire form — text parts concatenate into Content
-// in order, image_url parts become URL-bearing ImageParts, file parts
-// become FileID-bearing FileParts). The string fast path is the common
-// one; the array path is forward-compat for external tools and
-// hand-edited transcripts.
+// UnmarshalJSON accepts BOTH content forms so a session line remains loadable
+// regardless of what wrote it: a plain string (seek's native form —
+// attachments ride the sibling `images` / `files` fields) or an array of parts
+// (the wire form — text parts concatenate into Content in order, image_url
+// parts become URL-bearing ImageParts, file parts become FileID-bearing
+// FileParts).
 func (m *Message) UnmarshalJSON(data []byte) error {
 	type alias Message
 	var raw struct {

@@ -1,12 +1,10 @@
 package subagent
 
-// Incremental tail-follow of one project's subagents.jsonl (W3.2, the
-// web task panel's SSE topic source; feature-web-frontend §3.2). The
-// writers are seek child processes in OTHER processes, so a follow is
-// stat+read polling at the caller's cadence — there is no in-process
-// bus to hook. The Follower folds with the same applyEvent core as
-// ListProject (W3.1), so list and push stay one projection; pushes
-// carry the folded Subagent row, not the raw event.
+// The writers are seek child processes in OTHER processes, so a follow is
+// stat+read polling at the caller's cadence — there is no in-process bus to
+// hook. The Follower folds with the same applyEvent core as ListProject
+// (W3.1), so list and push stay one projection; pushes carry the folded
+// Subagent row, not the raw event.
 
 import (
 	"bufio"

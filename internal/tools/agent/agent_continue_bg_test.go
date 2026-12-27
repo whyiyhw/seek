@@ -1,11 +1,5 @@
 package agent
 
-// Tool-level tests for the P1-b × P1-a composition (card c_u4ugnu):
-// session_id + run_in_background dispatches to
-// Manager.ContinueBackground. New file by design — the sync
-// continuation tests (agent_test.go) and the background spawn tests
-// (agent_background_test.go) stay byte-untouched.
-
 import (
 	"context"
 	"encoding/json"
@@ -21,11 +15,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// newContinueBgTool wires a Tool whose Manager has SessionCtx (the
-// precondition for ContinueBackground) and a runner that persists
-// transcripts (the precondition for continuation) — fresh spawns
-// complete immediately, continuations block on release so the
-// in-flight handle is observable.
 func newContinueBgTool(t *testing.T, release <-chan struct{}) *Tool {
 	t.Helper()
 	t.Setenv("SEEK_HOME", t.TempDir())
@@ -80,11 +69,6 @@ func newContinueBgTool(t *testing.T, release <-chan struct{}) *Tool {
 	return New(mgr, nil)
 }
 
-// TestTool_Execute_ContinueInBackground drives the model's composed
-// workflow: fresh spawn → completed footer id → session_id +
-// run_in_background follow-up → immediate background handle →
-// release → the completion notice lands in the Manager inbox (the
-// main-session delivery payload) with the lineage footer.
 func TestTool_Execute_ContinueInBackground(t *testing.T) {
 	release := make(chan struct{})
 	tl := newContinueBgTool(t, release)
@@ -159,10 +143,6 @@ func TestTool_Execute_ContinueBackgroundWorktreeRefused(t *testing.T) {
 	if !strings.HasPrefix(out, "[agent: failed reason=spawn_error]") {
 		t.Errorf("unexpected refusal wire format:\n%s", out)
 	}
-	// wtMgr is nil in this fixture, so the isolation switch refuses
-	// first ("requires a git working tree"); with a worktree Manager
-	// wired it would be the background×worktree refusal. Either way
-	// the combination must die as a tool result before any spawn.
 	if !strings.Contains(out, "worktree") {
 		t.Errorf("refusal does not name worktree:\n%s", out)
 	}

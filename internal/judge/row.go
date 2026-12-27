@@ -1,15 +1,5 @@
-// row.go — the output contract (PRD §3.3): one JSON line per input
-// entry, same id, terminal state; and `_meta` as the LAST line.
-//
-// Row marshals to exactly one of two shapes, never both:
-//
-//	{"id":"a1","verdict":"keep","reasons":[...],"signals":{...},"meta":{...}}
-//	{"id":"a3","error":"model returned malformed verdict"}
-//
-// `meta` appears only when the caller supplied it (omitempty on a Raw
-// field drops both null and an empty Raw), and an error row never
-// carries a verdict — so a consumer can branch on the presence of
-// `error` without ever having to disambiguate a zero verdict.
+// row.go — the output contract (PRD §3.3): one JSON line per input entry, same
+// id, terminal state; and `_meta` as the LAST line.
 package judge
 
 import (
@@ -18,13 +8,7 @@ import (
 	"strings"
 )
 
-// Row is one output line.
-//
-// `id` is never omitted: it is part of the frozen row shape, and an
-// unattributable input line (invalid JSON — nothing to echo) renders
-// `"id":""` rather than dropping the key. A caller joining on id simply
-// never matches ""; a consumer parsing the file never has to special-case
-// a missing key.
+// `id` is never omitted: an unattributable input line renders `"id":""`.
 type Row struct {
 	ID      string                     `json:"id"`
 	Verdict string                     `json:"verdict,omitempty"`
@@ -34,13 +18,7 @@ type Row struct {
 	Error   string                     `json:"error,omitempty"`
 }
 
-// Meta is the trailing aggregate line (PRD §3.3 invariant 4).
-//
-// Counts are of OUTPUT rows, so `items` reconciles mechanically against
-// the file the caller already has: items = kept+dropped+gray+errors.
-// temperature/effort/model ride along because §8.1-4 measured all three
-// as drift causes — a verdict file that omits them cannot explain why
-// two runs of the "same" rubric disagreed.
+// Counts are of output rows: items = kept+dropped+gray+errors.
 type Meta struct {
 	Model          string  `json:"model"`
 	RubricSHA256   string  `json:"rubric_sha256"`
@@ -52,11 +30,8 @@ type Meta struct {
 	CacheHitTokens int     `json:"cache_hit_tokens"`
 	OutputTokens   int     `json:"output_tokens"`
 	CostUSD        float64 `json:"cost_usd"`
-	// Temperature and Effort are deliberately NOT omitempty: `_meta` must
-	// always answer "what knobs produced this file" (§8.1-4). A null
-	// temperature means the request carried no temperature key at all
-	// (model default) — distinct from 0, which is a real determinism pin.
-	// An empty effort means no reasoning_effort override.
+	// Deliberately not omitempty: a null temperature means no key was sent,
+	// distinct from 0; an empty effort means no override.
 	Temperature *float64 `json:"temperature"`
 	Effort      string   `json:"effort"`
 }
@@ -80,12 +55,8 @@ func (r *Result) Errors() int {
 	return n
 }
 
-// JSONL renders the whole result: one compact JSON object per row, in
-// input order, then `{"_meta":{...}}` as the final line. Every line is
-// terminated by '\n' (including the last), so the output is valid JSONL
-// even when the batch was empty (an empty batch still emits the _meta
-// line — a caller reading cost/audit fields must not have to special-case
-// "no items").
+// Every line ends with '\n', and the `_meta` line is emitted even for an empty
+// batch.
 func (r *Result) JSONL() ([]byte, error) {
 	var b strings.Builder
 	for i, row := range r.Rows {
@@ -105,12 +76,7 @@ func (r *Result) JSONL() ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
-// MarshalRow renders one row's line, WITHOUT the trailing newline — the
-// byte shape JSONL emits for the same row. Exported for the streaming
-// CLI (cmd/seek/judge.go), whose ordered emitter writes rows as they
-// become contiguous instead of buffering a whole Result: one marshaling
-// authority, so a file written streaming and a file written by JSONL()
-// are byte-identical for the same rows.
+// Shared by the streaming CLI and JSONL() so both write byte-identical rows.
 func MarshalRow(r Row) ([]byte, error) { return marshalCompact(r) }
 
 // MarshalMeta renders the trailing `_meta` line (again without the

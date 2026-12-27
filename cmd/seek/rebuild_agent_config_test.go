@@ -25,11 +25,6 @@ type rebuildStubProvider struct{ llm.Provider }
 
 type rebuildStubImageStore struct{ agent.ToolImageStore }
 
-// TestRebuildAgentConfigCarriesEveryField fills EVERY agent.Config field
-// with a non-zero value and checks the rebuilt config keeps all of them
-// except the documented resets. A field added to agent.Config later is
-// covered without editing this test (interface fields need a value
-// below — the test says so rather than going blind).
 func TestRebuildAgentConfigCarriesEveryField(t *testing.T) {
 	ifaces := map[string]any{
 		"Provider": rebuildStubProvider{},
@@ -125,12 +120,8 @@ func TestRebuildAgentConfigNilGuidance(t *testing.T) {
 	}
 }
 
-// TestMainGoHasOneAgentConfigLiteral is the source half of the guard:
-// main.go's TUI agent and its /new, /reset rebuild once each carried a
-// hand-written agent.Config literal, and the rebuild silently lost Hooks,
-// ImageLoader, FileResolver, PrepareMessages and Guidance (c_6bz57e;
-// AskTools before that). One literal plus rebuildAgentConfig's copy is
-// the fix — a second literal reopens the drift.
+// A second agent.Config literal in main.go drifts and silently loses fields on
+// /new and /reset; keep one literal plus rebuildAgentConfig.
 func TestMainGoHasOneAgentConfigLiteral(t *testing.T) {
 	src, err := os.ReadFile("main.go")
 	if err != nil {

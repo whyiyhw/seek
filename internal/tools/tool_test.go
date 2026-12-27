@@ -158,11 +158,8 @@ func TestWire_SortedAndDeterministic(t *testing.T) {
 	}
 }
 
-// TestWire_FrozenAfterFirstCall pins the caching semantics: Wire() snapshots
-// the registry on first call. A tool added later must NOT appear — the agent
-// sends Wire()'s output in the request, and a changing schema would break
-// the prefix cache. If this behaviour ever needs to change, the cache
-// contract in tool.go's doc comment must change with it.
+// The agent sends Wire()'s output in every request; a changing schema would
+// break the prefix cache.
 func TestWire_FrozenAfterFirstCall(t *testing.T) {
 	t.Parallel()
 	reg := New()
@@ -255,10 +252,6 @@ func TestDispatch_UnknownTool(t *testing.T) {
 	}
 }
 
-// TestDispatch_CancelledContext pins the cancellation contract: the
-// cancelled context must reach the tool, and the tool's propagated error
-// must surface from Dispatch unchanged (AGENTS.md: any ctx-aware path
-// gets a ctx.Done test).
 func TestDispatch_CancelledContext(t *testing.T) {
 	t.Parallel()
 	reg := New()

@@ -28,11 +28,6 @@ func sseAnswer(w http.ResponseWriter, text string) {
 	}, "\n"))
 }
 
-// TestPrompt_Files_ResolvedOnWire verifies the F4 send path: a
-// file-bearing message reaches the API with a {"type":"file"} content
-// part, and the agent's own history keeps the durable Asset form (what
-// a session save persists) — the document sibling of
-// TestPrompt_Images_ResolvedOnWire.
 func TestPrompt_Files_ResolvedOnWire(t *testing.T) {
 	t.Parallel()
 	var reqBody atomic.Value
@@ -201,10 +196,8 @@ func TestPrompt_FileAssetGone_DegradesInBand(t *testing.T) {
 	}
 }
 
-// TestSummarise_StripsFiles: the /compact side-channel call must not
-// carry — or depend on resolving — document ids. Before WithoutFiles it
-// would have shipped live file_ids into the summariser request (paying
-// input tokens for the parsed document on a call that only needs prose).
+// The summariser request must not carry live file_ids: it would pay input
+// tokens for the parsed documents.
 func TestSummarise_StripsFiles(t *testing.T) {
 	t.Parallel()
 	var reqBody atomic.Value
@@ -265,11 +258,6 @@ func TestMsgsToLLM_FilesNote(t *testing.T) {
 	}
 }
 
-// TestPrompt_LLMPath_CarriesFiles: the second-tier send path must
-// materialise and carry document bytes on a file-capable model — the
-// file sibling of TestPrompt_LLMPath_CarriesImages. The FileResolver
-// is wired exactly as cmd/seek wires it on second-tier lanes (loader
-// set, no uploader).
 func TestPrompt_LLMPath_CarriesFiles(t *testing.T) {
 	prov := &recordingProvider{}
 	ag, err := New(Config{
@@ -412,10 +400,6 @@ func TestMsgsToLLM_FilesRideWhenKept(t *testing.T) {
 	if len(out[0].Files) != 0 || !strings.Contains(out[0].Content, "[file: 2 个文档未透传") {
 		t.Fatalf("keepFiles=false must note all: %+v / %q", out[0].Files, out[0].Content)
 	}
-	// The two causes must read differently: an incapable model must not be
-	// told its Word file "isn't PDF" (the format is irrelevant — nothing
-	// would ride), and a capable one must not be told its model can't take
-	// documents.
 	if !strings.Contains(out[0].Content, "当前模型不支持文件输入") ||
 		strings.Contains(out[0].Content, "仅支持 PDF") {
 		t.Fatalf("incapable-model note must name the model, not the format: %q", out[0].Content)

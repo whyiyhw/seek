@@ -75,13 +75,6 @@ func TestPricingFor_UnknownModelFallsBack(t *testing.T) {
 	}
 }
 
-// TestPricingFor_RetiredIdsBilledAtFlashCard pins the V4.1 routing
-// contract: the retired deepseek-v4-flash / deepseek-v4-flash-vision-exp
-// ids are served by V4.1 Flash and billed at Flash prices — at BOTH
-// tiers. They carry no registry entries, so this is literally the
-// unknown-model fallback doing the vendor's billing for it.
-// deepseek-v4-pro is deliberately NOT in this list: the 2026-11-14
-// pricing page re-listed it with its own card (see TestPricingFor_V4Pro).
 func TestPricingFor_RetiredIdsBilledAtFlashCard(t *testing.T) {
 	for _, m := range []string{"deepseek-v4-flash", "deepseek-v4-flash-vision-exp"} {
 		for _, tier := range []Tier{TierStandard, TierOffPeak} {
@@ -92,11 +85,6 @@ func TestPricingFor_RetiredIdsBilledAtFlashCard(t *testing.T) {
 	}
 }
 
-// TestPricingFor_V4Pro pins deepseek-v4-pro's own card against the
-// 2026-11-14 pricing page (DeepSeek-V4-Pro-0813): $1.32 miss / $0.044
-// hit / $3.96 output peak, exactly half off-peak. Pro left the
-// Flash-routed legacy list, so a registry entry — not the fallback —
-// must price it; without one the status bar would undercharge ~4×.
 func TestPricingFor_V4Pro(t *testing.T) {
 	std := PricingFor(ModelV4Pro, TierStandard)
 	want := ModelPricing{InputMissPerMTok: 1.32, InputHitPerMTok: 0.044, OutputPerMTok: 3.96}
@@ -142,10 +130,6 @@ func TestCost_OffPeakIsHalf(t *testing.T) {
 	}
 }
 
-// TestCurrentTier_WeekendOffPeak pins the weekday qualifier on the
-// peak windows (Monday through Friday, per the 2026-09-10 pricing
-// page): the same wall-clock inside a peak window is peak on a Friday
-// and off-peak on the following Saturday/Sunday.
 func TestCurrentTier_WeekendOffPeak(t *testing.T) {
 	fri := time.Date(2026, time.September, 11, 10, 0, 0, 0, Shanghai)  // Friday, inside peak 1
 	sat := time.Date(2026, time.September, 12, 10, 0, 0, 0, Shanghai)  // Saturday
@@ -247,10 +231,6 @@ func TestNextTransition_OffPeakEvening(t *testing.T) {
 }
 
 func TestFormatCost(t *testing.T) {
-	// Precision scales with magnitude: sub-cent amounts keep 4 decimals
-	// (they are routinely the whole story for one call), the sub-dollar
-	// band reads in thousandths, dollars and up in cents. Zero is
-	// exactly "$0" — not "$0.0000".
 	cases := []struct {
 		in   float64
 		want string
@@ -270,11 +250,6 @@ func TestFormatCost(t *testing.T) {
 	}
 }
 
-// TestPricingFor_GLM53 pins the GLM-5.3 card against bigmodel.cn's
-// paas listing: ¥8 miss / ¥2 hit / ¥28 output per
-// 1M tokens, converted at 7.0 CNY/USD. GLM has no peak/off-peak
-// windows, so the card must be identical at both tiers — CurrentTier
-// describes DeepSeek's clock, and callers pass it unconditionally.
 func TestPricingFor_GLM53(t *testing.T) {
 	std := PricingFor(ModelGLM53, TierStandard)
 	if math.Abs(std.InputMissPerMTok-8/7.0) > 1e-9 {
@@ -301,13 +276,6 @@ func TestPricingFor_GLM53(t *testing.T) {
 	}
 }
 
-// TestPricingFor_OpenCodeGoLane pins the OpenCode Go lane's default
-// model card against opencode.ai/docs/console/models (checked
-// 2026-11-17): deepseek-v4.1-flash $0.30 miss / $0.006 cached /
-// $1.20 output — numerically the direct DeepSeek Flash card, but a
-// separate id string and entry, and flat across tiers: the Go plan is
-// a request-window subscription, so per-token values are display-only
-// and off-peak halving would be fictional precision.
 func TestPricingFor_OpenCodeGoLane(t *testing.T) {
 	std := PricingFor(ModelOpenCodeV41Flash, TierStandard)
 	if math.Abs(std.InputMissPerMTok-0.30) > 1e-9 {
@@ -333,21 +301,9 @@ func TestPricingFor_OpenCodeGoLane(t *testing.T) {
 	}
 }
 
-// TestOpenCodeGoCatalogue guards the menu/rate-card invariant for the
-// lane's whole catalogue (pricing.OpenCodeGoModels is what ACP's dropdown
-// and the TUI /model picker render): every offered id must resolve
-// through its OWN registry entry — falling back would price a $15/M
-// kimi-k3 turn at Flash rates and understate the display by 10× — and
-// every card must be flat-rate, because the Go plan is a request-window
-// subscription with no DeepSeek peak clock. Labels are also width-budget
-// checked: the TUI pads the id column to 32 and appends " (current)", so
-// an overlong label soft-wraps the picker.
+// Labels are width-checked: an overlong one soft-wraps the TUI picker.
 func TestOpenCodeGoCatalogue(t *testing.T) {
-	// Two Go-pool ids are also live ids on a direct-API lane, and the
-	// registry is keyed by wire id alone — so they reuse that lane's
-	// card and inherit its peak/off-peak clock. The Go display is
-	// display-only, so the artifact is documented rather than solved
-	// with a second key the pricing API can't express.
+	// Shared with a direct lane, so these reuse its card and peak clock.
 	sharedWithDirectLane := map[string]bool{ModelGLM53: true, ModelV4Pro: true}
 
 	seen := make(map[string]bool, len(OpenCodeGoModels))
@@ -370,10 +326,6 @@ func TestOpenCodeGoCatalogue(t *testing.T) {
 			t.Errorf("%s: no registry entry — the unknown-model fallback would price it as Flash", m.ID)
 			continue
 		}
-		// The pool's "-free" rows are the docs' zero-input-price models:
-		// their card must be exactly $0 (the fallback would otherwise
-		// bill a free turn at Flash rates). Everything else must be a
-		// real, positive card.
 		if isFree := strings.HasSuffix(m.ID, "-free"); isFree {
 			if card.InputMissPerMTok != 0 || card.InputHitPerMTok != 0 || card.OutputPerMTok != 0 {
 				t.Errorf("%s: free row must carry a $0 card, got %+v", m.ID, card)
@@ -442,11 +394,6 @@ func TestSearchCost(t *testing.T) {
 	}
 }
 
-// TestASRCost prices the standalone ASR API's per-second-of-audio
-// billing: $0.116/hour listed natively on the English pricing page
-// (2026-11-16 check; zh page ¥0.78/h, the known regional divergence).
-// The API bills per second rounded UP — 不足 1 秒按 1 秒 — so the ceil
-// is internal and callers pass raw duration_ms/1000.
 func TestASRCost(t *testing.T) {
 	perSec := 0.116 / 3600
 	// Fractional seconds bill as a full second; exact seconds don't
@@ -483,12 +430,6 @@ func TestASRCost(t *testing.T) {
 	}
 }
 
-// TestTTSCost prices the standalone TTS API's per-billing-character
-// billing: $0.45 per 10,000 billing characters listed natively on the
-// English pricing page (2026-11-16 check; zh page ¥3/万, the known
-// regional divergence). Han runes count 2 — the counting helper lives
-// in pkg/deepseek (TTSBillableChars); here the input is already the
-// billable count.
 func TestTTSCost(t *testing.T) {
 	if got := TTSCost(10_000); math.Abs(got-0.45) > 1e-12 {
 		t.Errorf("TTSCost(10000) = %v, want 0.45 per 10k billing chars", got)
@@ -546,17 +487,8 @@ func TestParseCost(t *testing.T) {
 	}
 }
 
-// TestOpenDesignCatalogue guards the second subscription lane's
-// menu/rate-card invariant, same shape as TestOpenCodeGoCatalogue: every
-// offered id must resolve through its OWN registry entry (the
-// unknown-model fallback would price a $4.40/M GLM turn at Flash rates),
-// and every card must be flat-rate — an allowance plan has no DeepSeek
-// peak clock, so a halved estimate would understate the display.
 func TestOpenDesignCatalogue(t *testing.T) {
-	// deepseek-v4-pro is also a live id on the direct-API lane, and the
-	// registry is keyed by wire id alone — so it reuses that lane's card
-	// and inherits its peak clock. Same documented artifact the Go lane's
-	// catalogue test carries; the display is an estimate either way.
+	// Shared with the direct lane, so it reuses that card and its peak clock.
 	sharedWithDirectLane := map[string]bool{ModelV4Pro: true}
 
 	seen := make(map[string]bool, len(OpenDesignModels))
@@ -602,14 +534,6 @@ func TestOpenDesignCatalogue(t *testing.T) {
 	}
 }
 
-// TestOpenDesignSharedRatesMatch: the two gateways share most of their
-// menu and the pricing registry is keyed by wire id alone, so ONE card
-// serves both lanes. That is safe only while the two list prices agree —
-// and on 2026-11-24 exactly one shared id did not: glm-5.3-flash, where
-// the compiled card is the Go lane's 2× peak figure and OpenDesign lists
-// half of it. The card errs HIGH (the posture of every defensive card in
-// this package), and this test names it so a second divergence can't slip
-// in silently.
 func TestOpenDesignSharedRatesMatch(t *testing.T) {
 	// Shared ids whose compiled card is knowingly ABOVE the OpenDesign
 	// list price, with the reason. One entry today; adding an id here is
@@ -652,13 +576,6 @@ func TestOpenDesignSharedRatesMatch(t *testing.T) {
 	}
 }
 
-// TestEstimateParsePages locks the size-based fallback's 口径: pages ≈
-// ceil(bytes ÷ 104857) — the average page size implied by the API's
-// own caps (≤100 MiB AND ≤1000 pages) — capped at 1000 (card
-// c_y2akdi). The estimator exists because the live API omits
-// page_count everywhere, which left ParseCost recording a flat $0 for
-// every real parse; error direction is format-dependent by design and
-// every caller flags the reading as an estimate.
 func TestEstimateParsePages(t *testing.T) {
 	cases := []struct {
 		name  string

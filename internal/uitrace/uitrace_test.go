@@ -1,19 +1,5 @@
 package uitrace
 
-// Tests for the interaction trace. The failure modes worth pinning:
-//
-//  1. Concurrent appends from two goroutines must not interleave bytes —
-//     the single-write-under-PIPE_BUF argument is the whole reason this
-//     file needs no locking protocol.
-//  2. A missing file reads as "no rows", not an error (the common state).
-//  3. A torn final line (crash mid-write) is skipped, not fatal — the
-//     rest of the file must still be readable.
-//  4. Fold's counters use one definition each; a row's Event determines
-//     exactly one bucket.
-//  5. Oversized rows are rejected rather than silently breaking the
-//     atomicity argument.
-//  6. nil writer is a no-op (call sites must not need nil checks).
-
 import (
 	"encoding/json"
 	"fmt"

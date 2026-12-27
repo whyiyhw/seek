@@ -1,12 +1,8 @@
-// Package skilltool exposes the `Skill` tool: the model calls it with a
-// skill name and the tool returns that skill's Markdown body as the
-// tool result. This is the on-demand half of the Skill mechanism — the
-// system-prompt manifest tells the model WHICH skills exist; this tool
-// hands over the instructions WHEN the model decides to use one.
-//
-// See PRD §4.6.3 for the rationale on not stuffing every skill body
-// into the system prompt up front; PRD v2 §4.3 covers the call-stats
-// recording that NewWithStats wires up.
+// Package skilltool exposes the `Skill` tool: the model calls it with a skill
+// name and the tool returns that skill's Markdown body as the tool result.
+// This is the on-demand half of the Skill mechanism — the system-prompt
+// manifest tells the model WHICH skills exist; this tool hands over the
+// instructions WHEN the model decides to use one.
 package skilltool
 
 import (
@@ -65,14 +61,11 @@ type statsAppender interface {
 	Append(skillstats.Entry) error
 }
 
-// Tool implements tools.Tool against an in-memory skill.Set. The set is
-// loaded once at startup and shared by reference (read-only).
-//
-// stats + env are optional — when both are non-nil, every successful
-// Execute appends one row to the configured .stats.jsonl. Failed
-// Execute calls do NOT record (PRD v2 §4.3: "only count actual body
-// retrievals"). A stats failure is silenced — the user-facing tool
-// call must not break because telemetry hit ENOSPC.
+// stats + env are optional — when both are non-nil, every successful Execute
+// appends one row to the configured .stats.jsonl. Failed Execute calls do NOT
+// record (PRD v2 §4.3: "only count actual body retrievals"). A stats failure
+// is silenced — the user-facing tool call must not break because telemetry hit
+// ENOSPC.
 type Tool struct {
 	set   *skill.Set
 	stats statsAppender
@@ -125,10 +118,6 @@ func (t Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 	// the tool result, so the error is dropped on purpose.
 	t.recordCall(sk.Name)
 
-	// Prefix the body with the skill's own header so the model can
-	// distinguish "skill instructions" from "user message" in the
-	// resulting tool_result. The body itself often starts with a
-	// Markdown H1, but not always.
 	return fmt.Sprintf("# Skill: %s\n_Source: %s_\n\n%s",
 		sk.Name, sk.Source, sk.Body), nil
 }

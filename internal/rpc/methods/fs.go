@@ -1,26 +1,8 @@
 package methods
 
-// The fs method set (card c_heffj3): fs/list — read-only directory
-// enumeration for the web /bind directory picker. The page had no way
-// to LIST directories (every other family here is session/memory/
-// project/stats/hooks/subagent state), so /bind candidates were
-// type-by-hand. This is the enumeration half of the fix; the picker UI
-// lives in webfrontend.html.
-//
-// Security surface (the card's口径, spelled out): a path is listable
-// only under a browsable root — serve.project_roots ∪ serve.projects ∪
-// every memory project root, plus HOME when project_roots is empty.
-// /bind itself already validates and echoes existence for ARBITRARY
-// paths, so this method adds no new ability to touch the filesystem —
-// the new surface is enumeration only, hence the tighter root set:
-// fail-closed, with the escape hatch written into the error message
-// (existing project roots always stay reachable, so current usage is
-// never locked out). A /srv-style deployment widens reach with one
-// config line, not code.
-//
+// Security: fs/list is fail-closed, listing only under browsable roots.
 // Read-only and depth-1 by contract: names and is_dir only, never file
-// contents, never a recursive walk — drilling down is the caller's
-// navigation, one fs/list per level.
+// contents or a recursive walk.
 
 import (
 	"context"
@@ -40,10 +22,9 @@ const (
 	fsMaxLimit     = 1000
 )
 
-// Fs is the fs/list family over the serve section's root lists. Both
-// slices may be nil (no serve section); memory roots resolve per call
-// through the env ladder (memory.ListProjects — the tolerant read-only
-// walk project/list uses, no side effects).
+// Both slices may be nil (no serve section); memory roots resolve per call
+// through the env ladder (memory.ListProjects — the tolerant read-only walk
+// project/list uses, no side effects).
 type Fs struct {
 	projectRoots []string
 	projects     []string

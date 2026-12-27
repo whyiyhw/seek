@@ -11,15 +11,6 @@ import (
 	"github.com/whyiyhw/seek/internal/tui/teatest"
 )
 
-// renderTestModel builds a Model wired with the minimum for end-to-end
-// teatest rendering: a Tracker so the status bar can format costs and
-// a model id so the picker has something to match against. Network
-// upgrade probe is disabled.
-//
-// These tests drive a full tea.Program through Update + View, catching
-// regressions that pure handler-level tests miss — e.g. a label rename
-// in view.go (▌ you → ▌ yu) would slip past update_test.go but trip
-// the assertions here.
 func renderTestModel(t *testing.T) Model {
 	t.Helper()
 	t.Setenv("SEEK_NO_UPGRADE_CHECK", "1")
@@ -52,10 +43,6 @@ func shutdown(t *testing.T, tm *teatest.TestModel) {
 	tm.WaitFinished(t, teatest.WithFinalTimeout(2*time.Second))
 }
 
-// TestRender_ShiftTabCommitsModeLabel: Shift+Tab cycles the permission
-// mode and uses tea.Println to commit "  mode: plan" above the live
-// region (update_key.go: KeyShiftTab branch). teatest captures all
-// program output, so we assert on the printed text.
 func TestRender_ShiftTabCommitsModeLabel(t *testing.T) {
 	m := renderTestModel(t)
 	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(80, 24))
@@ -66,11 +53,8 @@ func TestRender_ShiftTabCommitsModeLabel(t *testing.T) {
 	shutdown(t, tm)
 }
 
-// TestRender_SlashOpensCommandMenu: typing "/" opens the slash-command
-// menu in the live region (renderCommandMenu in view.go). We assert on
-// the footer hint string ("Tab to complete") which is always the last
-// line of the menu regardless of command ordering, and sits at a stable
-// position in the View() output.
+// The "Tab to complete" footer is always the menu's last line, regardless of
+// command ordering.
 func TestRender_SlashOpensCommandMenu(t *testing.T) {
 	m := renderTestModel(t)
 	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(80, 24))
@@ -81,18 +65,12 @@ func TestRender_SlashOpensCommandMenu(t *testing.T) {
 	shutdown(t, tm)
 }
 
-// TestRender_HelpDispatch: dispatching /help all via the slash pipeline
-// opens the help overlay in the live region (instead of committing
-// to scrollback). We verify the overlay content appears in the
-// program's accumulated output after shutdown.
 func TestRender_HelpDispatch(t *testing.T) {
 	m := renderTestModel(t)
 	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(80, 24))
 
-	// Dispatch "/help all" through the slash menu: type "/help all"
-	// and press Enter. Bare /help now opens a topic picker (mirroring
-	// /model's picker pattern), so we pass an explicit topic to
-	// directly show the overlay.
+	// Bare /help opens a topic picker, so pass an explicit topic to show the
+	// overlay directly.
 	for _, r := range "/help all" {
 		tm.Send(tea.KeyPressMsg{Text: string(r)})
 	}
@@ -111,7 +89,6 @@ func TestRender_HelpDispatch(t *testing.T) {
 	buf.ReadFrom(out)
 	output := buf.String()
 
-	// The dismiss hint is only rendered by the help overlay.
 	if !strings.Contains(output, "Esc or q to close help") {
 		t.Error("help overlay dismiss hint not found in program output")
 	}

@@ -1,18 +1,5 @@
 package methods
 
-// subagent method set tests (inspect-rpc §6 #12 close-out, all sandbox:
-// a temporary SEEK_HOME carrying two fake projects, each with a
-// hand-written subagents.jsonl in the on-disk event dialect — no real
-// key, no real home):
-//
-//  1. list: explicit project, default project (newest LastSeen), the
-//     status / parent_sid filters, never-null arrays, newest-first order;
-//  2. get: the folded row plus the transcript tail (the same information
-//     GET /subagents?sub= carries), an active row with no transcript on
-//     disk ("" is an answer), the project scan when project_id is absent;
-//  3. the §3.5 error table: -32602 bad params/ids, -32003 unknown
-//     project, -32006 unknown sub_sid, -32601 unknown method.
-
 import (
 	"context"
 	"encoding/json"
@@ -29,10 +16,6 @@ import (
 	"github.com/whyiyhw/seek/internal/subagent"
 )
 
-// subagentEnv is the shared fixture: one SEEK_HOME with two projects
-// (alpha holds the rows under test; beta is newer so it is the default
-// project proxy and holds one unrelated row) and a registry with the
-// subagent family wired the way servecli does.
 type subagentEnv struct {
 	home    string
 	alpha   string
@@ -51,10 +34,6 @@ const (
 	subUnknown  = "20261115-100000-eeeeeeeeeeeeeeee"
 )
 
-// newSubagentEnv builds the fixture: manifests for alpha (older) and
-// beta (newer), alpha's index carrying a completed sync row (with a
-// transcript), an active background row (no transcript yet) and a
-// failed row, beta's index carrying one completed row.
 func newSubagentEnv(t *testing.T) *subagentEnv {
 	t.Helper()
 	home := t.TempDir()
@@ -79,12 +58,10 @@ func newSubagentEnv(t *testing.T) *subagentEnv {
 		time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC))
 
 	writeSubagentIndex(t, env.alpha,
-		// Completed sync row with a transcript.
 		`{"event":"started","sub_sid":"`+subSyncDone+`","ts":"2026-11-15T09:00:00Z","parent_sid":"sess-A","parent_turn":4,"type":"explore","description":"find handlers"}`,
 		`{"event":"completed","sub_sid":"`+subSyncDone+`","ts":"2026-11-15T09:05:00Z","tokens":{"prompt":100,"completion":20,"cache_hit":80}}`,
 		// Background row still running (no transcript on disk yet).
 		`{"event":"started","sub_sid":"`+subBgActive+`","ts":"2026-11-15T09:15:00Z","parent_sid":"sess-A","type":"general-purpose","description":"scan deps","background":true}`,
-		// Failed row with a reason.
 		`{"event":"started","sub_sid":"`+subFailed+`","ts":"2026-11-15T09:30:00Z","parent_sid":"sess-B","type":"plan","description":"outline"}`,
 		`{"event":"failed","sub_sid":"`+subFailed+`","ts":"2026-11-15T09:31:00Z","reason":"max_turns_exceeded"}`,
 	)
@@ -105,7 +82,6 @@ func newSubagentEnv(t *testing.T) *subagentEnv {
 	return env
 }
 
-// writeSubagentIndex writes lines into project's subagents.jsonl.
 func writeSubagentIndex(t *testing.T, project string, lines ...string) {
 	t.Helper()
 	index, err := paths.SubagentsIndex(project)
@@ -193,7 +169,6 @@ func TestSubagentList(t *testing.T) {
 		t.Errorf("status=all → %d rows, want 3", len(got.Subagents))
 	}
 
-	// parent_sid filter.
 	if got := dispatchList(t, env.reg, fmt.Sprintf(`{"project_id":%q,"parent_sid":"sess-B"}`, env.alphaID)); len(got.Subagents) != 1 || got.Subagents[0].SubSid != subFailed {
 		t.Errorf("parent_sid=sess-B → %+v, want [%s]", got.Subagents, subFailed)
 	}
@@ -212,7 +187,6 @@ func TestSubagentList(t *testing.T) {
 		t.Errorf("default project → %q %+v, want beta's single row", got.ProjectID, got.Subagents)
 	}
 
-	// Params tolerance: unknown fields are ignored (§3.2 stability).
 	if got := dispatchList(t, env.reg, fmt.Sprintf(`{"project_id":%q,"future_flag":true}`, env.alphaID)); len(got.Subagents) != 3 {
 		t.Errorf("unknown param field must be ignored, got %d rows", len(got.Subagents))
 	}
@@ -373,10 +347,6 @@ func TestSubagentGetNoProjects(t *testing.T) {
 	}
 }
 
-// TestSubagentListMatchesPanelFold pins the "one projection" claim:
-// the method's rows are byte-identical to subagent.ListProject's — the
-// exact call GET /subagents makes (webfrontend_subagents.go). If a
-// future change gives the method its own fold, this fails.
 func TestSubagentListMatchesPanelFold(t *testing.T) {
 	env := newSubagentEnv(t)
 	got := dispatchList(t, env.reg, fmt.Sprintf(`{"project_id":%q}`, env.alphaID))

@@ -42,11 +42,6 @@ func TestDescendantPIDs_FindsNestedChildren(t *testing.T) {
 	}
 }
 
-// TestBash_Timeout_KillsEscapedProcessGroup verifies that timeout kills
-// descendants that create their own session/PGID (setsid, sudo). Without
-// recursive /proc cleanup, only the shell wrapper dies and cmd.Wait()
-// blocks until the grandchild exits — see issue #9.
-//
 // Linux-only: setsid(1) is util-linux; descendantPIDs walks /proc.
 func TestBash_Timeout_KillsEscapedProcessGroup(t *testing.T) {
 	start := time.Now()

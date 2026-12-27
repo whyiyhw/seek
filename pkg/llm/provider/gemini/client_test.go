@@ -284,11 +284,6 @@ func TestBuildRequest_ImagesUnusableDegrades(t *testing.T) {
 	}
 }
 
-// TestBuildRequest_Files: a document attachment rides as one more
-// inlineData part — {"inlineData":{"mimeType":"application/pdf",
-// "data":"…"}}, Gemini's document-understanding shape (inline PDFs,
-// same part type as images). Text-only messages keep the single text
-// part byte-for-byte.
 func TestBuildRequest_Files(t *testing.T) {
 	body, err := buildRequest(llm.ChatRequest{
 		Model: "gemini-2.0-flash",
@@ -335,11 +330,6 @@ func TestBuildRequest_Files(t *testing.T) {
 	}
 }
 
-// TestBuildRequest_TextOnlyWireBytes pins the exact JSON body of a
-// text-only conversation — the prefix-cache contract. The goldens were
-// captured from this branch's base (before the file-passthrough change)
-// and the adapter's output was diffed against it byte-for-byte: adding
-// llm.Message.Files must not move a byte on messages that carry no files.
 func TestBuildRequest_TextOnlyWireBytes(t *testing.T) {
 	cases := []struct {
 		name string
@@ -394,10 +384,6 @@ func TestBuildRequest_TextOnlyWireBytes(t *testing.T) {
 	}
 }
 
-// TestBuildRequest_Temperature pins the knob inside generationConfig
-// (card c_trrsn7): with no temperature the generationConfig block keeps
-// its previous shape (only maxOutputTokens), and an explicit 0 adds the
-// key without dropping the token cap.
 func TestBuildRequest_Temperature(t *testing.T) {
 	zero := 0.0
 	cases := []struct {
@@ -438,11 +424,6 @@ func TestBuildRequest_Temperature(t *testing.T) {
 	}
 }
 
-// TestChatStream_MidStreamBreak_SurfacesError: a transport break mid-body
-// must not be laundered into a clean TurnDone. Before card c_koutux,
-// parseStream never checked sc.Err(), so an HTTP/2 reset looked exactly
-// like a normal EOF and the real error vanished — the turn appeared to
-// be a clean (empty) completion.
 func TestChatStream_MidStreamBreak_SurfacesError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

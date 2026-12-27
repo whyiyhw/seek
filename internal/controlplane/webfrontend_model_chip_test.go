@@ -1,12 +1,5 @@
 package controlplane
 
-// Card c_sbiect page contract (string pin over the embedded page, the
-// markdown/usagebar precedent): the composer's model chip is a REAL
-// button that reuses the #menu overlay as a third usage (a new overlay
-// would be the fourth one the card forbids), reads its state back from
-// /state so a refresh/restore keeps the choice, and writes through
-// /rpc conv/model with an optimistic repaint.
-
 import (
 	"strings"
 	"testing"
@@ -22,7 +15,6 @@ func TestWeb_PageModelChip(t *testing.T) {
 		// reuses the existing overlay — no second/third listbox id
 		"menuCtx = 'models';",
 		"menuItems = rows.map(r => ({",
-		// current row is checkable
 		`icon: (r.id && r.id === (model.binding || model.current)) ? 'check' : null,`,
 		// the write method and the menu method
 		"rpc('conv/model', { conv: CONV, model: id })",

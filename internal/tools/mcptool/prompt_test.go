@@ -6,11 +6,8 @@ import (
 	"testing"
 )
 
-// sembleTools mirrors the real Semble MCP server's tool list (2026-11-16
-// verified, PRD §7.3): search(repo, query, content?) and
-// find_related(file, line), registered post-MCP-D1 with the server
-// prefix. The property key order in these schemas is load-bearing for
-// the signature test — schemaParams must preserve document order.
+// The property key order in these schemas is load-bearing for the signature
+// test — schemaParams must preserve document order.
 func sembleTools() []ToolInfo {
 	return []ToolInfo{
 		{

@@ -1,39 +1,6 @@
-// Package agenttypes is seek's read-only registry for typed subagent
-// definitions — Markdown files with YAML frontmatter that declare a
-// spawnable agent type (feature-orchestration.md §5, P2 / D10–D13).
-//
-// Layout mirrors the skill precedent exactly (single .md + frontmatter
-// + body, project > user scope cascade, first-writer-wins on name
-// collision):
-//
-//	<project>/.seek/agents/<name>.md   # project-level, checked-in
-//	~/.seek/agents/<name>.md           # user-level
-//
-// What this package owns:
-//   - Definition: the parsed, validated shape of one agent type.
-//   - Parse: frontmatter (via internal/frontmatter — the same dialect
-//     as SKILL.md) + static validation of every field.
-//   - Load: the project > user > builtin scope cascade into a Set.
-//   - Builtins: the three compile-time defaults (general-purpose /
-//     explore / plan), which are also the single source of truth for
-//     internal/subagent's spawn-time templates (templates.go adapts
-//     them — the hardcoded map was retired there).
-//
-// What it explicitly does NOT own:
-//   - Writes to ~/.seek/agents/ — those belong to internal/agentsmgr
-//     (same red line as skillmgr for skills; landed in M-O2.3).
-//     This package has NO write API by design; grep-audit acceptance
-//     #4 in the PRD depends on that staying true.
-//   - Spawn-time semantics (registry intersection, policy
-//     restriction, routing). The Definition is data; since P2-b
-//     internal/subagent's D13 gate (custom.go) adapts it into the
-//     spawn-time Template via ManagerOpts.AgentTypes, and since P2-c
-//     every origin routes through that one path. The `agent` tool
-//     schema enum is generated from the registry at startup by
-//     internal/tools/agent (D12).
-//   - Hot reload — loaded once at session start. A later turn's file
-//     edits are invisible until the next seek launch (deliberate:
-//     schema bytes are frozen per-process for the prefix cache).
+// Package agenttypes is the read-only registry for typed subagent definitions;
+// writes belong to internal/agentsmgr. Loaded once at startup: schema bytes
+// are frozen per process for the prefix cache.
 package agenttypes
 
 import (
@@ -53,11 +20,8 @@ const (
 	OriginBuiltin Origin = iota
 	OriginProject
 	OriginUser
-	// OriginConfig tags a built-in clone carrying the config `agents`
-	// section's routing overrides (P2-c, D6/D14): provider/model/
-	// effort/max_turns only — tools, body and workflow are copied
-	// verbatim from the built-in, because config routes brains, never
-	// permissions.
+	// OriginConfig tags a built-in clone with config routing overrides only;
+	// config never changes tools, body or workflow.
 	OriginConfig
 )
 
@@ -91,10 +55,7 @@ type Definition struct {
 	// (D12 injects it into the schema enum once M-O2.2 lands).
 	Description string
 
-	// Body is the markdown after the closing `---`: the role prompt
-	// that replaces the built-in template's Extra clause. Required —
-	// a type without a role prompt is a config error (PRD P2
-	// acceptance #6), not a silent fallback to generic wording.
+	// Body is the role prompt after the frontmatter; required.
 	Body string
 
 	// Tools is the explicit tool whitelist. nil (or an empty list) =
@@ -102,20 +63,14 @@ type Definition struct {
 	// the general-purpose semantics.
 	Tools []string
 
-	// Provider / Model / Effort / MaxTurns are optional routing knobs
-	// (D11). Provider and Model are carried verbatim — lane validity
-	// (deepseek/glm/opencode, model∈lane) is resolved at spawn time by
-	// subagent.ResolveRoute, which owns the routing table; duplicating
-	// it here would give it two sources of truth.
+	// Provider, Model, Effort and MaxTurns are optional routing knobs;
+	// subagent.ResolveRoute validates the lane at spawn time.
 	Provider string
 	Model    string
 	Effort   string // "" | low | medium | high
 	MaxTurns int    // 0 = inherit
 
-	// Workflow may only tighten. The single legal value is
-	// "plan-analyze"; "plan-execute" or any loosening is a config
-	// error (D13 — Policy.Spawn's monotonic restriction is a hard
-	// gate, frontmatter is just one more source for it).
+	// Workflow may only tighten: the only legal value is "plan-analyze".
 	Workflow string
 
 	// Origin / Source record provenance for /agents and shadow reports.
@@ -127,28 +82,14 @@ type Definition struct {
 // a tool argument (`subagent_type`) and wants a single canonical form.
 var nameRE = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
-// ValidName reports whether name satisfies the kebab-case contract.
-// Exported for agentsmgr: the write path must reject any name that
-// could escape its scope directory BEFORE a filesystem call — Create
-// gets this for free from Parse (it has file content to round-trip);
-// Remove has nothing to Parse, so it consults this directly. Keeping
-// the rule here means loader and writer can never drift apart.
+// ValidName reports whether name is kebab-case; agentsmgr relies on it to stop
+// names escaping the scope directory.
 func ValidName(name string) bool {
 	return nameRE.MatchString(name)
 }
 
-// forbiddenTools are never allowed in a Tools whitelist, regardless of
-// what the parent registry has (D13):
-//
-//   - "agent": spawn depth is capped at 1 (v5 anti-goal); a custom
-//     type that could nest-spawn would break the recursion guard.
-//   - "ask_user": subagent picker disambiguation UX doesn't exist;
-//     subagents pass decisions back via their summary.
-//
-// Listing them in Tools is a hard parse error (not a silent drop) —
-// the author meant to grant something the system refuses to grant,
-// and pretending otherwise would only surface later as a confusing
-// spawn failure.
+// forbiddenTools may never be whitelisted: "agent" would allow nested spawns,
+// and subagents have no ask_user picker. Listing one is a parse error.
 var forbiddenTools = map[string]bool{
 	"agent":    true,
 	"ask_user": true,
@@ -157,21 +98,8 @@ var forbiddenTools = map[string]bool{
 // legalEfforts mirrors the /effort command's three tiers.
 var legalEfforts = map[string]bool{"low": true, "medium": true, "high": true}
 
-// Parse reads one agent-definition file's bytes and returns the
-// validated Definition. fileStem is the filename without `.md`
-// (fallback identity when the frontmatter has no `name`); source is
-// the path used in error messages and Definition.Source.
-//
-// Every failure is an error — the caller (Load) records it in
-// LoadStats.Errors and skips the file; nothing half-parsed ever enters
-// the Set. The error strings carry no "agent type" prefix; Load adds
-// the file path via source so the message reads
-// "agents: /path/to/x.md: <reason>".
-//
-// Unknown frontmatter keys are tolerated and dropped — same
-// forward-compat trade-off skills make: a newer spec key must not
-// break an older seek, at the cost of a typo'd key silently doing
-// nothing.
+// Parse reads one definition file; any failure is an error and unknown
+// frontmatter keys are ignored for forward compatibility.
 func Parse(data []byte, fileStem, source string) (*Definition, error) {
 	fields, lists, body, err := frontmatter.Split(data)
 	if err != nil {

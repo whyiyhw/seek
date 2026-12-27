@@ -1,10 +1,5 @@
 package deepseek_test
 
-// Hermetic tests for the parse-gap retry harness in files_smoke_test.go.
-// The real-API test itself skips without DEEPSEEK_API_KEY; the decision
-// logic — when a miss is the known parse gap and when it is a hard
-// failure — is pure and pinned here with fake answers.
-
 import (
 	"errors"
 	"strings"
@@ -78,10 +73,6 @@ func TestAskLaunchCode_ParseGapThenFullerUploadSucceeds(t *testing.T) {
 	}
 }
 
-// Anything that is NOT the parse gap fails hard — no second upload
-// beyond the one re-ask: a miss at the same document weight (the model
-// had the whole document and still did not answer), a fuller upload
-// that still misses, or a transport error on the re-ask.
 func TestAskLaunchCode_NotParseGapFailsHard(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

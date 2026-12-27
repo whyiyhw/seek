@@ -1,33 +1,6 @@
-// acp_lane_gate.go — the model×lane consistency check for the ACP lane
-// (card c_dxrjjl).
-//
-// The bug it closes: an embedding host (paseo) sent the session's model
-// back to a freshly spawned `seek acp` child as a model NAME only —
-// `deepseek-v4.1-flash-eco`, an OpenDesign Cloud gateway wire id — while
-// the child's lane fell to buildProvider's auto-detect (deepseek, the
-// first key in priority order). seek has no upstream knowledge of which
-// vendor serves which id, so the request went out with the eco id on the
-// DeepSeek first-class client and the official API answered
-//
-//	invalid_request_error: The supported API model names are
-//	deepseek-flash, deepseek-v4-pro, but you passed deepseek-v4.1-flash-eco
-//
-// Verified 2026-11-25 both ways: the same id on the OpenDesign gateway
-// (amr-link.open-design.ai/v1) answers 200, and on api.deepseek.com it
-// reproduces the error byte for byte. The model never went away — the
-// request was routed to the wrong lane, which is a fact seek already
-// knows from the wire id (modelcap.LaneOf, the single lane authority).
-// What was missing was anybody asking.
-//
-// Posture: refuse loudly at startup, never silently re-lane and never
-// hand a mismatched id to an upstream that will 400. Same philosophy as
-// agent.go's provider routing ("the named provider must have its key
-// configured … never silently falls back") — a startup failure the host
-// can read and fix beats a mid-conversation 400 the model can't.
-//
-// Callers: run() on the `seek acp` lane, AFTER the SEEK_ACP_PROVIDER /
-// SEEK_ACP_MODEL pins land and BEFORE buildProvider builds anything, so
-// the check sees the same auto-detect outcome the lane will actually get.
+// Refuses at startup a model id that belongs to another lane (a host may pass
+// only a model name and the lane auto-detects): never silently re-lane, never
+// send the id to an upstream that will 400.
 package main
 
 import (
@@ -38,17 +11,14 @@ import (
 	"github.com/whyiyhw/seek/internal/modelcap"
 )
 
-// acpStartupLaneGate rejects a startup pair whose model id belongs to a
-// subscription-gateway lane that the effective provider lane does not
-// carry. Returns nil when the pair is consistent, when the model id is
-// unknown (freeform ids on a compatible/self-hosted endpoint are the
-// operator's namespace — seek cannot know them and must not guess), or
-// when the model is only a zero-model pin that will be replaced by the
-// lane's own default.
+// Returns nil when the pair is consistent, when the model id is unknown
+// (freeform ids on a compatible/self-hosted endpoint are the operator's
+// namespace — seek cannot know them and must not guess), or when the model is
+// only a zero-model pin that will be replaced by the lane's own default.
 //
-// provFlag may be "" (auto-detect: resolveProviderName runs the same
-// priority chain buildProvider uses, which is why that helper was
-// extracted — two copies would let the gate and the built lane disagree).
+// provFlag may be "" (auto-detect: resolveProviderName runs the same priority
+// chain buildProvider uses, which is why that helper was extracted — two
+// copies would let the gate and the built lane disagree).
 func acpStartupLaneGate(model, provFlag string, cfg config.Config) error {
 	if model == "" {
 		// No pin: buildProvider's modelDefault is the lane's own default,
@@ -63,9 +33,7 @@ func acpStartupLaneGate(model, provFlag string, cfg config.Config) error {
 		return nil
 	}
 	if lane != modelcap.LaneOpenCode && lane != modelcap.LaneOpenDesign {
-		// First-tier lane (deepseek / glm / anthropic / openai / gemini).
-		// Those lanes accept ids seek knows nothing about (the GLM lane
-		// serves more than the one curated default), so a first-tier
+		// First-tier lanes accept ids seek knows nothing about, so a first-tier
 		// resolution is not evidence of a mismatch worth refusing.
 		return nil
 	}
@@ -108,12 +76,10 @@ func acpStartupLaneGate(model, provFlag string, cfg config.Config) error {
 		model, lane, label, provider, lane, keyVar)
 }
 
-// familyLane maps a model id's vendor prefix to the first-tier lane that
-// plausibly serves it. Only prefixes whose first-tier lane ships a real
-// implementation are listed — "deepseek-" is deliberately absent: the
-// official API's accepted names are a closed set (deepseek-flash,
-// deepseek-v4-pro), so a deepseek- prefixed gateway id on that lane is
-// the mismatch, not a family match.
+// Only prefixes whose first-tier lane ships a real implementation are listed —
+// "deepseek-" is deliberately absent: the official API's accepted names are a
+// closed set (deepseek-flash, deepseek-v4-pro), so a deepseek- prefixed
+// gateway id on that lane is the mismatch, not a family match.
 func familyLane(model string) string {
 	switch {
 	case strings.HasPrefix(model, "glm-"):

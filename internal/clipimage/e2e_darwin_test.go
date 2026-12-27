@@ -8,13 +8,8 @@ import (
 	"testing"
 )
 
-// TestGrab_RealClipboard_E2E exercises the real macOS osascript grabber
-// (the default command, M-imgpaste.3) against an image actually on the
-// clipboard. Gated behind SEEK_CLIPIMAGE_E2E because it needs the clipboard
-// pre-seeded (the harness does that with osascript before running). Run:
-//
-//	osascript -e 'set the clipboard to (read (POSIX file "/tmp/x.png") as «class PNGf»)'
-//	SEEK_CLIPIMAGE_E2E=1 go test -run TestGrab_RealClipboard_E2E ./internal/clipimage/
+// Needs the clipboard pre-seeded: osascript -e 'set the clipboard to (read
+// (POSIX file "/tmp/x.png") as «class PNGf»)'
 func TestGrab_RealClipboard_E2E(t *testing.T) {
 	if os.Getenv("SEEK_CLIPIMAGE_E2E") != "1" {
 		t.Skip("set SEEK_CLIPIMAGE_E2E=1 (and put an image on the clipboard) to run the real macOS grabber e2e")

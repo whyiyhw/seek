@@ -12,10 +12,6 @@ import (
 	"testing"
 )
 
-// readSidecar pulls the .install.json out of an installed skill so
-// tests can assert what the install pipeline recorded. The sidecar
-// schema is internal to seek (PRD v2 §4.2) — these tests are the
-// regression catch if its layout drifts.
 func readSidecar(t *testing.T, dir string) map[string]any {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(dir, ".install.json"))
@@ -28,8 +24,6 @@ func readSidecar(t *testing.T, dir string) map[string]any {
 	}
 	return m
 }
-
-// ---------- Sidecar contents (regression for M8.1c miss) ----------
 
 func TestInstall_Local_SidecarRecordsAbsoluteSource(t *testing.T) {
 	srcParent := t.TempDir()
@@ -112,8 +106,6 @@ func TestInstall_HTTPS_SidecarRecordsSHA256(t *testing.T) {
 		t.Errorf("sidecar sha256 = %v, want %s", sc["checksum_sha256"], want)
 	}
 }
-
-// ---------- Update ----------
 
 func TestUpdate_Local_ReplacesContent(t *testing.T) {
 	srcParent := t.TempDir()
@@ -251,8 +243,6 @@ func TestUpdate_NotFound(t *testing.T) {
 		t.Errorf("err = %v, want it to mention not found", err)
 	}
 }
-
-// ---------- UpdateAll ----------
 
 func TestUpdateAll_RefreshesEveryManagedSkill(t *testing.T) {
 	srcParent := t.TempDir()

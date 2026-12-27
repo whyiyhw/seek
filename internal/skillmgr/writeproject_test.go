@@ -1,15 +1,5 @@
 package skillmgr
 
-// WriteProjectSkill tests (feature-memory-skill-bridge §9 M-B1). The
-// five milestone states: happy / Parse 拒 / 同名拒 / 原子写 / name
-// 不一致拒.
-//
-// Note on 同名拒 scope: the CROSS-layer check (user / builtin slots,
-// via skills.Get on the cascade) is the TUI caller's contract per
-// §2.3 and lands with M-B2; what's pinned here is everything visible
-// at the skillmgr boundary — this entry never overwrites an occupied
-// project slot, in either of its two on-disk forms.
-
 import (
 	"os"
 	"path/filepath"
@@ -24,10 +14,6 @@ func bridgeMD(name string) []byte {
 	return []byte("---\nname: " + name + "\ndescription: |\n  When " + name + " comes up, follow this.\nversion: 0.1.0\n---\n\n## When to use\nThe situation this skill covers.\n## Steps\n1. do the thing\n")
 }
 
-// writeProject is the one-line call every test below would otherwise
-// repeat; pinned clock so a future timestamped artifact (if the
-// approved-but-unread Now ever gains a reader) fails loudly here
-// rather than silently flaking elsewhere.
 func writeProject(t *testing.T, proj, name string, md []byte) (string, error) {
 	t.Helper()
 	return WriteProjectSkill(WriteProjectOptions{
@@ -93,10 +79,8 @@ func TestWriteProjectSkill_HappyPath(t *testing.T) {
 		t.Errorf("skill dir entries = %v, want exactly [SKILL.md]", names)
 	}
 
-	// Loader-visible next session: a fresh Load over the same project
-	// dir must serve the skill (the "takes effect next session"
-	// promise this entry exists to keep). User slot pointed at an
-	// absent temp dir so the machine's real ~/.seek can't leak in.
+	// The user slot points at an absent temp dir so the machine's real ~/.seek
+	// can't leak in.
 	set, stats, err := skill.Load(skill.LoadOptions{
 		ProjectDir:    proj,
 		UserSkillsDir: filepath.Join(t.TempDir(), "no-user-skills"),
@@ -170,13 +154,8 @@ func TestWriteProjectSkill_RefusesExistingName(t *testing.T) {
 }
 
 func TestWriteProjectSkill_FailureLeavesNoPartialState(t *testing.T) {
-	// A .seek that is a regular FILE makes any target path under it
-	// unusable. Which internal branch fires (stat ENOTDIR vs mkdir)
-	// is OS-dependent, so the test asserts the contract, not the
-	// branch: error out, and nothing that looks like a skill tree.
-	// (This is why the injection is a file and not a chmod 0500 dir:
-	// Windows ignores directory read-only bits for mkdir, and CI runs
-	// three OSes.)
+	// Injected with a regular file, not a chmod'd dir: Windows ignores
+	// directory read-only bits for mkdir.
 	proj := t.TempDir()
 	if err := os.WriteFile(filepath.Join(proj, ".seek"), []byte("not a dir"), 0o644); err != nil {
 		t.Fatalf("seed blocking file: %v", err)

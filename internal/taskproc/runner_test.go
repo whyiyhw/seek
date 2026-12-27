@@ -11,10 +11,8 @@ import (
 	"time"
 )
 
-// stubDirEnv turns the test binary into the "seek binary" stub for
-// Spawn tests: Windows cannot exec a #!/bin/sh script, so the wrapper
-// re-execs this binary, which records its argv and env into the named
-// dir and exits (TestMain intercepts before any test runs).
+// Windows cannot exec a #!/bin/sh script, so the Spawn stub is the test binary
+// itself.
 const stubDirEnv = "TASKPROC_TEST_STUB_DIR"
 
 func TestMain(m *testing.M) {
@@ -35,10 +33,8 @@ func writeAtomic(path, content string) {
 	}
 }
 
-// removeWhenReleased registers a cleanup (run before t.TempDir's own,
-// cleanups being LIFO) that retries removing dirs while the detached
-// stub still holds them: on Windows its cwd and inherited log handle
-// block deletion until it exits.
+// On Windows the detached stub's cwd and log handle block deletion until it
+// exits, so retry.
 func removeWhenReleased(t *testing.T, dirs ...string) {
 	t.Cleanup(func() {
 		deadline := time.Now().Add(10 * time.Second)
@@ -225,11 +221,6 @@ func TestRunner_KillZombieIsNoOp(t *testing.T) {
 	}
 }
 
-// TestRunner_KillDuringStartWindowRefuses: between the start fact and the
-// wrapper's pid fact there is nothing to signal. Recording `killed` there
-// would leave the real task running while `ps` claimed it was dead — the
-// one lie an operator cannot recover from — so Kill must refuse and leave
-// the record untouched for a retry.
 func TestRunner_KillDuringStartWindowRefuses(t *testing.T) {
 	s := newStore(t)
 	fp := newFakeProc()
@@ -260,12 +251,6 @@ func TestRunner_KillUnknownTask(t *testing.T) {
 	}
 }
 
-// TestRunner_SpawnShape pins the two things the detach contract depends
-// on and that a refactor could silently break: the wrapper argv
-// (`task exec --id <id> -- <shell> -c <command>`) and SEEK_HOME being
-// handed to the wrapper while the parent's other SEEK_* do not leak.
-// The "seek binary" is the test binary itself (TestMain stub), which
-// records and exits at once.
 func TestRunner_SpawnShape(t *testing.T) {
 	s := newStore(t)
 	dir := t.TempDir()

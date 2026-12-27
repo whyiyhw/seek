@@ -1,12 +1,5 @@
 package methods
 
-// The project method set (W4.3): project/list|get — the known-project
-// enumeration over ~/.seek/projects/ (via memory.ListProjects, the
-// tolerant read-only walk) enriched with per-project session counts
-// bucketed from the flat session store the same way ListProject
-// buckets (paths.ProjectID(header.CWD), /branch forks skipped so
-// overlapping transcripts don't count twice).
-
 import (
 	"context"
 	"encoding/json"
@@ -21,11 +14,10 @@ import (
 	"github.com/whyiyhw/seek/internal/session"
 )
 
-// Projects is the project/list|get family over one sessions store.
-// The projects root itself resolves per call through the env ladder
-// (same as Memories); only the sessions store needs the lazy resolve
-// pattern — session.NewStore creates its directory, and wiring must
-// stay side-effect-free (the Sessions rationale, verbatim).
+// The projects root itself resolves per call through the env ladder (same as
+// Memories); only the sessions store needs the lazy resolve pattern —
+// session.NewStore creates its directory, and wiring must stay
+// side-effect-free (the Sessions rationale, verbatim).
 type Projects struct {
 	resolve func() (*session.Store, error)
 
@@ -58,11 +50,7 @@ func (p *Projects) RegisterAll(r *rpc.Registry) {
 	r.Register("project/get", p.get)
 }
 
-// project/list — every known project, id-sorted (ListProjects' own
-// deterministic order, asserted by test; memory/projects is the
-// newest-first browse view, this is the audit-stable enumeration).
-// Per-file session load errors are dropped, matching Store.List's
-// tolerance.
+// Id-sorted; per-file session load errors are dropped, matching Store.List.
 
 type projectListItem struct {
 	ProjectID    string    `json:"project_id"`
@@ -100,11 +88,6 @@ func (p *Projects) list(ctx context.Context, params json.RawMessage) (any, error
 	}
 	return projectListResult{Projects: out}, nil
 }
-
-// project/get — one project's metadata. agents_md_path / hooks_toml_
-// path appear only when the file exists on disk (the sketch's `?`
-// optionality): a path that isn't there would send the panel hunting
-// for files the project never had.
 
 type projectGetParams struct {
 	ProjectID string `json:"project_id"`
@@ -145,18 +128,11 @@ func (p *Projects) get(ctx context.Context, params json.RawMessage) (any, error)
 		Sessions:  counts[proj.ID],
 		Memories:  len(proj.Entries()),
 	}
-	// Root is the manifest's last-seen location — a moved or deleted
-	// project still gets/get/lists fine, the optional paths just don't
-	// appear. Stat failures other than existence are ignored: an
-	// unreadable root must not fail the metadata read.
+	// Stat failures other than existence are ignored: an unreadable root must
+	// not fail the metadata read.
 	if proj.AbsPath != "" {
-		// Ask the loader rather than Stat <root>/AGENTS.md: agents_md_path
-		// must name the file a session started HERE would inject, and its
-		// scope (repo root, never home) is projectmd's rule, not a second
-		// Stat to keep in step. A bare Stat answered "" for a project
-		// recorded at a subdirectory of a working tree, while that
-		// session's prompt carried the repo root's file. The read is
-		// bounded (64 KB) and only this introspection method pays it.
+		// Ask projectmd rather than Stat <root>/AGENTS.md: the path must name
+		// the file a session started here would inject (the repo root's).
 		if pm, err := projectmd.Load(proj.AbsPath); err == nil && pm.Path != "" {
 			res.AgentsMDPath = pm.Path
 		}

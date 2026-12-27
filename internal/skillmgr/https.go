@@ -16,15 +16,13 @@ import (
 	"strings"
 )
 
-// stageHTTPS downloads opts.Source, optionally verifies its sha256,
-// and extracts the archive into staging. The caller (Install) then
-// validates the staged contents and proceeds with the rest of the
-// install pipeline.
+// stageHTTPS downloads opts.Source, optionally verifies its sha256, and
+// extracts the archive into staging.
 //
-// Archive format is decided by URL suffix (case-insensitive, query
-// and fragment stripped). Content-Type would be more "correct" but
-// real-world CDNs serve archives with octet-stream or just plain
-// text/plain, so the suffix is more reliable in practice.
+// Archive format is decided by URL suffix (case-insensitive, query and
+// fragment stripped). Content-Type would be more "correct" but real-world CDNs
+// serve archives with octet-stream or just plain text/plain, so the suffix is
+// more reliable in practice.
 func stageHTTPS(opts InstallOptions, staging string) error {
 	client := opts.HTTP
 	if client == nil {
@@ -222,13 +220,11 @@ func extractZip(r io.ReaderAt, size int64, dest string) error {
 	return nil
 }
 
-// safeJoin builds dest+rel and verifies the result stays inside
-// dest. Refuses absolute paths and `..`-traversal entries.
+// safeJoin builds dest+rel and verifies the result stays inside dest. Refuses
+// absolute paths and `..`-traversal entries.
 //
-// This is the load-bearing defence against tar-slip / zip-slip
-// when installing skills from untrusted archives. Without it, a
-// malicious entry like `../../../etc/passwd` would write outside the
-// intended directory.
+// This is the load-bearing defence against tar-slip / zip-slip when installing
+// skills from untrusted archives.
 func safeJoin(dest, rel string) (string, error) {
 	if filepath.IsAbs(rel) {
 		return "", fmt.Errorf("unsafe archive entry %q: absolute path", rel)
@@ -256,13 +252,11 @@ func safeJoin(dest, rel string) (string, error) {
 }
 
 // stripSingleLeadingDir is a quality-of-life pass run after archive
-// extraction: if the staging dir contains exactly one subdirectory
-// and no other files, promote its contents up. Idempotent — does
-// nothing when the archive was already flat.
+// extraction: if the staging dir contains exactly one subdirectory and no
+// other files, promote its contents up.
 //
-// Why: GitHub release tarballs / "Download ZIP" archives wrap
-// everything under `<repo>-<sha>/`. Without this step, SKILL.md
-// would never be at the staging root and the install would fail.
+// Why: GitHub release tarballs / "Download ZIP" archives wrap everything under
+// `<repo>-<sha>/`.
 func stripSingleLeadingDir(staging string) error {
 	entries, err := os.ReadDir(staging)
 	if err != nil {

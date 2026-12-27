@@ -92,7 +92,6 @@ func TestDefaultSubprocess_MarkerOverridesOverlayValue(t *testing.T) {
 	}
 }
 
-// The Autopilot flag survives the Job JSON round-trip (jobs.jsonl persist).
 func TestJob_AutopilotRoundTrip(t *testing.T) {
 	sched, _ := ParseSchedule("@daily")
 	in := Job{Name: "nightly", Schedule: sched, Prompt: "tidy", Autopilot: true}

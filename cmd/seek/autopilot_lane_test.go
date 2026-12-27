@@ -18,15 +18,6 @@ func fixtureLookup(names ...string) func(string) bool {
 	return func(n string) bool { return set[n] }
 }
 
-// TestAutopilotInvocation covers both flag shapes the card re-measured
-// (c_skczdu) plus the shapes that must keep working:
-//
-//	seek autopilot run "g"           → lane, goal "g"      (unchanged)
-//	seek autopilot run "g" --yolo    → clear error        (used to fold
-//	                                 --yolo into the goal string; a real
-//	                                 incident reported goal "noop gauge --yolo")
-//	seek autopilot run "add --force" → lane, goal as typed (prose that
-//	                                 happens to contain a dash token)
 func TestAutopilotInvocation(t *testing.T) {
 	lookup := fixtureLookup("yolo", "json", "model", "max-turns")
 
@@ -141,11 +132,6 @@ func TestInitialPreference(t *testing.T) {
 	}
 }
 
-// TestAutopilotLane_PolicyYoloAndChildrenInherit is acceptance ①'s
-// runtime half: the policy the lane actually builds is Yolo AND a
-// subagent spawned from it inherits Yolo (Spawn is monotonic-only, so a
-// child can never be stricter than its parent — which is exactly why the
-// parent must start elevated).
 func TestAutopilotLane_PolicyYoloAndChildrenInherit(t *testing.T) {
 	dir := t.TempDir()
 	p, err := permission.New(dir, initialPreference(prefInputs{autopilotLane: true}))
@@ -164,11 +150,6 @@ func TestAutopilotLane_PolicyYoloAndChildrenInherit(t *testing.T) {
 	}
 }
 
-// TestAutopilotLane_NoRemoteGuardStillDenies is acceptance ②, read from
-// the side this change could break: elevating the pref must NOT loosen
-// the no-remote guard. The guard keys off the lane label, so assert both
-// halves — `git push` stays remote-mutating on that label, and the
-// commands the fleet needs (go test) are not.
 func TestAutopilotLane_NoRemoteGuardStillDenies(t *testing.T) {
 	if autopilot.LaneAutopilot != "autopilot" {
 		t.Fatalf("lane label = %q, want the literal %q the guard switches on", autopilot.LaneAutopilot, "autopilot")

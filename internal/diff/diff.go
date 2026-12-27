@@ -1,9 +1,4 @@
 // Package diff computes unified diffs between two text strings.
-// Used by the edit tool to preview changes before (and report them after)
-// applying an exact-substring replacement.
-//
-// The implementation is a classic LCS-based Myers diff over lines,
-// grouped into hunks with configurable context. No external dependencies.
 package diff
 
 import (
@@ -84,8 +79,6 @@ func (h hunk) format() string {
 	return sb.String()
 }
 
-// ---- LCS diff -------------------------------------------------------------
-
 // lcsEdits computes the edit script between oldLines and newLines using a
 // classic O(n²) LCS DP table. Fast enough for the file sizes seek works with.
 func lcsEdits(oldLines, newLines []string) []op {
@@ -132,8 +125,6 @@ func lcsEdits(oldLines, newLines []string) []op {
 	}
 	return ops
 }
-
-// ---- Hunk grouping --------------------------------------------------------
 
 // makeHunks groups ops into hunks. Each hunk is a contiguous window of
 // changed lines padded by ctx context lines on each side. Adjacent windows
@@ -197,8 +188,6 @@ func makeHunks(ops []op, _, _ int, ctx int) []hunk {
 	}
 	return hunks
 }
-
-// ---- helpers ---------------------------------------------------------------
 
 // splitLines splits s into lines, preserving empty trailing lines that
 // result from a trailing newline (which is normal for source files).

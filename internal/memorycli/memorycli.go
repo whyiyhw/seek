@@ -1,9 +1,4 @@
 // Package memorycli is the `seek memory ...` command dispatcher.
-// It mirrors the skillcli pattern (PRD v2 §5.1): shared between two
-// consumers — cmd/seek for the CLI and internal/tui for the `/memory`
-// slash command.
-//
-// Each subcommand owns its own flag.FlagSet.
 package memorycli
 
 import (
@@ -80,21 +75,8 @@ func loadCurrentProject() (*memory.Project, error) {
 	return p, nil
 }
 
-// loadReadOnlyProject is like loadCurrentProject but uses LoadReadOnly
-// so it does NOT create a project directory or write a manifest on first
-// visit. Use this for read-only verbs (list, show, search, archive).
-//
-// A (nil, nil) return means "this directory has no project memory yet" —
-// LoadReadOnly's documented first-visit state, not an error. Callers
-// MUST treat it as an empty project instead of dereferencing:
-//
-//	seek memory list   → "no memory entries"
-//	seek memory search → "no entries matching …"
-//	seek memory show   → "entry … not found"
-//
-// Before this was spelled out, every read-only verb segfaulted on the
-// nil dereference for any directory that had never stored memory
-// (a brand-new checkout is exactly that directory — docs/pitfalls).
+// A (nil, nil) return means no project memory yet: callers must treat it as
+// empty, not dereference it (docs/pitfalls).
 func loadReadOnlyProject() (*memory.Project, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -388,11 +370,8 @@ func cmdAdd(args []string, stdout, stderr io.Writer) error {
 		Tags:    tagList,
 	}
 	if err := p.Add(entry); err != nil {
-		// CLI bypasses permission.Policy intentionally — the user IS
-		// the authority when typing a command directly. The model-facing
-		// memory_remember tool still goes through Policy for inline y/N
-		// approval. Keep them consistent: changes here should inform
-		// changes there.
+		// The CLI bypasses permission.Policy intentionally: the user typing
+		// the command is the authority.
 		fmt.Fprintf(stderr, "memory: add %q: %v\n", name, err)
 		return nil
 	}

@@ -1,19 +1,5 @@
 package agent
 
-// Tests for the guidance seam (guidance.go). The invariants:
-//
-//  1. A hint lands at the same legal boundaries user injections do, and
-//     only there — turn 0 is exempt, and the tool-batch pairing is
-//     untouched.
-//  2. A human break-in supersedes a machine hint at the same boundary.
-//     The user's text is the more specific instruction; saying both
-//     dilutes it.
-//  3. The hint is a user-role message at the tail, so the prefix cache
-//     keeps hitting (asserted at the wire level in the second request).
-//  4. nil Guidance is a no-op, and the loop still runs.
-//  5. The event carries Source + Rule so the TUI can render a hint
-//     differently from a human break-in and the trace can count rules.
-
 import (
 	"context"
 	"encoding/json"
@@ -220,12 +206,8 @@ type alwaysGuidance struct{ calls int }
 
 func (s *alwaysGuidance) Advise(TurnBrief) string { s.calls++; return "keep going" }
 
-// TestGuidanceNeverExtendsTheRound pins the rule the first implementation
-// got wrong: a machine hint must not turn "the model decided it is done"
-// into another turn. The settle point is excluded for guidance precisely
-// because the continuation produces a fresh brief that qualifies again —
-// measured as 397 consecutive injections (and MaxTurns exhausted) before
-// the fix.
+// A hint at the settle point produces a fresh brief that qualifies again,
+// looping until MaxTurns.
 func TestGuidanceNeverExtendsTheRound(t *testing.T) {
 	t.Parallel()
 
@@ -310,7 +292,6 @@ func TestGuidanceSilentDoesNotChangeTheLoop(t *testing.T) {
 	}
 }
 
-// TestGuidanceTurnZeroExempt: the user's own prompt owns turn 0.
 func TestGuidanceTurnZeroExempt(t *testing.T) {
 	t.Parallel()
 	srv, _ := guidanceBackend(t, nil)

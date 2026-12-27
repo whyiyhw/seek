@@ -13,10 +13,6 @@ import (
 	"time"
 )
 
-// ttsServer mimics the TTS API at /v1/tools/tts and counts requests so
-// retry-once behaviour is observable. Script semantics match
-// searchServer / asrServer: each handler runs once in order, the last
-// repeats.
 func ttsServer(t *testing.T, script ...http.HandlerFunc) (*httptest.Server, *int32) {
 	t.Helper()
 	var n int32
@@ -112,11 +108,6 @@ func TestTTS_DefaultsOmittedFromBody(t *testing.T) {
 	}
 }
 
-// TestTTS_BillableChars pins the local billing counter against the
-// published rule (every rune 1, Han 2) — the number both the ≤10,000
-// pre-check and pricing.TTSCost consume. Full-width punctuation and
-// kana are NOT Han and count 1; the server is the billing authority,
-// this is the documented rule implemented literally.
 func TestTTS_BillableChars(t *testing.T) {
 	cases := []struct {
 		text string
@@ -211,11 +202,8 @@ func TestTTS_RetriesOnceThenGivesUp(t *testing.T) {
 	}
 }
 
-// TestTTS_MidBodyDisconnectRetried is the "TTS 流中途断开视为失败（重试
-// 一次）" case from the PRD test plan: the server dies partway through
-// the audio stream. A declared Content-Length longer than what gets
-// written makes io.ReadAll fail with unexpected EOF — a transport
-// error, so retryCall's second attempt must run and succeed.
+// A Content-Length longer than the body makes io.ReadAll fail with unexpected
+// EOF, a transport error.
 func TestTTS_MidBodyDisconnectRetried(t *testing.T) {
 	t.Parallel()
 	srv, n := ttsServer(t,
@@ -247,14 +235,8 @@ func TestTTS_MidBodyDisconnectRetried(t *testing.T) {
 	}
 }
 
-// TestTTS_ContextCanceled is the ctx.Done path (AGENTS.md "Testing":
-// any ctx-aware function gets one). The handler parks until the client
-// aborts so the cancellation lands mid-flight; the abort must surface
-// as context.Canceled through the "deepseek: http:" wrap and retryCall
-// must NOT retry a cancelled context (retry.go returns unannotated on
-// ctx.Err() != nil). Same body-drain-before-park requirement as the
-// ASR twin: an unread request body keeps the server from ever noticing
-// the disconnect, and srv.Close() then hangs.
+// The handler must drain the request body before parking, or it never sees the
+// disconnect and srv.Close() hangs.
 func TestTTS_ContextCanceled(t *testing.T) {
 	srv, n := ttsServer(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)

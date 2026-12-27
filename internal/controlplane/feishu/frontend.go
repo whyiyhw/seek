@@ -2,18 +2,6 @@
 
 package feishu
 
-// M6a build-tag-isolation placeholder. This file is the designated
-// landing spot of the real Feishu frontend (M4: larkws Run with the
-// SDK's built-in reconnect; M5: larkim Send with tenant_access_token
-// caching — PRD D-F2/D-F3). Until then it carries the Fake that proves
-// the D-F1 gate mechanically: this code is unreachable from the
-// default build and only exists under `-tags feishu`.
-//
-// The real frontend will implement controlplane.Frontend (M1a, on
-// drive/c_xcy7ff) and thereby ServeSource[controlplane.Inbound]
-// structurally; the placeholder keeps the same Run shape against a
-// local Msg so the fan-in proof runs without the M1a import.
-
 import (
 	"context"
 	"fmt"
@@ -28,10 +16,6 @@ type Msg struct {
 	Text string
 }
 
-// Fake is the tagged-build placeholder frontend: a queue you stuff by
-// hand, drained into the fan-in by Run. It exists to prove that tagged
-// code participates in the serve lifecycle under `-tags feishu` and is
-// absent from the default build; it never talks to Feishu.
 type Fake struct {
 	mu   sync.Mutex
 	msgs []Msg

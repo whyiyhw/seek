@@ -79,10 +79,8 @@ func TestACPReplayUpdates_Mapping(t *testing.T) {
 	}
 }
 
-// TestACPReplayUpdates_SystemSkippedAndSessionIDStamped: the system
-// prompt is re-composed per process, so a saved copy must never be
-// replayed; every update carries the loaded session's id (the client
-// routes notifications by it).
+// The system prompt is re-composed per process, so a saved copy must never be
+// replayed.
 func TestACPReplayUpdates_SystemSkippedAndSessionIDStamped(t *testing.T) {
 	ups := acpReplayUpdates("loaded-id", []deepseek.Message{
 		{Role: deepseek.RoleSystem, Content: "old prompt"},
@@ -99,10 +97,6 @@ func TestACPReplayUpdates_SystemSkippedAndSessionIDStamped(t *testing.T) {
 	}
 }
 
-// TestACPReplayUpdates_ReplaysThinking: a saved assistant turn that
-// thought before it answered replays that thinking on the thought
-// channel, BEFORE the answer chunk — the same order a live turn produced
-// (2026-12-03, card c_7caqcj).
 func TestACPReplayUpdates_ReplaysThinking(t *testing.T) {
 	ups := acpReplayUpdates("s", []deepseek.Message{
 		{Role: deepseek.RoleAssistant, ReasoningContent: "weighing options", Content: "the answer"},
@@ -214,12 +208,9 @@ func TestACPBackend_LoadSession_RestoresAndReplays(t *testing.T) {
 	}
 }
 
-// TestACPBackend_LoadSession_MissingTranscript: an unknown id fails loud
-// with the id in the message — a client showing "continue" needs to know
-// the transcript is gone, not that something vaguely broke. "seek" is the
-// real-world stale id: pre-durable-id sessions handed paseo the project
-// DIRECTORY NAME as sessionId, and the ACP lane never persisted, so such
-// ids index no transcript and never will — the error must say that and
+// "seek" is the real-world stale id: pre-durable-id sessions handed paseo the
+// project DIRECTORY NAME as sessionId, and the ACP lane never persisted, so
+// such ids index no transcript and never will — the error must say that and
 // point at the way out instead of surfacing the raw ENOENT path.
 func TestACPBackend_LoadSession_MissingTranscript(t *testing.T) {
 	b, _ := loadTestBackend(t)
@@ -312,7 +303,6 @@ func TestACPReplayUpdates_NoReasoningNoThought(t *testing.T) {
 			t.Fatalf("no reasoning persisted → no thought chunk: %+v", ups)
 		}
 	}
-	// Replayed bash result has the live shape: {output, exitCode}.
 	bash := ups[3].Update.(map[string]any)
 	ro, ok := bash["rawOutput"].(map[string]any)
 	if !ok || ro["exitCode"] != 1 {

@@ -152,8 +152,6 @@ func TestParse_UnknownKeysTolerated(t *testing.T) {
 	}
 }
 
-// --- Load: scope cascade, duplicates, no-dir ---
-
 func write(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -337,13 +335,6 @@ func TestBuiltins_ImmutableShape(t *testing.T) {
 	}
 }
 
-// --- P2-c: the config `agents` routing-override layer (D6/D14) ---
-
-// TestLoad_ConfigOverrideClonesBuiltin: a config entry for a built-in
-// name applies routing knobs onto a CLONE of the built-in — tools,
-// body and workflow stay the built-in's own (config routes brains,
-// never permissions), origin tags config, and the count lands in
-// BySource["config agents"].
 func TestLoad_ConfigOverrideClonesBuiltin(t *testing.T) {
 	set, stats, err := Load(LoadOptions{
 		ProjectDir: t.TempDir(),
@@ -399,11 +390,6 @@ func TestLoad_ConfigOverrideClonesBuiltin(t *testing.T) {
 	}
 }
 
-// TestLoad_ScopeStack_ConfigLayer is PRD P2 acceptance #3 for the
-// four-layer stack: project explore.md > user explore.md > config
-// entry > built-in. Each layer is peeled off in turn and the winner
-// must come from the next one down; every loss is recorded in
-// Shadowed (the designed-override visibility).
 func TestLoad_ScopeStack_ConfigLayer(t *testing.T) {
 	project := t.TempDir()
 	user := t.TempDir()

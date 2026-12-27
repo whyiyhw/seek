@@ -50,20 +50,13 @@ func TestBash_EchoUnderYolo(t *testing.T) {
 	}
 }
 
-// TestBash_PinsWorkingDirectoryToPolicy verifies the contractual
-// pinning: bash.Execute must set cmd.Dir to policy.CWD(), NOT
-// inherit os.Getwd() at exec time. The system prompt promises the
-// model that "bash already runs from the working directory" — this
-// test is the load-bearing check that the promise holds even if
-// some other code inside the process calls os.Chdir.
 func TestBash_PinsWorkingDirectoryToPolicy(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX-only smoke")
 	}
-	// Build a Policy whose CWD is a fresh temp dir, then run `pwd`.
-	// Output must show the temp dir's REAL path (after symlink
-	// resolution on macOS where /var → /private/var) — not whatever
-	// the test runner's process CWD happens to be.
+	// Output must show the temp dir's REAL path (after symlink resolution on
+	// macOS where /var → /private/var) — not whatever the test runner's
+	// process CWD happens to be.
 	dir := t.TempDir()
 	p, err := permission.New(dir, permission.PrefYolo)
 	if err != nil {
@@ -81,11 +74,6 @@ func TestBash_PinsWorkingDirectoryToPolicy(t *testing.T) {
 	}
 }
 
-// TestBash_AdvisoryOnlyForShippedClasses is the end-to-end regression
-// test for the success-path advisory trailer. The measured outcome
-// (hint.go's table) deleted the grep / git / list_dir / find classes, so
-// `ls` must now run SILENT, and only the two survivors (`cat`→read,
-// `cd`-prefix) may append a `[hint: …]` line.
 func TestBash_AdvisoryOnlyForShippedClasses(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX-only smoke")
@@ -131,10 +119,6 @@ func TestBash_AdvisoryFiresOncePerSession(t *testing.T) {
 	}
 }
 
-// TestBash_StripsRedundantCDPrefix is the end-to-end guard for
-// stripcd.go: the shell must receive the command WITHOUT the leading
-// `cd <cwd> &&`, while the header echo keeps exactly what the model
-// wrote (the transcript has to show the model's own text).
 func TestBash_StripsRedundantCDPrefix(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX-only smoke")
@@ -250,10 +234,6 @@ func TestBash_ElidesMiddleOfHugeOutput(t *testing.T) {
 	}
 }
 
-// TestBash_PreservesVerdictAtTail is the regression guard for the defect
-// that motivated head+tail clamping: `go test`, `make`, `npm run build`
-// all print their verdict LAST. Head-only truncation dropped it and the
-// model reported success for a failing run.
 func TestBash_PreservesVerdictAtTail(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX-only smoke")
@@ -274,11 +254,6 @@ func TestBash_PreservesVerdictAtTail(t *testing.T) {
 	}
 }
 
-// TestBash_ScrubsCredentialsFromChildEnv is the end-to-end guard: the
-// model runs `env`, and seek's own API key must not be in the output.
-// Before childenv, cmd.Env was nil — Go handed the child the complete
-// parent environment, so every credential was one `env` (or one npm
-// postinstall) away from the model and from third-party build scripts.
 func TestBash_ScrubsCredentialsFromChildEnv(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX-only: uses `env`")
@@ -388,10 +363,6 @@ func TestClampOutput_CutsOnLineBoundaries(t *testing.T) {
 	}
 }
 
-// TestClampOutput_NoNewlinesAtAll covers a single enormous line (minified
-// JS, a base64 blob): there is no boundary to cut on, and the function
-// must still stay within budget rather than falling back to the whole
-// input.
 func TestClampOutput_NoNewlinesAtAll(t *testing.T) {
 	in := bytes.Repeat([]byte("x"), maxOutputBytes*2)
 	got, elided := clampOutput(in)
@@ -421,11 +392,9 @@ func TestClampOutput_EmptyInput(t *testing.T) {
 	}
 }
 
-// TestBash_DevTTY_IsInaccessible verifies that child processes launched by
-// the bash tool cannot open /dev/tty. Without detachStdin (Setsid), commands
-// like sudo, ssh, and git credential helpers can open the controlling
-// terminal and steal keystrokes from the TUI, making the session appear frozen
-// and resistant to Esc cancellation.
+// Without detachStdin (Setsid), commands like sudo, ssh, and git credential
+// helpers can open the controlling terminal and steal keystrokes from the TUI,
+// making the session appear frozen and resistant to Esc cancellation.
 func TestBash_DevTTY_IsInaccessible(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX-only test")
@@ -474,12 +443,6 @@ func TestBash_ContextCancel_KillsProcess(t *testing.T) {
 	}
 }
 
-// TestBash_ContextCancel_SaysSo is the sibling of the test above, about
-// the MODEL-VISIBLE words instead of the kill (c_ypfwjz): a command the
-// turn's cancellation killed must read as cancelled, not as a command
-// that ran and failed. The timeout path keeps its own marker, and the two
-// must never be confused — a deadline is the command's verdict, a cancel
-// is the human's.
 func TestBash_ContextCancel_SaysSo(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX-only test")

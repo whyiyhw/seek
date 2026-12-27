@@ -109,7 +109,6 @@ func TestExecute_RejectsInvalidOptionCount(t *testing.T) {
 	policy := auser.New(auser.ModeAsk)
 	policy.SetAskFn(func(_ auser.Question) auser.Answer { return auser.Answer{} })
 
-	// 1 option — below the min.
 	_, err := New(policy).Execute(context.Background(), json.RawMessage(`{
 		"question": "Pick",
 		"options": [{"id": "only", "label": "only"}]
@@ -161,7 +160,6 @@ func TestExecute_MissingRequiredFields(t *testing.T) {
 	policy.SetAskFn(func(_ auser.Question) auser.Answer { return auser.Answer{} })
 
 	cases := []string{
-		// No question.
 		`{"options": [{"id":"a","label":"a"},{"id":"b","label":"b"}]}`,
 		// No options.
 		`{"question": "x"}`,

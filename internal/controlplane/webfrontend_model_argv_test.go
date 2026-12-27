@@ -1,26 +1,12 @@
 package controlplane
 
-// Card c_sbiect acceptance (d)+(e) — the argv half. The per-binding model
-// override is only real if it reaches the child's argv as `--model <id>`,
-// together with `-resume <sid>` when the conversation has a session.
-//
-// (e) 绑定级 model 覆盖 resumed session.Model 的端到端证据: the argv
-// carries BOTH flags, and cmd/seek's own rule — pinned in
-// cmd/seek/config_model_temperature_test.go (TestConfigModelE2E_Precedence,
-// "resume with an explicit --model: the flag wins") — is that a present
-// --model beats a loaded session's saved model. So this test is the
-// argv-layer proof that the chip's choice lands, end to end; no special
-// case was added for "keep the sticky session model" (the card forbids it).
-
 import (
 	"context"
 	"testing"
 )
 
-// (d) Empty Model must not change the existing argv shape (byte-identical
-// pre-chip invocation): no --model flag appears at all. config `model`
-// is NOT a fallback here — the child reads it itself at startup
-// (c_rek5gq rework; a serve-snapshot flag would shadow the settings write).
+// config model is not a fallback here: the child reads it itself, and a
+// serve-snapshot flag would shadow a settings write.
 func TestExecutor_BindingModelEmptyKeepsArgv(t *testing.T) {
 	ex, dir := newStubExecutor(t, nil)
 	if _, err := ex.Run(context.Background(), ExecRequest{

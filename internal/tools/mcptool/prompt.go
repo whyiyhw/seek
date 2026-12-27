@@ -1,10 +1,8 @@
-// Prompt assembly for the system-prompt MCP section (MCP-D3,
-// docs/prd/archive/feature-mcp-client.md §3.2). PromptSection is a pure
-// function of its input: byte-deterministic for identical inputs, which
-// is what the prefix-cache discipline demands of anything that lands in
-// sysprompt.Header. The caller (session-start wiring, MCP-D2) feeds it
-// the servers that registered successfully and injects the returned
-// text once per session; it must never be recomputed per turn.
+// PromptSection is a pure function of its input: byte-deterministic for
+// identical inputs, which is what the prefix-cache discipline demands of
+// anything that lands in sysprompt.Header. The caller (session-start wiring,
+// MCP-D2) feeds it the servers that registered successfully and injects the
+// returned text once per session; it must never be recomputed per turn.
 package mcptool
 
 import (
@@ -37,23 +35,16 @@ type ServerInfo struct {
 // added by the sysprompt glue (same shape as SkillManifest), not here.
 const sectionHeader = "MCP tools (external servers loaded this session):"
 
-// knownServer is a curated copy entry for a server seek knows well
-// (tier 2 of 3). Guidance is stored as pre-wrapped lines WITHOUT the
-// two-space indent — PromptSection indents them uniformly so the block
-// stays aligned regardless of rendering changes. Deliberately NOT a
-// template on tool names: the guidance prose names tools the way the
-// curated copy was written; the factual Tools line right above it is
-// what reflects the actually-registered tools.
+// Guidance is stored as pre-wrapped lines WITHOUT the two-space indent —
+// PromptSection indents them uniformly so the block stays aligned regardless
+// of rendering changes.
 type knownServer struct {
 	role     string // parenthetical on the "- name (role):" line
 	guidance string // rendered lines, '\n'-joined, no indent
 }
 
-// knownServers is seek's built-in copy table (§3.2 tier 2). First
-// version ships exactly one entry: semble. Anything not in this table
-// and without a user hint falls to the listing-only tier 3 — seek
-// lists what it sees, never invents a purpose for an unknown server
-// (§八.6).
+// knownServers is the built-in copy table; unknown servers get a listing only,
+// never an invented purpose.
 var knownServers = map[string]knownServer{
 	"semble": {
 		role: "semantic code search, local & indexed",
@@ -118,12 +109,11 @@ func writeServerBlock(sb *strings.Builder, s ServerInfo) {
 	}
 }
 
-// writeToolsLine renders the factual tool inventory: registered names
-// with parameter signatures, e.g. "  Tools: semble__search(repo,
-// query, content?), semble__find_related(file, line)." — one line; a
-// long inventory is allowed to run long rather than wrap differently
-// per screen (byte determinism beats aesthetics here). Tools render in
-// the caller-given registration order.
+// writeToolsLine renders the factual tool inventory: registered names with
+// parameter signatures, e.g. " Tools: semble__search(repo, query, content?),
+// semble__find_related(file, line)." — one line; a long inventory is allowed
+// to run long rather than wrap differently per screen (byte determinism beats
+// aesthetics here).
 func writeToolsLine(sb *strings.Builder, tools []ToolInfo) {
 	parts := make([]string, 0, len(tools))
 	for _, t := range tools {
@@ -173,10 +163,8 @@ func signature(t ToolInfo) string {
 }
 
 // schemaParams extracts (ordered property names, required set) from a
-// JSON-Schema object input schema. Malformed or missing schemas yield
-// empty results — the tool then renders as "name()". Only the key
-// order of "properties" and the "required" array are read; property
-// schemas themselves are skipped as raw values.
+// JSON-Schema object input schema. Malformed or missing schemas yield empty
+// results — the tool then renders as "name()".
 func schemaParams(schema json.RawMessage) ([]string, map[string]bool) {
 	var s struct {
 		Properties json.RawMessage `json:"properties"`
@@ -217,10 +205,6 @@ func schemaParams(schema json.RawMessage) ([]string, map[string]bool) {
 	return names, req
 }
 
-// firstSentence returns the first sentence of the first tool's
-// description — the closest thing to a server self-description the MCP
-// protocol offers (initialize reports only name/version). Normalised
-// to a single line; "" when the server said nothing usable.
 func firstSentence(tools []ToolInfo) string {
 	for _, t := range tools {
 		desc := strings.Join(strings.Fields(t.Description), " ")

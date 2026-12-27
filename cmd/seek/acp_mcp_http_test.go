@@ -1,10 +1,5 @@
 package main
 
-// ACP MCP passthrough over Streamable HTTP (card c_fiy3hm): the shape
-// Paseo actually sends — {"type":"http","name":"paseo","url":…,
-// "headers":[{"name":"Authorization","value":"Bearer …"}]} — becomes
-// mcp__paseo__<tool> exactly like a stdio entry does.
-
 import (
 	"context"
 	"encoding/json"
@@ -29,10 +24,6 @@ const fakeHTTPMCPToken = "Bearer fake-paseo-token"
 // registry must hand these to the model verbatim on every turn.
 const fakeHTTPMCPEchoSchema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"msg":{"type":"string"}},"required":["msg"]}`
 
-// fakeHTTPMCP mimics Paseo's agent MCP endpoint (@modelcontextprotocol/
-// server createMcpHandler, legacy "stateless" leg): POST only (405
-// otherwise), Accept must list both media types (406), bearer auth (401),
-// no Mcp-Session-Id, notifications → 202, requests → text/event-stream.
 type fakeHTTPMCP struct {
 	srv *httptest.Server
 

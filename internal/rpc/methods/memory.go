@@ -1,13 +1,5 @@
 package methods
 
-// The memory method set (W4.3): memory/list|get|projects over the
-// M-layer store (internal/memory — ~/.seek/projects/<id>/memory.jsonl
-// entries + manifest). All reads go through memory.ListProjects /
-// Project (read-only, no side effects), so — unlike Sessions — this
-// family holds no lazy root resolution: paths.Home() is consulted per
-// call and reads never create directories. Tests drive it with a
-// temporary SEEK_HOME (the card's fixture口径).
-
 import (
 	"context"
 	"encoding/json"
@@ -18,9 +10,8 @@ import (
 	"github.com/whyiyhw/seek/internal/rpc"
 )
 
-// Memories is the memory/list|get|projects family. Stateless: every
-// dispatch re-reads the projects root (SEEK_HOME env ladder), the same
-// tolerance ListProjects already applies (corrupt/foreign subdirs are
+// Stateless: every dispatch re-reads the projects root (SEEK_HOME env ladder),
+// the same tolerance ListProjects already applies (corrupt/foreign subdirs are
 // skipped, a missing root is an empty list, never an error).
 type Memories struct{}
 
@@ -34,20 +25,8 @@ func (m *Memories) RegisterAll(r *rpc.Registry) {
 	r.Register("memory/projects", m.projects)
 }
 
-// memory/list — one project's entries, name-sorted (byte-stable, the
-// same discipline as Project.Index) with stale entries included and
-// flagged: a browse view must show what GC is about to retire.
-//
-// Field mapping vs the inspect-rpc §3.1 sketch: entries are JSONL
-// records, not files, so `kind`/`mtime` have no disk-side counterpart —
-// name/tagline carry over, mtime maps to updated_at. Additive fields
-// (pinned/stale) ride along; result-field additions are contract-OK.
-//
-// project_id 缺省: the sketch says "当前项目", a TUI-process concept
-// the serve process doesn't have (§3.3 caveat — everything is from
-// disk). The disk-side proxy is the project with the newest manifest
-// LastSeen; with no projects at all the default resolves to -32003
-// (nothing to list), while an explicit project_id keeps §3.5 codes.
+// Name-sorted (byte-stable) with stale entries included and flagged. An empty
+// project_id means the newest manifest LastSeen.
 
 type memoryListParams struct {
 	ProjectID string `json:"project_id,omitempty"`
@@ -188,8 +167,6 @@ func (m *Memories) projects(ctx context.Context, params json.RawMessage) (any, e
 	sort.Slice(out, func(i, j int) bool { return out[i].LastActiveAt.After(out[j].LastActiveAt) })
 	return memoryProjectsResult{Projects: out}, nil
 }
-
-// ---------- shared project lookup (memory + project families) ----------
 
 // checkProjectID applies the projects-dir key rule at the RPC boundary:
 // ids are 16 lowercase hex chars (paths.ProjectID's shape), so anything

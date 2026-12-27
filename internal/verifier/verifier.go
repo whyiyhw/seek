@@ -1,52 +1,14 @@
-// Package verifier is the v8 柱 R R2 inner-loop judge: an independent
-// session that decides whether a finished task actually satisfies its
-// done_when assertions — by running the tests, reading the diff, and
-// comparing against the task's conditions. It ONLY concludes; it never
-// merges, installs, or flips the task's status (v8.md §5 "只下结论不合并").
+// Package verifier is the v8 柱 R R2 inner-loop judge: an independent session
+// that decides whether a finished task actually satisfies its done_when
+// assertions — by running the tests, reading the diff, and comparing against
+// the task's conditions. It ONLY concludes; it never merges, installs, or
+// flips the task's status (v8.md §5 "只下结论不合并").
 //
-// Shape (v8.md §5): a FRESH-context judge session — its only input is
-// the evidence bundle assembled here; it cannot see the worker
-// session's transcript or self-report, so a worker's "done" claim has
-// no channel into the judgment.
-//
-// Anti-deception is MECHANICAL, not behavioural. The historical bug
-// this package exists to catch (docs/pitfalls.md "Worktree-isolated
-// subagent edited the MAIN tree", fix commit c21167d) had every
-// soft signal green: the worker reported success, the report pointed
-// at the worktree, and the test suite passed — only the diff's actual
-// location was wrong. Therefore the deterministic layer (evidence.go)
-// computes ground truth (test exit codes, changed paths, main-tree
-// cleanliness) and the verdict composition CLAMPS the judge: a
-// mechanical fail forces the overall verdict to fail no matter what
-// the judge session says, and a judge "pass" that cites no resolvable
-// evidence is downgraded to doubt. A verifier that can be talked into
-// "pass" by green tests would faithfully reproduce the bug it was
-// built to catch.
-//
-// Verdict domain: pass / fail / doubt — the three values the v8 R2
-// card names for the inner loop. Butler's governance-layer four-value
-// triage is deliberately NOT copied here: its ask_human escalation is
-// a cross-system concern (seek's inner loop expresses it as doubt with
-// a reason), and its lane-capability category has no meaning inside a
-// single seek process. Doubt is the honest absorbent state — judge
-// errors, unrunnable tests, assertion-less tasks all land there, so
-// the §9.1 存疑率 metric can be recomputed from the Outcome fields.
-//
-// Configuration placement (v8.md §8 ❌ clause): the judge's system
-// prompt is the compile-time constant in prompt.go. There is no file,
-// env, or config.json read anywhere in this package that could change
-// it — "core 写得到的地方" (the session's own filesystem reach:
-// SEEK_HOME state, the repo working tree) is structurally unable to
-// touch it. TestPrompt pins this behaviourally.
-//
-// Filesystem posture: the verifier writes NOTHING to disk. Its result
-// rides the caller's in-memory Outcome into the report surface (v8 柱
-// R R1 evidence fields). Persistence for human review is R3 (local
-// inbox), not this card. Consequently the eval-lane hermeticity
-// contract (scripts/eval-home-isolation-test.sh: every user-state
-// write resolves through paths.Home(), run.sh pins SEEK_HOME) holds
-// trivially — and under the unattended fake-key rule the judge call
-// 401s and the verdict degrades to doubt, never to a fake pass.
+// Therefore the deterministic layer (evidence.go) computes ground truth (test
+// exit codes, changed paths, main-tree cleanliness) and the verdict
+// composition CLAMPS the judge: a mechanical fail forces the overall verdict
+// to fail no matter what the judge session says, and a judge "pass" that cites
+// no resolvable evidence is downgraded to doubt.
 package verifier
 
 import (
@@ -56,8 +18,6 @@ import (
 	"time"
 )
 
-// Verdict values. Exactly three; see the package comment for why this
-// is not butler's four-value set.
 const (
 	Pass  = "pass"
 	Fail  = "fail"
@@ -81,10 +41,8 @@ type Request struct {
 	// means nothing was delivered (an empty diff is itself evidence
 	// the judge must weigh).
 	Commit string
-	// TestCmds are run verbatim in WorkDir by the deterministic
-	// layer, each bounded by TestTimeout. The caller derives them
-	// from the task (e.g. "go test ./..." when a go.mod is present),
-	// NOT from the worker's claims.
+	// The caller derives them from the task (e.g. "go test ./..." when a
+	// go.mod is present), NOT from the worker's claims.
 	TestCmds []string
 	// TestTimeout bounds each test command. Zero = 10 minutes.
 	TestTimeout time.Duration
@@ -130,9 +88,7 @@ type ScopeCheck struct {
 	Evidence string // rendered evidence block shown to the judge
 }
 
-// AssertionResult is the per-assertion verdict row: which assertion,
-// what it was checked against, and the conclusion. Rows exist for
-// EVERY assertion — including ones the judge skipped (those are
+// Rows exist for EVERY assertion — including ones the judge skipped (those are
 // filled in as doubt), so a verdict is never a prose blob.
 type AssertionResult struct {
 	Index    int // 1-based, matches Request.Assertions order
@@ -186,7 +142,6 @@ func (v *Verdict) Summary() string {
 		}
 	}
 	if v.Overall == Fail && !anyInvariant(v.Invariants, Fail) {
-		// A failing assertion with no failing invariant.
 		for _, a := range v.Assertions {
 			if a.Verdict == Fail {
 				fmt.Fprintf(&b, " (assertion %d)", a.Index)
@@ -221,19 +176,14 @@ func New(client JudgeClient, model string) *Verifier {
 	return NewWithJudge(&DeepSeekJudge{Client: client}, model)
 }
 
-// NewWithJudge builds a verifier around an injected judge — the seam
-// every test in this package uses. The judge receives ONLY the
-// evidence bundle; there is no parameter that could smuggle in a
-// prompt override or worker-session content.
+// The judge receives ONLY the evidence bundle; there is no parameter that
+// could smuggle in a prompt override or worker-session content.
 func NewWithJudge(j Judge, model string) *Verifier {
 	return &Verifier{judge: j, model: model}
 }
 
-// Verify runs one job: deterministic evidence → judge session →
-// clamped composition. It never returns an error verdict-wise: a
-// judge failure, a ctx cancellation, or an unusable bundle degrades
-// to doubt with the reason recorded — the inner loop's failure
-// posture is "unproven", never "failed" and never "passed".
+// Verify never fails on its own: a judge failure, ctx cancellation or unusable
+// bundle degrades to doubt, never to fail or pass.
 func (ver *Verifier) Verify(ctx context.Context, req Request) *Verdict {
 	started := time.Now()
 	vd := &Verdict{Model: ver.model, StartedAt: started}
@@ -331,10 +281,9 @@ func evaluateInvariants(req Request, vd *Verdict) []InvariantResult {
 	return invs
 }
 
-// clampAssertions merges the judge's per-assertion rows with the
-// mechanical rules. Every assertion gets a row; judge omissions,
-// unparseable output, and unevidenced passes all collapse to doubt —
-// the composition then decides the overall verdict.
+// Every assertion gets a row; judge omissions, unparseable output, and
+// unevidenced passes all collapse to doubt — the composition then decides the
+// overall verdict.
 func clampAssertions(assertions []string, judged []JudgedAssertion, known map[string]bool, jerr string) []AssertionResult {
 	byIndex := make(map[int]JudgedAssertion, len(judged))
 	for _, j := range judged {

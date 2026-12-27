@@ -1,7 +1,5 @@
-// Package mcp implements a JSON-RPC 2.0 client for the Model Context
-// Protocol (MCP) over the stdio and Streamable HTTP transports (http.go).
-// It covers only the tools capability
-// (resources and prompts are deferred to v1.1+).
+// Package mcp implements a JSON-RPC 2.0 client for the Model Context Protocol
+// (MCP) over the stdio and Streamable HTTP transports (http.go).
 package mcp
 
 import "encoding/json"
@@ -9,8 +7,6 @@ import "encoding/json"
 // ProtocolVersion is the MCP protocol version the stdio client speaks
 // (the HTTP transport asks for HTTPProtocolVersion).
 const ProtocolVersion = "2024-11-05"
-
-// ---------- JSON-RPC 2.0 wire types ----------
 
 // request is an outbound JSON-RPC 2.0 call. ID=0 means notification.
 type request struct {
@@ -34,8 +30,6 @@ type rpcError struct {
 }
 
 func (e *rpcError) Error() string { return e.Message }
-
-// ---------- MCP initialize ----------
 
 type initializeParams struct {
 	ProtocolVersion string             `json:"protocolVersion"`
@@ -71,8 +65,6 @@ type ServerInfo struct {
 	Version string `json:"version"`
 }
 
-// ---------- MCP tools/list ----------
-
 type listToolsResult struct {
 	Tools []ToolDef `json:"tools"`
 }
@@ -88,10 +80,8 @@ type ToolDef struct {
 	Annotations *ToolAnnotations `json:"annotations,omitempty"`
 }
 
-// ToolAnnotations mirrors MCP's ToolAnnotations object (2024-11-05
-// schema). seek consumes readOnlyHint: a tool that declares itself
-// read-only is exempt from the permission ask and allowed in
-// plan-analyze, like bash's read-only inspector whitelist.
+// ToolAnnotations mirrors MCP's object; readOnlyHint exempts a tool from the
+// permission ask and allows it in plan-analyze.
 type ToolAnnotations struct {
 	Title           string `json:"title,omitempty"`
 	ReadOnlyHint    *bool  `json:"readOnlyHint,omitempty"`
@@ -106,8 +96,6 @@ func (t ToolDef) ReadOnlyHint() bool {
 	return t.Annotations != nil && t.Annotations.ReadOnlyHint != nil && *t.Annotations.ReadOnlyHint
 }
 
-// ---------- MCP tools/call ----------
-
 type callToolParams struct {
 	Name      string         `json:"name"`
 	Arguments map[string]any `json:"arguments"`
@@ -119,10 +107,8 @@ type CallToolResult struct {
 	IsError bool           `json:"isError,omitempty"`
 }
 
-// ContentBlock is one piece of tool output. Type is "text", "image", etc.
-// Image blocks carry base64 Data plus MimeType (MCP image content shape);
-// TextContent still joins text blocks only, so callers that ignore images
-// keep their pre-image behaviour byte-for-byte.
+// ContentBlock is one piece of tool output; image blocks carry base64 Data
+// plus MimeType.
 type ContentBlock struct {
 	Type     string `json:"type"`
 	Text     string `json:"text,omitempty"`

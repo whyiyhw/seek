@@ -1,25 +1,7 @@
 // Package sysprompt assembles the system prompt sent to the LLM.
 //
-// The output is byte-deterministic for identical Header inputs — this
-// is load-bearing for DeepSeek's prefix cache (PRD v0 §4.8.1). Any
-// reordering, whitespace tweak, or conditional re-indent here directly
-// degrades cache hit ratio in production.
-//
-// Two callers share this package:
-//
-//   - cmd/seek: the root agent. Calls Compose with a mode label
-//     describing the user's current Preference × Workflow state.
-//
-//   - internal/subagent (v5 柱 G): subagents spawned by the parent
-//     agent. Calls ComposeSubagent which produces the same header (so
-//     subagents inherit project conventions and skill manifest) plus
-//     a trailing role + summary-length segment that REPLACES the
-//     parent mode reminder. See docs/prd/archive/feature-subagent.md §3.6.1
-//     for the full system prompt composition rules.
-//
-// Both paths drive the SAME template literal (rootTpl); only the tail
-// segment differs. This avoids cmd/seek and internal/subagent drifting
-// into two slightly-different prompt bodies as either side evolves.
+// The output is byte-deterministic for identical Header inputs — this is
+// load-bearing for DeepSeek's prefix cache (PRD v0 §4.8.1).
 package sysprompt
 
 import (
@@ -29,22 +11,14 @@ import (
 	"github.com/whyiyhw/seek/internal/permission"
 )
 
-// rootTpl is the constant header shared by every system prompt. The
-// four %s slots are the ask_user clause (askToolsSection — empty on
-// lanes with no picker to pop, Header.AskTools), the working
-// directory (segment 1), the mode label (segment 4 in the PRD §3.6.1
-// numbering), and the session date (appended after the mode line);
-// ProjectSection (segment 2), SkillManifest (segment 3), and
-// MCPSection (segment 5, empty = skip) are appended by Compose.
+// The date is a Header FIELD, not a time.Now() call inside this package —
+// Compose must stay a pure function of its inputs. The caller (cmd/seek)
+// computes the date ONCE at session start and threads the same string through
+// every Compose call for the session's life; recomputing per turn would mutate
+// the prefix and tank the cache.
 //
-// The date is a Header FIELD, not a time.Now() call inside this
-// package — Compose must stay a pure function of its inputs. The
-// caller (cmd/seek) computes the date ONCE at session start and threads
-// the same string through every Compose call for the session's life;
-// recomputing per turn would mutate the prefix and tank the cache.
-//
-// DO NOT edit casually — any byte change invalidates every existing
-// cached prefix across all users on next run.
+// DO NOT edit casually — any byte change invalidates every existing cached
+// prefix across all users on next run.
 const rootTpl = `Language: Match the user's input language. Always respond in the same language the user writes in.
 
 You are seek, an open-source terminal coding agent.
@@ -79,19 +53,12 @@ Working directory: %s — every tool (bash, read, write, edit, grep, list_dir) r
 Today's date: %s — captured once when this session started and held FIXED for the whole conversation (so the prompt prefix stays byte-identical and the cache holds). Do not assume the date has advanced mid-session; if the user needs the live wall-clock date, ask them or run a shell command.
 `
 
-// askToolsSection is the ask_user tool description that rides rootTpl's
-// second %s slot — but ONLY on a lane whose registry actually carries
-// ask_user (Header.AskTools). A headless lane (-p / -json / rpc / goal /
-// autopilot / benchmark / dream, and the control plane's children) mounts
-// neither ask_user nor propose (cmd/seek's mountsAskTools), so describing
-// a picker nobody can pop is an invitation to a call that comes back
-// "unknown tool". Byte discipline: the text is a package-level const and
-// injected verbatim, so an AskTools lane's prompt stays byte-identical to
-// the pre-split build.
+// Byte discipline: the text is a package-level const and injected verbatim, so
+// an AskTools lane's prompt stays byte-identical to the pre-split build.
 //
-// Wording is the model's whole instruction set for the tool's USE ONLY
-// rules; do not trim it for size — the five lines below are what keeps
-// ask_user from being fired at every ambiguity.
+// Wording is the model's whole instruction set for the tool's USE ONLY rules;
+// do not trim it for size — the five lines below are what keeps ask_user from
+// being fired at every ambiguity.
 const askToolsSection = `- ask_user(question, options, multi_select?): show the user an inline TUI picker (↑/↓ + Enter, or Space-toggle + Enter for multi-select). Returns {chosen_ids, free_text, cancelled}. seek auto-appends an "Other — type your own answer" row so the user always has a free-text escape hatch.
   USE ONLY when ALL THREE hold:
     (1) The choice is among 2-4 discrete, mutually-distinct options.
@@ -103,67 +70,36 @@ const askToolsSection = `- ask_user(question, options, multi_select?): show the 
   When cancelled=true in the response, proceed with your best judgment and STATE YOUR ASSUMPTION inline ("I'll use X — say so if you want Y"). Do NOT immediately re-ask; the user said no for a reason.
 `
 
-// summaryHint is the standard trailing instruction for subagents:
-// they must keep their final assistant message under ~4000 characters
-// so it fits within MaxSummaryBytes (internal/subagent.MaxSummaryBytes
-// once that lands) without being truncated mid-sentence. Live here
-// rather than in internal/subagent so sysprompt is the single owner
-// of the assembled byte stream.
-//
-// Wording matches docs/prd/archive/feature-subagent.md §3.6 exactly so future
-// PRD updates and code stay in lock-step.
+// summaryHint is the standard trailing instruction for subagents: they must
+// keep their final assistant message under ~4000 characters so it fits within
+// MaxSummaryBytes (internal/subagent.MaxSummaryBytes once that lands) without
+// being truncated mid-sentence.
 const summaryHint = "Your final assistant message will be returned to the parent as a summary. Keep it within ~4000 characters; content past that will be truncated."
 
 // Header is the shared structural input to system prompt assembly.
 //
-// Cwd is the absolute working directory; goes into the "Working
-// directory: %s" slot. ProjectSection is the AGENTS.md / CLAUDE.md
-// content from internal/projectmd (empty = skip). SkillManifest is
-// the per-session skill listing from internal/skill (empty = skip).
-// MCPSection is the per-session MCP server listing (empty = skip) —
-// the fifth segment, same per-session-static discipline as
-// SkillManifest: assembled once by cmd/seek after mcptool.LoadServers
-// and never recomputed mid-session (calling stats are cache-volatile
-// data and must NEVER land here). Date is the human-readable session
-// date (e.g. "Wednesday, 2026-06-03"); goes into the "Today's date:
-// %s" slot. It MUST be captured once at session start and reused
-// unchanged for every turn — see the rootTpl comment for why a
-// per-turn time.Now() would break the prefix cache.
-//
-// All five fields are byte-stable across turns for a given session,
-// which is what keeps the prefix cache hot. They change only on /new
-// (RebuildAgent) or session resume. An empty MCPSection appends zero
-// bytes — users without MCP servers see a byte-identical prompt to
-// the pre-MCPSection build (the golden test locks this).
+// All five fields are byte-stable across turns for a given session, which is
+// what keeps the prefix cache hot. An empty MCPSection appends zero bytes —
+// users without MCP servers see a byte-identical prompt to the pre-MCPSection
+// build (the golden test locks this).
 type Header struct {
 	Cwd            string
 	ProjectSection string
 	SkillManifest  string
 	MCPSection     string
 	Date           string
-	// AskTools opts the ask_user description into the prompt. TRUE is
-	// the TUI and the ACP lane (both render the picker); FALSE means
-	// the lane's registry carries neither ask_user nor propose, and
-	// describing a tool the model cannot call is worse than silence
-	// (it invites an "unknown tool" turn). Same per-session-static
-	// discipline as every other field here: decided ONCE at startup by
-	// the lane, never flipped mid-session.
-	//
-	// The zero value is false on purpose — a new lane inherits the
-	// honest posture (no picker described) instead of the old default
-	// that described one regardless.
+	// AskTools opts the ask_user description into the prompt; true only on
+	// lanes that can show the picker. Decided once at startup, never
+	// mid-session.
 	AskTools bool
 }
 
-// Compose assembles the system prompt for the ROOT agent. modeLabel
-// fills the "Mode: %s." slot in the header; use ModeLabel to derive
-// it from (Preference, Workflow).
+// Compose assembles the system prompt for the ROOT agent.
 //
-// Byte equivalence with the legacy cmd/seek/main.go inline assembly
-// is locked in by sysprompt_test.go's golden test — do not refactor
-// the segment order or concatenation glue without updating the test
-// (and accepting a one-time prefix-cache invalidation for every
-// existing session in the wild).
+// Byte equivalence with the legacy cmd/seek/main.go inline assembly is locked
+// in by sysprompt_test.go's golden test — do not refactor the segment order or
+// concatenation glue without updating the test (and accepting a one-time
+// prefix-cache invalidation for every existing session in the wild).
 func Compose(h Header, modeLabel string) string {
 	ask := ""
 	if h.AskTools {
@@ -180,10 +116,9 @@ func Compose(h Header, modeLabel string) string {
 		sb.WriteByte('\n')
 		sb.WriteString(h.SkillManifest)
 	}
-	// MCPSection is the fifth segment, appended after SkillManifest.
-	// Empty = zero bytes appended, keeping no-MCP sessions byte-
-	// identical to the pre-MCPSection build (prefix-cache invariant;
-	// locked by sysprompt_test.go).
+	// Empty = zero bytes appended, keeping no-MCP sessions byte-identical to
+	// the pre-MCPSection build (prefix-cache invariant; locked by
+	// sysprompt_test.go).
 	if h.MCPSection != "" {
 		sb.WriteByte('\n')
 		sb.WriteString(h.MCPSection)
@@ -191,39 +126,18 @@ func Compose(h Header, modeLabel string) string {
 	return sb.String()
 }
 
-// SubagentRole is the per-template role prompt for a subagent. It is
-// appended after segments 1-3 (header + project + skills) and
-// REPLACES the parent mode reminder. The shape comes from
-// docs/prd/archive/feature-subagent.md §3.6 (three subagent types, each
-// stacking role intro + optional mode-specific extra clause +
-// summary-length hint).
-//
-// Builders for the three v5 templates live in internal/subagent/
-// (general-purpose, explore, plan) — they call SubagentRole with the
-// right pieces. Keeping SubagentRole here (not exporting from
-// internal/subagent) preserves the invariant that all system prompt
-// byte construction lives in this package.
+// SubagentRole is the per-template role prompt; it replaces the parent mode
+// reminder. It lives here so all system prompt bytes are built in one package.
 type SubagentRole struct {
 	// Description is the parent-supplied description field from the
 	// agent tool call (1-line task summary). Goes into the standard
 	// "You are a subagent spawned by the parent agent for: <X>." line.
 	Description string
-	// Extra is the subagent_type-specific clause that follows the
-	// standard role intro — e.g. "You are in research-only mode. ..."
-	// for explore, or "You are in plan-analyze mode. ..." for plan.
-	// Empty for general-purpose.
-	Extra string
+	Extra       string
 }
 
-// ComposeSubagent assembles a subagent's system prompt. Header is
-// shared with the parent path (Compose) so the subagent inherits the
-// project conventions and skill manifest byte-identically; only the
-// trailing role + summary-length segment differs.
-//
-// The mode label for subagents is fixed to "subagent" — the role
-// segment that follows the header tells the LLM exactly what kind of
-// subagent it is and what to do; the "Mode: subagent" line is just a
-// short signal that this is not the root agent.
+// ComposeSubagent shares Compose's header byte-identically; only the trailing
+// role and summary-length segment differs.
 func ComposeSubagent(h Header, role SubagentRole) string {
 	header := Compose(h, "subagent")
 
@@ -243,17 +157,8 @@ func ComposeSubagent(h Header, role SubagentRole) string {
 	return sb.String()
 }
 
-// ModeLabel formats the (pref, workflow) pair for Compose's modeLabel
-// argument. Workflow wins when non-None — "yolo + plan-analyze"
-// reads as "plan-analyze" because the read-only workflow contract
-// trumps a permissive preference, and the model needs to honour the
-// stricter axis.
-//
-// Returns one of: "deny" | "ask" | "yolo" | "plan-analyze" |
-// "plan-execute". The exact string set matches what cmd/seek's
-// SetYolo / SetPlan callbacks pass to Agent.SetModeLabel for the
-// per-message mode reminder, so the model sees consistent labels
-// across the system prompt and the per-turn reminder.
+// Workflow wins over preference because the read-only contract is stricter.
+// The strings must match those passed to Agent.SetModeLabel.
 func ModeLabel(pref permission.Preference, workflow permission.Workflow) string {
 	switch workflow {
 	case permission.WorkflowPlanAnalyze:

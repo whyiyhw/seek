@@ -144,10 +144,6 @@ var (
 	})
 )
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 func TestName(t *testing.T) {
 	c := New("key")
 	if got := c.Name(); got != "Anthropic" {
@@ -464,11 +460,6 @@ func TestBuildRequest_ImagesUnusableDegrades(t *testing.T) {
 	}
 }
 
-// TestBuildRequest_Files: a document attachment becomes an Anthropic
-// document block — {"type":"document","source":{"type":"base64",
-// "media_type":"application/pdf","data":"…"}} per the PDF-support guide
-// (base64 sources accept application/pdf only) — while a text-only
-// message keeps the plain string, byte-for-byte.
 func TestBuildRequest_Files(t *testing.T) {
 	req := buildRequest(llm.ChatRequest{
 		Messages: []llm.Message{
@@ -520,11 +511,6 @@ func TestBuildRequest_FilesUnusableDegrades(t *testing.T) {
 	}
 }
 
-// TestBuildRequest_TextOnlyWireBytes pins the exact JSON body of a
-// text-only conversation — the prefix-cache contract. The goldens were
-// captured from this branch's base (before the file-passthrough change)
-// and the adapter's output was diffed against it byte-for-byte: adding
-// llm.Message.Files must not move a byte on messages that carry no files.
 func TestBuildRequest_TextOnlyWireBytes(t *testing.T) {
 	cases := []struct {
 		name string
@@ -577,10 +563,6 @@ func TestBuildRequest_TextOnlyWireBytes(t *testing.T) {
 	}
 }
 
-// TestBuildRequest_Temperature pins the knob on the Anthropic wire (card
-// c_trrsn7): nil keeps the key out of the body so the streaming prefix
-// stays byte-identical, and an explicit 0 rides as a real number (the
-// judge lane's determinism pin — omitempty on a plain float would erase it).
 func TestBuildRequest_Temperature(t *testing.T) {
 	zero := 0.0
 	for _, c := range []struct {
@@ -612,11 +594,6 @@ func TestBuildRequest_Temperature(t *testing.T) {
 	}
 }
 
-// Read-vision's history shape (docs/prd/feature-read-vision.md §3.2):
-// tool results, then a user message carrying the image. The tool result
-// stays a text tool_result; the image rides the following user message as
-// an image block (two consecutive user turns on this lane — unprobed
-// against the real API, PRD §9 P9).
 func TestBuildRequest_ToolResultThenUserImage(t *testing.T) {
 	req := buildRequest(llm.ChatRequest{
 		Model: "claude-sonnet-4-20250514",

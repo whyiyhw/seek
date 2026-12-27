@@ -1,37 +1,5 @@
 package main
 
-// acp_steer_e2e_test.go — the follow-up prompt, through the REAL binary.
-//
-// Upstream getpaseo/paseo#14774: a follow-up sent while Seek is mid-turn
-// either cancels the running turn (Paseo's own choice when its steering
-// path is off) or fails. The transport's answer to "a second
-// session/prompt arrived in flight" has two halves — internal/acp's
-// TurnInjector dispatch (unit-tested with a fake backend in
-// duplicate_prompt_test.go) and acpBackend.PromptDuringTurn (tested in
-// acp_inject_test.go, in-process). Neither is the thing the reporter
-// asked about: whether ONE `seek acp` process, driven over stdio, keeps
-// the first turn alive when the follow-up is accepted, and whether Stop
-// still reaches that first turn afterwards.
-//
-// Two acceptance halves, one wire each:
-//
-//	① overlap: while turn A's bash is still running, a second
-//	   session/prompt for the SAME session is answered immediately —
-//	   `_seek_turn_stop{stopReason:"injected"}` then the spec's end_turn —
-//	   BEFORE A's own response; and A's next model request carries the
-//	   injected text AFTER the tool result it followed. A still ends
-//	   end_turn: the overlap cost it nothing.
-//	② stop: with a steer already accepted into a turn whose bash is
-//	   running, session/cancel cancels THAT turn (the injection never
-//	   re-registered itself) and the queued text dies with it — "Esc
-//	   stops everything" (inject.go's beginTurnSession clear).
-//
-// The tool-in-flight boundary is the one that matters for Paseo: its
-// steerPendingPrompt keeps a running tool alive across the follow-up.
-//
-// Sandbox-only: real binary + httptest backend + temp SEEK_HOME/HOME, no
-// keys, no network.
-
 import (
 	"encoding/json"
 	"io"
@@ -45,15 +13,8 @@ import (
 	"github.com/whyiyhw/seek/internal/acp"
 )
 
-// steerE2EBackend scripts two shapes, keyed on the conversation state
-// (never on request count, so overlapping turns cannot be confused):
-//
-//	last message is a tool result → wrap up with "seen=<n>:<last user>"
-//	otherwise (fresh turn)       → one bash tool call
-//
-// A prompt carrying "long work" asks for `sleep 30` (the turn Stop must
-// land on); anything else asks for a short `sleep 2`, so the injection
-// window is wide enough for a follow-up to join mid-tool.
+// last message is a tool result → wrap up with "seen=<n>:<last user>"
+// otherwise (fresh turn)       → one bash tool call
 type steerE2EBackend struct {
 	srv *httptest.Server
 
@@ -126,11 +87,9 @@ func (b *steerE2EBackend) bodiesSnapshot() []string {
 }
 
 // injectedUserAfterTool reports whether some request body carries a user
-// message containing marker positioned AFTER its last tool message —
-// which is the only legal injection boundary (assistant(tool_calls) must
-// stay adjacent to its tool results). The requests are the ones the
-// backend ACTUALLY received, so this asserts what the model saw, not
-// what seek intended.
+// message containing marker positioned AFTER its last tool message — which is
+// the only legal injection boundary (assistant(tool_calls) must stay adjacent
+// to its tool results).
 func injectedUserAfterTool(bodies []string, marker string) bool {
 	for _, body := range bodies {
 		var req struct {
@@ -168,8 +127,6 @@ func anyBodyContains(bodies []string, marker string) bool {
 	return false
 }
 
-// turnStopReasons returns the stopReason of every _seek_turn_stop frame
-// recorded for sid, in wire order.
 func turnStopReasons(t *testing.T, l *frameLog, sid string) []string {
 	t.Helper()
 	var out []string
@@ -190,8 +147,6 @@ func turnStopReasons(t *testing.T, l *frameLog, sid string) []string {
 	return out
 }
 
-// frameIndex returns the snapshot index of the first frame matching pred,
-// or -1.
 func frameIndex(l *frameLog, pred func(map[string]json.RawMessage) bool) int {
 	for i, m := range l.snapshot() {
 		if pred(m) {
@@ -208,10 +163,6 @@ func promptResponseID(id string) func(map[string]json.RawMessage) bool {
 	}
 }
 
-// TestACPInjectE2E_SteerJoinsRunningTurn is acceptance ①: the follow-up
-// is answered while the first prompt is still unresolved, the first turn
-// survives, and its next model request carries the follow-up text at the
-// tool boundary.
 func TestACPInjectE2E_SteerJoinsRunningTurn(t *testing.T) {
 	if acp.FrameStopInjected != frameStopInjected {
 		t.Fatalf("acp.FrameStopInjected = %q, but the pinned wire literal is %q — a client reading the old spelling would lose the steered-vs-ended distinction", acp.FrameStopInjected, frameStopInjected)

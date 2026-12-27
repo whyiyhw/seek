@@ -1,20 +1,5 @@
-// Package frontmatter is the shared parser for seek's Markdown-with-
-// YAML-frontmatter config surfaces (SKILL.md, agents/<name>.md).
-//
-// It exists so every .md config file seek reads speaks ONE frontmatter
-// dialect — extracted verbatim from internal/skill (the original owner,
-// PRD v2 §4.1) when typed agent definitions (feature-orchestration.md
-// D10) needed the exact same shapes. Before this package, the
-// alternative was either exporting a generic parser from the skill
-// domain package or letting each config surface grow its own dialect —
-// both drift hazards; a shape that works in SKILL.md but silently fails
-// in agents/<name>.md is a user-facing bug no test outside this package
-// can catch.
-//
-// Deliberately NOT a YAML library. The supported shapes are the four
-// skill files actually use (see Parse): full YAML grammar is dead
-// weight here and a pull-in of gopkg.in/yaml for ~200 lines of stdlib
-// string walking violates the repo's stdlib-first convention.
+// Package frontmatter is the shared parser for seek's
+// Markdown-with-YAML-frontmatter config surfaces (SKILL.md, agents/<name>.md).
 package frontmatter
 
 import (
@@ -22,42 +7,18 @@ import (
 	"strings"
 )
 
-// ErrNoFrontmatter / ErrUnterminated are the structural failures of
-// Split. Sentinel values (not fmt.Errorf) so callers can branch on
-// them if they ever need to; the usual path is just wrapping with a
-// domain prefix ("skill %s: %w").
+// Sentinel values (not fmt.Errorf) so callers can branch on them if they ever
+// need to; the usual path is just wrapping with a domain prefix ("skill %s:
+// %w").
 var (
 	ErrNoFrontmatter = errors.New("missing frontmatter (file must start with `---`)")
 	ErrUnterminated  = errors.New("unterminated frontmatter (no closing `---`)")
 )
 
-// Split parses raw file bytes into frontmatter fields and the markdown
-// body. The expected layout:
+// Split parses raw file bytes into frontmatter fields and the markdown body.
 //
-//	---
-//	name: kebab-case-name
-//	description: single-line summary
-//	key: [a, b, "c"]
-//	---
-//
-//	<markdown body>
-//
-// Returned maps: scalars (key → string) and lists (key → []string) for
-// the four supported value shapes:
-//
-//  1. scalar:        key: value
-//  2. quoted scalar: key: "value"  or  key: 'value'
-//  3. inline list:   key: [a, b, "c"]
-//  4. block list:    key:
-//     - a
-//     - b
-//     block scalar:  key: |
-//     line 1
-//     line 2
-//
-// body is the everything-after-the-closing-`---` with leading blank
-// lines trimmed. A UTF-8 BOM and leading blank lines before the opener
-// are tolerated (files saved from Windows editors).
+// A UTF-8 BOM and leading blank lines before the opener are tolerated (files
+// saved from Windows editors).
 func Split(data []byte) (scalars map[string]string, lists map[string][]string, body string, err error) {
 	// Strip a UTF-8 BOM if present so the `---` check below doesn't
 	// silently miss the opener on files saved from Windows editors.
@@ -90,27 +51,10 @@ func Split(data []byte) (scalars map[string]string, lists map[string][]string, b
 	return scalars, lists, body, nil
 }
 
-// parseFrontmatter walks frontmatter lines and returns scalar values
-// (key -> string) and list values (key -> []string) for the four
-// shapes recognised since PRD v2 §4.1:
+// Multi-line shapes (block list, block scalar) own their continuation lines as
+// long as those lines are indented MORE than the parent key (or are blank).
 //
-//  1. scalar:        key: value
-//  2. quoted scalar: key: "value"  or  key: 'value'
-//  3. inline list:   key: [a, b, "c"]
-//  4. block list:    key:
-//     - a
-//     - b
-//     block scalar:  key: |
-//     line 1
-//     line 2
-//
-// Multi-line shapes (block list, block scalar) own their continuation
-// lines as long as those lines are indented MORE than the parent key
-// (or are blank). The block ends as soon as we see a non-blank line
-// whose indentation drops back to the parent's column.
-//
-// Comments (`# ...`) and blank lines are skipped at the top level. A
-// line we can't classify is silently ignored — frontmatter is
+// A line we can't classify is silently ignored — frontmatter is
 // developer-facing, and erroring on every typo would block startup.
 func parseFrontmatter(lines []string) (map[string]string, map[string][]string) {
 	scalars := map[string]string{}
@@ -178,14 +122,6 @@ func leadingSpaces(s string) int {
 	return n
 }
 
-// readBlockScalar consumes lines starting at `from` that are indented
-// (or blank), stripping that indent and joining with `\n`. Returns the
-// joined body and the index of the first un-consumed line.
-//
-// We use the minimum indentation of the *first* non-blank continuation
-// line as the strip amount — matches YAML literal block semantics
-// well enough for frontmatter, where authors don't write
-// indentation-sensitive content.
 func readBlockScalar(lines []string, from int) (string, int) {
 	// Find indent off the first non-blank line.
 	indent := -1
@@ -224,11 +160,9 @@ func readBlockScalar(lines []string, from int) (string, int) {
 	return strings.Join(out, "\n"), i
 }
 
-// readBlockList consumes "  - item" lines starting at `from`, ignoring
-// blank lines. Returns the items, the index of the first un-consumed
-// line, and `ok=false` if the very first non-blank line isn't a list
-// item (in which case the caller treats the parent key as an empty
-// scalar).
+// Returns the items, the index of the first un-consumed line, and `ok=false`
+// if the very first non-blank line isn't a list item (in which case the caller
+// treats the parent key as an empty scalar).
 func readBlockList(lines []string, from int) ([]string, int, bool) {
 	var items []string
 	saw := false

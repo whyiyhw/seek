@@ -14,21 +14,16 @@ import (
 
 // frozenMethodsPinned is the stdio `--rpc` surface: three methods, frozen.
 //
-// AGENTS.md Architecture: "`--rpc` stdio's three methods are a frozen
-// legacy surface — never add methods." Until this test the only thing
-// holding that line was a comment in server.go and registry.go — a new
-// `case "agent/foo":` in dispatch would have shipped green. Data-plane
-// methods belong in the Registry (serve POST /rpc); stdio never adopts it.
+// Data-plane methods belong in the Registry (serve POST /rpc); stdio never
+// adopts it.
 var frozenMethodsPinned = []string{
 	"agent/info",
 	"agent/prompt",
 	"session/list",
 }
 
-// dispatchMethods reads the string-literal cases of Server.dispatch's
-// switch in server.go. It parses SOURCE rather than exercising the server
-// so a newly added branch is caught even if it needs configuration the
-// tests do not provide.
+// Parses source rather than exercising the server, so a new dispatch case is
+// caught even if it needs configuration the test lacks.
 func dispatchMethods(t *testing.T, dir string) []string {
 	t.Helper()
 	fset := token.NewFileSet()

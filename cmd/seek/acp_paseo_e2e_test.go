@@ -1,22 +1,5 @@
 package main
 
-// c_zbxkgu — real-binary fixtures for the Paseo-facing surfaces:
-//
-//   - effort: one `seek acp` on the DeepSeek lane (DEEPSEEK_BASE_URL →
-//     httptest), SEEK_ACP_EFFORT=high as the host default. session/new
-//     serves the thought_level select at "high", the first request carries
-//     reasoning_effort=high, set_config_option effort=off echoes the full
-//     set and the next request carries no reasoning_effort, an unknown
-//     value is refused; available_commands_update follows the session/new
-//     response and the title follows the first turn.
-//   - plan: the GLM-lane harness, no elicitation (Paseo's shape) — propose
-//     is approved over session/request_permission, then the model drives
-//     plan(start 1) / plan(complete 1); the client sees `plan` updates
-//     pending → in_progress → completed.
-//
-// Sandbox-only: httptest backends, temp SEEK_HOME/HOME, no keys, no
-// network.
-
 import (
 	"encoding/json"
 	"fmt"

@@ -1,16 +1,5 @@
 package controlplane
 
-// M6a serve lifecycle tests. The fakes are ServeSource implementations
-// pushing prefixed-Conv messages — Conv discipline ("<name>:<native>")
-// is the SOURCE's job (D-C1), so the crosstalk assertions check that
-// the fan-in never garbles it: every recorded message keeps the prefix
-// of the frontend that injected it, with two frontends sharing the
-// SAME native chat id on purpose.
-//
-// Failure-path bar (AGENTS.md): every shutdown shape below is a
-// mid-loop interruption — cancel with queued work, deadline expiry,
-// wedged writer, crashed frontends — asserted with -race in CI.
-
 import (
 	"context"
 	"errors"
@@ -22,20 +11,14 @@ import (
 	"time"
 )
 
-// testMsg mirrors the Inbound shape the plane standardises on (M1a):
-// Conv is "<frontend>:<native>", built by the source itself. Src tags
-// the injecting fake so crosstalk assertions don't depend on parsing
-// the very prefix they are checking.
 type testMsg struct {
 	Conv string
 	Text string
 	Src  string
 }
 
-// fakeSource is a ServeSource[testMsg]: pushes its staged messages
-// (ctx-aware sends), closes pushed once the last one landed in the
-// plane, then parks until ctx ends. Wedged mode deliberately ignores
-// ctx (the Run contract violation) to exercise the bounded shutdown.
+// Wedged mode deliberately ignores ctx (the Run contract violation) to
+// exercise the bounded shutdown.
 type fakeSource struct {
 	name string
 	msgs []testMsg
@@ -133,10 +116,7 @@ func runServe(t *testing.T, cfg ServeConfig, sources ...*fakeSource) (results <-
 	return done, rec, cancel
 }
 
-// TestServe_FanInNoCrossTalk is the card's first acceptance: two fake
-// frontends inject concurrently into one fan-in, BOTH using the same
-// native conversation id, and no message may end up attributed to the
-// other frontend. QueueDepth < total forces backpressure interleaving.
+// QueueDepth < total forces backpressure interleaving.
 func TestServe_FanInNoCrossTalk(t *testing.T) {
 	const per = 100
 	fa := newFakeSource("fa", convMsgs("fa", "chat-1", per))
@@ -216,10 +196,6 @@ func TestServe_DrainLetsInFlightHandlersFinish(t *testing.T) {
 	}
 }
 
-// TestServe_DrainDeadlineDropsAndCancels is the bounded half of the
-// contract: work that cannot finish within DrainWait is dropped, its
-// handlers get cancelled, and Serve reports ErrDrainIncomplete (exit
-// 1) within the predicted worst-case bound.
 func TestServe_DrainDeadlineDropsAndCancels(t *testing.T) {
 	const n = 4
 	fa := newFakeSource("fa", convMsgs("fa", "c", n))
@@ -266,10 +242,6 @@ func TestServe_DrainDeadlineDropsAndCancels(t *testing.T) {
 	}
 }
 
-// TestServe_WedgedWriterBoundedReturn: a Run that ignores ctx (the
-// documented contract violation) cannot wedge shutdown — the channel
-// never closes, so the queue is never PROVABLY drained and Serve exits
-// ErrDrainIncomplete at the deadline instead of hanging.
 func TestServe_WedgedWriterBoundedReturn(t *testing.T) {
 	fa := newFakeSource("fa", convMsgs("fa", "c", 1))
 	fb := newFakeSource("fb", nil)

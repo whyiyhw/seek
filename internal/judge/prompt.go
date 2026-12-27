@@ -1,11 +1,5 @@
-// prompt.go — the judge call's message bytes.
-//
-// Two halves, both compile-time constants (no file read, no env, no
-// config key): the instruction preamble and the rubric the CALLER
-// supplied. The rubric is concatenated into the SYSTEM message, not the
-// user message, so every item in a batch sends byte-identical system
-// bytes — the prefix cache keys on exactly that (PRD
-// docs/prd/feature-judge-engine.md §10 "批内命中").
+// The rubric goes into the system message so every item in a batch sends
+// byte-identical system bytes (prefix cache).
 package judge
 
 // systemPreamble is the fixed instruction block. Stable bytes across

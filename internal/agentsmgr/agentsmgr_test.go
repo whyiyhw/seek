@@ -22,12 +22,6 @@ func write(t *testing.T, path, content string) {
 	}
 }
 
-// ---------- Create ----------
-
-// TestCreate_RoundTripsThroughParse: the core Create contract — every
-// file it writes must parse cleanly through the single validation
-// authority (agenttypes.Parse). A scaffold that loads with a startup
-// warning would be a bug factory.
 func TestCreate_RoundTripsThroughParse(t *testing.T) {
 	user := t.TempDir()
 	cases := []CreateOptions{
@@ -149,10 +143,6 @@ func TestCreate_IllegalFrontmatterRefusedBeforeWrite(t *testing.T) {
 	}
 }
 
-// TestCreate_WritesOnlyInsideScope: the scope-discipline contract
-// ("写路径不越 scope"). With well-formed input, the ONLY path touched
-// under the scope root is <scope>/<name>.md — and nothing outside the
-// scope dir changes at all.
 func TestCreate_WritesOnlyInsideScope(t *testing.T) {
 	project := t.TempDir()
 	neighbour := filepath.Join(project, "keeper.txt")
@@ -253,8 +243,6 @@ func TestCreate_DescriptionSanitised(t *testing.T) {
 	}
 }
 
-// ---------- Remove ----------
-
 // TestRemove_DeletesUserScopeFile: the plain path.
 func TestRemove_DeletesUserScopeFile(t *testing.T) {
 	user := t.TempDir()
@@ -303,11 +291,6 @@ func TestRemove_MissingNamesHintAtProjectScope(t *testing.T) {
 	}
 }
 
-// TestRemove_RejectsScopeEscapingNames: Remove takes a raw CLI
-// argument as its name; without the kebab-case gate a "../x" name
-// would resolve outside the scope dir and os.Remove an arbitrary .md.
-// Every escaping shape must error with the kebab-case message AND
-// leave the outside-scope sentinel untouched.
 func TestRemove_RejectsScopeEscapingNames(t *testing.T) {
 	root := t.TempDir()
 	user := filepath.Join(root, "user")

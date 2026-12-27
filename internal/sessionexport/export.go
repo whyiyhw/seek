@@ -1,25 +1,8 @@
-// Package sessionexport renders a persisted seek session (JSONL
-// transcript, see internal/session) as a human-readable markdown
-// conversation log:
+// Package sessionexport renders a persisted seek session (JSONL transcript,
+// see internal/session) as a human-readable markdown conversation log:
 //
-//   - one `## <Role>` section per message, separated by `---`;
-//   - tool calls folded to one summary line each (tool name + the
-//     top-level argument pairs, truncated);
-//   - tool results folded to their first line, with a total-char
-//     note when the result was longer;
-//   - image attachments as placeholder lines (the export never
-//     inlines asset bytes);
-//   - session metadata + timestamps preserved in the header block.
-//
-// Render is a pure function of the Session — no I/O, no clocks —
-// so it is deterministic and cheap to test. The CLI surface
-// (`seek session export`, internal/sessioncli) is one consumer;
-// the serve web panel is the intended second (a "download
-// transcript" button can call Render directly without going
-// through the CLI layer).
-//
-// PredictedNext (suggested-reply artifacts) is deliberately NOT
-// rendered: it is UI chrome, not conversation content.
+// Render is a pure function of the Session — no I/O, no clocks — so it is
+// deterministic and cheap to test.
 package sessionexport
 
 import (
@@ -35,10 +18,7 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// Fold limits. Tool traffic is the bulk of a transcript and the
-// whole point of the export is a readable log, so both the
-// argument summary and the result line are bounded. Rune-based,
-// never byte-slicing (transcripts are routinely CJK).
+// Rune-based, never byte-slicing (transcripts are routinely CJK).
 const (
 	argsMax     = 160 // per tool-call summary line
 	argValueMax = 60  // per individual argument value
@@ -62,10 +42,6 @@ func Render(sess *session.Session) string {
 	return b.String()
 }
 
-// writeHeader emits the session metadata block. Timestamps are
-// the session-level Created/Updated pair (messages carry no
-// per-message timestamps in the JSONL format, so these are the
-// only timestamps the transcript has).
 func writeHeader(b *strings.Builder, sess *session.Session) {
 	fmt.Fprintf(b, "# seek session %s\n\n", sess.ID)
 	fmt.Fprintf(b, "- **Model**: %s\n", sess.Model)
@@ -97,10 +73,9 @@ func writeHeader(b *strings.Builder, sess *session.Session) {
 	}
 }
 
-// toolNames indexes tool_call_id → function name across the whole
-// transcript so tool-role messages (which carry only the id) can
-// be labelled with the tool that produced them. Lazy allocation:
-// transcripts without tool calls never pay for the map.
+// toolNames indexes tool_call_id → function name across the whole transcript
+// so tool-role messages (which carry only the id) can be labelled with the
+// tool that produced them.
 func toolNames(msgs []deepseek.Message) map[string]string {
 	var names map[string]string
 	for _, m := range msgs {
@@ -192,10 +167,8 @@ func writeContent(b *strings.Builder, content string) {
 	b.WriteString("\n")
 }
 
-// writeImages renders image attachments as placeholder lines. The
-// asset bytes live under the project assets dir and may not travel
-// with the exported file, so a reference is all an export can
-// honestly promise.
+// The asset bytes live under the project assets dir and may not travel with
+// the exported file, so a reference is all an export can honestly promise.
 func writeImages(b *strings.Builder, imgs []deepseek.ImagePart) {
 	for _, img := range imgs {
 		ref := img.Asset

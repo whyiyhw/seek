@@ -115,10 +115,7 @@ func TestTraceLog_RotatesAboveCapOnly(t *testing.T) {
 	}
 }
 
-// Rotation must never truncate a file another process still has open:
-// the holder keeps appending to the renamed inode. On Windows this
-// holds only because openTraceAppend shares FILE_SHARE_DELETE — with
-// Go's plain open the rename fails and the log never rotates.
+// On Windows this holds only because openTraceAppend shares FILE_SHARE_DELETE.
 func TestTraceLog_RotationKeepsOpenWriterIntact(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "acp.log")
 	old, err := OpenTraceLog(p, 0)
@@ -188,10 +185,6 @@ func TestTraceLog_ConcurrentOpenersAndWriters(t *testing.T) {
 	}
 }
 
-// c_jisow4 ①: one frame cut in half by two write(2) calls must land as
-// ONE line that parses as JSON — never two fragments. The card's
-// measured failure was an `initialize` cut at 64 B ("...{"protoco"
-// followed by a continuation line).
 func TestTraceLog_SplitFrameIsOneParsableLine(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "acp.log")
 	tl, err := OpenTraceLog(p, TraceLogMaxBytes)
@@ -327,10 +320,6 @@ func TestTraceLog_OversizePendingIsEmitted(t *testing.T) {
 	}
 }
 
-// c_jisow4 ③: several `seek acp` processes append to ONE SEEK_ACP_LOG.
-// Each line must keep its own pid prefix and parse on its own — no line
-// spliced from another process's frames, even when every frame is
-// written in two halves (the shape that broke the log in the first place).
 func TestTraceLog_MultiProcessAppendNoSplice(t *testing.T) {
 	if os.Getenv("SEEK_TRACELOG_CHILD") == "1" {
 		tracelogChild() // never returns

@@ -1,16 +1,7 @@
 package controlplane
 
-// The fake seek is this test binary itself, re-exec'd with seek's own
-// argv shape (`-p <msg> --json --no-cron-tick [-resume <sid>]`): the
-// executor drives it exactly as it drives real seek — same arg
-// building, same cmd.Dir, same process-group teardown. TestMain
-// intercepts before the testing framework parses flags (flag.Parse
+// TestMain intercepts before the testing framework parses flags (flag.Parse
 // lives inside m.Run), so `-p` never trips the test flag parser.
-// Grandchildren (for the kill-tree test) use the --cp-stub-grandchild
-// marker. Behaviour modes come via env so the parent test keeps
-// driving the real ExecRequest surface.
-//
-// Same re-exec idiom as internal/sandbox/sandbox_linux_test.go.
 
 import (
 	"bufio"
@@ -28,8 +19,6 @@ import (
 	"time"
 )
 
-// ---- the stub process ----
-
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && (os.Args[1] == "-p" || os.Args[1] == "--cp-stub-grandchild") {
 		stubMain()
@@ -42,7 +31,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// stubMain is the fake seek. Env contract (all set by the parent test):
+// Env contract (all set by the parent test):
 //
 //	CP_STUB_DIR       scratch dir: timeline.log / invocations.jsonl / counter / pids
 //	CP_STUB_MODE      happy (default) | miderr | badid | hang_tree | partial_exit0
@@ -110,10 +99,8 @@ func stubBehaviour(mode, dir, msg, sid string, n int, sleep time.Duration) int {
 		fmt.Println(`{"type":"agent_end","turns":0}`)
 		return 0
 	case "hang_tree":
-		// For the timeout/cancel tests: records both PIDs, spawns a
-		// grandchild that outlives everything, then hangs. The
-		// grandchild inherits our process group, so the executor's
-		// group kill must reap both.
+		// The grandchild inherits our process group, so the executor's group
+		// kill must reap both.
 		g := exec.Command(os.Args[0], "--cp-stub-grandchild")
 		if err := g.Start(); err != nil {
 			fmt.Fprintln(os.Stderr, "grandchild:", err)
@@ -124,11 +111,6 @@ func stubBehaviour(mode, dir, msg, sid string, n int, sleep time.Duration) int {
 		time.Sleep(60 * time.Second)
 		return 0
 	case "stream_batches":
-		// W0.1 RunStream: batches separated by wall-clock gaps so the
-		// parent can prove emits are LIVE (lines land as written, not
-		// dumped at exit). Includes a junk line (must be skipped) and a
-		// reasoning delta (must be delivered — filtering is the
-		// consumer's job) plus the full tool/turn/agent contract.
 		batches := [][]string{
 			{`{"type":"agent_start"}`, `{"type":"turn_start","index":0}`},
 			{`{"type":"text_delta","delta":"Hel"}`, `not json`},
@@ -157,15 +139,6 @@ func stubBehaviour(mode, dir, msg, sid string, n int, sleep time.Duration) int {
 		fmt.Println(`{"type":"agent_end","turns":1,"session_id":"SL"}`)
 		return 0
 	case "web_stream":
-		// W1.4 e2e: the §2.5 family's full input contract —
-		// agent_start WITH model (usage pricing keys off it), two
-		// text deltas split by a wall-clock gap (proves SSE events
-		// land live, not dumped at exit), one tool call start/end
-		// with args/result the SSE side must NOT forward, a turn_end
-		// with cache-hit usage (miss = 1000−800 for the $ check) and
-		// an agent_end carrying the session id for the reply
-		// close-out. reasoning/tool_delta/turn_start ride along to
-		// prove the web layer filters what §2.5 says it filters.
 		fmt.Println(`{"type":"agent_start","model":"deepseek-flash"}`)
 		fmt.Println(`{"type":"turn_start","index":0}`)
 		fmt.Println(`{"type":"text_delta","delta":"Hel"}`)
@@ -188,13 +161,6 @@ func stubBehaviour(mode, dir, msg, sid string, n int, sleep time.Duration) int {
 		time.Sleep(60 * time.Second)
 		return 0
 	case "approval_roundtrip":
-		// W5 c_n37tnr child-half acceptance: exactly the real child's
-		// shape — emit an approval_request, BLOCK reading one decision
-		// line off stdin (the executor's pipe), echo it back as a
-		// text_delta so the parent can prove the line really arrived,
-		// then finish. Without --approval-stdin the real child would
-		// never emit the request, but the stub keys off the env only:
-		// the executor's argv is asserted separately in the test.
 		reqID := os.Getenv("CP_STUB_REQID")
 		if reqID == "" {
 			reqID = "ap-stub-1"
@@ -222,12 +188,8 @@ func stubBehaviour(mode, dir, msg, sid string, n int, sleep time.Duration) int {
 		fmt.Println(`{"type":"agent_end","turns":1,"session_id":"SAL"}`)
 		return 0
 	case "web_multi_turn":
-		// W2.3 usage-meter e2e: ONE run, TWO turns — turn_end fires per
-		// turn, so the page's meter must ADD across turns (1000/200/800
-		// then 1200/150/1100 → 2200/350/1900 cumulative, $ summed from
-		// the per-turn server prices). Turn totals are deliberately
-		// distinct so a last-event-wins meter fails the e2e arithmetic;
-		// the session id rides only the agent_end close-out.
+		// Turn totals are deliberately distinct so a last-event-wins meter
+		// fails the arithmetic.
 		fmt.Println(`{"type":"agent_start","model":"deepseek-flash"}`)
 		fmt.Println(`{"type":"turn_start","index":0}`)
 		fmt.Println(`{"type":"text_delta","delta":"Hel"}`)
@@ -241,12 +203,6 @@ func stubBehaviour(mode, dir, msg, sid string, n int, sleep time.Duration) int {
 		fmt.Println(`{"type":"agent_end","turns":2,"session_id":"SW2"}`)
 		return 0
 	case "web_lane":
-		// W5 c_oyp2qf ContextMeter e2e: agent_start.model comes from
-		// CP_STUB_MODEL so one stub shape serves BOTH lane samples —
-		// the direct-API id and the Go-gateway id of the same model
-		// family. One turn; usage is tiny (1M windows make sane
-		// percentages need big numbers, so the page-side drill uses the
-		// manual stub instead).
 		model := os.Getenv("CP_STUB_MODEL")
 		if model == "" {
 			model = "deepseek-flash"
@@ -325,11 +281,9 @@ func mustGetwd() string {
 	return wd
 }
 
-// stubInvocationN returns a monotonically increasing invocation count
-// (1-based) via an append-only counter file. Calls from parallel stub
-// processes may observe the same number; every test that keys行为 off
-// the count runs its stubs sequentially (per-conv serialisation or a
-// single Run), where the count is exact.
+// Calls from parallel stub processes may observe the same number; every test
+// that keys行为 off the count runs its stubs sequentially (per-conv
+// serialisation or a single Run), where the count is exact.
 func stubInvocationN(dir string) int {
 	f, err := os.OpenFile(filepath.Join(dir, "counter"),
 		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
@@ -344,8 +298,6 @@ func stubInvocationN(dir string) int {
 	}
 	return strings.Count(string(b), "\n")
 }
-
-// ---- parent-side helpers ----
 
 // newStubExecutor wires an Executor whose seek binary is this test
 // binary in stub mode, plus the scratch dir the stub logs into.
@@ -436,8 +388,6 @@ func readTimeline(t *testing.T, dir string) []timelineMark {
 // pidAlive / waitPidGone live in executor_unix_test.go (signal-0
 // probe); the Windows fallback skips the liveness assertion.
 
-// ---- the four card states + contract details ----
-
 // State 1: happy first turn — no -resume, fresh session id captured,
 // reply assembled from the delta stream, cwd pinned to the bound dir.
 func TestExecutor_FirstTurnHappy(t *testing.T) {
@@ -524,12 +474,6 @@ func TestExecutor_YoloFlagPassed(t *testing.T) {
 	}
 }
 
-// Card c_rek5gq rework (acceptance a/b): with NO binding-level override
-// the child argv carries neither --model nor --temperature — config
-// `model` / `temperature` are the child's own startup read of
-// ~/.seek/config.json, never a serve-snapshot flag. A binding override
-// (req.Model) adds `--model <id>` and still no temperature flag (the
-// temperature knob has no binding-level surface at all).
 func TestExecutor_NoConfigSnapshotFlags(t *testing.T) {
 	ex, dir := newStubExecutor(t, nil)
 	if _, err := ex.Run(context.Background(), ExecRequest{
@@ -745,8 +689,6 @@ func TestExecutor_CancelWhileQueuedNeverStarts(t *testing.T) {
 	}
 }
 
-// ---- concurrency shape (D-C4) ----
-
 // Same conv: strictly serial — run 2 starts only after run 1 ends.
 func TestExecutor_SameConvSerializes(t *testing.T) {
 	ex, dir := newStubExecutor(t, nil)
@@ -798,9 +740,7 @@ func TestExecutor_SameConvSerializes(t *testing.T) {
 	}
 }
 
-// Different convs run in parallel: the two runs' timeline intervals
-// must overlap (a serialised pair would have zero overlap). Overlap,
-// not wall clock, is the assertion — stub process startup (~0.5s
+// Overlap, not wall clock, is the assertion — stub process startup (~0.5s
 // under -race) would drown a wall-clock signal.
 func TestExecutor_CrossConvParallel(t *testing.T) {
 	ex, dir := newStubExecutor(t, nil)
@@ -897,8 +837,6 @@ func TestExecutor_GlobalCapQueues(t *testing.T) {
 	}
 }
 
-// ---- request validation + failure plumbing ----
-
 func TestExecutor_ValidatesRequest(t *testing.T) {
 	ex, _ := newStubExecutor(t, nil)
 	cases := []ExecRequest{
@@ -944,8 +882,6 @@ func TestExecutor_FirstTurnBootFailureNoRetry(t *testing.T) {
 	}
 }
 
-// ---- parser unit tests ----
-
 func TestParseSeekJSONL(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -965,11 +901,7 @@ func TestParseSeekJSONL(t *testing.T) {
 			lines:  5,
 		},
 		{
-			name: "compact line is additive and ignored by the fold",
-			// c_to53xf: the print lane emits one `compact` line before
-			// agent_end. The fold must COUNT it (parseable) and must not
-			// let it disturb reply / session_id / sawAgentEnd — the run's
-			// outcome stays agent_end's.
+			name:   "compact line is additive and ignored by the fold",
 			in:     `{"type":"text_delta","delta":"Hi"}` + "\n" + `{"type":"compact","trigger":"auto","prompt_tokens":9,"completion_tokens":2,"session_id":"child","snapshot_id":"snap"}` + "\n" + `{"type":"agent_end","session_id":"child"}` + "\n",
 			reply:  "Hi",
 			sid:    "child",
@@ -1029,8 +961,6 @@ func TestParseSeekJSONL(t *testing.T) {
 	}
 }
 
-// ---- W0.1: RunStream / RunEvent (streaming seam, §2.4 seam 2) ----
-
 // timedEvent pairs one emitted RunEvent with its arrival time, so both
 // the sequence and the liveness (lines observed as the child writes
 // them, not after exit) are assertable.
@@ -1039,11 +969,6 @@ type timedEvent struct {
 	at time.Time
 }
 
-// The stub's stream_batches mode emits six batches with wall-clock
-// gaps (400ms between batches 3 and 4). Assert the exact emit
-// sequence across the full jsonLine contract, field spot-checks, the
-// unchanged aggregation semantics, and that the mid-stream gap is
-// observable in emit timestamps.
 func TestRunStream_EmitSequenceLiveness(t *testing.T) {
 	ex, _ := newStubExecutor(t, nil)
 	t.Setenv("CP_STUB_MODE", "stream_batches")
@@ -1136,10 +1061,7 @@ func TestRunStream_EmitCannotMutateResult(t *testing.T) {
 	}
 }
 
-// Run(req) ≡ RunStream(ctx, req, nil): identical requests must produce
-// identical replies and shape. Delegation is structural (Run is a
-// one-liner); this pins it against accidental re-special-casing. The
-// stub mints distinct session ids per invocation (S1, S2, …), so only
+// The stub mints distinct session ids per invocation (S1, S2, …), so only
 // non-emptiness is comparable there.
 func TestRun_DelegatesToRunStreamNil(t *testing.T) {
 	ex, _ := newStubExecutor(t, nil)
@@ -1164,10 +1086,6 @@ func TestRun_DelegatesToRunStreamNil(t *testing.T) {
 	}
 }
 
-// A self-heal rerun restarts the stream: consumers see the failed
-// attempt's lines (through its error event), then a fresh agent_start
-// for the rerun. Final-state semantics unchanged (2 attempts, context
-// reset, fresh session).
 func TestRunStream_SelfHealEmitsBothAttempts(t *testing.T) {
 	ex, _ := newStubExecutor(t, nil)
 	t.Setenv("CP_STUB_FAIL_FIRST", "miderr")

@@ -1,23 +1,6 @@
-// terminal.go is the protocol half of the client-side terminal channel
-// (ACP's terminal/* method family): the agent asks the CLIENT to run a
-// command in a terminal the client owns, so the editor can render a real
-// terminal stream in the tool-call card instead of a text blob.
-//
-// Why this exists (card c_jvz5cu): Paseo declares `clientCapabilities.
-// terminal:true` unconditionally and implements createTerminal /
-// terminalOutput / waitForTerminalExit / killTerminal / releaseTerminal
-// against a real child process. Its tool-call card resolves a
-// `{type:"terminal", terminalId}` content block against ITS OWN
-// terminal table — so the only way a bash card shows the live terminal is
-// for the agent to create a client terminal and reference that exact id
-// from the tool_call_update. This file owns the wire types and the
-// request wrappers; the bash Runner wiring lives one layer up in
-// cmd/seek (acp_terminal.go), the same layering as permission.go /
-// elicitation.go.
-//
-// Wire shapes read from the locally bundled SDK (Paseo 0.17.4, zod.gen.js
-// zCreateTerminalRequest / zTerminalOutputResponse /
-// zWaitForTerminalExitResponse) — "reverse the local SDK schema FIRST".
+// Wire types and request wrappers for ACP's terminal/* family, where the
+// client runs the command and renders a tool-call block referencing its own
+// terminalId.
 package acp
 
 import (
@@ -39,12 +22,8 @@ const (
 	MethodTerminalRelease = "terminal/release"
 )
 
-// Call deadlines. The schema gives every agent→client request no
-// deadline of its own, so each wrapper carries one — the same lesson as
-// the permission lane: an alive-but-silent client otherwise hangs the
-// turn forever. wait_for_exit has no fixed value here: the caller passes
-// the turn's own remaining budget (a long command is legitimate; a
-// killed turn must not wait).
+// Call deadlines: the schema gives none, so an alive-but-silent client would
+// otherwise hang the turn. wait_for_exit takes the turn's remaining budget.
 const (
 	TerminalCreateTimeout  = 30 * time.Second
 	TerminalOutputTimeout  = 5 * time.Second
@@ -52,18 +31,12 @@ const (
 	TerminalReleaseTimeout = 5 * time.Second
 )
 
-// TerminalMetaSwitch is the `_meta` key that turns the terminal channel
-// OFF for a client that advertises `terminal:true` but does not actually
-// want its terminals driven. Reads as a boolean; only an explicit false
-// disables (absent/non-boolean keeps the capability's own answer).
+// TerminalMetaSwitch is the `_meta` key that disables the terminal channel;
+// only an explicit false disables.
 const TerminalMetaSwitch = "terminal_output"
 
-// SupportsTerminal is the gate for the whole terminal lane: the client
-// advertised `clientCapabilities.terminal` AND did not opt out through
-// `_meta.terminal_output`. Advertising the capability is the client's
-// promise that terminal/create will be answered rather than -32601'd;
-// the meta switch is the escape hatch for a client that declares the
-// schema boolean for compatibility but has no terminal UI.
+// SupportsTerminal reports whether the client advertised `terminal` and did
+// not opt out through `_meta.terminal_output`.
 func (c ClientCapabilities) SupportsTerminal() bool {
 	if !c.Terminal {
 		return false
@@ -84,11 +57,8 @@ type TerminalEnvVar struct {
 	Value string `json:"value"`
 }
 
-// CreateTerminalParams is terminal/create's request params (schema:
-// zCreateTerminalRequest). Command + Args are the argv the client
-// spawns; Cwd is the working directory the command must run in
-// (seek passes the session's anchored project root so a client terminal
-// resolves relative paths exactly like seek's local shell).
+// CreateTerminalParams is terminal/create's params; Cwd is where the command
+// must run.
 type CreateTerminalParams struct {
 	SessionID string           `json:"sessionId"`
 	Command   string           `json:"command"`
@@ -114,7 +84,6 @@ type TerminalExitStatus struct {
 	Signal   *string `json:"signal,omitempty"`
 }
 
-// TerminalOutputParams is terminal/output's request (session + id).
 type TerminalOutputParams struct {
 	SessionID  string `json:"sessionId"`
 	TerminalID string `json:"terminalId"`
@@ -129,7 +98,6 @@ type TerminalOutputResult struct {
 	ExitStatus *TerminalExitStatus `json:"exitStatus,omitempty"`
 }
 
-// WaitForTerminalExitParams is terminal/wait_for_exit's request.
 type WaitForTerminalExitParams struct {
 	SessionID  string `json:"sessionId"`
 	TerminalID string `json:"terminalId"`
@@ -181,7 +149,6 @@ func ParseTerminalOutput(raw []byte) (TerminalOutputResult, error) {
 	return r, nil
 }
 
-// ParseWaitForTerminalExit decodes one terminal/wait_for_exit reply.
 func ParseWaitForTerminalExit(raw []byte) (WaitForTerminalExitResult, error) {
 	var r WaitForTerminalExitResult
 	if err := json.Unmarshal(raw, &r); err != nil {
@@ -249,11 +216,8 @@ func (c *TerminalClient) call(ctx context.Context, method string, params any, ti
 	return c.srv.Call(ctx, method, params, timeout)
 }
 
-// ClientError is a JSON-RPC error reply from the client (as opposed to a
-// transport ending). Code is the JSON-RPC code the server needs to
-// classify: -32601 (method not found) is what a client that advertises a
-// capability but never implemented its handler answers, and it is the
-// signal the terminal lane's circuit breaker keys on.
+// ClientError is a JSON-RPC error reply from the client; code -32601 is what
+// trips the terminal lane's circuit breaker.
 type ClientError struct {
 	ID      string
 	Code    int

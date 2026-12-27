@@ -78,7 +78,6 @@ func TestSpawn_WorkflowTransitions(t *testing.T) {
 		wantWf  Workflow
 		wantOK  bool
 	}{
-		// Parent None → any child workflow OK.
 		{"none→inherit (none)", WorkflowNone, nil, WorkflowNone, true},
 		{"none→plan-analyze", WorkflowNone, wp(WorkflowPlanAnalyze), WorkflowPlanAnalyze, true},
 		{"none→plan-execute", WorkflowNone, wp(WorkflowPlanExecute), WorkflowPlanExecute, true},
@@ -89,7 +88,6 @@ func TestSpawn_WorkflowTransitions(t *testing.T) {
 		{"plan-analyze→plan-execute (escape)", WorkflowPlanAnalyze, wp(WorkflowPlanExecute), 0, false},
 		{"plan-analyze→none (escape)", WorkflowPlanAnalyze, wp(WorkflowNone), 0, false},
 
-		// Parent PlanExecute → child PlanExecute or PlanAnalyze; not None.
 		{"plan-execute→inherit", WorkflowPlanExecute, nil, WorkflowPlanExecute, true},
 		{"plan-execute→plan-execute", WorkflowPlanExecute, wp(WorkflowPlanExecute), WorkflowPlanExecute, true},
 		{"plan-execute→plan-analyze (tighten)", WorkflowPlanExecute, wp(WorkflowPlanAnalyze), WorkflowPlanAnalyze, true},
@@ -117,11 +115,6 @@ func TestSpawn_WorkflowTransitions(t *testing.T) {
 	}
 }
 
-// TestSpawn_PreApprovedNeverInherits is load-bearing for the
-// PlanExecute-under-PlanExecute case: even though the child stays in
-// PlanExecute, the parent's per-step auto-approve window MUST NOT
-// silently extend into the child. The child must re-establish its own
-// preApproved via its own plan flow.
 func TestSpawn_PreApprovedNeverInherits(t *testing.T) {
 	cwd := t.TempDir()
 	parent, _ := New(cwd, PrefYolo)
@@ -160,7 +153,6 @@ func TestSpawn_CwdIsResolvedToAbs(t *testing.T) {
 	if got != want {
 		t.Errorf("child Cwd = %q, want %q", got, want)
 	}
-	// Parent Cwd untouched.
 	if pc := parent.Cwd(); pc != parentCwd {
 		// Note: parent's Cwd may already be absolute (TempDir returns abs);
 		// compare via filepath.Abs to be robust.
@@ -182,10 +174,6 @@ func TestSpawn_NilParentReturnsErr(t *testing.T) {
 	}
 }
 
-// TestSpawn_ChildHasIndependentLock: concurrent ops on parent and
-// child must not block each other. Run a long burst of SetPref +
-// Pref reads on both in parallel goroutines; verify the test does
-// not hang and -race stays clean.
 func TestSpawn_ChildHasIndependentLock(t *testing.T) {
 	cwd := t.TempDir()
 	parent, _ := New(cwd, PrefYolo)
@@ -215,14 +203,8 @@ func TestSpawn_ChildHasIndependentLock(t *testing.T) {
 	_ = child.Pref()
 }
 
-// TestSpawn_AskFnAndOnDestructiveNotCarried documents that the child
-// starts with zero askFn and zero onDestructive — the orchestrator
-// wires them after Spawn. Observable via Check: with no askFn set, a
-// child in PrefAsk + unconditional-dangerous action (KindBash) takes
-// the "ask-but-no-askFn → deny with re-run hint" branch in prefGate.
-// (KindWrite is path-gated and only goes dangerous outside cwd, so it
-// would let a same-cwd write pass without consulting askFn at all —
-// not a useful probe for askFn-inheritance.)
+// KindBash is the probe: an in-cwd KindWrite would pass without consulting
+// askFn.
 func TestSpawn_AskFnAndOnDestructiveNotCarried(t *testing.T) {
 	cwd := t.TempDir()
 	parent, _ := New(cwd, PrefAsk)

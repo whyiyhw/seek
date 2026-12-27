@@ -13,11 +13,6 @@ import (
 	"time"
 )
 
-// rewriteTransport RoundTrips every request onto target (an httptest
-// server URL), preserving path, query, body and headers. This lets the
-// feishu_bot code — which builds URLs from the package feishuBase
-// constant — be exercised end-to-end against a local fake without
-// changing production code or poking DNS.
 type rewriteTransport struct{ target string }
 
 func (t *rewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -36,10 +31,7 @@ func redirectClient(srv *httptest.Server) *http.Client {
 	}
 }
 
-// feishuFake is a configurable fake of open.feishu.cn covering the two
-// endpoints feishu_bot.go hits (token + message). Every response is JSON
-// with HTTP 200 — the trap shape, so tests exercise that the production
-// code actually parses the body code.
+// Always answers HTTP 200, so tests prove the body code is parsed.
 type feishuFake struct {
 	mu            sync.Mutex
 	tokenHits     int
@@ -115,8 +107,6 @@ func startFeishuFake(t *testing.T) (*httptest.Server, *feishuFake, *http.Client)
 	return srv, f, redirectClient(srv)
 }
 
-// --- Validation ------------------------------------------------------------
-
 func TestValidateFeishuBot(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -146,8 +136,6 @@ func TestValidateFeishuBot(t *testing.T) {
 		})
 	}
 }
-
-// --- Happy path -----------------------------------------------------------
 
 func TestFeishuBot_SendSuccess(t *testing.T) {
 	t.Parallel()
@@ -198,8 +186,6 @@ func TestFeishuBot_SendSuccess(t *testing.T) {
 	}
 }
 
-// --- Token caching --------------------------------------------------------
-
 func TestFeishuBot_TokenCachedAcrossSends(t *testing.T) {
 	t.Parallel()
 	_, f, client := startFeishuFake(t)
@@ -220,8 +206,6 @@ func TestFeishuBot_TokenCachedAcrossSends(t *testing.T) {
 		t.Errorf("message hits = %d, want 3", f.messageHits)
 	}
 }
-
-// --- The trap: HTTP 200 + body code != 0 ----------------------------------
 
 func TestFeishuBot_BodyCodeNonZeroIsError(t *testing.T) {
 	t.Parallel()
@@ -246,8 +230,6 @@ func TestFeishuBot_BodyCodeNonZeroIsError(t *testing.T) {
 		t.Errorf("message hits = %d, want 1 (non-token error must not retry)", f.messageHits)
 	}
 }
-
-// --- Token-error refresh + retry ------------------------------------------
 
 func TestFeishuBot_TokenErrorRetriesAfterRefresh(t *testing.T) {
 	t.Parallel()
@@ -274,8 +256,6 @@ func TestFeishuBot_TokenErrorRetriesAfterRefresh(t *testing.T) {
 	}
 }
 
-// --- Oversize text truncation ---------------------------------------------
-
 func TestFeishuBot_TruncatesOversizeText(t *testing.T) {
 	t.Parallel()
 	// Multibyte text well over the limit — must cut on a rune boundary.
@@ -294,8 +274,6 @@ func TestFeishuBot_TruncatesOversizeText(t *testing.T) {
 	}
 }
 
-// --- Dispatcher drops invalid feishu targets ------------------------------
-
 func TestFeishuBot_MissingCredentialsDroppedByDispatcher(t *testing.T) {
 	t.Parallel()
 	// A feishu target missing app_id is dropped at construction (WARN to
@@ -307,8 +285,6 @@ func TestFeishuBot_MissingCredentialsDroppedByDispatcher(t *testing.T) {
 		t.Errorf("dispatcher with only an invalid feishu target should be nil, got non-nil")
 	}
 }
-
-// --- Concurrency: token refresh is single-flight --------------------------
 
 func TestFeishuBot_ConcurrentSendsShareOneTokenRefresh(t *testing.T) {
 	t.Parallel()

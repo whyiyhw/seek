@@ -20,10 +20,6 @@ type fakeMsg struct {
 	Params json.RawMessage `json:"params"`
 }
 
-// runBridgeServer starts a goroutine acting as an MCP server whose
-// tools/call behavior is controlled by the callFn callback.
-//   - callFn receives the tool name and arguments and returns the
-//     CallToolResult to encode, or an error (which becomes isError=true).
 func runBridgeServer(
 	t *testing.T,
 	r io.Reader,
@@ -94,8 +90,6 @@ func newBridgeClient(
 	}
 	return New(client, "test-server", def, effectName)
 }
-
-// ---------- Bridge.Execute tests ----------
 
 func TestBridge_Execute_HappyPath(t *testing.T) {
 	def := mcp.ToolDef{
@@ -303,12 +297,9 @@ func TestBridge_NameDescriptionSchema(t *testing.T) {
 	}
 }
 
-// ---------- LoadServers tests ----------
-
-// fakeConnect returns a connectFn serving in-process fake MCP servers
-// keyed by cfg.Command: a Command present in toolsByCommand serves that
-// tool list; any other Command fails to start (simulating a broken
-// server). Pipe cleanup is tied to t.
+// fakeConnect returns a connectFn serving in-process fake MCP servers keyed by
+// cfg.Command: a Command present in toolsByCommand serves that tool list; any
+// other Command fails to start (simulating a broken server).
 func fakeConnect(t *testing.T, toolsByCommand map[string][]mcp.ToolDef) connectFn {
 	t.Helper()
 	return func(_ context.Context, cfg ServerConfig) (*mcp.Client, error) {
@@ -425,10 +416,6 @@ func TestLoadServers_DeterministicRoster(t *testing.T) {
 	if first != second {
 		t.Errorf("same config, different rosters:\nfirst  %q\nsecond %q", first, second)
 	}
-	// And the roster is exactly this: servers in lexicographic name
-	// order (alpha, broken, mid, zeta; broken contributes only an
-	// error line, listed after the bridges), mid's bare "read" falls
-	// back to the prefixed form because "read" is already registered.
 	want := "alpha__shared\nalpha__unique_a\nmid__read\nfree_bare\nzeta__shared\nzeta__unique_z\n" +
 		`mcp server "broken": start "boom": command not found` + "\n"
 	if first != want {
@@ -442,8 +429,6 @@ func TestLoadServers_Empty(t *testing.T) {
 		t.Errorf("empty config should be a no-op, got %+v", lr)
 	}
 }
-
-// ---------- helper function tests ----------
 
 func TestEnvMapToSlice_Nil(t *testing.T) {
 	if got := EnvMapToSlice(nil); got != nil {
@@ -466,13 +451,6 @@ func TestEnvMapToSlice_Values(t *testing.T) {
 	}
 }
 
-// ---------- NamePrefix / safeToolName (ACP passthrough) ----------
-
-// TestLoadServers_NamePrefix pins the ACP lane's namespace: the same
-// roster registered under "mcp__<server>__" gets the three-segment form,
-// with the server name AND the tool name folded into the provider
-// alphabet (MCP permits dots; ^[a-zA-Z0-9_-]{1,64}$ does not, and a
-// rejected name kills the session's first request).
 func TestLoadServers_NamePrefix(t *testing.T) {
 	toolsByCommand := map[string][]mcp.ToolDef{
 		"ok:butler": {
@@ -493,10 +471,8 @@ func TestLoadServers_NamePrefix(t *testing.T) {
 	}
 }
 
-// The default path must stay byte-identical: mcp.json rosters are a
-// shipped contract, so a dotted tool name registered the default way
-// keeps its dot (whatever the provider does with it is not this change's
-// business).
+// mcp.json rosters are a shipped contract, so the default registration path
+// stays byte-identical, dots included.
 func TestLoadServers_DefaultPrefixIsUnfolded(t *testing.T) {
 	toolsByCommand := map[string][]mcp.ToolDef{
 		"ok:x": {{Name: "card.read", InputSchema: json.RawMessage(`{"type":"object"}`)}},

@@ -7,12 +7,8 @@ import (
 	"syscall"
 )
 
-// openTraceAppend is os.OpenFile(O_CREATE|O_WRONLY|O_APPEND) plus
-// FILE_SHARE_DELETE. Go's open omits that share mode, and then no other
-// `seek acp` can rename (rotate) the log while this one holds it; with
-// it, the rename succeeds and this handle keeps appending to the
-// renamed file, as an open fd does on POSIX. Access mask mirrors
-// syscall.Open's O_APPEND case (append-only: every write lands at EOF).
+// openTraceAppend adds FILE_SHARE_DELETE, which Go's open omits, so other
+// processes can rotate the log while this handle holds it.
 func openTraceAppend(path string) (*os.File, error) {
 	p, err := syscall.UTF16PtrFromString(path)
 	if err != nil {

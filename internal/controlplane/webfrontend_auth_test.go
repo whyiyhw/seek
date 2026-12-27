@@ -1,12 +1,5 @@
 package controlplane
 
-// W1.2 auth-evolution acceptance (feature-web-frontend §8, card
-// c_w5lidm): the cookie credential family, the /?token= first-hop 303
-// exchange, the write-surface Origin/X-Seek-Token bar, and the Host
-// allowlist — table-driven, all sandbox (httptest; zero real keys).
-// The pre-existing family (TestWeb_MsgRequiresToken & co) must stay
-// green unmodified: query/Bearer remain first-class credentials.
-
 import (
 	"io"
 	"net/http"
@@ -16,10 +9,6 @@ import (
 	"testing"
 )
 
-// TestWeb_AuthCredentialFamily: the §8 row "cookie 过" plus the 401
-// half of the table, over GET /state (a plain request/response route,
-// so the family reads as one table). Precedence note pinned alongside:
-// a present-but-wrong credential never falls through to a later form.
 func TestWeb_AuthCredentialFamily(t *testing.T) {
 	fe, _, tok := newTestWeb(t)
 	srv := httptest.NewServer(fe.handler())
@@ -64,11 +53,6 @@ func TestWeb_AuthCredentialFamily(t *testing.T) {
 	}
 }
 
-// TestWeb_TokenFirstHopExchange: the §8 row "?token=
-// 303+Set-Cookie+Location 无 token". A VALID token on the browser
-// entry never renders — 303 to a bare / (Location carries no token:
-// address bar, history and referer stay clean) with the §5.2 cookie
-// attributes. Absent/wrong tokens serve the page with no cookie.
 func TestWeb_TokenFirstHopExchange(t *testing.T) {
 	fe, _, tok := newTestWeb(t)
 	srv := httptest.NewServer(fe.handler())
@@ -159,10 +143,6 @@ func TestWeb_TokenFirstHopExchange(t *testing.T) {
 	}
 }
 
-// TestWeb_WriteGate: the §8 row "写面无 Origin 无 X-Token 头 403" plus
-// the pass shapes (§5.2). The gate applies ONLY to cookie-authenticated
-// writes: query/Bearer requests bear the token itself (the script face
-// curl lives on — no Origin header exists there), so they skip the bar.
 func TestWeb_WriteGate(t *testing.T) {
 	fe, _, tok := newTestWeb(t)
 	srv := httptest.NewServer(fe.handler())
@@ -211,10 +191,6 @@ func TestWeb_WriteGate(t *testing.T) {
 	}
 }
 
-// TestWeb_HostAllowed: the §5.3 allowlist as a pure table. Host PART
-// only (localhost / loopback / tailnet-CGNAT literals — IP literals
-// cannot be DNS-rebound); the port never matches (documented deviation
-// keeping the §5.4 tailnet forward and httptest's random ports legal).
 func TestWeb_HostAllowed(t *testing.T) {
 	for _, tc := range []struct {
 		host string

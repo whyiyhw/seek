@@ -3,19 +3,10 @@
 // cheap model judging after each turn whether the condition is satisfied,
 // auto-continuing until it is — or until a cap/stall/cancel stops it.
 //
-// Like the autopilot package (柱 N), the control flow lives here in Go,
-// not in a free-form skill, because `/goal` runs unattended (especially
-// the headless/cron path) — so the loop, caps, stall guard, and
-// stop-reason accounting must be deterministic, bounded, and testable.
-//
-// This is the SINGLE-agent dual of autopilot's MULTI-agent fan-out: one
-// worker grinding the SAME conversation, vs many workers in isolated
-// worktrees. The two things this delegates — running one turn (Worker)
-// and judging the condition (Judge) — are narrow interfaces so the driver
-// is unit-testable with fakes (no real LLM / agent). The concrete adapters
-// (agent.Agent turn + deepseek judge) wire at M-goal.2/.3.
-//
-// PRD: docs/prd/archive/feature-goal.md.
+// Like the autopilot package (柱 N), the control flow lives here in Go, not in
+// a free-form skill, because `/goal` runs unattended (especially the
+// headless/cron path) — so the loop, caps, stall guard, and stop-reason
+// accounting must be deterministic, bounded, and testable.
 package goal
 
 import (
@@ -57,18 +48,13 @@ type Verdict struct {
 	Hint   string // guidance for the next turn when not met (may be empty)
 }
 
-// Worker runs ONE agent turn given a directive (the condition on turn 1, a
-// continuation thereafter) and reports what it produced. The real impl
-// drains agent.Agent.Prompt's event stream; tests inject a fake. MUST
-// honour ctx cancellation (return promptly on ctx.Done).
+// MUST honour ctx cancellation (return promptly on ctx.Done).
 type Worker interface {
 	RunTurn(ctx context.Context, directive string) (TurnResult, error)
 }
 
-// Judge decides whether the condition is satisfied given the latest turn.
-// The real impl is one cheap deepseek.Client.Chat call; tests inject a
-// fake. A Judge that ERRORS is treated by the driver as not-met (the loop
-// continues) — a flaky judge call must never abort an unattended run.
+// A Judge that ERRORS is treated by the driver as not-met (the loop continues)
+// — a flaky judge call must never abort an unattended run.
 type Judge interface {
 	Judge(ctx context.Context, condition string, last TurnResult) (Verdict, error)
 }
@@ -131,15 +117,10 @@ func New(w Worker, j Judge, caps Caps) *Driver {
 	return &Driver{worker: w, judge: j, caps: caps.WithDefaults()}
 }
 
-// Run executes the loop: each turn the Worker works toward the condition,
-// then the Judge assesses; met → stop; not-met → continue with the
-// judge's reason/hint as the next directive. Bounded by MaxTurns, Timeout,
-// StallLimit, and TokenBudget. Cancellation (ctx) stops cleanly.
+// Bounded by MaxTurns, Timeout, StallLimit, and TokenBudget.
 //
-// Run does NOT return a Go error for normal stop reasons (met / caps /
-// stall / cancel) — those are reported via Report.Stop, mirroring
-// autopilot. It returns a non-nil error only if it can't run at all
-// (currently never; reserved).
+// Run does NOT return a Go error for normal stop reasons (met / caps / stall /
+// cancel) — those are reported via Report.Stop, mirroring autopilot.
 func (d *Driver) Run(ctx context.Context, condition string) (Report, error) {
 	if d.caps.Timeout > 0 {
 		var cancel context.CancelFunc
@@ -233,12 +214,10 @@ func stopForCtx(ctx context.Context) (StopReason, bool) {
 	}
 }
 
-// Continuation builds the next turn's directive from the judge's verdict.
-// Append-only: this becomes a new user message in the SAME conversation,
-// never a rewrite of history — preserving prefix-cache byte stability
-// (CLAUDE.md token/cache constraint). Exported so the TUI's event-driven
-// loop (M-goal.2) produces byte-identical continuations to the headless
-// Driver.
+// Append-only: this becomes a new user message in the SAME conversation, never
+// a rewrite of history — preserving prefix-cache byte stability (CLAUDE.md
+// token/cache constraint). Exported so the TUI's event-driven loop (M-goal.2)
+// produces byte-identical continuations to the headless Driver.
 func Continuation(condition string, v Verdict) string {
 	s := "The goal is NOT yet met: " + condition
 	if v.Reason != "" {

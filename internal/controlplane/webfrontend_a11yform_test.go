@@ -1,46 +1,5 @@
 package controlplane
 
-// 设置表单的可编程标签、标题层级、输入控件框线对比度（卡 c_uolixi）。三条守卫，
-// 每条都是「好样本绿 + 构造破坏检出」，形式沿用本包既有的 webfrontend 静态断言：
-// 对真实页面做变换，不养夹具文件。
-//
-// 背景（page-review 2026-12-06：镜头 10/17/24/31 与 dom-chat-rich.html）：
-//
-//	① 设置表单 0 个 <label>：setRow() 拿 <span class="k"> 当标签、不给控件接名称，
-//	   文本框只剩输入后即消失的 placeholder，两个下拉连 placeholder 都没有，两个
-//	   checkbox 无可访问名称——违反 references/accessibility-baseline.md「表单标签」
-//	   与 WCAG 1.3.1 / 3.3.2 / 4.1.2；
-//	② 全页无 <h1>：会话标题与面板标题都是 span——违反基线「每页一个 <h1>，不跳级」；
-//	③ 输入框 / 复选框框线 1.3–1.9:1（暗色复选框 2.73:1）——违反 color.md「对比度
-//	   硬底」UI 组件对其相邻表面 3:1（WCAG 1.4.11）；亮色下控件填充与弹窗底同为白，
-//	   边界只靠这条线识别。
-//
-// 三条守卫各管一段，缺一条其余两条就成了半截修法：
-//
-//	L 可编程名称：主脚本里每一个 setCtl() 造的控件都有名称来源——行标签（直接作
-//	  setRow 第二参，setRow 给它落 <label for> 并把行说明经 aria-describedby 挂上；
-//	  搜索窗按变量名收口到它的下一次声明）、开关盒 <label class="set-switch">
-//	  （checkbox 放进盒里）、或自带 aria-label（控件组里没有可见文字可引用的下拉 /
-//	  阈值 / 新增框）；.set-row .k 规则仍在（标签靠它保住原视觉）。同 id 的两次构造
-//	  只有在 if / else 互斥分支里才算一个控件，判不出就当重复（宁红勿绿）。
-//	H 标题层级：静态标记恰一个 <h1>（会话标题 #conv-title）；每个 .pane-bar 的标题是
-//	  <h2 class="pane-title">；静态标记里的 <h3> 之前有面板的 h2；主脚本不另造 h1；
-//	  两条标题规则带着 margin:0 与原有的字号 / 字重（换标签不改视觉）。面板标题落
-//	  h2 而不是卡面建议的 h1：面板打开时会话头 #conv-head 仍可见（body.browsing 只藏
-//	  #list / #hist / form），两个 h1 同屏反而违反「每页一个 h1」——会话标题是常驻的
-//	  页面主题，面板标题是它下面的节。
-//	B 框线对比度：--seek-line-ctl 两套主题都在场，对 modal / inset / panel 实算
-//	  >= 3:1；.set-ctl 与开关 checkbox 的框线走它（checkbox 先 appearance:none——
-//	  原生框线颜色跟系统主题走，作者管不到）；.set-ctl:focus-visible 的环色对新框线
-//	  与底面也 >= 3:1（石板灰的 --seek-line-focus 对新框线只剩约 1.4:1）；自绘的
-//	  勾选态填充 --seek-cta 对底面、勾 --seek-cta-fg 对填充 >= 3:1；行分隔线仍走
-//	  --seek-line-2，--seek-line / --seek-line-2 两个 token 的值一字未动。
-//
-// 静态断言管不到真实读屏与像素，那部分由 scripts/web-page-review.sh 的镜头
-// 10/17/24/31（1440/390 亮暗）人眼过目。消息 / 记忆正文里的 markdown 标题级别由
-// 渲染器决定（static/markdown.js），设置以外的输入框框线被别的卡钉在 --seek-line
-// 上（c_jkyu7a / c_whhdvj）——两者都不在本守卫管辖内。
-
 import (
 	"bytes"
 	"fmt"
@@ -91,8 +50,7 @@ var (
 	jsAppendRE         = regexp.MustCompile(`\.appendChild\((\w+)\);`)
 	// createElement 的字符串实参：直接给标签名，或条件表达式里的一支。
 	jsCreateTagRE = regexp.MustCompile(`createElement\(\s*(?:'([^']*)'|[^)]*?'([^']*)')`)
-	// .htmlFor = <expr>.id
-	jsHTMLForRE = regexp.MustCompile(`\.htmlFor\s*=\s*\w+\.id`)
+	jsHTMLForRE   = regexp.MustCompile(`\.htmlFor\s*=\s*\w+\.id`)
 
 	// 标题开标签，第一组是级别。
 	setHeadingRE = regexp.MustCompile(`<h([1-6])[\s>]`)
@@ -128,15 +86,9 @@ func jsFuncSrc(js, name string) string {
 	return js[i : i+end+2]
 }
 
-// jsElseBranch reports whether the code at index b sits inside the else-branch
-// of the if-statement whose then-branch holds index a, with control never
-// leaving that branch in between — i.e. the two positions cannot both run
-// (「默认 provider」的 select 与兜底 input 同 id，但一个在 if 里、一个在 else 里，
-// 运行时只存在其一). Braces are counted outside string literals and comments;
-// only the stretch between two same-id constructions is ever scanned.
-//
-// 认不出就判「不互斥」（宁红勿绿）：除法与正则字面量共用一个 /，这里不猜——遇到不是
-// 注释开头的 /、或模板字面量的反引号，直接返回 false，由失败信息点名「先扩守卫」。
+// 认不出就判「不互斥」（宁红勿绿）：除法与正则字面量共用一个 /，这里不猜——遇到
+// 不是注释开头的 /、或模板字面量的反引号，直接返回 false，由失败信息点名「先扩
+// 守卫」。
 func jsElseBranch(js string, a, b int) bool {
 	depth, inElse := 0, false // depth 相对 a 所在的那一层
 	for i := a; i < b; i++ {
@@ -223,10 +175,8 @@ type setSwitchBox struct {
 	child string // 第一个被放进盒子的变量名
 }
 
-// setSwitchBoxes lists every `const B = createElement(tag); B.className =
-// 'set-switch'` box together with the first child appended to B. Go's regexp
-// has no backreferences, so "same variable twice" and "B.appendChild" are two
-// steps.
+// Go's regexp has no backreferences, so "same variable twice" and
+// "B.appendChild" are two steps.
 func setSwitchBoxes(js string) []setSwitchBox {
 	var out []setSwitchBox
 	for _, m := range setSwitchBoxOpenRE.FindAllStringSubmatchIndex(js, -1) {
@@ -384,11 +334,9 @@ func setAttrID(attrs string) string {
 	return ""
 }
 
-// setDeclWindowEnd returns where the search for a control's row label stops:
-// at the next declaration of the same variable name, or the end of the
-// script. Bounding by the VARIABLE rather than by the next control lets a
-// block declare two controls first and label both afterwards, while a sibling
-// block reusing the name (`inp`) still closes the window.
+// Bounding by the VARIABLE rather than by the next control lets a block
+// declare two controls first and label both afterwards, while a sibling block
+// reusing the name (`inp`) still closes the window.
 func setDeclWindowEnd(js, varName string, from int) int {
 	re := regexp.MustCompile(`\b(?:const|let|var)\s+` + regexp.QuoteMeta(varName) + `\b`)
 	if m := re.FindStringIndex(js[from:]); m != nil {

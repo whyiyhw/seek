@@ -1,13 +1,5 @@
 package acp
 
-// Permission-lane fixtures (P0-2, feature-acp.md backlog ①): the
-// outcome decoder table plus the transport-level three states of one
-// agent→client Call — answered (allow / reject), timed out, and the
-// no-answer endings (disconnect, client JSON-RPC error, $/
-// cancel_request). The policy-level mapping (always→SetAlwaysAllow
-// etc.) is covered in cmd/seek/acp_approval_test.go; here we pin the
-// wire behaviour the asker leans on.
-
 import (
 	"context"
 	"encoding/json"
@@ -45,12 +37,6 @@ func TestParsePermissionOutcome(t *testing.T) {
 	}
 }
 
-// TestParsePermissionSelection is the ask_user fallback's decoder (card
-// c_7bqiq5): unlike ParsePermissionOutcome it must NOT interpret the id
-// against the approval vocabulary, because the ids on the wire are the
-// question's own rows ("user", "project", …). The load-bearing row is the
-// first one: "user" would be an unknown echo under the approval decoder
-// (→ deny) and is a perfectly good answer here.
 func TestParsePermissionSelection(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -96,8 +82,6 @@ func startCallServer(t *testing.T) (*Server, *json.Encoder, *json.Decoder) {
 	return srv, json.NewEncoder(c2sW), json.NewDecoder(s2cR)
 }
 
-// readRequest reads one agent→client REQUEST frame and returns its id
-// (as the raw JSON) plus the decoded envelope.
 func readRequest(t *testing.T, dec *json.Decoder) (json.RawMessage, request) {
 	t.Helper()
 	var frame request
@@ -186,10 +170,6 @@ func TestCall_TimeoutDeniesByNoReply(t *testing.T) {
 }
 
 func TestCall_DisconnectFailsPending(t *testing.T) {
-	// Close the client→server read side while a Call is pending — Serve
-	// sees EOF and must resolve the waiter with ErrDisconnected, not
-	// leave it hanging until the timeout. (io.Pipe writes block until
-	// read, so the request frame is consumed first.)
 	c2sR, c2sW := io.Pipe()
 	s2cR, s2cW := io.Pipe()
 	srv := NewServer(c2sR, s2cW, fakeBackend{})
@@ -285,11 +265,8 @@ func TestCall_CtxCancelUnblocks(t *testing.T) {
 	}
 }
 
-// TestServe_ResponseNotDispatchedAsMethod pins the frame-routing rule
-// the read loop now relies on: a reply (id, no method) must go to its
-// waiter, NOT fall into dispatch's default case (which would answer a
-// response with a -32601 error — protocol noise on every permission
-// answer).
+// A reply (id, no method) must go to its waiter; falling into dispatch would
+// answer a response with -32601.
 func TestServe_ResponseNotDispatchedAsMethod(t *testing.T) {
 	_, enc, dec := startCallServer(t)
 	// A stray reply with no pending Call: silently ignored, no error

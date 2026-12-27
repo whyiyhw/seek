@@ -1,7 +1,5 @@
-// Package edit implements the `edit` tool: exact-substring replacement in
-// a file. The Claude Code / pi convention — old_string must match
-// uniquely (or expected_replacements times exactly), new_string=""
-// deletes.
+// Package edit implements the `edit` tool: exact-substring replacement in a
+// file.
 //
 // Matching has three tiers, all transparent to the caller:
 //  1. Exact byte match (preserves file bytes 1:1).
@@ -17,9 +15,6 @@
 //     forms; this lets them succeed without a re-read loop. When the
 //     fallback fires the file is rewritten in NFC form and the result
 //     message says so.
-//
-// When both tiers miss, the error embeds the closest line-window in
-// the file as a hint, so the model can re-align without another grep+read.
 package edit
 
 import (
@@ -65,10 +60,6 @@ type Args struct {
 	ExpectedReplacements int    `json:"expected_replacements,omitempty"`
 }
 
-// Snapshotter is the optional dependency for file checkpoint (v3
-// feature-checkpoint). Mirrors write.Snapshotter; we duplicate the
-// interface name rather than importing internal/tools/write so the
-// two tools stay independent.
 type Snapshotter interface {
 	SnapshotFile(path, toolName, callID string) error
 	FinaliseSnapshot(path string, after []byte) error
@@ -82,16 +73,12 @@ type Tool struct {
 	observer *fsobserve.Store
 }
 
-// New returns an edit tool gated by the given permission policy.
 func New(p *permission.Policy) Tool { return Tool{policy: p} }
 
-// WithObserver lets a successful edit refresh the file's observed state.
-//
-// edit is NOT guarded by the observer — its exact old_string match is
-// already a stronger check than any freshness token, and requiring a
-// prior `read` would reject a correct edit for no safety gain. It only
-// RECORDS, so the guard on `write` does not misfire on a file this tool
-// just changed.
+// edit is NOT guarded by the observer — its exact old_string match is already
+// a stronger check than any freshness token, and requiring a prior `read`
+// would reject a correct edit for no safety gain. It only RECORDS, so the
+// guard on `write` does not misfire on a file this tool just changed.
 func (t Tool) WithObserver(s *fsobserve.Store) Tool {
 	t.observer = s
 	return t
@@ -196,11 +183,6 @@ func (t Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 	if fi, err := os.Stat(clean); err == nil {
 		mode = fi.Mode().Perm()
 	}
-	// File checkpoint: snapshot prior content (the byte sequence we
-	// already have in `orig`) before mutating. Snapshotter handles
-	// re-reading internally to keep the API uniform with write; the
-	// duplicate read is one-shot and bounded by the tool's existing
-	// file-size limits.
 	if t.snap != nil {
 		_ = t.snap.SnapshotFile(clean, "edit", "")
 	}
@@ -230,11 +212,7 @@ func (t Tool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 		result += " (matched after Unicode NFC normalisation — file rewritten in NFC form)"
 	}
 	if udiff != "" {
-		// Wrap in a ```diff fence so the TUI's commit-line renderer can
-		// detect and colourise the diff (red `-` / green `+`) under the
-		// summary line. The fence is also a clearer signal to the model
-		// that the trailing block is a diff and not narrative prose.
-		// internal/diff.Unified caps at 8 hunks so this stays bounded.
+		// The ```diff fence is what the TUI keys on to colourise the diff.
 		result += "\n```diff\n" + udiff
 		if !strings.HasSuffix(udiff, "\n") {
 			result += "\n"
@@ -271,14 +249,9 @@ func noMatchError(content, needle string, expected, exact, le, nfc int) error {
 }
 
 // closestCandidate returns a human-readable hint pointing at the line-window
-// in content that most closely matches needle. Scoring is simple: split both
-// into lines, slide a window of len(needleLines) across content, count lines
-// that match after TrimSpace. Returns "" if no window scores above zero
-// (e.g. needle is a single short string with no near-match anywhere).
-//
-// The hint format is deliberately compact — a 1-line header with file
-// coordinates, then the candidate's actual bytes verbatim, fenced. The model
-// can copy from inside the fence and retry.
+// in content that most closely matches needle. Returns "" if no window scores
+// above zero (e.g. needle is a single short string with no near-match
+// anywhere).
 func closestCandidate(content, needle string) string {
 	// Normalise line endings so CRLF file content and LF needles score
 	// the same windows the tier-2 matcher would consider.
@@ -291,10 +264,6 @@ func closestCandidate(content, needle string) string {
 		return ""
 	}
 
-	// Pre-normalise needle lines once: collapse internal whitespace runs to a
-	// single space. We compare against the same normalisation of each window
-	// line. This is what catches whitespace-only differences (extra indent,
-	// double space, tabs vs spaces) — the most common miss class after NFC.
 	needleNorm := make([]string, n)
 	for j, ln := range needleLines {
 		needleNorm[j] = canonForCompare(ln)
@@ -327,11 +296,10 @@ func closestCandidate(content, needle string) string {
 	}
 	candidate := strings.Join(contentLines[bestIdx:end], "\n")
 
-	// Diff the needle against the candidate so the model can SEE which bytes
-	// differ. For whitespace-only or NFC/NFD differences the raw bytes look
-	// identical; the unified diff makes them visible by putting the two
-	// versions on adjacent `-` / `+` lines. This is the load-bearing signal —
-	// without it the model just sees two "identical" blobs and has to guess.
+	// For whitespace-only or NFC/NFD differences the raw bytes look identical;
+	// the unified diff makes them visible by putting the two versions on
+	// adjacent `-` / `+` lines. This is the load-bearing signal — without it
+	// the model just sees two "identical" blobs and has to guess.
 	needleForDiff := needle
 	candidateForDiff := candidate
 	if !strings.HasSuffix(needleForDiff, "\n") {
@@ -397,18 +365,9 @@ func denormalizeEOL(s string, useCRLF bool) string {
 	return strings.ReplaceAll(s, "\n", "\r\n")
 }
 
-// canonForCompare normalises a string so that the closest-candidate scorer
-// treats visually-equivalent inputs as equal. Three steps, in order:
-//  1. NFC: collapse decomposed sequences (é vs e+◌́).
-//  2. Strip Unicode "format" category (Cf) — ZWS / ZWJ / ZWNJ / BOM / etc.
-//     These are zero-width by definition and almost never load-bearing in
-//     code; if the model omitted one, we still want to find the candidate.
-//  3. strings.Fields → re-join with single space: folds runs of whitespace
-//     (including tabs and Unicode spaces) into one.
-//
 // Used ONLY for "is this window similar enough to surface?" scoring. The
-// actual file bytes and the unified-diff output below use the raw strings,
-// so the model still sees the real differences in the hint.
+// actual file bytes and the unified-diff output below use the raw strings, so
+// the model still sees the real differences in the hint.
 func canonForCompare(s string) string {
 	s = norm.NFC.String(s)
 	if hasFormatRune(s) {

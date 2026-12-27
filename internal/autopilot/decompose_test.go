@@ -65,10 +65,6 @@ func TestParseTasks_NoArray(t *testing.T) {
 	}
 }
 
-// TestParseTasks_DoneWhen: v8 柱 R R2 — the decomposer's done_when
-// rides through to Task.DoneWhen (trimmed, empties dropped, capped at
-// maxDoneWhenPerTask); omission is tolerated (the verdict for such a
-// task lands on doubt, by design).
 func TestParseTasks_DoneWhen(t *testing.T) {
 	got, err := parseTasks(`[{"title":"A","prompt":"do a","done_when":["  grep -n X y.go  ","","go test ./... passes "]}]`, 8)
 	if err != nil {

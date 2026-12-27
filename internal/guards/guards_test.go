@@ -28,25 +28,10 @@ var releaseTargets = []string{
 	"windows/amd64", "windows/arm64",
 }
 
-// kernelEdgesPinned is the allowlist of accepted kernel -> non-kernel
-// edges. Every entry here must be a KNOWN, still-unclassified edge
-// awaiting a verdict (admit the target or invert), not an endorsement.
-// It is empty since 2026-12-10 (v8 §9.9): pkg/agent -> internal/hooks
-// was inverted through internal/agenthook, pkg/retry was admitted to
-// the kernel, and modelcap's credential gate moved to
-// opencodeauth.LaneHasCredential. Any kernel -> non-kernel import now
-// fails here as a NEW edge.
-//
-// The pin cuts both ways: a NEW edge fails (that is the gate), and an
-// entry here that no longer exists also fails — otherwise the list
-// silently rots into a rubber stamp.
+// The pin cuts both ways: a new kernel -> non-kernel edge fails, and an entry
+// whose edge no longer exists also fails.
 var kernelEdgesPinned = []string{}
 
-// TestGuardKernelEdges_RealTree checks the actual repository against the
-// allowlist. This is the mechanical form of the kernel admission rule
-// that scripts/kernel-deps.sh can only report: that script is advisory
-// (exit code stays 0 by design), so before this test an accidental new
-// direction edge landed green.
 func TestGuardKernelEdges_RealTree(t *testing.T) {
 	root := repoRoot(t)
 	mod, err := ModulePath(root)
@@ -124,11 +109,8 @@ func TestGuardKernelEdges_CleanFixture(t *testing.T) {
 	}
 }
 
-// TestGuardKernelEdges_BuildTaggedFileIsPerGOOS pins the reason this
-// guard walks gooses instead of shelling out to `go list`: an edge that
-// exists only in a windows-tagged file is invisible to kernel-deps.sh on
-// a Linux host, and exactly that shape is how a reverse dependency would
-// sneak in.
+// Walks every GOOS instead of shelling out to `go list`: an edge in a
+// windows-tagged file is invisible on a Linux host.
 func TestGuardKernelEdges_BuildTaggedFileIsPerGOOS(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, map[string]string{
@@ -158,10 +140,6 @@ func TestGuardKernelEdges_BuildTaggedFileIsPerGOOS(t *testing.T) {
 	}
 }
 
-// TestGuardKernelEdges_ArchTaggedFileIsPerGOARCH pins the GOARCH half of
-// the target matrix: an edge in a `_arm64.go` file must be seen when arm64
-// is scanned and not when only amd64 is. scripts/kernel-deps.sh (and any
-// `go list` based check) can only ever see the host's GOARCH.
 func TestGuardKernelEdges_ArchTaggedFileIsPerGOARCH(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, map[string]string{

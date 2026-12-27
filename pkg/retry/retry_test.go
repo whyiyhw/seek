@@ -11,22 +11,14 @@ import (
 	"time"
 )
 
-// --- classification -------------------------------------------------------
-
-// tlsHandshakeTimeoutLike mimics net/http's unexported
-// tlsHandshakeTimeoutError: a net.Error that reports Timeout() true. This
-// is the shape a stalled TLS handshake actually reaches the client as, so
-// the classification is pinned against the real interface, not a sentinel.
+// Mimics net/http's unexported tlsHandshakeTimeoutError, the shape a stalled
+// TLS handshake actually takes.
 type tlsHandshakeTimeoutLike struct{}
 
 func (tlsHandshakeTimeoutLike) Error() string   { return "net/http: TLS handshake timeout" }
 func (tlsHandshakeTimeoutLike) Timeout() bool   { return true }
 func (tlsHandshakeTimeoutLike) Temporary() bool { return true }
 
-// TestClassOf pins the three-way split the whole policy hangs on: a
-// handshake deadline and a context deadline are Timeout (each attempt
-// already spent its whole budget); everything else — reset, EOF, status
-// 500 — is Fast and earns the ladder.
 func TestClassOf(t *testing.T) {
 	timeoutErr := fmt.Errorf("openai: http: %w", &url.Error{
 		Op:  "Post",
@@ -53,10 +45,6 @@ func TestClassOf(t *testing.T) {
 	}
 }
 
-// TestNew_ClampsNonPositiveAttempts: a zero-value Policy (a struct that
-// never went through a constructor) must still mean "one attempt", not
-// "retry forever" or "never attempt at all". Both directions would break
-// a caller that forgot to set the field.
 func TestNew_ClampsNonPositiveAttempts(t *testing.T) {
 	for _, n := range []int{0, -1} {
 		l := New(Policy{Attempts: n, Base: time.Millisecond})
@@ -76,8 +64,6 @@ func TestNew_ClampsNonPositiveAttempts(t *testing.T) {
 		t.Errorf("fresh ladder Attempts() = %d, want 0", l.Attempts())
 	}
 }
-
-// --- schedule -------------------------------------------------------------
 
 // fastPolicy is Default with millisecond waits and no jitter, so a test
 // can measure the real schedule instead of inferring it from arithmetic.
@@ -113,10 +99,6 @@ func runLadder(t *testing.T, l *Ladder, class Class, retryAfter time.Duration) (
 	return waits, l.Attempts()
 }
 
-// TestLadder_GrowingScheduleWithoutJitter pins the doubling shape with
-// jitter disabled. It asserts the COMPUTED wait (next), not wall-clock:
-// timer resolution would make a measured schedule look sub-linear and the
-// contract here is the schedule, not the clock.
 func TestLadder_GrowingScheduleWithoutJitter(t *testing.T) {
 	p := fastPolicy()
 	p.Base = 10 * time.Millisecond
@@ -168,10 +150,6 @@ func TestLadder_ScheduleCapsAtMax(t *testing.T) {
 	}
 }
 
-// TestLadder_JitterStaysInBand is the counterweight to the exact-schedule
-// test: production jitter must actually move the wait, and never outside
-// the ±Jitter band (a jittered wait that can go negative or overshoot Max
-// would defeat the whole point).
 func TestLadder_JitterStaysInBand(t *testing.T) {
 	p := Default
 	p.Base = 16 * time.Millisecond
@@ -192,12 +170,6 @@ func TestLadder_JitterStaysInBand(t *testing.T) {
 	}
 }
 
-// --- ceilings -------------------------------------------------------------
-
-// TestLadder_ClassCeilings pins that the classes do NOT share one ceiling:
-// a Timeout may retry once, an Empty twice, a Fast failure up to the
-// ladder length. This is why Class exists — five 20s handshakes is a
-// hang, not a retry budget.
 func TestLadder_ClassCeilings(t *testing.T) {
 	p := fastPolicy()
 	cases := []struct {
@@ -235,8 +207,6 @@ func TestLadder_CeilingZeroFallsBackToAttempts(t *testing.T) {
 	}
 }
 
-// --- server-named waits ---------------------------------------------------
-
 // TestLadder_RetryAfterHonoured: a 429/503 that names its own wait is
 // obeyed verbatim, not replaced by the ladder's guess. A ladder cannot
 // out-guess a rate limiter.
@@ -251,10 +221,6 @@ func TestLadder_RetryAfterHonoured(t *testing.T) {
 	}
 }
 
-// TestLadder_RetryAfterOverMaxGivesUp: when the upstream asks for longer
-// than one wait may cost, the ladder stops instead of sleeping — the
-// honest answer is to surface the limit. This is what keeps a
-// "Retry-After: 3600" from holding an interactive turn for an hour.
 func TestLadder_RetryAfterOverMaxGivesUp(t *testing.T) {
 	l := New(Default)
 	l.Start()
@@ -262,8 +228,6 @@ func TestLadder_RetryAfterOverMaxGivesUp(t *testing.T) {
 		t.Error("a Retry-After of 1h must not be retried (Max bounds one wait)")
 	}
 }
-
-// --- cumulative budget ----------------------------------------------------
 
 // TestLadder_CumulativeBudgetStops: individual waits can each fit under
 // Max while their sum does not. Budget is the second bound; without it a
@@ -283,8 +247,6 @@ func TestLadder_CumulativeBudgetStops(t *testing.T) {
 	}
 }
 
-// --- cancellation ---------------------------------------------------------
-
 // TestLadder_WaitCancel returns as soon as ctx fires: a cancelled turn
 // must not sit out a pending backoff. Every ctx-aware function in this
 // repo is required to test the ctx.Done path.
@@ -296,10 +258,6 @@ func TestLadder_WaitCancel(t *testing.T) {
 	l.Start()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	// Cancel from another goroutine while Wait is provably in its select:
-	// the call is synchronous here, so by the time the canceller wakes
-	// (100ms) Wait has long since entered. If Wait returned true, the
-	// hour-long timer fired — impossible, so the assertion is sound.
 	deadline := time.After(100 * time.Millisecond)
 	got := make(chan bool, 1)
 	go func() {
@@ -316,10 +274,6 @@ func TestLadder_WaitCancel(t *testing.T) {
 	}
 }
 
-// TestLadder_WaitAlreadyCancelled: a ctx that is ALREADY done must not
-// even enter the timer. This is the entry guard, distinct from the
-// mid-wait cancellation above — a turn cancelled between two attempts
-// hits this arm.
 func TestLadder_WaitAlreadyCancelled(t *testing.T) {
 	l := New(Default)
 	l.Start()
@@ -332,8 +286,6 @@ func TestLadder_WaitAlreadyCancelled(t *testing.T) {
 		t.Error("a cancelled WAIT must not spend an attempt (CanRetry must still say yes)")
 	}
 }
-
-// --- Retry-After parsing --------------------------------------------------
 
 // TestParseAfter pins the two RFC 9110 shapes and the unparseable
 // fallthrough: delta-seconds and an HTTP-date both decode; junk, empty and
@@ -361,8 +313,6 @@ func TestParseAfter(t *testing.T) {
 		})
 	}
 }
-
-// --- sanity ---------------------------------------------------------------
 
 // TestDefault_Shape keeps the production numbers from drifting silently:
 // five attempts, roughly eight seconds of cumulative backoff, one retry

@@ -20,8 +20,6 @@ import (
 	"time"
 )
 
-// --- pure helpers ---
-
 func TestIsDev(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -194,8 +192,6 @@ func TestParseChecksums_Empty(t *testing.T) {
 	}
 }
 
-// --- archive extraction ---
-
 func TestExtractTarGz(t *testing.T) {
 	t.Parallel()
 	want := []byte("#!/bin/sh\necho hi\n")
@@ -248,8 +244,6 @@ func TestExtractBinary_NotFound(t *testing.T) {
 		t.Error("expected error when binary missing from archive")
 	}
 }
-
-// --- full Run() integration via httptest ---
 
 func TestRun_HappyPath(t *testing.T) {
 	t.Parallel()
@@ -558,12 +552,6 @@ func TestRun_SendsBearerTokenOnDownload(t *testing.T) {
 	}
 }
 
-// --- fake GitHub server ---
-
-// fakeReleaseServer simulates the subset of github.com endpoints the
-// upgrader hits: /repos/.../releases/latest and the asset download URLs.
-// All paths are served from the same httptest.Server; the asset URLs
-// are derived from srv.URL so the upgrader's host resolution lines up.
 type fakeReleaseServer struct {
 	*httptest.Server
 	tag                  string
@@ -620,8 +608,6 @@ func newFakeReleaseServer(t *testing.T, tag string, binaryBytes []byte) *fakeRel
 	t.Cleanup(srv.Close)
 	return srv
 }
-
-// --- archive constructors used by tests ---
 
 func makeTarGz(t *testing.T, files map[string][]byte) []byte {
 	t.Helper()

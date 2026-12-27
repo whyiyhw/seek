@@ -7,12 +7,6 @@ import (
 	"testing"
 )
 
-// The per-Kind session allowlist ("[a] always: <kind>") replaced the
-// pre-v6 "[a] = session yolo" escalation. These tests pin the four
-// properties that make the narrower grant safe: it silences askFn for
-// exactly one Kind, it never overrides a workflow gate, it dies on
-// every posture change, and it never crosses into a subagent.
-
 func TestAlwaysAllow_SkipsAskFnForGrantedKind(t *testing.T) {
 	root := t.TempDir()
 	other := t.TempDir()
@@ -140,12 +134,8 @@ func TestAlwaysAllow_ConcurrentGrantAndCheck(t *testing.T) {
 	wg.Wait()
 }
 
-// Snapshot/Restore is the ACP·P1-2 multi-session pair: the backend pulls
-// the grant set off the shared policy at turn end and replays it after
-// the next SetWorkflow transition (which clears grants by design). The
-// round trip must preserve exactly the granted set, and nil/empty must
-// clear — a stale grant surviving a session switch would be one session
-// approving another session's actions.
+// nil/empty must clear: a stale grant surviving a session switch would let one
+// session approve another's actions.
 func TestAlwaysAllow_SnapshotRestoreRoundTrip(t *testing.T) {
 	p, _ := New(t.TempDir(), PrefAsk)
 	p.SetAlwaysAllow(KindEdit)
@@ -176,7 +166,6 @@ func TestAlwaysAllow_SnapshotRestoreRoundTrip(t *testing.T) {
 		t.Fatal("empty restore must clear the allowlist")
 	}
 
-	// A snapshot of a fresh policy is empty, not nil-crashing.
 	fresh, _ := New(t.TempDir(), PrefAsk)
 	if got := fresh.AlwaysAllowKinds(); len(got) != 0 {
 		t.Fatalf("fresh policy snapshot = %v, want empty", got)

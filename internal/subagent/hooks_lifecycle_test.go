@@ -12,12 +12,6 @@ import (
 	"github.com/whyiyhw/seek/internal/permission"
 )
 
-// P3-a trigger wiring (feature-orchestration D15): the Manager fires
-// SubagentStart right after the `started` index event and
-// SubagentStop after every terminal path. These tests use a recording
-// in-process hook and assert on the payload, not just "something
-// fired".
-
 // lifecycleRecorder captures the two subagent observers in dispatch
 // order. Mutex-guarded because background spawns fire from their own
 // goroutines.
@@ -111,10 +105,6 @@ func newHookWiredManager(t *testing.T, runner Runner, rec *lifecycleRecorder, ba
 	return mgr, cancel
 }
 
-// TestSubagentStartStop_FireOnSyncSpawn: one spawn = one start, one
-// stop, in that order, with the payload carrying the sub-sid, the
-// agent type slug, the description, the terminal status and the token
-// total.
 func TestSubagentStartStop_FireOnSyncSpawn(t *testing.T) {
 	rec := &lifecycleRecorder{}
 	mgr, _ := newHookWiredManager(t, func(ctx context.Context, job RunnerJob) (RunnerResult, error) {
@@ -164,11 +154,6 @@ func TestSubagentStartStop_FireOnSyncSpawn(t *testing.T) {
 	}
 }
 
-// TestSubagentStop_FiresAfterTerminalEventLands: the index must
-// already carry the terminal row when the hook runs — that is the
-// contract that makes "run a lint after every subagent" work (the
-// hook can read the settled state). Asserted from INSIDE the hook so
-// it can't pass by accident on a later read.
 func TestSubagentStop_FiresAfterTerminalEventLands(t *testing.T) {
 	rec := &lifecycleRecorder{}
 	var mgrRef *Manager
@@ -276,10 +261,6 @@ func TestSubagentStop_FailureAndKillStatuses(t *testing.T) {
 	}
 }
 
-// TestSubagentStartStop_BackgroundSpawn: the background path fires the
-// same pair (the Manager, not the child, is the single firing point),
-// and Stop still fires even though the terminal event happens on a
-// detached goroutine.
 func TestSubagentStartStop_BackgroundSpawn(t *testing.T) {
 	release := make(chan struct{})
 	rec := &lifecycleRecorder{}
@@ -342,7 +323,6 @@ func TestSubagentStartStop_ContinuationInheritsType(t *testing.T) {
 	if cont.SID != res.SubSid {
 		t.Errorf("continuation start SID = %q, want %q", cont.SID, res.SubSid)
 	}
-	// And the continuation gets its own Stop, paired with the same SID.
 	stops := rec.Stops()
 	if len(stops) != 2 {
 		t.Fatalf("stop events = %d, want 2", len(stops))

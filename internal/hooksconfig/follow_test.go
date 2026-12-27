@@ -1,11 +1,5 @@
 package hooksconfig
 
-// AuditFollower tests (W5 c_xz2bey, the /events hooks topic's source):
-// anchor-at-end (no history replay), missing-file anchor-at-0 (later
-// creation pushes), append→poll, partial trailing line held, corrupt
-// complete line consumed-but-skipped, shrink re-anchor. Same caliber as
-// internal/subagent's follow_test.go.
-
 import (
 	"os"
 	"path/filepath"

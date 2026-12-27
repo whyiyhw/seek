@@ -1,17 +1,14 @@
 package subagent
 
-// The sub transcript's last-assistant read (W3.3, feature-web-frontend
-// §3.2 "summary 单源纪律"): the index carries no summary — a surface
-// that wants the subagent's findings reads the child's own
-// transcript.jsonl tail. This is that reader, sibling to ListProject
-// (same read-only posture, same tolerance rules as the W3.1 reader):
-// line 1 is the session header, lines 2..N are deepseek.Message JSON.
+// The sub transcript's last-assistant read (W3.3, feature-web-frontend §3.2
+// "summary 单源纪律"): the index carries no summary — a surface that wants the
+// subagent's findings reads the child's own transcript.jsonl tail.
 //
-// The file is shared with the (possibly still running) writer process
-// — the lock-free line-scan posture of session.ReadMessagesPage
-// applies verbatim: whole earlier lines, a torn trailing chunk is
-// skipped (next read sees it complete), malformed lines are skipped
-// without error (a panel must not fail on one bad line).
+// The file is shared with the (possibly still running) writer process — the
+// lock-free line-scan posture of session.ReadMessagesPage applies verbatim:
+// whole earlier lines, a torn trailing chunk is skipped (next read sees it
+// complete), malformed lines are skipped without error (a panel must not fail
+// on one bad line).
 
 import (
 	"bufio"

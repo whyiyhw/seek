@@ -1,21 +1,5 @@
 package main
 
-// Card c_5hdekz acceptance ①, end to end through the REAL binary: the
-// `sandbox` config section confines the yolo lane's bash to the project root,
-// and turning it off restores the old unconfined behaviour.
-//
-// The two arms the card names, verbatim:
-//
-//	enabled  → `touch ../outside.txt` FAILS, `echo ok > ./in.txt` SUCCEEDS
-//	disabled → both succeed
-//
-// The tool-level proof (real seatbelt / real Landlock via the trampoline)
-// lives in internal/tools/bash/sandbox_test.go, next to the family it
-// belongs to; this test only proves the WIRING — that config.json actually
-// reaches the tool, which no unit test of the resolver can show.
-//
-// Sandbox-only: httptest backend, temp SEEK_HOME/HOME, no keys, no network.
-
 import (
 	"bytes"
 	"context"
@@ -77,10 +61,8 @@ func runSandboxLaneChild(t *testing.T, backendURL, root, proj string) (stdout, s
 	return outBuf.String(), errBuf.String(), code
 }
 
-// sandboxLaneFixture builds root/proj under the REAL $HOME (the jail always
-// allows the system temp dir, so a fixture under TMPDIR would prove nothing
-// about `../`), writes the config section under test, and returns the paths
-// the assertions need.
+// The fixture lives under the real $HOME: the jail always allows the system
+// temp dir, so under TMPDIR `../` would prove nothing.
 func sandboxLaneFixture(t *testing.T, configBody string) (root, proj string) {
 	t.Helper()
 	home, err := os.UserHomeDir()
@@ -157,11 +139,6 @@ func TestSandboxLaneE2E_DisabledLeavesYoloBashOpen(t *testing.T) {
 	}
 }
 
-// failIfUnavailable at the binary level: on a host with no backend the child
-// must exit non-zero BEFORE any provider work, and its stderr must name the
-// switch so an unattended operator can act on it. Windows is where this
-// actually matters (no seatbelt/Landlock at all), so the arm is skipped
-// loudly elsewhere — see internal/sandbox/sandbox_other.go.
 func TestSandboxLaneE2E_FailIfUnavailable(t *testing.T) {
 	if sandbox.Available() {
 		t.Skip("this host HAS a sandbox backend; the failIfUnavailable arm is proven in TestResolveSandboxGate_FailIfUnavailable")

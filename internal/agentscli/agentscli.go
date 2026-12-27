@@ -1,23 +1,5 @@
-// Package agentscli implements the `seek agents ...` CLI surface
-// (feature-orchestration.md §5, M-O2.3). Following the skillcli /
-// hookscli pattern: stdout/stderr are injected so callers (tests, a
-// future TUI mirror) can buffer output.
-//
-// Verbs:
-//
-//	seek agents list               — the type registry as session
-//	                                 startup sees it (same Load wiring
-//	                                 as cmd/seek: project > user >
-//	                                 config > builtin)
-//	seek agents check              — validate every definition file;
-//	                                 non-zero exit on any load error
-//	seek agents create <name>      — scaffold a definition (the write
-//	                                 path — internal/agentsmgr, the
-//	                                 only legal writer)
-//	seek agents remove <name>      — delete a user-scope definition
-//
-// list/check are read-only and never touch the filesystem beyond
-// reading; create/remove go exclusively through agentsmgr.
+// Package agentscli implements the `seek agents ...` CLI; create and remove
+// write only through agentsmgr.
 package agentscli
 
 import (
@@ -84,11 +66,8 @@ See docs/prd/feature-orchestration.md §5 for the full spec.
 `)
 }
 
-// loadForCWD mirrors cmd/seek's startup wiring so `agents list` and
-// `agents check` see EXACTLY what the next session would load: the
-// cwd's project scope, the user scope, and the config `agents` routing
-// overrides. A config that fails to load contributes no overrides —
-// same posture as startup (agentCfg, _ := config.Load()).
+// loadForCWD mirrors cmd/seek's startup wiring so list and check see exactly
+// what the next session would load.
 func loadForCWD() (*agenttypes.Set, agenttypes.LoadStats, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -111,8 +90,6 @@ func loadForCWD() (*agenttypes.Set, agenttypes.LoadStats, error) {
 		ConfigAgents: configAgents,
 	})
 }
-
-// ---------- list ----------
 
 func cmdList(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("seek agents list", flag.ContinueOnError)
@@ -186,8 +163,6 @@ func truncate(s string, n int) string {
 	return s[:n-1] + "…"
 }
 
-// ---------- check ----------
-
 func cmdCheck(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("seek agents check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -234,8 +209,6 @@ func cmdCheck(args []string, stdout, stderr io.Writer) error {
 	return fmt.Errorf("check: %d agent definition error(s)", len(stats.Errors))
 }
 
-// ---------- create ----------
-
 func cmdCreate(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("seek agents create", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -259,10 +232,7 @@ Flags:`)
 		maxTurns    = fs.Int("max-turns", 0, "child turn cap; 0 = inherit")
 		project     = fs.Bool("project", false, "write <cwd>/.seek/agents/ instead of ~/.seek/agents/")
 	)
-	// Peel <name> off the front so users can write the natural
-	// `create my-type --description "..."` order — Go's flag.Parse
-	// stops at the first non-flag arg. Same peeling as skillcli's
-	// cmdSkillCreate (cargo-new / npm-init muscle memory).
+	// Peel <name> off first: Go's flag.Parse stops at the first non-flag arg.
 	if len(args) < 1 || strings.HasPrefix(args[0], "-") {
 		fs.Usage()
 		return fmt.Errorf("create: <name> must be the first argument (e.g. `seek agents create my-type --description ...`)")
@@ -301,8 +271,6 @@ Flags:`)
 	fmt.Fprintln(stdout, "takes effect on the next seek launch (definitions load once at session start)")
 	return nil
 }
-
-// ---------- remove ----------
 
 func cmdRemove(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("seek agents remove", flag.ContinueOnError)

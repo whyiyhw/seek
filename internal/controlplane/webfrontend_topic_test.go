@@ -1,14 +1,5 @@
 package controlplane
 
-// W3.2 topic tests (card c_3736yl acceptance; feature-web-frontend
-// §3.2, §8): SSE topic `subagents` on /events — push e2e over a
-// hand-made index (no history replay, folded rows, notified silent),
-// conv/topic coexistence in both directions, shared-follow refcount,
-// cross-PROJECT isolation (two convs, two projects, no crosstalk),
-// the drop-oldest buffer, and the follow-disconnect leaktest (same
-// caliber as TestWeb_SSEDisconnectUnsubscribes: hub unregisters, map
-// entries leave with their last user, goroutines exit).
-
 import (
 	"bufio"
 	"context"
@@ -35,13 +26,9 @@ func fastTopicPoll(t *testing.T) {
 	t.Cleanup(func() { subagentsTopicPoll = old })
 }
 
-// seedTopicProject binds a conv to a fresh temp project (SEEK_HOME
-// redirected so paths.SubagentsIndex resolves in-test) and seeds the
-// project's subagents.jsonl with lines; returns the index path for
-// the test's appends. One SEEK_HOME per TEST: /events re-resolves
-// the index at subscribe time from the env, so a second conv in the
-// same test must go through seedTopicConv (a second redirect here
-// would resolve conv A's index under conv B's home).
+// One SEEK_HOME per TEST: /events re-resolves the index at subscribe time from
+// the env, so a second conv in the same test must go through seedTopicConv (a
+// second redirect here would resolve conv A's index under conv B's home).
 func seedTopicProject(t *testing.T, fe *WebFrontend, convNative string, lines ...string) string {
 	t.Helper()
 	t.Setenv("SEEK_HOME", t.TempDir())
@@ -228,10 +215,6 @@ const (
 	topicNotifiedBG  = `{"event":"notified","sub_sid":"bg-1","ts":"2026-01-02T10:10:00Z","parent_turn":8}`
 )
 
-// TestWeb_TopicGate: the topic rides behind the same gates as every
-// route — no token 401, unknown topic 400, and (like GET /subagents)
-// a topic follow on an unbound conv is 400 with the /bind hint, not a
-// silent empty stream. All BEFORE any event-stream headers.
 func TestWeb_TopicGate(t *testing.T) {
 	fe, _, _ := newTestWeb(t)
 	srv := httptest.NewServer(fe.handler())
@@ -278,10 +261,6 @@ func TestWeb_TopicGate(t *testing.T) {
 	}
 }
 
-// TestWeb_TopicSubagentsPush is the push e2e: history in the file at
-// subscribe time never replays (snapshot comes from GET /subagents);
-// appended started/completed lines push as `event: subagents` frames
-// carrying the folded row; notified stays silent.
 func TestWeb_TopicSubagentsPush(t *testing.T) {
 	fe, _, _ := newTestWeb(t)
 	fastTopicPoll(t)
@@ -312,10 +291,6 @@ func TestWeb_TopicSubagentsPush(t *testing.T) {
 	wantFramesQuiet(t, tap, 200*time.Millisecond)
 }
 
-// TestWeb_TopicConvCoexistence: the two dimensions of ONE /events
-// connection never leak into each other's semantics — a plain conv
-// client sees no topic frames, a topic client still sees its conv's
-// chat replies (data-only frames) alongside topic frames.
 func TestWeb_TopicConvCoexistence(t *testing.T) {
 	fe, _, _ := newTestWeb(t)
 	fastTopicPoll(t)
@@ -399,11 +374,6 @@ func TestWeb_TopicFollowSharedRefcount(t *testing.T) {
 	}
 }
 
-// TestWeb_TopicFollowDisconnectLeak is the W3.2 acceptance item, the
-// same caliber as TestWeb_SSEDisconnectUnsubscribes: the client hangs
-// up → the hub unregisters both dimensions, the follow entry leaves,
-// and the handler AND follower goroutines exit — then a resubscribe
-// starts a fresh follow that pushes again.
 func TestWeb_TopicFollowDisconnectLeak(t *testing.T) {
 	fe, _, _ := newTestWeb(t)
 	fastTopicPoll(t)
@@ -464,10 +434,6 @@ func TestWeb_TopicFollowDisconnectLeak(t *testing.T) {
 	wantTopicMsg(t, tap2, "started", "bg-1")
 }
 
-// TestWeb_PushTopicDropsOldest pins the "hub 满丢老" semantics on a
-// small buffer (the §4.2 posture): a full topic channel evicts its
-// OLDEST queued event to admit the push — freshest rows win, the
-// follower never blocks.
 func TestWeb_PushTopicDropsOldest(t *testing.T) {
 	fe, _, _ := newTestWeb(t)
 	const bufCap = 8
@@ -495,13 +461,6 @@ func TestWeb_PushTopicDropsOldest(t *testing.T) {
 	}
 }
 
-// TestWeb_TopicProjectIsolation is the rework round's target
-// regression (card c_3736yl): two convs bound to DIFFERENT projects,
-// both opted into ?topic=subagents — a line appended to project A's
-// index pushes ONLY to A's subscriber. The original bug: the fanout
-// was keyed by topic name alone, so A's follow pushed its rows into
-// B's stream too (invisible to every earlier test — all single
-// project).
 func TestWeb_TopicProjectIsolation(t *testing.T) {
 	fe, _, _ := newTestWeb(t)
 	fastTopicPoll(t)
@@ -515,7 +474,6 @@ func TestWeb_TopicProjectIsolation(t *testing.T) {
 	tapB, respB := openEventsRaw(t, srv, fe, "?token=test-token-0123456789abcdef&conv=iso-b&topic=subagents", "iso-b")
 	defer respB.Body.Close()
 
-	// Two follows — one per project — of one subscriber each.
 	if n, ok := topicSubs(fe, indexA); !ok || n != 1 {
 		t.Fatalf("project A follow = (%d, %v), want 1 subscriber", n, ok)
 	}

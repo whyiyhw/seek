@@ -1,15 +1,5 @@
 package compact
 
-// reinject_test.go — acceptance for card c_e4th3j: the deterministic rule
-// block that rides the bootstrap ack, so the rules that live ONLY on
-// per-turn injections (workflow reminder, memory/context Prepend) are not
-// missing between a compaction and the next user prompt.
-//
-// The block's workflow line is a second copy of pkg/agent's per-turn
-// workflowReminder; the drift guard for that pair lives next to the
-// original (pkg/agent/compact_reinject_test.go), which can see both
-// constants. Everything asserted here is self-contained.
-
 import (
 	"bytes"
 	"encoding/json"
@@ -53,10 +43,8 @@ func TestBootstrap_AssistantCarriesReinjectBlock(t *testing.T) {
 	}
 }
 
-// ② Byte determinism: the same summary twice must produce identical bytes
-// (no clock, no model, no map iteration). This is what lets the block ride
-// the prefix-cached history at all, and what makes the two transcripts
-// diffable.
+// Must stay byte-deterministic (no clock, no model, no map iteration): the
+// block rides the prefix-cached history.
 func TestBootstrap_ByteDeterministic(t *testing.T) {
 	first, err := json.Marshal(Bootstrap("the same summary"))
 	if err != nil {

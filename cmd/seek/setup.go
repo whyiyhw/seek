@@ -14,23 +14,9 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// runSetupWizard is the first-run interactive bootstrap. Triggered
-// when seek starts with no API key in either env or
-// ~/.seek/config.json. Writes the chosen provider+key into config,
-// then returns so main() can build the provider and continue into
-// the normal TUI / print / json path.
-//
-// Deliberately NOT a Bubble Tea program — this runs BEFORE we know
-// whether the terminal is even capable of a full TUI. A plain
-// `bufio.Scanner` + Fprint loop works in any environment (piped
-// stdin, dumb terminals, IDE consoles) where the regular TUI might
-// already be flaky.
-//
-// On success returns the resolved provider name (e.g. "deepseek") so
-// the caller can pass it into buildProvider without re-detecting.
-// On cancel (Ctrl+C, Esc, or empty input at the key prompt) returns
-// an error — the caller exits cleanly. We don't half-write a config
-// in that case.
+// runSetupWizard is the first-run bootstrap when no API key is configured. Not
+// a Bubble Tea program, so it works on piped or dumb terminals. Cancel returns
+// an error without half-writing a config.
 func runSetupWizard(ctx context.Context, in io.Reader, out io.Writer) (provider string, err error) {
 	scanner := bufio.NewScanner(in)
 
@@ -62,25 +48,9 @@ func runSetupWizard(ctx context.Context, in io.Reader, out io.Writer) (provider 
 	return provider, nil
 }
 
-// verifyAndSaveKey is the wizard's steps 3–4 factored out so every key
-// entry point writes the same way: the first-run wizard, the in-place
-// key-gap prompt (promptMissingKey) and `seek auth <provider>`. One Save
-// path also means one tips block — the OpenDesign allowance notice and
-// the GLM Coding Plan warning are facts a fresh key holder needs no
-// matter where the key was pasted.
-//
-// setDefault: ONLY the first-run wizard fills default_provider (it is
-// choosing this machine's lane from scratch). A targeted refill must not
-// silently move the default lane — `seek --provider=X` is a one-off
-// selection and `seek auth X` means "add/replace this key", not "make it
-// the default" (c_rg4nl2's invariant).
+// setDefault: only the first-run wizard may set default_provider; refilling a
+// key must not silently move the default lane.
 func verifyAndSaveKey(ctx context.Context, provider, key string, scanner *bufio.Scanner, out io.Writer, setDefault bool) error {
-	// Optional live validation. We only run this for DeepSeek today; the
-	// second-tier providers each have their own auth shape (Anthropic
-	// anthropic-version header, OpenAI 401-on-list-models, Gemini API-key
-	// query param) and a unified "validate" function would be three
-	// implementations in a trench coat. Better to defer: if the key is
-	// wrong the user will see a clean 401 on first chat call.
 	if provider == "deepseek" {
 		fmt.Fprint(out, "  Verifying with a 1-token ping... ")
 		vctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -117,10 +87,9 @@ func verifyAndSaveKey(ctx context.Context, provider, key string, scanner *bufio.
 	fmt.Fprintln(out, "  Tip: set the matching env var to override on a single run, e.g.")
 	fmt.Fprintf(out, "       %s=... seek\n", envVarFor(provider))
 	if provider == "glm" {
-		// Zhipu splits the billing realm by URL, not by key shape: the
-		// same coding-plan key silently charges the recharge balance (or
-		// fails with error 1113) on the default pay-as-you-go path. The
-		// wizard can't tell the two key kinds apart, so state the override.
+		// Zhipu splits billing by URL, not key shape: a coding-plan key on the
+		// default path silently charges the recharge balance or fails with
+		// error 1113.
 		fmt.Fprintln(out, "")
 		fmt.Fprintln(out, "  Using a GLM Coding Plan subscription? Point the lane at the plan endpoint —")
 		fmt.Fprintln(out, "  a coding-plan key bills against the plan ONLY on /api/coding/paas/v4:")
@@ -154,17 +123,8 @@ var providerOptions = []providerOption{
 	{"anthropic", "Anthropic Claude", "sk-ant-", "https://console.anthropic.com/account/keys"},
 	{"openai", "OpenAI GPT", "sk-", "https://platform.openai.com/api-keys"},
 	{"gemini", "Google Gemini", "AIza", "https://aistudio.google.com/app/apikey"},
-	// keyHint: opencode's key shape is unverified against a real key,
-	// so it ships empty and the format line is simply omitted (see
-	// promptAPIKey); glm's hint sketches the <32hex>.<hex> shape rather
-	// than a literal prefix — Zhipu keys have no fixed leading chars.
 	{"opencode", "OpenCode Go (subscription — open-weight models)", "", "https://console.opencode.ai"},
 	{"glm", "Zhipu GLM", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.", "https://open.bigmodel.cn/usercenter/apikeys"},
-	// keyHint is a real prefix here: every Cloud key is minted as
-	// `sk-amr-` + 32 base62 chars + `-` (checked 2026-11-24). Say so —
-	// it is the one lane where a pasted key's shape is a usable check,
-	// and it also helps the user notice they grabbed a `vela_ctrl_…`
-	// control-plane key by mistake.
 	{"opendesign", "OpenDesign Cloud (subscription — $120/mo allowance)", "sk-amr-", "https://open-design.ai/cloud/api-keys"},
 }
 
@@ -243,10 +203,6 @@ func pingDeepSeek(ctx context.Context, apiKey string) error {
 	return err
 }
 
-// envVarFor mirrors internal/config's helper of the same name —
-// duplicated here (one line) rather than exported because this
-// caller is the only consumer and exporting it would clutter the
-// config package's public surface.
 func envVarFor(provider string) string {
 	switch provider {
 	case "deepseek":
@@ -267,11 +223,8 @@ func envVarFor(provider string) string {
 	return ""
 }
 
-// shouldTriggerWizard returns true when seek is started with no usable
-// auth: no --provider flag, no canonical env var for any known
-// provider, no ~/.seek/config.json with a key, and stdin is a TTY
-// (otherwise we'd be in a script and the right move is to error out
-// loudly, not hang on an interactive prompt).
+// False when stdin is not a TTY: a script must get an error, not hang on an
+// interactive prompt.
 func shouldTriggerWizard() bool {
 	if !stdinIsTTY(os.Stdin) {
 		return false
@@ -293,14 +246,8 @@ func shouldTriggerWizard() bool {
 	return true
 }
 
-// stdinIsTTY reports whether f is an actual terminal.
-//
-// NOT a character-device check: /dev/null (and NUL) are character
-// devices, so `seek ... < /dev/null` — the standard unattended shape —
-// used to read as "interactive" and stop on a paste prompt nobody could
-// ever answer (c_rg4nl2's non-TTY acceptance item, caught in a pty
-// smoke). isatty is the question actually being asked: "will a human
-// type here?" — the same predicate hooks_trust.go already trusts.
+// Not a character-device check: /dev/null and NUL are character devices too
+// and would hang an unattended run on a paste prompt.
 func stdinIsTTY(f *os.File) bool {
 	return isatty.IsTerminal(f.Fd()) || isatty.IsCygwinTerminal(f.Fd())
 }

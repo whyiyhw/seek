@@ -14,11 +14,6 @@ import (
 	"github.com/whyiyhw/seek/pkg/agent"
 )
 
-// Background-spawn lifecycle tests (feature-orchestration PRD §4.1
-// D1/D2, card c_bickfj P1-a): immediate return + parent continues,
-// completion/failure events on disk, notice inbox + wake, shared
-// capacity gate, session-ctx discipline, Shutdown.
-
 // waitFor polls cond until it holds or timeout elapses. Background
 // goroutines make every terminal-state assertion asynchronous; a
 // 5s ceiling keeps failures loud instead of flaky.
@@ -96,10 +91,6 @@ func indexEvents(t *testing.T, mgr *Manager) []event {
 	return evts
 }
 
-// TestSpawnBackground_ImmediateReturnParentContinues: the tool result
-// comes back at once with the handle prefix (PRD 验收 #1), the parent
-// keeps spawning while the child runs (主会话继续), and the child
-// only reaches terminal state after release.
 func TestSpawnBackground_ImmediateReturnParentContinues(t *testing.T) {
 	release := make(chan struct{})
 	runner := blockingRunner(release)
@@ -163,10 +154,6 @@ func TestSpawnBackground_ImmediateReturnParentContinues(t *testing.T) {
 	}
 }
 
-// TestSpawnBackground_CompletionEventOnDiskNoticeAndStatus: the
-// acceptance chain — background start → parent continues → completion
-// event 落盘 (subagents.jsonl) → notice queued + wake fired → status
-// queryable as completed.
 func TestSpawnBackground_CompletionEventOnDiskNoticeAndStatus(t *testing.T) {
 	release := make(chan struct{})
 	mgr, _ := newBackgroundManager(t, blockingRunner(release))
@@ -239,10 +226,6 @@ func TestSpawnBackground_CompletionEventOnDiskNoticeAndStatus(t *testing.T) {
 	}
 }
 
-// TestSpawnMode_IndexMarker: SpawnBackground stamps background:true
-// on the `started` event (so the fold → /agents MODE column can
-// present bg rows), sync Spawn leaves it unset. Terminal events stay
-// identical for both modes.
 func TestSpawnMode_IndexMarker(t *testing.T) {
 	mgr, _ := newBackgroundManager(t, func(ctx context.Context, job RunnerJob) (RunnerResult, error) {
 		return RunnerResult{Summary: "ok", Turns: 1}, nil
@@ -325,18 +308,10 @@ found:
 	}
 }
 
-// TestSpawnBackground_TurnCtxCancelDoesNotKillChild: cancelling the
-// CALLER's ctx (the parent turn, e.g. Esc) must not touch a
-// background child — its ctx is the session ctx (PRD 验收 #4, the
-// 柱 K D5 lesson). Killing the session ctx DOES cancel it.
 func TestSpawnBackground_TurnCtxCancelDoesNotKillChild(t *testing.T) {
 	release := make(chan struct{})
 	mgr, sessionCancel := newBackgroundManager(t, blockingRunner(release))
 
-	// A turn ctx the "caller" would have passed in the sync world.
-	// SpawnBackground takes no turn ctx by DESIGN (the whole point):
-	// simulate the parent turn dying immediately after the handle
-	// came back.
 	_, turnCancel := context.WithCancel(context.Background())
 	turnCancel()
 
@@ -353,12 +328,8 @@ func TestSpawnBackground_TurnCtxCancelDoesNotKillChild(t *testing.T) {
 		t.Fatal("background child died with the parent turn — ctx discipline broken")
 	}
 
-	// Session dies; child cancels and writes its terminal event.
-	//
-	// Wait on the EVENT, not on ActiveCount: runAndFinish deletes the
-	// child from m.active BEFORE classifying the outcome and appending
-	// the terminal index event, so ActiveCount()==0 says nothing about
-	// the event having landed (macOS CI hit exactly this).
+	// Wait on the event, not ActiveCount: runAndFinish removes the child from
+	// m.active before appending the terminal event.
 	sessionCancel()
 	waitFor(t, 5*time.Second, func() bool {
 		for _, e := range indexEvents(t, mgr) {
@@ -420,10 +391,6 @@ func TestSpawnBackground_SessionCtxRequired(t *testing.T) {
 	}
 }
 
-// TestShutdown_CancelsBackgroundAndWritesTerminalEvents: clean exit
-// cancels every active background child, waits for the terminal
-// events to land (no started-without-terminal residue), and the
-// notices carry the canceled classification (PRD D3, 验收 #5).
 func TestShutdown_CancelsBackgroundAndWritesTerminalEvents(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)

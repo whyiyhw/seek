@@ -1,11 +1,7 @@
-// Package monitor implements the `monitor` tool: track a background
-// shell job started by `bash run_in_background` (v6 柱 K). One tool, three
-// actions — poll (new output + status), wait (block until exit / regex /
-// timeout), kill (terminate the process group).
+// Package monitor implements the `monitor` tool: track a background shell job
+// started by `bash run_in_background` (v6 柱 K).
 //
 // Design notes (PRD §4):
-//   - D1: a single tool with an action enum, not three separate tools, to
-//     keep the schema/attention budget small.
 //   - It deliberately does NOT implement tools.ReadOnlyTool. kill mutates
 //     process state, and — more importantly — wait BLOCKS; batching a
 //     blocking wait concurrently with read-only tools would stall the
@@ -92,10 +88,9 @@ func (t Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error) 
 	case "wait":
 		wr, err := t.mgr.Wait(ctx, a.Job, a.UntilRegex, time.Duration(a.TimeoutMS)*time.Millisecond)
 		if err != nil {
-			// Unknown job / bad until_regex, or the turn ctx was cancelled
-			// (Esc). Propagate verbatim — for a ctx cancel this signals the
-			// agent the turn was interrupted; the job keeps running (Esc
-			// stops observing, not the job — PRD §4 D5/D6).
+			// Propagate verbatim — for a ctx cancel this signals the agent the
+			// turn was interrupted; the job keeps running (Esc stops
+			// observing, not the job — PRD §4 D5/D6).
 			return "", err
 		}
 		return formatWait(a.Job, wr), nil

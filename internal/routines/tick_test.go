@@ -14,15 +14,6 @@ import (
 	"time"
 )
 
-// shellStub builds an /bin/sh command that mimics one of three
-// canned subprocess behaviours: "echo" (writes to stdout +
-// exits 0), "fail" (exits 1 with stderr), "sleep N" (sleeps,
-// times out under short RunTimeout). Tests pass the desired
-// shape via job.Prompt + the caller chooses which builder.
-//
-// Skipped on Windows — /bin/sh isn't ubiquitously available
-// there. Windows-specific tests for the tick engine wait for
-// a dot release. M11.2 ship blockers on Unix-only validation.
 func shellStub(t *testing.T, script string) SubprocessFn {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -205,17 +196,12 @@ func TestTick_TimeoutKillsAndRecordsKilled(t *testing.T) {
 	}
 }
 
-// TestTick_LockHeldSkipsSilently: a held tick.lock makes a
-// second Tick return Skipped=true with no run.
 func TestTick_LockHeldSkipsSilently(t *testing.T) {
 	f := newTickFixture(t)
 	f.createDueJob(t, "j", "x")
 
-	// Pre-acquire the lock from this test goroutine via TryLock,
-	// then run Tick. The lock-from-the-same-fd-in-different-fd
-	// caveat from flock_test.go applies here too — flock is
-	// per-fd on Linux, so this test SKIPS if the platform
-	// allows in-process double-lock.
+	// flock is per-fd on Linux; the test skips if the platform allows
+	// in-process double-lock.
 	tickLockPath := filepath.Join(f.dir, "tick.lock")
 	holder, ok, err := TryLock(tickLockPath)
 	if err != nil {
@@ -232,7 +218,6 @@ func TestTick_LockHeldSkipsSilently(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !res.Skipped {
-		// Platform allowed double-flock; document + skip.
 		t.Skip("platform allows in-process double-flock; cross-process tick.lock contention works in production but isn't observable from a single test process")
 	}
 	got, _ := f.store.Get("j")
@@ -296,10 +281,6 @@ while [ "$(ls | wc -l)" -lt %d ]; do i=$((i+1)); [ $i -gt 80 ] && exit 1; sleep 
 	}
 }
 
-// TestTick_PerJobLockSerialisesRetries: same job's runs/<name>
-// .lock prevents a long run from being re-fired by an immediate
-// next Tick (same process, different invocation). Verifies the
-// goroutine doesn't double-spawn the subprocess.
 func TestTick_PerJobLockSerialisesRetries(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("/bin/sh tick stub not available on Windows")
@@ -343,12 +324,6 @@ func TestTick_PerJobLockSerialisesRetries(t *testing.T) {
 	}
 }
 
-// TestTick_GCSweepsOldRunsAndMalformed verifies the G4 + G5
-// housekeeping integration: Tick, after running due jobs +
-// processing triggers, sweeps old runs/<id>.jsonl and old
-// triggers/.malformed/<id>.json. We don't drive any due job —
-// just seed pre-existing fake history and observe what
-// survives.
 func TestTick_GCSweepsOldRunsAndMalformed(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("/bin/sh tick stub not available on Windows")

@@ -2,12 +2,6 @@
 
 package feishu
 
-// Tagged-side proof of the D-F1 isolation: this file compiles ONLY
-// under `-tags feishu` (run: go test -tags feishu ./internal/
-// controlplane/feishu/). The default-side counterproof — that this
-// package's default build is just doc.go — lives in internal/
-// controlplane/buildtags_test.go and runs in ordinary CI.
-
 import (
 	"context"
 	"strings"
@@ -45,10 +39,6 @@ func (l *localSource) Run(ctx context.Context, in chan<- Msg) error {
 	return nil
 }
 
-// TestFake_FanInWithOtherFrontend drives the TAGGED placeholder
-// through the real serve fan-in next to another source — same native
-// chat id on both, prefix isolation must hold exactly as with the
-// untagged fakes in serve_test.go.
 func TestFake_FanInWithOtherFrontend(t *testing.T) {
 	const per = 5
 	fe := New()

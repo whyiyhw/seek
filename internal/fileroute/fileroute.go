@@ -1,47 +1,11 @@
 // Package fileroute — the submit-time router for document references
-// (feature-deepseek-app-api §3.3, card F3). The structural mirror of
-// cmd/seek's visionRouter, one station over. One Router is shared by
-// all three input entries (TUI submit, print/-p/pipe, ACP) so the
-// routing decision and the marker text are identical wherever a
-// document enters. Per reference:
-//
-//   - second-tier lane (client nil) on a model without file capability
-//     (modelcap.Files, the single authority across lanes): an in-band
-//     switch-model note, nothing stored or uploaded.
-//
-//   - DeepSeek lane (client set): copy into the asset library (the
-//     Files API cannot re-download originals — the local copy is the
-//     ONLY durable source for re-uploads) → upload eagerly with the
-//     purpose the reference chose (text default, @rich: upgrade —
-//     the Files API parses at upload, so by the time the submit
-//     returns, the file_id, the page count, and the parse fee are all
-//     settled) → record the parse fee off the returned page count, or the flagged size estimate when the server omits it (c_y2akdi) →
-//     attach a FilePart carrying the asset name, the live
-//     file_id, and the claimed pages.
-//
-//   - second-tier lane (client nil, model capable): store into the
-//     asset library and attach an Asset-only part — the send path
-//     materialises the bytes as a data: URL (deepseek.ResolveFileData
-//     → llm.Message.Files). PDF only: it is the one document format
-//     every second-tier wire format accepts (pkg/llm's transport
-//     set); Word/PPT degrade to an in-band note at this station
-//     already, so the transcript never gains an "attached" marker a
-//     later send would have to walk back.
+// (feature-deepseek-app-api §3.3, card F3). Per reference:
 //
 //   - every failure mode (unreadable file, oversize, store failure,
 //     upload failure) is an in-band note — the router NEVER errors
 //     and never blocks the prompt (never-error philosophy inherited
 //     from the vision router / 柱 Q pipeline). A failed upload still
 //     leaves the asset stored, so F4's lazy re-upload can heal it.
-//
-// Deliberate simplification: each submit uploads its references anew —
-// a doc referenced twice across two submits parses (and bills the
-// per-page parse fee) twice. Re-REFERENCING one file_id in later turns
-// does not re-charge the parse (PRD §1.2: parsing bills once at upload;
-// chat references then cost only input tokens). The send path owns the
-// other half: deepseek.ResolveFiles heals a missing/expired id by
-// re-uploading from this same asset library, and the FilePart records
-// expires_at + purpose so that decision needs no sidecar cache.
 package fileroute
 
 import (
@@ -96,14 +60,8 @@ func New(client Uploader, projectAbs string, cost CostSink) Router {
 	return Router{client: client, assetsDir: dir, cost: cost, maxBytes: deepseek.FileMaxBytes}
 }
 
-// Route scans text for stat-gated document references and decides each
-// one's fate. The original text is preserved; one marker block is
-// appended per reference (mirrors the vision router's injection shape
-// so one replay styling family covers both). modelcap.Files gates the
-// SECOND-tier lanes only (see routeOne): there the model's own wire
-// format is what can or cannot carry a document part. The DeepSeek
-// lane answers to the Files API instead, which is account-level and
-// format-agnostic (PDF/Word/PPT all parse server-side).
+// modelcap.Files gates only second-tier lanes; the DeepSeek lane uses the
+// Files API, which is account-level and format-agnostic (PDF/Word/PPT).
 func (r Router) Route(ctx context.Context, model, text string) (string, []deepseek.FilePart) {
 	refs := filerefs.DetectRefs(text)
 	if len(refs) == 0 {
@@ -121,18 +79,14 @@ func (r Router) Route(ctx context.Context, model, text string) (string, []deepse
 	return text + "\n\n" + strings.Join(blocks, "\n"), parts
 }
 
-// routeOne walks one reference through the gates. Every exit but the
-// last two is a note + empty part.
-//
-// The capability gate only applies to SECOND-tier lanes (client nil):
-// there the model decides whether its own wire format carries document
-// parts, so modelcap.Files — the static table + catalogue grants — is
-// the authority. On the DeepSeek lane (client set) file input is an
-// ACCOUNT-level capability (the Files API parses server-side and the
-// chat part is just a file_id), so every model id on that lane can take
-// a document; gating it on a per-id table would re-grow the vision
-// allow-list bug that silently denied working models (deepseek-v4-pro
-// among them — see docs/pitfalls.md).
+// The capability gate only applies to SECOND-tier lanes (client nil): there
+// the model decides whether its own wire format carries document parts, so
+// modelcap.Files — the static table + catalogue grants — is the authority. On
+// the DeepSeek lane (client set) file input is an ACCOUNT-level capability
+// (the Files API parses server-side and the chat part is just a file_id), so
+// every model id on that lane can take a document; gating it on a per-id table
+// would re-grow the vision allow-list bug that silently denied working models
+// (deepseek-v4-pro among them — see docs/pitfalls.md).
 func (r Router) routeOne(ctx context.Context, model string, ref filerefs.Ref) (string, deepseek.FilePart) {
 	name := filepath.Base(ref.Path)
 	if r.client == nil && !modelcap.Files(model) {
@@ -156,10 +110,6 @@ func (r Router) routeOne(ctx context.Context, model string, ref filerefs.Ref) (s
 	return r.routeAttach(name, ref.Path)
 }
 
-// routeAttach is the second-tier path: store the bytes, attach an
-// Asset-only part — no upload, no parse fee. The send path
-// (pkg/agent runTurnLLM → deepseek.ResolveFileData) materialises the
-// data: URL per request.
 func (r Router) routeAttach(name, path string) (string, deepseek.FilePart) {
 	if !llm.SendableFileMediaType(deepseek.FileMediaType(name)) {
 		return formatNote(name), deepseek.FilePart{}
@@ -207,7 +157,7 @@ func (r Router) routeUpload(ctx context.Context, name string, ref filerefs.Ref) 
 		// Asset stays stored — F4's lazy re-upload heals from it.
 		return uploadFailNote(name, err), deepseek.FilePart{}
 	}
-	// Billing + observation (card c_y2akdi): the live API returns
+	// Billing + observation: the live API returns
 	// page_count in neither the response nor any read-back endpoint
 	// (GET /files/{id} is metadata-only — docs/pitfalls.md), so a
 	// missing count falls back to the size estimate instead of the
@@ -233,18 +183,12 @@ func (r Router) routeUpload(ctx context.Context, name string, ref filerefs.Ref) 
 	}
 }
 
-// switchModelNote is the document sibling of the vision router's
-// switchModelNote: names no model id (every lane's /model lists its
-// own), and the "[file: " family prefix is wire format — pinned by
-// TestMarker_Family; variants may only extend AFTER the prefix.
+// The "[file: " family prefix is wire format; variants may only extend after
+// it.
 func switchModelNote(name string) string {
 	return fmt.Sprintf("[file: %s — 当前模型不支持文件输入，用 /model 选一个支持文件的模型]", name)
 }
 
-// formatNote tells the user, at submit time already, that this lane
-// carries PDF bytes only (Word/PPT ride on the DeepSeek lane via the
-// Files API's server-side parse; no second-tier wire format accepts
-// them).
 func formatNote(name string) string {
 	return fmt.Sprintf("[file: %s — 二线车道仅支持 PDF 附件（Word/PPT 需 DeepSeek 车道解析）]", name)
 }
@@ -283,19 +227,8 @@ func oversizeNote(name string, max int64) string {
 	return fmt.Sprintf("[file: %s — 超过单文档 %s 上限]", name, unit)
 }
 
-// attachMarker is the transcript self-description for a routed
-// document: the purpose it parsed at, the pages the upload claimed,
-// and the live file_id — the marker is what makes the transcript
-// self-describing when the part is dropped (lane switch, resume on
-// another machine). pages/est come from the caller's exact-or-
-// estimated decision (the server reading when page_count came back,
-// else the flagged size estimate) — the marker ALWAYS quantifies the
-// pages now, because it doubles as the parse-completeness
-// observation record: file id + claimed pages is the client's whole
-// reconciliation material against actual context usage (card c_y2akdi;
-// the API offers no read-back of either). Family prefix "[file: " is
-// wire format — pinned by TestMarker_Family; variants may only
-// extend AFTER the prefix (AGENTS.md wire-format rule).
+// Family prefix "[file: " is wire format — pinned by TestMarker_Family;
+// variants may only extend AFTER the prefix (AGENTS.md wire-format rule).
 func attachMarker(name, purpose string, fo *deepseek.FileObject, pages int, est bool) string {
 	p := "text"
 	if purpose == deepseek.PurposeRichLayoutRecognition {

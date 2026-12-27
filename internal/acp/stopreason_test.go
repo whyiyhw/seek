@@ -9,11 +9,6 @@ import (
 	"testing"
 )
 
-// stopreason_test.go pins the termination vocabulary (c_vfgeam): the
-// response enum stays inside the ACP spec's documented values, the
-// frame enum adds the seek-only states, and the classifiers map every
-// finish/error shape the agent can produce onto exactly one of them.
-
 func TestResponseStopReason(t *testing.T) {
 	cases := []struct {
 		finish, want string
@@ -23,13 +18,8 @@ func TestResponseStopReason(t *testing.T) {
 		// it) and "max_tokens" (Anthropic passes stop_reason through)
 		{"length", StopMaxTokens},
 		{"max_tokens", StopMaxTokens},
-		// refusals
 		{"refusal", StopRefusal},
 		{"content_filter", StopRefusal},
-		// everything else is an end_turn: DeepSeek "stop", the
-		// empty-retry placeholder's forced "stop", a stream that ended
-		// without a finish_reason at all, Anthropic's "end_turn" /
-		// "stop_sequence"
 		{"stop", StopEndTurn},
 		{"", StopEndTurn},
 		{"end_turn", StopEndTurn},
@@ -45,12 +35,6 @@ func TestResponseStopReason(t *testing.T) {
 	}
 }
 
-// TestRoundStopReasons: the seek-side round-level stops (token budget,
-// wall clock, max turns) stay outside the spec's response enum except at
-// the nearest honest value — max_tokens / cancelled / max_turn_requests —
-// while the termination frame carries the exact lexical value (so a client
-// can tell a budget stop from a truncated answer, a wall-clock stop from a
-// user cancel, and a turn-bound stop from a completed answer).
 func TestRoundStopReasons(t *testing.T) {
 	cases := []struct {
 		finish       string
@@ -110,10 +94,8 @@ func TestFrameStopFromError(t *testing.T) {
 	}
 }
 
-// TestTurnStopUpdateWireShape: the frame must serialise to the exact
-// client-consumable form — the sessionUpdate discriminant FIRST (every
-// client routes updates by that tag), then the flat payload, omitempty
-// on the optional fields (fleet tooling greps these lines raw).
+// The sessionUpdate discriminant must come first and fleet tooling greps these
+// lines raw.
 func TestTurnStopUpdateWireShape(t *testing.T) {
 	b, err := json.Marshal(NewTurnStop(FrameStopMaxTokens, "agent: response truncated (finish_reason=length, max_tokens=8192)", "length"))
 	if err != nil {

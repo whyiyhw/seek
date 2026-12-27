@@ -1,27 +1,7 @@
 package methods
 
-// The subagent method set (inspect-rpc §3.1 M12.1 list/get, closed out
-// on the web /rpc plane per §6 #12 and feature-web-frontend §3.3):
-// subagent/list + subagent/get over the same disk projection the web
-// task panel already reads — subagent.ListProject folds
-// ~/.seek/projects/<id>/subagents.jsonl with the one applyEvent core
-// (whole-file fold and the SSE topic's incremental follow share it), so
-// the method, GET /subagents and the topic push are ONE projection.
-//
-// subagent/tree (the sketch's third row) is deliberately absent: v5
-// caps nesting at depth 1 (no subagent may spawn a subagent), so the
-// tree is the flat list with parent_sid on every row. Shipping a
-// schema for a shape the data cannot take would be a promise the fold
-// cannot keep; the row's parent_sid is the tree edge today.
-//
-// Project resolution (the §3.3 caveat — the serve process has no TUI
-// state): project_id is optional, and absent means the disk-side
-// "current project" proxy every other family uses (newest manifest
-// LastSeen). subagent/get with no project_id SCANS the projects
-// newest-first for the sub_sid: a sub_sid is a globally unique id
-// (timestamp + 64-bit random suffix), so the first folded match is the
-// only match, and a detail click must not require the caller to know
-// which project's index holds the row.
+// subagent/list, get and GET /subagents share one fold (subagent.ListProject).
+// No tree method: nesting is capped at depth 1.
 
 import (
 	"context"
@@ -34,10 +14,9 @@ import (
 	"github.com/whyiyhw/seek/internal/subagent"
 )
 
-// Subagents is the subagent/list|get family. Stateless: every dispatch
-// re-walks the projects root (SEEK_HOME ladder) and re-folds the
-// matching index, so rows appended by a live seek child in another
-// process are visible to the next call — the same freshness contract
+// Stateless: every dispatch re-walks the projects root (SEEK_HOME ladder) and
+// re-folds the matching index, so rows appended by a live seek child in
+// another process are visible to the next call — the same freshness contract
 // as GET /subagents and the topic follow.
 type Subagents struct{}
 
@@ -58,10 +37,8 @@ type subagentListParams struct {
 	ProjectID string `json:"project_id,omitempty"`
 }
 
-// subagentListResult wraps the rows: /rpc families answer objects with
-// a never-null array (the sessions/memories/projects precedent), while
-// GET /subagents keeps its bare-array shape for the panel's existing
-// consumers.
+// The result wraps rows in an object with a never-null array; GET /subagents
+// keeps its bare array for existing consumers.
 type subagentListResult struct {
 	ProjectID string              `json:"project_id"`
 	Subagents []subagent.Subagent `json:"subagents"` // never null
@@ -93,10 +70,8 @@ func (s *Subagents) list(ctx context.Context, params json.RawMessage) (any, erro
 	return subagentListResult{ProjectID: proj.ID, Subagents: rows}, nil
 }
 
-// parseSubagentStatus validates the status filter against the fold's
-// own vocabulary plus "all" (no filter). Rejecting an unknown value
-// beats silently returning everything: a panel typo must not read as
-// "here are all your rows".
+// Rejecting an unknown value beats silently returning everything: a panel typo
+// must not read as "here are all your rows".
 func parseSubagentStatus(s string) (subagent.Status, error) {
 	switch s {
 	case "", "all":
@@ -120,13 +95,8 @@ type subagentGetParams struct {
 	ProjectID string `json:"project_id,omitempty"`
 }
 
-// subagentGetResult is the §3.1 sketch's row PLUS last_assistant — the
-// same information GET /subagents?sub= carries (feature-web-frontend
-// §13.1 c_4doebx "详情展开与 /subagents?sub= 同信息量"), so a detail
-// view has exactly one fetch on either transport. The summary 单源
-// discipline holds: the index carries no summary, the child's own
-// transcript is the single source, and an empty tail is an answer (the
-// child is still running or wrote no transcript), never an error.
+// The index carries no summary: last_assistant comes from the child's
+// transcript, and empty is a valid answer, never an error.
 type subagentGetResult struct {
 	Sub           subagent.Subagent `json:"sub"`
 	LastAssistant string            `json:"last_assistant"`

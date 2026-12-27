@@ -20,23 +20,15 @@ type LoadStats struct {
 	Errors   []error
 }
 
-// LoadOptions controls Load. ProjectDir defaults to "." (cwd).
-// UserAgentsDir overrides paths.UserAgents() (~/.seek/agents/) — tests
-// inject fakes through it. ConfigAgents is the config `agents` 段
-// (P2-c): per-built-in routing overrides applied between the file
-// scopes and the built-ins (D14's "插在 builtin 与文件层之间").
+// LoadOptions controls Load.
 type LoadOptions struct {
 	ProjectDir    string
 	UserAgentsDir string // empty = default ~/.seek/agents/
 	ConfigAgents  map[string]RouteOverride
 }
 
-// RouteOverride is one config `agents`-section entry as data — the
-// routing knobs a config layer may set on a built-in type (D6's
-// minimal-override shape, realised in P2-c). Tools/body/workflow are
-// deliberately absent: the override clones a built-in and may only
-// re-route it, never re-permission or re-prompt it (D13's tighten-only
-// axis has no config surface; those fields belong to agents/*.md).
+// RouteOverride is one config `agents` entry: routing knobs only, never tools,
+// body or workflow.
 type RouteOverride struct {
 	Provider string
 	Model    string
@@ -44,24 +36,8 @@ type RouteOverride struct {
 	MaxTurns int    // > 0 or ignored with a warning
 }
 
-// Load discovers and parses agent-type definitions from the two
-// on-disk scopes, the config override layer, and the compile-time
-// built-ins:
-//
-//  1. <project>/.seek/agents/   — project-level, checked-in (wins)
-//  2. ~/.seek/agents/           — user-level
-//  3. ConfigAgents              — config `agents` 段 routing overrides
-//  4. Builtins()                — general-purpose / explore / plan
-//
-// First writer wins on name collision, so a project `explore.md`
-// overrides a user `explore.md`, which overrides a config entry, which
-// overrides the built-in explore (the scope stack 内置默认 < config 段
-// < agents/*.md, project > user — D11 + D14 as landed in P2-c). Bad
-// files are recorded in stats.Errors and skipped — they don't block
-// startup, and they never shadow a working definition of the same name
-// from a lower scope... except within one directory: two files in the
-// SAME directory declaring one name resolve deterministically by
-// filename sort order (first wins, loser reported in stats.Errors).
+// Load merges project, user, config overrides and built-ins; first writer
+// wins. Bad files are recorded in stats.Errors and skipped.
 func Load(opts LoadOptions) (*Set, LoadStats, error) {
 	stats := LoadStats{BySource: map[string]int{}}
 
@@ -112,25 +88,8 @@ func Load(opts LoadOptions) (*Set, LoadStats, error) {
 	return set, stats, nil
 }
 
-// applyConfigOverrides merges the config `agents` 段 into the set as
-// OriginConfig clones of the built-ins. Keys are visited in sorted
-// order so the Set's insertion order (and everything derived from it —
-// /agents types, the schema enum) is deterministic for a given
-// config: the D12 byte-discipline depends on it.
-//
-// Semantics per key:
-//
-//   - names a built-in (and no file claimed it) → clone the built-in,
-//     override the routing knobs, Origin=OriginConfig;
-//   - names a type a FILE already defined → the file wins (config <
-//     files); Add records the loss in Set.Shadowed, silent by design —
-//     same convention as project-over-user;
-//   - names nothing known (no built-in, no file type) → warning into
-//     stats.Errors and ignored: forward-compat, a config written for a
-//     newer seek (or a type since deleted) must not break startup.
-//
-// Field-level shape errors (bad effort, non-positive max_turns) warn
-// and drop just that field, not the whole entry.
+// Keys are visited in sorted order so the schema enum is byte-stable. A file
+// definition beats config; unknown names only warn.
 func applyConfigOverrides(set *Set, overrides map[string]RouteOverride, stats *LoadStats) int {
 	if len(overrides) == 0 {
 		return 0
@@ -155,10 +114,6 @@ func applyConfigOverrides(set *Set, overrides map[string]RouteOverride, stats *L
 				stats.Errors = append(stats.Errors, fmt.Errorf(
 					"agents: config key %q matches no built-in or file type — ignored", name))
 			} else {
-				// A file type owns the name; config < files. Record
-				// the loss through Add's shadow bookkeeping (a
-				// name-only stub — Add stores nothing on a lost race)
-				// so /agents types shows the override provenance.
 				set.Add(&Definition{Name: name, Source: "config:agents:" + name})
 			}
 			continue
@@ -195,10 +150,9 @@ func applyConfigOverrides(set *Set, overrides map[string]RouteOverride, stats *L
 	return applied
 }
 
-// loadFromDir reads one scope directory. Missing directory is the
-// common case (most projects define no custom types) and is not an
-// error. Entries are visited in sorted filename order so same-dir name
-// collisions resolve deterministically.
+// Missing directory is the common case (most projects define no custom types)
+// and is not an error. Entries are visited in sorted filename order so
+// same-dir name collisions resolve deterministically.
 func loadFromDir(set *Set, dir, label string, origin Origin) (int, []error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -245,11 +199,6 @@ func loadFromDir(set *Set, dir, label string, origin Origin) (int, []error) {
 		if set.Add(def) {
 			added++
 		} else if winner := set.Get(def.Name); winner.Origin == origin {
-			// Same-scope duplicate (two files in one directory
-			// declaring one name) is a user mistake — report it.
-			// Cross-scope shadowing (project explore.md over user
-			// explore.md) is the designed override and stays silent;
-			// it remains visible via Set.Shadowed.
 			errs = append(errs, fmt.Errorf(
 				"agents: %s: duplicate name %q — shadows %s (sorted-filename order decides within a scope)",
 				path, def.Name, winner.Source))
@@ -258,10 +207,8 @@ func loadFromDir(set *Set, dir, label string, origin Origin) (int, []error) {
 	return added, errs
 }
 
-// Set is a name-indexed collection of Definitions. Construction is via
-// Load() (or Builtins() feeding Add); the shape mirrors skill.Set —
-// first-writer-wins, insertion-ordered List, shadowed provenance kept
-// for reporting.
+// Set is a name-indexed, insertion-ordered, first-writer-wins collection of
+// Definitions.
 type Set struct {
 	byName map[string]*Definition
 	order  []string // insertion order, stable List output

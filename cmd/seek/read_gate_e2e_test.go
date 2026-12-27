@@ -1,13 +1,5 @@
 package main
 
-// grep and list_dir used to hold no permission.Policy, so they read any
-// path on the machine while `read` was confined to the project. These
-// tests go through the REAL binary because the hole was in the registry
-// wiring: the tools' own tests could not see it.
-//
-// Sandbox-only: httptest backend + temp SEEK_HOME/HOME, no keys, no
-// network.
-
 import (
 	"encoding/json"
 	"io"

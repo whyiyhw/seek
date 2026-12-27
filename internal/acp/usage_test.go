@@ -6,10 +6,6 @@ import (
 	"testing"
 )
 
-// TestCtxAlertFromEnv pins the switch's polarity: unset means ON (the
-// frame is additive and advisory), and only an explicit falsy value
-// turns it off. ACP consumes no flags, so this env is a host's only
-// lever.
 func TestCtxAlertFromEnv(t *testing.T) {
 	cases := []struct {
 		name string

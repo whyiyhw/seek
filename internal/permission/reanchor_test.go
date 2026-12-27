@@ -6,11 +6,6 @@ import (
 	"testing"
 )
 
-// TestReanchor_MovesCwdAndResolve verifies the ACP session/new
-// handshake contract (feature-paseo-provider.md §2.2 D-1): Reanchor
-// re-points the shared policy so tools that captured the *Policy at
-// construction (read/edit/write via Resolve, bash via CWD) follow the
-// session cwd, and relative writes re-gate against the NEW root.
 func TestReanchor_MovesCwdAndResolve(t *testing.T) {
 	old := t.TempDir()
 	new := t.TempDir()

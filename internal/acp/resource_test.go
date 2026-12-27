@@ -94,10 +94,6 @@ func TestSegments_ResourceLink(t *testing.T) {
 	}
 }
 
-// Windows file URIs carry the drive or the UNC server in places a POSIX
-// reading drops: file://C:/x puts the drive in the host, file://srv/share
-// is a UNC path. Dropping the host re-rooted the file at the current
-// drive (CI, 2026-12-11: "file://C:/Users/…" rendered as @\Users\…).
 func TestFileURIPath(t *testing.T) {
 	cases := []struct {
 		uri, goos, want string
@@ -236,28 +232,20 @@ func TestSegments_BlobAndMalformedResource(t *testing.T) {
 	if s.Text != "[@mem://x](mem://x) (binary, not inlined)" {
 		t.Fatalf("mime-less blob: %q", s.Text)
 	}
-	// Image blob → the image path (same fate as an image block).
 	s = one(t, cwd, ContentBlock{Type: "resource", Resource: &ResourceContents{URI: fileURI(pdf), Blob: "Zm9v", MimeType: "image/PNG"}})
 	if s.Image == nil || s.Image.Data != "Zm9v" || s.Image.Type != "image" {
 		t.Fatalf("image blob should route as an image: %+v", s)
 	}
-	// "resource" with no payload → in-band note.
 	s = one(t, cwd, ContentBlock{Type: "resource"})
 	if s.Text != "[resource block not forwarded: missing resource contents]" {
 		t.Fatalf("payload-less resource: %q", s.Text)
 	}
-	// Unknown type → note naming it.
 	s = one(t, cwd, ContentBlock{Type: "hologram"})
 	if s.Text != `[unsupported prompt content: "hologram" block not forwarded]` {
 		t.Fatalf("unknown type: %q", s.Text)
 	}
 }
 
-// Wire shapes as the ACP schema (@agentclientprotocol/sdk 0.17.1
-// schema.json: ResourceLink / EmbeddedResource / TextResourceContents /
-// BlobResourceContents) puts them, decoded through PromptParams — and a
-// malformed block fails the whole decode (the server answers -32602)
-// instead of being dropped.
 func TestPromptParams_ResourceWireShapes(t *testing.T) {
 	raw := `{"sessionId":"s","prompt":[
 		{"type":"text","text":"explain"},
@@ -290,7 +278,6 @@ func TestPromptParams_ResourceWireShapes(t *testing.T) {
 	}
 }
 
-// Ordering: links, embedded resources, text and images keep wire order.
 func TestSegments_MixedOrder(t *testing.T) {
 	cwd := t.TempDir()
 	segs := segText(t, cwd,

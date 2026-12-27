@@ -1,18 +1,5 @@
 package servecli
 
-// settings/models + the settings/get projector (card c_o4v4h7) — the
-// panel-UI card's server-side acceptance.
-//
-// (1) the catalog expands modelcap's curated menus, credential-filtered,
-//
-//	in dropdown order — the page carries no model table of its own;
-//
-// (2) the projector re-reads config.json, so a settings/set is visible on
-//	the very next settings/get (the page's "write then read back" check);
-//
-// (3) both are wired into the production registry by buildFrontends/Run's
-//	pre-Run setters, and a bare frontend still says "unavailable".
-
 import (
 	"context"
 	"encoding/json"
@@ -40,10 +27,6 @@ func clearProviderEnv(t *testing.T) {
 	}
 }
 
-// TestSettingsCatalog_CredentialFilteredAndOrdered pins (1): only lanes
-// with a credential appear, in modelcap's dropdown order, with rows
-// taken from the same curation table (pricing's catalogue for the
-// gateway lanes — no second model list anywhere).
 func TestSettingsCatalog_CredentialFilteredAndOrdered(t *testing.T) {
 	withHome(t)
 	clearProviderEnv(t)

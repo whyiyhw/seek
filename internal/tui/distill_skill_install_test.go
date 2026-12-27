@@ -1,13 +1,5 @@
 package tui
 
-// The 🛠 review's `s` direct-install lane (feature-memory-skill-bridge
-// §4 + §10 #6/#7, M-B3). These tests pin the on-disk contract
-// (<project>/.seek/skills/<name>/SKILL.md, installed version, no
-// sidecar, no draft), the ZERO-conversion-call guarantee (a fake
-// reasoner client with a call counter must stay at 0), and the `y`
-// draft lane's byte-for-byte regression (the slow lane is untouched by
-// the fast lane's arrival).
-
 import (
 	"os"
 	"path/filepath"
@@ -18,11 +10,8 @@ import (
 	"github.com/whyiyhw/seek/internal/skilldistill"
 )
 
-// setupInstallModel wires a skill-review Model whose `s` writes land in
-// a temp CWD (WriteProjectSkill defaults to the real process cwd when
-// opts.CWD is empty — the one thing these tests must never let happen).
-// The fake client exists to be NOT called: `s` is render+write, zero
-// reasoner round-trips.
+// opts.CWD must be set: WriteProjectSkill otherwise writes under the real
+// process cwd.
 func setupInstallModel(t *testing.T, fake *convertFakeClient) (Model, string, string) {
 	t.Helper()
 	m, draftsDir := setupSkillModel(t)
@@ -32,10 +21,6 @@ func setupInstallModel(t *testing.T, fake *convertFakeClient) (Model, string, st
 	return m, draftsDir, cwd
 }
 
-// The core §10 #6 contract: `s` installs straight to project level
-// with zero conversion calls; the file parses, carries the installed
-// (non-draft) version, no keywords (🛠 candidates have no tags), no
-// .install.json, and nothing touches the drafts area.
 func TestSkillReview_SInstallsDirectToProject(t *testing.T) {
 	fake := &convertFakeClient{resp: `{"description": "never asked for"}`}
 	m, draftsDir, cwd := setupInstallModel(t, fake)
@@ -97,8 +82,6 @@ func TestSkillReview_SInstallsDirectToProject(t *testing.T) {
 	}
 }
 
-// Installing the LAST candidate closes the review; the summary counts
-// the install (mirrors the ⚡ review's “N → skill” tail).
 func TestSkillReview_SLastCandidateClosesWithInstalledCount(t *testing.T) {
 	m, _, cwd := setupInstallModel(t, &convertFakeClient{})
 	_ = m.handleSkillDistillDone(skillDistillDoneMsg{

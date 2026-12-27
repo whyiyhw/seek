@@ -123,11 +123,6 @@ func TestServer_InitializeHandshake(t *testing.T) {
 	}
 }
 
-// TestServer_Initialize_SessionCapabilitiesWireShape pins the
-// advertisement the ACP schema actually defines: sessionCapabilities
-// is an OBJECT whose `list` member is an empty object — presence is
-// the on-state, there is no boolean (a `"list":true` on the wire would
-// be schema-invalid; clients check member presence, not truthiness).
 func TestServer_Initialize_SessionCapabilitiesWireShape(t *testing.T) {
 	enc, dec := startServer(t, fakeBackend{})
 	send(t, enc, 1, "initialize", InitializeParams{ProtocolVersion: 1})
@@ -156,12 +151,6 @@ func TestServer_Initialize_SessionCapabilitiesWireShape(t *testing.T) {
 	}
 }
 
-// TestNegotiateVersion pins the negotiation table (backlog ⑤ / M-P.5):
-// the answer is the highest version BOTH sides speak, never an echo of
-// whatever the client sent. A newer client gets the newest supported
-// (the downgrade declaration); an equal request is answered verbatim;
-// a request with no intersection reports ok=false so the caller can say
-// so out loud while still answering something usable.
 func TestNegotiateVersion(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -310,14 +299,6 @@ func TestPromptParams_ImageBlocks(t *testing.T) {
 	}
 }
 
-// TestPromptParams_Segments pins wire order (card c_4pczu3 ④): text and
-// image blocks come out interleaved exactly as sent, so a backend can
-// place each image's marker between the sentences that surround it.
-// Payload-less blocks (empty text, empty image data) are dropped — they
-// carry nothing, and an empty text block would insert a stray newline.
-// Every OTHER block type yields a segment (c_u2urne): resource blocks
-// render (resource_test.go), anything undeclared becomes an in-band note
-// — never a silent drop.
 func TestPromptParams_Segments(t *testing.T) {
 	p := PromptParams{Prompt: []ContentBlock{
 		{Type: "text", Text: "before"},
@@ -489,7 +470,6 @@ func TestServer_SetConfigOption_RejectedWhilePromptInFlight(t *testing.T) {
 	if e.Code != -32000 {
 		t.Fatalf("code = %d, want -32000 (in-flight rejection)", e.Code)
 	}
-	// ...then the cancelled turn's result.
 	send(t, enc, -1, "session/cancel", map[string]string{"sessionId": "sess-1"})
 	var res PromptResult
 	json.Unmarshal(readMsg(t, dec)["result"], &res)
@@ -587,11 +567,8 @@ func TestServer_ListSessions_NoParamsFrame(t *testing.T) {
 	}
 }
 
-// TestServer_LoadSession_ReplaysThenReplies pins the wire ordering the ACP
-// schema asks for: session/load streams the whole conversation back as
-// session/update notifications and only then answers the request. Clients
-// (paseo) assert this order — they register the session id before the
-// replay arrives, so a result-first implementation loses the history.
+// Clients (paseo) register the session id before the replay arrives, so a
+// result-first order loses the history.
 func TestServer_LoadSession_ReplaysThenReplies(t *testing.T) {
 	var got LoadSessionParams
 	b := fakeBackend{load: func(p LoadSessionParams, send func(SessionUpdate)) (LoadSessionResult, error) {
@@ -634,10 +611,8 @@ func TestServer_LoadSession_ReplaysThenReplies(t *testing.T) {
 	}
 }
 
-// TestServer_LoadSession_ErrorIsNotMethodNotFound: a failed load is a
-// server error (-32000), NOT -32601. The distinction is what lets a client
-// tell "this agent can't load sessions" (fall back to new) from "this
-// session id is bad" (surface the error).
+// -32000 rather than -32601 lets a client tell a bad session id from an agent
+// that cannot load sessions.
 func TestServer_LoadSession_ErrorIsNotMethodNotFound(t *testing.T) {
 	b := fakeBackend{load: func(LoadSessionParams, func(SessionUpdate)) (LoadSessionResult, error) {
 		return LoadSessionResult{}, io.ErrUnexpectedEOF

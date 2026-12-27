@@ -56,12 +56,6 @@ func TestSaveLoad_Roundtrip(t *testing.T) {
 	}
 }
 
-// TestSaveTo_ArbitraryPathRoundtrip covers v5 柱 G subagent
-// transcripts (PRD feature-subagent.md §3.3) — they land at
-// ~/.seek/projects/<pid>/sessions/<sid>/subagents/<sub-sid>/
-// transcript.jsonl, OUTSIDE the flat Store dir. SaveTo must
-// produce the same JSONL shape Save does (so a later Load can
-// read it back) and lazily MkdirAll the parent dir.
 func TestSaveTo_ArbitraryPathRoundtrip(t *testing.T) {
 	tmp := t.TempDir()
 	// Path includes a nested dir that doesn't exist yet —
@@ -83,11 +77,7 @@ func TestSaveTo_ArbitraryPathRoundtrip(t *testing.T) {
 		t.Fatalf("expected transcript file at %s: %v", path, err)
 	}
 
-	// Read it back via the same JSONL parser Load uses.
-	// Easiest: construct a Store rooted at the file's dir +
-	// rename the file so it matches Store.Load's lookup
-	// pattern. Even simpler: parse the file manually since
-	// Load's path resolution assumes the flat layout.
+	// Parsed by hand: Load's path resolution assumes the flat layout.
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -116,38 +106,23 @@ func TestSaveTo_ArbitraryPathRoundtrip(t *testing.T) {
 	}
 }
 
-// TestSaveTo_RejectsEmpty covers the defensive validation —
-// callers (the production Runner) might pass a partially-
-// constructed Session if path resolution failed upstream;
-// SaveTo should surface the bug rather than write garbage.
 func TestSaveTo_RejectsEmpty(t *testing.T) {
 	tmp := filepath.Join(t.TempDir(), "x.jsonl")
-	// Nil sess.
 	if err := SaveTo(tmp, nil); err == nil {
 		t.Error("SaveTo with nil sess should error")
 	}
-	// Empty ID.
 	if err := SaveTo(tmp, &Session{}); err == nil {
 		t.Error("SaveTo with empty ID should error")
 	}
-	// Empty path.
 	sess := New("m", "/c", "", false, false)
 	if err := SaveTo("", sess); err == nil {
 		t.Error("SaveTo with empty path should error")
 	}
 }
 
-// TestSaveLoad_PreservesEffort covers /effort persistence:
-//   - non-empty values ("high" / "max") round-trip exactly
-//   - empty Effort is omitted from the JSONL header (omitempty), so a
-//     fresh session and an explicitly-cleared one are byte-equivalent
-//     on disk — important for prefix-cache stability of any future
-//     header-byte tooling and for the JSONL grep-friendly contract
 func TestSaveLoad_PreservesEffort(t *testing.T) {
-	// Note: no t.Parallel() here — subtests call newStoreIn(t) which calls
-	// t.Setenv(), and Go's testing package panics if a parallel parent's
-	// subtrees call Setenv (the subtest's *testing.T inherits the parallel
-	// flag from the parent).
+	// No t.Parallel(): newStoreIn calls t.Setenv, which panics under a
+	// parallel parent.
 	for _, want := range []string{"", "high", "max"} {
 		t.Run("effort="+want, func(t *testing.T) {
 			store := newStoreIn(t)
@@ -184,10 +159,7 @@ func TestSaveLoad_PreservesEffort(t *testing.T) {
 }
 
 func TestSave_AtomicViaTempThenRename(t *testing.T) {
-	// No t.Parallel() — uses newStoreIn(t) which calls t.Setenv().
-	// After Save, only <id>.json exists in the directory — no stray
-	// .tmp file. Atomic-write contract verified by absence of tmp on
-	// success.
+	// No t.Parallel(): newStoreIn calls t.Setenv.
 	store := newStoreIn(t)
 	sess := New("m", ".", "", false, false)
 	if err := store.Save(sess); err != nil {
@@ -233,10 +205,8 @@ func TestLatest_PicksMostRecentlyUpdated(t *testing.T) {
 	store := newStoreIn(t)
 
 	base := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
-	// a was created first AND updated most recently (simulates resuming an
-	// old session after creating newer ones). Use saveDirect to preserve
-	// the controlled UpdatedAt timestamps (Save calls Touch which would
-	// overwrite them with time.Now()).
+	// saveDirect is used because Save calls Touch and would overwrite
+	// UpdatedAt.
 	a := &Session{ID: generateID(base), CreatedAt: base, UpdatedAt: base.Add(3 * time.Hour), Model: "m", SchemaVersion: CurrentSchemaVersion}
 	b := &Session{ID: generateID(base.Add(time.Hour)), CreatedAt: base.Add(time.Hour), UpdatedAt: base.Add(time.Hour), Model: "m", SchemaVersion: CurrentSchemaVersion}
 	c := &Session{ID: generateID(base.Add(2 * time.Hour)), CreatedAt: base.Add(2 * time.Hour), UpdatedAt: base.Add(2 * time.Hour), Model: "m", SchemaVersion: CurrentSchemaVersion}
@@ -448,14 +418,6 @@ func TestRepair_PartialMultiCallStillCountsAsOrphan(t *testing.T) {
 	}
 }
 
-// TestRepair_BackfillsEmptyToolContent covers the resume path for
-// sessions saved before pkg/agent's buildToolResultMsg guard landed:
-// a memory_observe call (or any tool that returned "") persisted a
-// tool-role message with Content="". On reload + send, omitempty
-// stripped `content` from the wire body and DeepSeek rejected with
-// `messages[N]: missing field 'content'`. Repair must backfill those
-// in place without touching well-formed entries or changing the
-// history length (orphan-trim and backfill are independent concerns).
 func TestRepair_BackfillsEmptyToolContent(t *testing.T) {
 	t.Parallel()
 	sess := New("m", ".", "", false, false)
@@ -487,10 +449,6 @@ func TestRepair_BackfillsEmptyToolContent(t *testing.T) {
 	}
 }
 
-// TestRepair_BackfillDoesNotTouchOtherRoles pins the role guard: an
-// empty-Content user/assistant/system message is none of Repair's
-// business (those have their own validity contracts handled elsewhere
-// — e.g., the agent's empty-response guard for assistants).
 func TestRepair_BackfillDoesNotTouchOtherRoles(t *testing.T) {
 	t.Parallel()
 	sess := New("m", ".", "", false, false)
@@ -570,13 +528,10 @@ func mustSave(t *testing.T, s *Store, sess *Session) {
 	}
 }
 
-// saveDirect writes a session as JSONL directly to the store directory
-// without calling Touch(), preserving controlled timestamps for tests
-// that need to set UpdatedAt to a specific value (Store.Save would
-// otherwise overwrite UpdatedAt with time.Now()).
-//
-// Mirrors Store.Save's wire format: line 1 is the header (Messages
-// nil so omitempty drops the key), lines 2..N are one message each.
+// saveDirect writes a session as JSONL directly to the store directory without
+// calling Touch(), preserving controlled timestamps for tests that need to set
+// UpdatedAt to a specific value (Store.Save would otherwise overwrite
+// UpdatedAt with time.Now()).
 func saveDirect(t *testing.T, s *Store, sess *Session) {
 	t.Helper()
 	path := filepath.Join(s.Dir(), sess.ID+".jsonl")
@@ -633,10 +588,6 @@ func TestSaveLoad_PreservesGoal(t *testing.T) {
 	}
 }
 
-// TestSaveLoad_PreservesTitle covers the generated-title header field:
-// non-empty values round-trip through Save/Load/List, and an empty Title
-// must not leak a "title" key into the header bytes (omitempty, same
-// contract as Effort/Goal — old sessions stay byte-identical).
 func TestSaveLoad_PreservesTitle(t *testing.T) {
 	for _, want := range []string{"", "修复 WebSocket 重连"} {
 		t.Run("title="+want, func(t *testing.T) {
@@ -719,12 +670,6 @@ func TestSaveLoad_Roundtrip_Images(t *testing.T) {
 	}
 }
 
-// TestSaveLoad_Roundtrip_Files: the document sibling of the images
-// round-trip (feature-deepseek-app-api F4). A resumed session must keep
-// asset + live file_id + expiry + purpose — that quartet is what lets
-// the send path keep referencing the parsed document without
-// re-uploading, and re-upload faithfully once the id dies. No sidecar
-// cache exists, so this round-trip IS the resume contract.
 func TestSaveLoad_Roundtrip_Files(t *testing.T) {
 	// No t.Parallel() — uses newStoreIn(t) which calls t.Setenv().
 	store := newStoreIn(t)
@@ -756,14 +701,10 @@ func TestSaveLoad_Roundtrip_Files(t *testing.T) {
 		t.Fatalf("file parts lost: %+v", fs)
 	}
 	want := deepseek.FilePart{
-		Asset:     "ab12cd34ef56.pdf",
-		FileID:    "file-api-1",
-		ExpiresAt: 1765392000,
-		Purpose:   deepseek.PurposeRichLayoutRecognition,
-		// The parse-observation pair (card c_y2akdi) rides the same
-		// line: the post-hoc reconciliation reads {file_id, pages,
-		// estimate flag} off the JSONL alone, so losing either field
-		// here would silently void the observation surface.
+		Asset:          "ab12cd34ef56.pdf",
+		FileID:         "file-api-1",
+		ExpiresAt:      1765392000,
+		Purpose:        deepseek.PurposeRichLayoutRecognition,
 		Pages:          12,
 		PagesEstimated: true,
 	}
@@ -776,11 +717,6 @@ func TestSaveLoad_Roundtrip_Files(t *testing.T) {
 	}
 }
 
-// TestLoadFrom_ArbitraryPathRoundtrip: LoadFrom is the load-side
-// sibling of SaveTo (P1-b subagent continuation reads a prior
-// subagent's transcript by path). Round-trips messages + header
-// metadata, and a missing file must surface a wrapped error so the
-// caller can distinguish "broken chain" from corrupt content.
 func TestLoadFrom_ArbitraryPathRoundtrip(t *testing.T) {
 	tmp := t.TempDir()
 	path := filepath.Join(tmp, "nested", "transcript.jsonl")
@@ -809,11 +745,9 @@ func TestLoadFrom_ArbitraryPathRoundtrip(t *testing.T) {
 		t.Errorf("header metadata mismatch: model=%q cwd=%q", got.Model, got.CWD)
 	}
 
-	// Missing file: error (not a silent empty session).
 	if _, err := LoadFrom(filepath.Join(tmp, "nope.jsonl")); err == nil {
 		t.Error("LoadFrom on missing file must error")
 	}
-	// Empty path: programmer error.
 	if _, err := LoadFrom(""); err == nil {
 		t.Error("LoadFrom empty path must error")
 	}

@@ -18,11 +18,6 @@ var toolLedgerRows = map[string]bool{
 	"tool:parse":  true,
 }
 
-// TestLedger_ParityWithStandardRates pins the 1:1 invariant: every
-// priced card has a ledger row and vice versa (tools rows excepted).
-// Adding a standardRates entry without a verification row fails here —
-// that is the enforcement that keeps the ledger real rather than
-// advisory.
 func TestLedger_ParityWithStandardRates(t *testing.T) {
 	for id := range standardRates {
 		if _, ok := verifiedOn[id]; !ok {
@@ -67,12 +62,8 @@ func TestLedger_FieldValidity(t *testing.T) {
 	}
 }
 
-// auditLineRe mirrors the parse contract in scripts/price-audit.sh:
-// one entry per line, fixed field order. The script depends on the
-// textual shape; this test re-reads the SOURCE with the same shape so
-// a gofmt/reformat that would blind the bash patrol fails the Go
-// suite first (wire-format-string discipline: once something parses
-// it, the format is a contract).
+// Mirrors the parse contract in scripts/price-audit.sh, so a reformat that
+// would blind the script fails here.
 var auditLineRe = regexp.MustCompile(`^\s*"([^"]+)":\s*\{VerifiedOn:\s*"(\d{4}-\d{2}-\d{2})",\s*SourceURL:\s*"(https://[^"]+)",\s*Currency:\s*"(USD|CNY)"\},\s*$`)
 
 func TestLedger_SourceParseableByAuditScript(t *testing.T) {

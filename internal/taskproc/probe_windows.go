@@ -13,15 +13,8 @@ const (
 	stillActive                    = 259
 )
 
-// ProbePID answers the liveness question on Windows with
-// OpenProcess + GetExitCodeProcess. syscall.Signal(0) — the portable
-// trick used elsewhere — is NOT valid here: os.Process.Signal on Windows
-// rejects everything except Kill/Interrupt, so a signal-based probe would
-// report every running task as gone. A pid we cannot open is gone (or
-// owned by someone else, which for our own tasks means gone).
-//
-// Windows has no Unix zombie state, so this reports alive-or-gone only —
-// documented in docs/prd/archive/feature-task-lifetime.md §5.
+// syscall.Signal(0) does not work on Windows (Process.Signal rejects all but
+// Kill/Interrupt), so a signal probe would report every running task as gone.
 func ProbePID(pid int) Probe {
 	if pid <= 0 {
 		return ProbeGone
@@ -41,11 +34,8 @@ func ProbePID(pid int) Probe {
 	return ProbeGone
 }
 
-// SignalGroup terminates the task and its child tree with taskkill /T /F
-// — the same call internal/tools/bash uses, because Windows has no
-// process-group signals. SIGTERM and SIGKILL both map to a forced tree
-// kill: there is no graceful half, and pretending otherwise would make
-// `seek kill --grace` lie about what it can do.
+// Windows has no process-group signals, so SIGTERM and SIGKILL both become a
+// forced tree kill; there is no graceful half.
 func SignalGroup(pid int, _ syscall.Signal) error {
 	if pid <= 0 {
 		return syscall.ESRCH

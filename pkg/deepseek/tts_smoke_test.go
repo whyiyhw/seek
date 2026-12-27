@@ -1,30 +1,5 @@
 package deepseek_test
 
-// Real-API smoke for the TTS client — the only test here that talks to
-// api.deepseek.com. Gated exactly like the ASR roundtrip smoke: skipped
-// unless DEEPSEEK_API_KEY is set and not under -short, so CI and
-// `go test ./...` stay hermetic and free.
-//
-// Card shape ("stella 合成 100 字", card c_k4iejt / PRD
-// feature-deepseek-app-api §4.2 S1): synthesize a 100-Chinese-character
-// announcement with the stella voice through Client.TTS, verify the
-// returned WAV, and log the locally-counted billable characters against
-// pricing.TTSCost — the §7 test plan's "真 API 账单对数" evidence: the
-// console bill for this call should read 200 billing characters.
-// Expected spend at list price: 100 Han ×2 = 200 chars ≈ $0.009 (¥0.06).
-//
-//	printf 'DEEPSEEK_API_KEY=sk-...\n' >> .env   # .env is gitignored
-//	set -a && . ./.env && set +a
-//	go test ./pkg/deepseek/ -run TestTTS_RealAPIStella100 -v
-//
-// Status 2026-11-16: delivered by card c_k4iejt but NOT yet run — the
-// card's worktree has no .env. Main session: run the three lines above
-// (expected cost ≈¥0.06 at list price) and fold the logged
-// chars/cost/bytes plus the console bill's char count back into the
-// card as the smoke evidence. If the console bills Han as 1 (or counts
-// full-width punctuation as 2), TTSBillableChars' reading of the rule
-// needs a docs/pitfalls.md entry and a fix.
-
 import (
 	"bytes"
 	"context"
@@ -63,10 +38,6 @@ func TestTTS_RealAPIStella100(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TTS: %v", err)
 	}
-	// WAV contract: RIFF/WAVE magic. The documented output shape is
-	// 24 kHz 16-bit mono = 48,000 body bytes/second, so ≥3 s of speech
-	// needs ≥144,000 bytes; the 8 MiB ASR cap bounds the top end (the
-	// same clip could feed an ASR roundtrip if ever needed).
 	if len(wav) < 44 || !bytes.HasPrefix(wav, []byte("RIFF")) || !bytes.Equal(wav[8:12], []byte("WAVE")) {
 		t.Fatalf("body is not RIFF/WAVE: %d bytes, head %q", len(wav), preview(wav, 12))
 	}

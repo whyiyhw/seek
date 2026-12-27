@@ -1,22 +1,8 @@
-// writeproject.go — the project-level direct-write entry for the
-// memory→skill bridge (feature-memory-skill-bridge.md §2.3, M-B1).
-//
-// WriteProjectSkill is the `s` fast lane's landing: a candidate a
-// human just reviewed becomes a live project skill in one keystroke.
-// Contrast with the drafts area (draft.go), the `y` slow lane: user
-// level, sidecar'd, approve-gated. The gates' looseness follows "has
-// a human seen the content" (§2.2), not a one-size rule — the
-// automatic M-SD2 path keeps NO direct-write ability whatsoever.
-//
-// What deliberately does NOT happen here (§2.3):
-//   - No .install.json — project skills are team-shared via git and
-//     carry no local install state (PRD v2 §4.2 precedent, same as
-//     Install's project lane).
+// What deliberately does NOT happen here (feature-memory-skill-bridge.md §2.3):
 //   - No cross-layer same-name check — that's the CALLER's contract:
 //     the TUI queries skills.Get on the project>user>builtin cascade
 //     before offering `s` (lands with M-B2). This entry's own defence
 //     is narrower: never overwrite an occupied project slot.
-//   - No M write — double-store stays closed.
 
 package skillmgr
 
@@ -30,12 +16,10 @@ import (
 	"github.com/whyiyhw/seek/internal/skill"
 )
 
-// WriteProjectOptions controls WriteProjectSkill. ProjectDir defaults
-// to cwd (same rule as skill.Load / resolveTargetParent). MD must be a
-// complete, already-rendered SKILL.md whose frontmatter name equals
-// Name. Now is carried by the approved §2.3 signature but currently
-// unread: this path writes no timestamped artifact (no sidecar), so
-// there is nothing to stamp.
+// MD must be a complete, already-rendered SKILL.md whose frontmatter name
+// equals Name. Now is carried by the approved §2.3 signature but currently
+// unread: this path writes no timestamped artifact (no sidecar), so there is
+// nothing to stamp.
 type WriteProjectOptions struct {
 	ProjectDir string
 	Name       string // kebab-case; MUST equal MD's frontmatter name
@@ -43,12 +27,9 @@ type WriteProjectOptions struct {
 	Now        func() time.Time
 }
 
-// WriteProjectSkill writes <ProjectDir>/.seek/skills/<Name>/SKILL.md
-// and returns the skill directory. That file is the sole filesystem
-// effect: no sidecar, no stats, no memory. Behaviour chain (§2.3):
-// skill.Parse → name consistency → same-name refusal → atomic write —
-// sharing resolveTargetParent with Install's commit segment so the
-// "where do project skills live" rule has exactly one implementation.
+// WriteProjectSkill writes <ProjectDir>/.seek/skills/<Name>/SKILL.md and
+// returns the skill directory. That file is the sole filesystem effect: no
+// sidecar, no stats, no memory.
 func WriteProjectSkill(opts WriteProjectOptions) (string, error) {
 	sk, err := skill.Parse(opts.MD, "project-skill")
 	if err != nil {
@@ -57,10 +38,8 @@ func WriteProjectSkill(opts WriteProjectOptions) (string, error) {
 	if opts.Name == "" {
 		return "", errors.New("skillmgr: write-project: Name is required")
 	}
-	// Name must equal the frontmatter name. Since Parse already
-	// enforced the kebab regex on that name, equality also guarantees
-	// opts.Name is a single safe path component — the path-escape
-	// defence lives here, not in a second regex.
+	// Parse enforced the kebab regex on the frontmatter name, so this equality
+	// is also the path-escape defence for opts.Name.
 	if opts.Name != sk.Name {
 		return "", fmt.Errorf("skillmgr: write-project: Name %q does not match SKILL.md frontmatter name %q", opts.Name, sk.Name)
 	}
@@ -85,10 +64,9 @@ func WriteProjectSkill(opts WriteProjectOptions) (string, error) {
 		return "", fmt.Errorf("skillmgr: write-project: mkdir skill dir: %w", err)
 	}
 	if err := atomicWriteFile(filepath.Join(dir, "SKILL.md"), opts.MD); err != nil {
-		// Best-effort rollback so a failed write doesn't leave a
-		// half-occupied name slot: atomicWriteFile already dropped its
-		// temp, so only the now-empty dir remains. Cleanup failures
-		// don't mask the real error.
+		// Best-effort rollback so a failed write doesn't leave a half-occupied
+		// name slot: atomicWriteFile already dropped its temp, so only the
+		// now-empty dir remains.
 		_ = os.Remove(dir)
 		return "", fmt.Errorf("skillmgr: write-project: write SKILL.md: %w", err)
 	}

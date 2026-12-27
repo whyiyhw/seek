@@ -174,13 +174,6 @@ func TestExecute_RejectsBlockedArgs(t *testing.T) {
 }
 
 func TestExecute_DuplicateSubcommandArgAutoFixed(t *testing.T) {
-	// subcommand "log" + args ["log", ...] would execute as
-	// `git log log ...` — git misreads the first positional as a
-	// revision ("ambiguous argument"). Observed in the wild, the model
-	// emits this shape repeatedly and does NOT learn from refusals, so
-	// the guard auto-fixes: drop the duplicate, run the intended
-	// command, and teach in-band via a note naming the effective git
-	// invocation.
 	initRepo(t)
 	out, err := Tool{}.Execute(context.Background(), json.RawMessage(`{
 		"subcommand": "log",
@@ -229,10 +222,8 @@ func TestExecute_DuplicatedSubcommandEscapeHatch(t *testing.T) {
 		t.Errorf("expected the path-limited commit to appear, got: %q", out)
 	}
 
-	// A REF that shares the subcommand's name stays reachable via the
-	// fully-qualified form — the guard must not break `git log
-	// refs/heads/log`, and the refusal message's ref advice must be
-	// true, not aspirational.
+	// A ref named like the subcommand must stay reachable by its full name;
+	// the refusal message's advice depends on it.
 	run("git", "branch", "log")
 	out, err = Tool{}.Execute(context.Background(), json.RawMessage(`{
 		"subcommand": "log",
@@ -342,17 +333,14 @@ func TestExecute_MissingSubcommand(t *testing.T) {
 	}
 }
 
-// TestNoPolicyGate_PlanModeAvailability pins the mechanism that keeps
-// git usable in plan mode: the tool holds no *permission.Policy and
-// never calls Check, so plan-analyze (which denies every Kind it does
-// not list) cannot reach it. The registry is identical across modes
-// (prefix cache), so "not gated" is the whole story. This replaced a
-// test that called Check with a dedicated git Kind no production code
-// ever produced — green, and proving nothing about the tool.
+// TestNoPolicyGate_PlanModeAvailability pins the mechanism that keeps git
+// usable in plan mode: the tool holds no *permission.Policy and never calls
+// Check, so plan-analyze (which denies every Kind it does not list) cannot
+// reach it.
 //
 // If you add a Policy gate here, give the tool a Kind, allow it in
-// permission.planAnalyzeGate, and rewrite this test to exercise the
-// tool through that gate.
+// permission.planAnalyzeGate, and rewrite this test to exercise the tool
+// through that gate.
 func TestNoPolicyGate_PlanModeAvailability(t *testing.T) {
 	// Resolve the package dir from this file, not the cwd: sibling
 	// tests chdir into temp repos.
@@ -435,10 +423,6 @@ func TestPrepareArgs_AllowsNormalFlags(t *testing.T) {
 }
 
 func TestWhitelist_NetworkReadException(t *testing.T) {
-	// ls-remote is the one network-touching subcommand we accept.
-	// This test pins the exception so a future cleanup pass doesn't
-	// remove it without thinking — if you want it gone, delete this
-	// test AND the entry in allowedSubcommands together, on purpose.
 	if !allowedSubcommands["ls-remote"] {
 		t.Error("ls-remote must remain in the whitelist as the documented network-read exception")
 	}

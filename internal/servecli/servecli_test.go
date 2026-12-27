@@ -181,12 +181,6 @@ func freeWebAddr(t *testing.T) string {
 	return ln.Addr().String()
 }
 
-// TestServePlane_WebAddrFromConfig: serve.web_addr flows from the
-// config through buildFrontends into the web frontend's listener —
-// the c_x7ehom wiring. The default (section absent) staying loopback
-// is NewWeb's own test. The startup banner goes to the frontend's
-// stderr default, so the wiring proof here is the listener itself:
-// the embedded page must answer on exactly the configured address.
 func TestServePlane_WebAddrFromConfig(t *testing.T) {
 	withHome(t)
 	addr := freeWebAddr(t)
@@ -226,15 +220,6 @@ func TestServePlane_WebAddrFromConfig(t *testing.T) {
 	}
 }
 
-// TestServePlane_BadWebAddrFails: a serve.web_addr that must not fly —
-// malformed (the listen is the syntax validation) or out of scope
-// (0.0.0.0 / a LAN IP; the allowlist itself is controlplane's
-// TestWeb_AddrScope, 2026-11-15 decision) — fails the plane loudly
-// with the exit-2 class, never a silent fallback to the default
-// address. (The error naming the address is asserted at the
-// controlplane layer, TestWeb_RunBadAddr/TestWeb_RunForbiddenAddr;
-// the supervisor's frontend-down line goes to os.Stderr, not this
-// buffer.)
 func TestServePlane_BadWebAddrFails(t *testing.T) {
 	for _, bad := range []string{
 		"127.0.0.1:no-port-digits", // syntax: dies at the listen
@@ -301,11 +286,6 @@ func TestRun_Help(t *testing.T) {
 	}
 }
 
-// TestRun_HelpFlag_AnywhereBeforeTerminator is the reported bug:
-// `seek serve --frontend=web -h` used to reach flag.Parse, whose -h
-// arrives as flag.ErrHelp and badConfig turned a help REQUEST into
-// exit 2 with the text on stderr. Help is help wherever it sits, as
-// long as the "--" terminator hasn't been crossed: stdout, clean exit.
 func TestRun_HelpFlag_AnywhereBeforeTerminator(t *testing.T) {
 	withHome(t)
 	for _, args := range [][]string{
@@ -343,13 +323,6 @@ func TestRun_HelpFlagAfterTerminator(t *testing.T) {
 	}
 }
 
-// TestEffectiveServe pins the --listen fold in isolation: no flag
-// passes the section through untouched (nil included — the
-// absent-section compat path), a set flag wins over serve.web_addr by
-// copy and carries the section's other fields. The folded address's
-// FATE is the config value's, already pinned end-to-end by
-// TestServePlane_WebAddrFromConfig (listener answers there) and
-// TestRun_ListenFlag_BadScope_ExitCode2 (scope-refused there).
 func TestEffectiveServe(t *testing.T) {
 	if got := effectiveServe(nil, ""); got != nil {
 		t.Errorf("absent section + no flag must stay nil, got %v", got)
@@ -378,12 +351,8 @@ func TestEffectiveServe(t *testing.T) {
 	}
 }
 
-// TestRun_ListenFlag_BadScope_ExitCode2 is the W1.1 flag acceptance:
-// an out-of-scope --listen refuses startup via the SAME scope gate and
-// exit-2 class as serve.web_addr (checkWebAddr inside NewWeb). Written
-// over a GOOD config web_addr — the flag must actually win the fold;
-// an ignored flag would bring the plane up on the config address and
-// hang Run, caught by waitForCancel's deadline instead of passing.
+// The config web_addr is good on purpose: an ignored flag would bring the
+// plane up there and hang Run.
 func TestRun_ListenFlag_BadScope_ExitCode2(t *testing.T) {
 	dir := withHome(t)
 	good := `{"serve": {"web_addr": "127.0.0.1:8790"}}`
@@ -409,12 +378,8 @@ func TestRun_ListenFlag_BadScope_ExitCode2(t *testing.T) {
 	}
 }
 
-// TestRun_ListenFlag_WinsOverConfig pins the precedence end-to-end
-// through Run without the signal dance a happy-path plane would need:
-// the flag points at a port this test holds OPEN, the config at a
-// provably free one. Only the flag winning the fold dies at the busy
-// listen (exit 2) — a losing flag would bring the plane up on the
-// config address and hang Run into waitForCancel's deadline.
+// The flag points at a port held open and the config at a free one: only the
+// flag winning fails fast.
 func TestRun_ListenFlag_WinsOverConfig(t *testing.T) {
 	dir := withHome(t)
 	free := freeWebAddr(t) // config address: bindable, never bound
@@ -442,12 +407,6 @@ func TestRun_ListenFlag_WinsOverConfig(t *testing.T) {
 	}
 }
 
-// Card c_rek5gq rework: executorConfig carries MaxParallel and NOTHING
-// else — no config `model` / `temperature` snapshot. The two keys are
-// read by each spawned child itself (cmd/seek), which is what makes a
-// settings/set write land on the next message. A struct field here
-// would be the startup snapshot that made "live" a lie, so its absence
-// is asserted on the type, not just on the values.
 func TestExecutorConfig_CarriesNoConfigSnapshot(t *testing.T) {
 	got := executorConfig(3)
 	if got.MaxParallel != 3 {
@@ -461,12 +420,6 @@ func TestExecutorConfig_CarriesNoConfigSnapshot(t *testing.T) {
 	}
 }
 
-// Card c_c2hckz: the settings panel renders the configured default
-// model (the "（无配置项）" placeholder was the symptom); c_o4v4h7 makes
-// the row EDITABLE, so the projection also carries temperature and the
-// raw auto-compact pair. Empty stays empty so the page can say "no
-// preference — lane default", and an unset temperature stays nil (no
-// temperature key on the wire — never 0).
 func TestWebSettings_ProjectsConfigModel(t *testing.T) {
 	ss := webSettings(config.Config{Model: "cfg-model"})
 	if ss.Model != "cfg-model" {

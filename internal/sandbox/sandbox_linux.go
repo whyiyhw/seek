@@ -15,18 +15,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Linux confinement via Landlock (filesystem only — Landlock cannot
-// restrict network, so AllowNetwork is ignored here; the seatbelt path on
-// macOS does honor it). The model mirrors the darwin seatbelt profile:
-// WRITE-ish access is DENIED everywhere except beneath WritableDirs (plus
-// the system temp dir); reads and execs are left unrestricted.
-//
-// Landlock applies irreversibly to the calling process and is inherited
-// across exec, but Go offers no post-fork/pre-exec hook, so we use a
-// re-exec TRAMPOLINE: Argv returns `seek <trampolineArg> <opts> --
-// <cmd> <args…>`; main() calls RunTrampolineIfRequested() first thing,
-// which (in that re-exec'd seek) applies Landlock to itself and then
-// unix.Exec's the real command — which inherits the jail.
+// Landlock is filesystem-only (AllowNetwork ignored) and applies to the
+// calling process; Go has no pre-exec hook, so seek re-execs itself as a
+// trampoline.
 
 // trampolineArg is the hidden argv[1] marking a re-exec whose only job is
 // to lock itself down and exec the wrapped command. Distinctive on
@@ -37,10 +28,6 @@ const trampolineArg = "__seek_sandbox_landlock_exec"
 // access-fs constants and syscall numbers but not this enum, so define it.
 const rulePathBeneath = 1
 
-// Available reports whether the running kernel supports Landlock (ABI ≥ 1
-// and not disabled). Used by callers to decide whether to rely on
-// confinement; autopilot falls back to worktree logical isolation when
-// false.
 func Available() bool { return landlockABI() >= 1 }
 
 // trampolineHost records that this binary's entry point called
@@ -51,14 +38,10 @@ var trampolineHost atomic.Bool
 // marker) when Argv is used in a binary that never installed the hook.
 const noHostMsg = "seek sandbox: this binary never called RunTrampolineIfRequested; refusing to run unconfined"
 
-// Argv returns the trampoline argv that, when run, confines itself via
-// Landlock and execs name+args. self is the seek binary.
-//
-// Fails closed AND fast when the running binary is not a trampoline host
-// (a test binary without the TestMain hook, another embedder): re-exec'ing
-// such a binary does not jail anything — a `go test` binary ignores the
-// marker and re-runs its whole suite, which recurses until the bash
-// timeout. The returned argv just reports why and exits 127.
+// Fails closed AND fast when the running binary is not a trampoline host (a
+// test binary without the TestMain hook, another embedder): re-exec'ing such a
+// binary does not jail anything — a `go test` binary ignores the marker and
+// re-runs its whole suite, which recurses until the bash timeout.
 func Argv(opt Options, name string, args ...string) (string, []string) {
 	if !trampolineHost.Load() {
 		return "/bin/sh", []string{"-c", "echo '" + noHostMsg + "' >&2; exit 127"}
@@ -68,10 +51,9 @@ func Argv(opt Options, name string, args ...string) (string, []string) {
 }
 
 // RunTrampolineIfRequested must be the FIRST thing main() calls. In a
-// normal `seek` invocation it returns immediately. In a trampoline
-// re-exec it applies Landlock and exec's the wrapped command — it never
-// returns on success, and FAILS CLOSED (exits non-zero) if the jail can't
-// be applied, so a command can never escape by the sandbox silently
+// trampoline re-exec it applies Landlock and exec's the wrapped command — it
+// never returns on success, and FAILS CLOSED (exits non-zero) if the jail
+// can't be applied, so a command can never escape by the sandbox silently
 // no-op'ing.
 func RunTrampolineIfRequested() {
 	if len(os.Args) < 2 || os.Args[1] != trampolineArg {
@@ -148,10 +130,6 @@ const fileRights = uint64(unix.LANDLOCK_ACCESS_FS_WRITE_FILE |
 	unix.LANDLOCK_ACCESS_FS_TRUNCATE |
 	unix.LANDLOCK_ACCESS_FS_IOCTL_DEV)
 
-// applyLandlock confines the CURRENT process: handled write rights are
-// denied everywhere except beneath WritableDirs (+ system temp), where
-// they're granted. Reads/execs are unrestricted. Idempotent only in the
-// sense that it's meant to be called once, just before exec.
 func applyLandlock(opt Options) error {
 	abi := landlockABI()
 	if abi < 1 {
@@ -167,10 +145,8 @@ func applyLandlock(opt Options) error {
 	}
 	defer unix.Close(int(rfd))
 
-	// Grant the full handled write set beneath each writable dir + temp,
-	// plus the write-only sinks every tool assumes (git opens /dev/null
-	// O_RDWR and dies with exit 128 without it; seatbelt grants it too).
-	// O_PATH-open each (best-effort: skip ones that don't exist).
+	// /dev/null and other write-only sinks must be granted: git opens
+	// /dev/null O_RDWR and dies with exit 128 without it.
 	paths := append([]string{}, opt.WritableDirs...)
 	if tmp := os.TempDir(); tmp != "" {
 		paths = append(paths, tmp)

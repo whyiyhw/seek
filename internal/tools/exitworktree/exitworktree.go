@@ -1,15 +1,12 @@
-// Package exitworktree implements the `exit_worktree` tool —
-// counterpart to enter_worktree. PRD docs/prd/archive/feature-subagent.md
-// §3.8 wire format:
+// Package exitworktree implements the `exit_worktree` tool — counterpart to
+// enter_worktree.
 //
 //	clean       → [worktree: cleaned]
 //	dirty+keep  → [worktree: kept path=<...> branch=<...> changes=<n>]
 //	dirty+discard → [worktree: discarded changes=<n>] (rescue stash at <ref>)
 //
-// The "rescue stash at <ref>" suffix on the discard path is
-// display-only — the canonical wire-format prefix is just the
-// bracketed token. Parsers that match the prefix verbatim never
-// have to worry about the optional suffix.
+// The "rescue stash at <ref>" suffix on the discard path is display-only — the
+// canonical wire-format prefix is just the bracketed token.
 package exitworktree
 
 import (
@@ -51,7 +48,6 @@ type Tool struct {
 	mgr *worktree.Manager
 }
 
-// New returns an exit_worktree tool bound to the given worktree manager.
 func New(mgr *worktree.Manager) *Tool {
 	if mgr == nil {
 		panic("exitworktree: New called with nil Manager — host did not wire internal/worktree")
@@ -80,10 +76,6 @@ func (t *Tool) Execute(ctx context.Context, raw json.RawMessage) (string, error)
 	return formatResult(res), nil
 }
 
-// formatResult builds the wire-format string from the
-// CleanupResult. Lives as a function (not a method) so tests can
-// drive specific result shapes without spinning up a real
-// Manager.
 func formatResult(res worktree.CleanupResult) string {
 	switch res.Status {
 	case "cleaned":

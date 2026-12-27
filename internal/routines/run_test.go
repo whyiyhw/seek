@@ -11,10 +11,6 @@ import (
 	"time"
 )
 
-// TestNewRunID_FormatAndUniqueness pins the canonical ID shape.
-// Matches session.generateID / subagent.newSubSid so visual
-// inspection of paths immediately tells the reader what kind of
-// ID they're looking at.
 func TestNewRunID_FormatAndUniqueness(t *testing.T) {
 	now := time.Date(2026, 5, 28, 14, 23, 5, 0, time.UTC)
 	id := NewRunID(now)
@@ -64,7 +60,6 @@ func TestRecorder_HeaderAndEvents(t *testing.T) {
 		t.Fatalf("expected 4 lines (header + 3 events), got %d", len(lines))
 	}
 
-	// Header.
 	if lines[0]["job_name"] != "morning-report" {
 		t.Errorf("header.job_name = %v", lines[0]["job_name"])
 	}
@@ -76,7 +71,6 @@ func TestRecorder_HeaderAndEvents(t *testing.T) {
 		t.Errorf("header.command shape = %T %v", lines[0]["command"], lines[0]["command"])
 	}
 
-	// Events have an "event" discriminator + a ts.
 	for i, want := range []string{"stdout", "stderr", "completed"} {
 		got := lines[i+1]["event"]
 		if got != want {
@@ -120,10 +114,6 @@ func TestRecorder_FailedAndKilledShapes(t *testing.T) {
 	}
 }
 
-// TestRecorder_ConcurrentStdoutStderrSerialised: streamer
-// goroutines call WriteStdout + WriteStderr concurrently; the
-// recorder's mu must serialise so no two events share a line.
-// readJSONLines failing on bad JSON would catch interleave.
 func TestRecorder_ConcurrentStdoutStderrSerialised(t *testing.T) {
 	dir := t.TempDir()
 	rr, _ := NewRecorder(dir, "id-conc", "j", "", []string{"seek"}, false, time.Now())

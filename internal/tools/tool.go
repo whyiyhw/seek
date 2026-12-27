@@ -38,35 +38,32 @@ type Tool interface {
 	Execute(ctx context.Context, raw json.RawMessage) (string, error)
 }
 
-// StreamDelta is one incremental chunk emitted by a StreamingTool while
-// it works. Tools without anything live-worthy to say should just
-// implement Tool — most do.
+// StreamDelta is one incremental chunk emitted by a StreamingTool while it
+// works.
 //
-// Reasoning=true marks the delta as a chain-of-thought trace (e.g. from
-// V4 thinking-mode's reasoning_content stream) so the TUI can route it
-// to the foldable reasoning region rather than the main answer area.
+// Reasoning=true marks the delta as a chain-of-thought trace (e.g. from V4
+// thinking-mode's reasoning_content stream) so the TUI can route it to the
+// foldable reasoning region rather than the main answer area.
 type StreamDelta struct {
 	Delta     string
 	Reasoning bool
 }
 
-// StreamingTool is an opt-in extension to Tool for tools whose
-// execution takes long enough that intermediate output is valuable —
-// a slow build, a multi-page fetch, or a remote call that routinely
-// needs 10-60s before returning anything from Execute. The agent
-// prefers ExecuteStream when the tool implements this interface and
-// falls back to Execute otherwise.
+// StreamingTool is an opt-in extension to Tool for tools whose execution takes
+// long enough that intermediate output is valuable — a slow build, a
+// multi-page fetch, or a remote call that routinely needs 10-60s before
+// returning anything from Execute.
 //
-// ExecuteStream pushes StreamDelta values via the supplied `push`
-// callback. push returns a non-nil error when the agent's context has
-// been cancelled; the tool should propagate it (`return "", err`)
-// rather than ignoring it, otherwise an Esc interrupt won't be felt
-// until the underlying stream finishes naturally.
+// ExecuteStream pushes StreamDelta values via the supplied `push` callback.
+// push returns a non-nil error when the agent's context has been cancelled;
+// the tool should propagate it (`return "", err`) rather than ignoring it,
+// otherwise an Esc interrupt won't be felt until the underlying stream
+// finishes naturally.
 //
-// The returned string is the same value Execute would have produced
-// for the same model output — it becomes the tool result message in
-// history, so streaming vs non-streaming dispatch produces byte-
-// identical conversation prefixes (keeps DeepSeek's prefix cache hot).
+// The returned string is the same value Execute would have produced for the
+// same model output — it becomes the tool result message in history, so
+// streaming vs non-streaming dispatch produces byte-identical conversation
+// prefixes (keeps DeepSeek's prefix cache hot).
 type StreamingTool interface {
 	Tool
 	ExecuteStream(ctx context.Context, raw json.RawMessage, push func(StreamDelta) error) (string, error)
@@ -89,10 +86,8 @@ type Registry struct {
 
 	once   sync.Once
 	frozen []deepseek.Tool
-	// wired records that Wire() has run at least once, i.e. the tool list
-	// has already been handed to a provider and is frozen. Derived from
-	// the freeze itself (no parallel bookkeeping): the ACP passthrough
-	// uses it to warn when a roster arrives too late to reach the model.
+	// wired records that Wire() has run at least once, i.e. the tool list has
+	// already been handed to a provider and is frozen.
 	wired atomic.Bool
 }
 
@@ -140,13 +135,11 @@ func (r *Registry) Wire() []deepseek.Tool {
 	return r.frozen
 }
 
-// Wired reports whether the wire list has been frozen by a first Wire()
-// call — i.e. whether a provider has already been told which tools exist.
-// A tool added after that point is dispatchable but never OFFERED, so
-// callers that register tools late (the ACP lane's session/new MCP
-// passthrough) use this to say so instead of leaving the user guessing.
-// Race-free by construction: the flag is set inside the same Once that
-// builds the frozen list.
+// Wired reports whether the wire list has been frozen by a first Wire() call —
+// i.e. whether a provider has already been told which tools exist. A tool
+// added after that point is dispatchable but never OFFERED, so callers that
+// register tools late (the ACP lane's session/new MCP passthrough) use this to
+// say so instead of leaving the user guessing.
 func (r *Registry) Wired() bool { return r.wired.Load() }
 
 // Whitelist narrows the registry to only the named tools (v8·T1
@@ -181,18 +174,13 @@ func (r *Registry) Whitelist(keep []string) *Registry {
 }
 
 // Clear empties the registry — the `-tools=none` zero-tool sentinel
-// (judge-engine PRD §2.2 缺口①: a program consumer needs a HARD empty
-// tool surface, not "the smallest useful one"). Deliberately a separate
-// method from Whitelist: an empty keep list there is a documented NO-OP
-// (the flag's "empty or absent = full default registry" contract, which
-// v8·T1's bare-core lane depends on). Conflating the two would either
-// break that contract or leave the sentinel unreachable.
+// (judge-engine PRD §2.2 缺口①: a program consumer needs a HARD empty tool
+// surface, not "the smallest useful one").
 //
-// After Clear, Wire() yields zero tools, so the provider request carries
-// no `tools` field at all (deepseek.ChatRequest / the second-tier
-// adapters both gate on len). Dispatch of any model-invented call fails
-// with ErrUnknownTool — the intended wall. Must run before the first
-// Wire(), like every other pre-freeze registry mutation.
+// After Clear, Wire() yields zero tools, so the provider request carries no
+// `tools` field at all (deepseek.ChatRequest / the second-tier adapters both
+// gate on len). Must run before the first Wire(), like every other pre-freeze
+// registry mutation.
 func (r *Registry) Clear() *Registry {
 	r.tools = nil
 	r.byName = map[string]Tool{}
@@ -214,23 +202,13 @@ func (r *Registry) Names() []string {
 // feed back a clear hint.
 var ErrUnknownTool = errors.New("unknown tool")
 
-// UnmarshalStrict decodes raw into v with DisallowUnknownFields, the
-// shape every tool's Execute uses for its argument parse. The reason
-// it's strict (vs. encoding/json's default of silently dropping
-// unknown fields):
+// UnmarshalStrict decodes raw into v with DisallowUnknownFields, the shape
+// every tool's Execute uses for its argument parse.
 //
-// LLMs occasionally guess field names — "directory" instead of "path",
-// "file" instead of "path", "query" instead of "task". With the loose
-// default, those typos drop on the floor and surface as "required
-// field X is empty", which doesn't point at the actual mistake. The
-// model wastes a turn guessing what to change.
-//
-// With strict parsing the error becomes `json: unknown field "..."`,
-// and we wrap it with the truncated raw input + the list of valid
-// fields so the next call gets it right in one shot.
-//
-// validFields is informational only — used to build the error
-// message; not enforced beyond the json struct tags on v.
+// LLMs occasionally guess field names — "directory" instead of "path", "file"
+// instead of "path", "query" instead of "task". With the loose default, those
+// typos drop on the floor and surface as "required field X is empty", which
+// doesn't point at the actual mistake.
 func UnmarshalStrict(toolName string, raw json.RawMessage, v any, validFields ...string) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -241,10 +219,8 @@ func UnmarshalStrict(toolName string, raw json.RawMessage, v any, validFields ..
 	return nil
 }
 
-// MissingField is the standard "required field X is empty/missing"
-// error used after a successful UnmarshalStrict. Same rationale as
-// the strict parse: include the raw input + valid field list so the
-// model has everything it needs to recover in one turn.
+// MissingField is the standard "required field X is empty/missing" error used
+// after a successful UnmarshalStrict.
 func MissingField(toolName, field string, raw json.RawMessage, validFields ...string) error {
 	return fmt.Errorf("%s: %s is required. Got: %s. Valid fields: %s",
 		toolName, field, truncateArgs(string(raw), 200), strings.Join(validFields, ", "))

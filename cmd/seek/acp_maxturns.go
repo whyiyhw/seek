@@ -1,23 +1,8 @@
 package main
 
-// acp_maxturns.go — the ACP lane's turn bound and its visible stop notice.
-//
-// `seek acp` runs with the same Config.MaxTurns the CLI flag --max-turns
-// feeds (default 200), but flag.Parse never reaches this lane ("acp" is a
-// positional), so the host's env block is the only knob — SEEK_ACP_MAX_TURNS,
-// same precedent as SEEK_ACP_EFFORT / SEEK_ACP_CONTEXT.
-//
-// Why the notice matters: when the loop exhausts MaxTurns the round is a
-// PLANNED stop (no ErrorEvent) whose typed finish is pkg/agent
-// FinishMaxTurns. The termination frame carries it (stopReason=max_turns,
-// response stopReason=max_turn_requests per the ACP spec), but the Paseo
-// build in use maps every non-cancelled stopReason — max_turn_requests
-// included — to "turn_completed", and it does not know the
-// _seek_turn_stop extension either: the user sees a finished-looking turn
-// that just stopped. So, exactly like the compaction notice
-// (acp_compact.go), the lane also emits one visible agent_message_chunk
-// with its own messageId, which Paseo renders as a separate assistant
-// message: the human reads why it stopped and that "continue" resumes.
+// The visible notice exists because Paseo shows stopReason max_turn_requests
+// as a completed turn. The bound comes from SEEK_ACP_MAX_TURNS, since
+// flag.Parse never reaches the acp lane.
 
 import (
 	"fmt"
@@ -31,11 +16,8 @@ import (
 // acpMaxTurnsEnvVar overrides the agent-loop turn bound on the ACP lane.
 const acpMaxTurnsEnvVar = "SEEK_ACP_MAX_TURNS"
 
-// acpMaxTurnsFromEnv reads SEEK_ACP_MAX_TURNS (a positive integer). ok=false
-// when unset/blank; an unparseable or non-positive value is reported on
-// stderr and ignored (the lane keeps its built-in default) — same posture
-// as acpEffortFromEnv / acpContextFromEnv: a typo in a host's env block
-// must not stop a headless spawn.
+// ok=false when unset. A bad value is warned about and ignored: a typo in a
+// host's env block must not stop a headless spawn.
 func acpMaxTurnsFromEnv(getenv func(string) string) (int, bool) {
 	raw := strings.TrimSpace(getenv(acpMaxTurnsEnvVar))
 	if raw == "" {
@@ -49,8 +31,7 @@ func acpMaxTurnsFromEnv(getenv func(string) string) (int, bool) {
 	return n, true
 }
 
-// maxTurnsNotice emits the visible notice for a round cut by MaxTurns.
-// It rides the plain agent_message_chunk shape with a messageId of its own
+// maxTurnsNotice rides the plain agent_message_chunk shape with a messageId of its own
 // (never shared with the answer text or with a previous notice's) so the
 // client shows it as its own message instead of gluing it onto the last
 // assistant bubble.

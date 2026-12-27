@@ -16,15 +16,6 @@ import (
 	"github.com/whyiyhw/seek/internal/subagent"
 )
 
-// Background-notification presentation tests (feature-orchestration
-// PRD §4.1 D2 / M-O1.2 TUI half, card c_zdjkgf): the status-bar
-// badge's visible state migration (在跑 → 已完成待注入 → cleared on
-// ingest) and the /agents panel's MODE column (bg rows + terminal
-// states + the notified delivery tick). Both are driven by fake
-// completion/notified events — a stub-Runner Manager for the
-// lifecycle, a hand-appended `notified` index line for delivery (its
-// writer is P1-b's resume path, not this card).
-
 // newPanelManager builds a real Manager with SessionCtx wired so
 // SpawnBackground works, plus the project dir (for direct index
 // access when faking notified events).
@@ -68,11 +59,6 @@ func pollUntil(t *testing.T, timeout time.Duration, cond func() bool) {
 	t.Fatal("condition not met within timeout")
 }
 
-// TestStatusBarBadge_BackgroundLifecycle drives the badge through
-// its full visible state migration with a fake completion event:
-// running ("agents 1") → terminal notice in the inbox ("bg done 1",
-// running badge gone) → Notifier drain at the next Prompt (both
-// badges cleared).
 func TestStatusBarBadge_BackgroundLifecycle(t *testing.T) {
 	release := make(chan struct{})
 	mgr, _ := newPanelManager(t, func(ctx context.Context, j subagent.RunnerJob) (subagent.RunnerResult, error) {
@@ -126,13 +112,6 @@ func TestStatusBarBadge_BackgroundLifecycle(t *testing.T) {
 	}
 }
 
-// TestCmdAgents_BackgroundRowsTerminalStatesAndDelivery: the panel
-// lists background subs with their terminal states and the delivery
-// tick. Three rows via public API + one fake notified event:
-//
-//	bg + completed + notified  → MODE "bg✓"
-//	bg + failed (no notified)  → MODE "bg"
-//	sync + completed           → MODE "-"
 func TestCmdAgents_BackgroundRowsTerminalStatesAndDelivery(t *testing.T) {
 	mgr, projCwd := newPanelManager(t, func(ctx context.Context, j subagent.RunnerJob) (subagent.RunnerResult, error) {
 		if j.UserPrompt == "boom" {

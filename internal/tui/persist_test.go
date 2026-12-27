@@ -8,11 +8,6 @@ import (
 	"github.com/whyiyhw/seek/internal/session"
 )
 
-// Tests in this file pin persistSession's nil-guard contract — review
-// finding C3 (Tracker nil-deref) and A3 (Agent.Messages race). The
-// fixes were applied before this conversation; without these tests
-// nothing prevents a regression from re-introducing either.
-
 // persistSessionTestFixture wires a real session.Store rooted at a
 // tempdir + the supplied AgentClient/Tracker, so each test exercises
 // the actual code path (no Store mocking) while staying hermetic.
@@ -27,13 +22,6 @@ func persistSessionTestFixture(t *testing.T) *session.Store {
 	return store
 }
 
-// TestPersistSession_NilTrackerDoesNotPanic pins review finding C3.
-// The guard at line 416 checks Session/Store/Agent but NOT Tracker.
-// Before the fix at line 422, `m.opts.Tracker.Cumulative()` would
-// nil-deref when an external caller built Options without a Tracker.
-// Production cmd/seek wires one, but the guard is defensive — and
-// the alternative is "test harness sets it up by accident" which is
-// exactly the bug the next test breaks.
 func TestPersistSession_NilTrackerDoesNotPanic(t *testing.T) {
 	store := persistSessionTestFixture(t)
 	fa := newFakeAgent()
@@ -59,11 +47,6 @@ func TestPersistSession_NilTrackerDoesNotPanic(t *testing.T) {
 	}
 }
 
-// TestPersistSession_GuardsNilDependencies covers the three other
-// nil-guards (Session / Store / Agent). Any of them missing should
-// short-circuit to a clean no-op, NOT panic. Bug surface = the dyad
-// of fresh-session creation: cmd/seek wires all four in production,
-// but tests / SDK consumers / --no-save paths may not.
 func TestPersistSession_GuardsNilDependencies(t *testing.T) {
 	// Sub-tests can't t.Parallel here because each one calls t.Setenv,
 	// which Go's testing package forbids in parallel tests. Cheap
@@ -102,10 +85,6 @@ func TestPersistSession_GuardsNilDependencies(t *testing.T) {
 	}
 }
 
-// TestPersistSession_HappyPathRoundtrip is the positive control: with
-// every dependency wired the session should land on disk and the
-// counters/messages should round-trip. Pins the "save did work, this
-// isn't a silent no-op" half of the nil-guard contract.
 func TestPersistSession_HappyPathRoundtrip(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("SEEK_SESSIONS_DIR", dir)
@@ -141,13 +120,6 @@ func TestPersistSession_HappyPathRoundtrip(t *testing.T) {
 	}
 }
 
-// TestPersistSession_PlanRoundtrips pins acceptance ② of c_idinaj: the
-// /plan toggle must reach the session header. Before the fix persistSession
-// wrote Yolo but not Plan, so `-resume` inherited a stale value — a session
-// that entered /plan mid-run came back with plan off even though the plan
-// tool's transcript-reconstructed task list was restored (the header
-// projection of the workflow axis never reflected runtime changes,
-// c_n2k6qi §1.1).
 func TestPersistSession_PlanRoundtrips(t *testing.T) {
 	store := persistSessionTestFixture(t)
 	sess := session.New("deepseek-v4-flash", t.TempDir(), "", false, false)

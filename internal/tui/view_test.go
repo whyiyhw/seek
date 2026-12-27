@@ -13,11 +13,8 @@ import (
 	"github.com/whyiyhw/seek/pkg/deepseek"
 )
 
-// forceColor is kept as a no-op hook for tests that assert on colour
-// output. In lipgloss v2, Style.Render() always emits the configured
-// ANSI sequences — colour downsampling moved to the output layer
-// (colorprofile.Writer / the bubbletea renderer), so there is no
-// "not a TTY strips SGR" behaviour to pin in unit tests anymore.
+// No-op: lipgloss v2 Style.Render always emits ANSI; downsampling happens at
+// the output layer.
 func forceColor(t *testing.T) {
 	t.Helper()
 }
@@ -42,7 +39,6 @@ func TestFormatCommittedDuration(t *testing.T) {
 		{12 * time.Second, "12s"},
 		{59 * time.Second, "59s"},
 
-		// Minutes + seconds.
 		{time.Minute, "1m0s"},
 		{125 * time.Second, "2m5s"},
 		{10 * time.Minute, "10m0s"},
@@ -156,7 +152,6 @@ func TestRenderTurnFooter_ShowsDuration(t *testing.T) {
 		opts:  Options{Tracker: cache.New(), Model: deepseek.ModelV41Flash},
 		turns: 1,
 	}
-	// Zero duration → no time segment; the footer ends at the cost.
 	if got := stripANSI(m.renderTurnFooter()); !strings.HasSuffix(got, "$0") {
 		t.Errorf("zero duration must not render a time segment: %q", got)
 	}
@@ -252,7 +247,6 @@ func TestColorizeDiffBlocks_PerLineColors(t *testing.T) {
 		}
 	}
 
-	// Text outside the fence uses the default (tool-error) style.
 	if !strings.Contains(got, sgrToolErr+"edit: 0 matches") {
 		t.Errorf("text before fence should use defaultStyle. Output:\n%q", got)
 	}
@@ -267,11 +261,6 @@ func TestColorizeDiffBlocks_PerLineColors(t *testing.T) {
 		t.Errorf("`+++` file header must not be rendered as an add line. Output:\n%q", got)
 	}
 	if strings.Contains(got, sgrToolErr+"---") {
-		// styleToolError is the `-` line colour — `---` must not collide.
-		// `---` appears inside the diff block as a file header; outside it,
-		// the only `-` would be at start of a needle line, but our fixture
-		// has none. So any sgrToolErr+`---` means the file header was
-		// mis-classified.
 		t.Errorf("`---` file header must not be rendered as a del line. Output:\n%q", got)
 	}
 }
@@ -305,16 +294,6 @@ func TestColorizeDiffBlocks_MultipleFences(t *testing.T) {
 	}
 }
 
-// --- Shared committed-block renderers ---------------------------------
-//
-// These pin the contracts of renderUserBlock / renderAssistantBlock /
-// renderToolResultLine — the SHARED functions called by both the live
-// commit path (update_agent.go) and the replay path (replay.go).
-// Divergences between live and replay (Markdown skipped, duplicate
-// tool rows, untruncated args, spurious "▸ seek" on tool-only turns)
-// were the bug cluster Option A of the v0.3.x review was meant to
-// retire.
-
 func TestRenderUserBlock_StartsWithNewline(t *testing.T) {
 	t.Parallel()
 	out := renderUserBlock("foo", 0)
@@ -336,11 +315,6 @@ func TestRenderUserBlock_WidthZeroSkipsWrapping(t *testing.T) {
 
 func TestRenderAssistantBlock_EmptyContentReturnsEmpty(t *testing.T) {
 	t.Parallel()
-	// Pure tool-call turn (no narrative content) MUST return "" — the
-	// `↳ tool(...)` lines emitted by ToolExecEnd / RoleTool render
-	// already convey what happened. Live's applyAgentEvent gates on
-	// curContent != "" at the caller; this is the defense-in-depth
-	// check at the helper.
 	if got := renderAssistantBlock("", "reasoning text", false, 80, nil); got != "" {
 		t.Errorf("empty content must return empty, got %q", got)
 	}
@@ -375,11 +349,6 @@ func TestRenderAssistantBlock_ReasoningShownWhenToggled(t *testing.T) {
 	}
 }
 
-// TestRenderAssistantBlock_ReasoningUsesGutter pins the visual-separation
-// contract: shown reasoning renders as a "▸ reasoning" header over a
-// left-gutter (│) block so it reads as a distinct aside from the
-// assistant prose. A refactor that drops the gutter (back to a bare
-// indent) silently undoes the separation, so guard it here.
 func TestRenderAssistantBlock_ReasoningUsesGutter(t *testing.T) {
 	t.Parallel()
 	out := stripANSI(renderAssistantBlock("answer", "first\nsecond", true, 80, nil))
@@ -698,10 +667,6 @@ func TestRenderCommittedToolOk_NonDiffResultStaysOneLine(t *testing.T) {
 	}
 }
 
-// sgrToolSkill is what styleToolSkill (accent magenta + bold) emits
-// under ANSI256. Bold + colour 177 → "\x1b[1;38;5;177m". Used by the
-// Skill rendering tests below to assert the dedicated style was applied
-// instead of the default styleToolLine (amber 180).
 const sgrToolSkill = "\x1b[1;38;5;177m"
 
 func TestRenderToolResultLine_SkillUsesDedicatedFormat(t *testing.T) {
@@ -814,14 +779,6 @@ func TestFormatActiveToolLabel_NonSkillUnchanged(t *testing.T) {
 	}
 }
 
-// TestView_IdleStateIsStableAcrossRedraws locks the load-bearing
-// "no jumping" invariant for inline mode: View() called twice on
-// identical model state must return byte-identical output. If a
-// future change introduces time-dependent rendering inside View()
-// (live timestamps, frame counters, etc.) or accidentally non-
-// deterministic ordering, this test catches it. The whole reason
-// we left alt-screen is to fix scroll/copy — that win is undone if
-// each redraw subtly shuffles the live region.
 func TestView_IdleStateIsStableAcrossRedraws(t *testing.T) {
 	SetTheme("dark")
 	m := New(Options{Tracker: cache.New(), Model: "deepseek-chat"})
@@ -889,12 +846,6 @@ func TestView_WelcomeBannerHiddenAfterFirstSubmit(t *testing.T) {
 	}
 }
 
-// TestView_NoBottomFloorPadding hard-guards the load-bearing "no
-// floor-pin" decision for inline mode. The previous inline attempt
-// padded sb with `strings.Repeat("\n", pad)` to push the input to
-// the absolute terminal floor, which caused the M3-era drift class.
-// Any reintroduction of that pattern will leave a long trailing run
-// of \n in View() output — this test fails on the first such regression.
 func TestView_NoBottomFloorPadding(t *testing.T) {
 	SetTheme("dark")
 	m := New(Options{Tracker: cache.New(), Model: "deepseek-chat"})
@@ -917,11 +868,6 @@ func TestView_NoBottomFloorPadding(t *testing.T) {
 	}
 }
 
-// TestView_SeparatorAlwaysPresent locks the "separator is always
-// present" invariant. The bottom block (status bar + input) is always
-// rendered, so the separator above it is a stable demarcation between
-// the content / popup zone and the bottom block — present at idle and
-// with a popup open alike.
 func TestView_SeparatorAlwaysPresent(t *testing.T) {
 	SetTheme("dark")
 	const hbar = "─"
@@ -955,13 +901,6 @@ func TestView_SeparatorAlwaysPresent(t *testing.T) {
 	})
 }
 
-// TestRenderCommandMenu_FixedHeight locks the load-bearing "input does
-// not move as user filters" invariant. Before this fix, typing a
-// filter into the slash menu would shrink the visible list, which
-// under inline mode visibly shifted the input upward; backspacing
-// would grow the list back, shifting the input downward. Now the
-// menu always emits menuMaxRows item rows + one footer row, padded
-// with blank lines when there are fewer matches.
 func TestRenderCommandMenu_FixedHeight(t *testing.T) {
 	SetTheme("dark")
 
@@ -1044,11 +983,6 @@ func TestRenderPathPicker_FixedHeight(t *testing.T) {
 	}
 }
 
-// TestMenuWindow_FollowsSelection locks the cursor-stays-visible
-// behaviour: when the list overflows menuMaxRows and the user
-// navigates with ↑/↓, the window slides so the selected index is
-// always inside [start, end). Without this, paging breaks once
-// selected goes past the initial visible page.
 func TestMenuWindow_FollowsSelection(t *testing.T) {
 	const total = menuMaxRows + 10 // forces a windowed list
 
@@ -1063,17 +997,6 @@ func TestMenuWindow_FollowsSelection(t *testing.T) {
 	}
 }
 
-// TestView_PopupZoneGrowsOnOpen locks the post-reserved-zone layout
-// contract: at idle the bottom block is separator + status + input
-// (no blank rows above the input); opening a filter popup adds
-// exactly menuMaxRows+1 rows (item rows + footer). The input row
-// therefore moves down when a popup opens and back up when it closes
-// — the same "live region grew" behaviour as streaming content, which
-// replaced the old byte-stable reserved zone (see view.go's bottom
-// block). The old TestView_PopupZoneStablyHigh pinned the opposite
-// contract (idle == popup-open row count) at the cost of 9 blank rows
-// above the input; that design was retired because the blank rows
-// made the input look like it was floating mid-screen.
 func TestView_PopupZoneGrowsOnOpen(t *testing.T) {
 	SetTheme("dark")
 	build := func(setup func(*Model)) string {
@@ -1119,12 +1042,6 @@ func TestView_PopupZoneGrowsOnOpen(t *testing.T) {
 	}
 }
 
-// TestView_StatusBarIsLastRow locks the bottom-block layout contract:
-// the status bar is the LAST row of View() output (the terminal-bottom
-// anchor) and the input renders directly above it. The original
-// reserved-zone refactor briefly moved the status bar ABOVE the input
-// to make the input the last row — that left the status floating
-// mid-screen (inline mode has no fixed top), so the order was restored.
 func TestView_StatusBarIsLastRow(t *testing.T) {
 	SetTheme("dark")
 	m := New(Options{Tracker: cache.New(), Model: "deepseek-chat"})
@@ -1134,10 +1051,8 @@ func TestView_StatusBarIsLastRow(t *testing.T) {
 	m.input.SetWidth(78)
 
 	out := stripANSI(m.View().Content)
-	// The model id is the bar's pinned identity segment — the marker
-	// must be something the bar ALWAYS renders (the old "turns:"
-	// counter was retired). In a fresh session's View() the model name
-	// appears in the status bar only.
+	// The marker must be something the bar ALWAYS renders: the model id is its
+	// pinned segment.
 	statusIdx := strings.Index(out, "deepseek-chat")
 	inputIdx := strings.Index(out, "▌")
 	if statusIdx < 0 || inputIdx < 0 {
@@ -1161,10 +1076,6 @@ func TestView_StatusBarIsLastRow(t *testing.T) {
 	}
 }
 
-// TestView_ToolSlotPersistsUntilStreamEnd checks that ToolExecEnd
-// keeps the slot in the LIST (marked finished) instead of removing it
-// — the list feeds the collapsed one-line tool status — and that
-// handleStreamEnd clears the list at turn end.
 func TestView_ToolSlotPersistsUntilStreamEnd(t *testing.T) {
 	t.Parallel()
 	m := emptyModel()
@@ -1206,10 +1117,6 @@ func TestView_ToolSlotPersistsUntilStreamEnd(t *testing.T) {
 	}
 }
 
-// TestView_ToolStatusCollapsedOneLine pins the collapsed tool-status
-// rendering: however many tools run or finish in a turn, the live
-// region shows exactly ONE tool row (running tool + done/failed
-// counters) — the per-tool record lives in the scrollback ↳ lines.
 func TestView_ToolStatusCollapsedOneLine(t *testing.T) {
 	SetTheme("dark")
 	m := emptyModel()
@@ -1230,7 +1137,6 @@ func TestView_ToolStatusCollapsedOneLine(t *testing.T) {
 		return rows
 	}
 
-	// Two tools running → exactly one row, showing the running tool.
 	m.applyAgentEvent(agent.ToolExecStart{CallID: "c1", Name: "read", Args: `"a"`})
 	m.applyAgentEvent(agent.ToolExecStart{CallID: "c2", Name: "grep", Args: `"b"`})
 	if rows := countToolRows(); rows != 1 {
@@ -1254,7 +1160,6 @@ func TestView_ToolStatusCollapsedOneLine(t *testing.T) {
 		t.Errorf("finished counter missing: %q", out)
 	}
 
-	// A failure → ! counter alongside.
 	m.applyAgentEvent(agent.ToolExecEnd{CallID: "c2", Name: "grep", Result: "", Err: fmt.Errorf("boom")})
 	if rows := countToolRows(); rows != 1 {
 		t.Fatalf("all finished must still render ONE row, got %d", rows)
@@ -1265,10 +1170,6 @@ func TestView_ToolStatusCollapsedOneLine(t *testing.T) {
 	}
 }
 
-// TestView_PopupRendersAboveSeparator locks the popup-in-sb position:
-// a menu's footer string lands BEFORE the separator row in View()
-// output. If a future change accidentally re-puts the popup back into
-// bottomBuf below the separator, this test catches it.
 func TestView_PopupRendersAboveSeparator(t *testing.T) {
 	SetTheme("dark")
 	m := New(Options{Tracker: cache.New(), Model: "deepseek-chat"})
@@ -1296,12 +1197,6 @@ func TestView_PopupRendersAboveSeparator(t *testing.T) {
 	}
 }
 
-// TestAppendHistory_ReturnsPrintlnCmd locks the load-bearing
-// contract under inline mode: every appendHistory call must return a
-// non-nil tea.Cmd carrying tea.Println. That cmd is the entire
-// mechanism for getting committed content into terminal scrollback —
-// if a caller drops the returned cmd (or appendHistory returns nil
-// for a non-empty line), the line vanishes silently.
 func TestAppendHistory_ReturnsPrintlnCmd(t *testing.T) {
 	t.Parallel()
 	m := emptyModel()
@@ -1318,22 +1213,6 @@ func TestAppendHistory_ReturnsPrintlnCmd(t *testing.T) {
 	}
 }
 
-// _ legacy_alt_screen_tests_removed:
-// The following tests existed only to assert alt-screen-era invariants
-// (banner inside live region, View() fills the viewport exactly, input
-// pinned to the absolute terminal floor, in-app history viewport with
-// PgUp scrolling, mouse-wheel routing). They were deleted alongside
-// the migration back to inline mode; see docs/pitfalls.md for context.
-// Stability of the inline live region is now covered by
-// TestView_IdleStateIsStableAcrossRedraws,
-// TestView_NoBottomFloorPadding, and TestView_SeparatorAlwaysPresent.
-
-// TestView_MenuCloseRemovesPopupRows confirms that once
-// commandMenuOpen flips back to false, the next View() output no
-// longer contains the menu's footer string — the popup is gone
-// from the live region. Catches a regression where popup rendering
-// could leak into the next frame if the state machine forgets to
-// reset it.
 func TestView_MenuCloseRemovesPopupRows(t *testing.T) {
 	SetTheme("dark")
 	m := New(Options{Tracker: cache.New(), Model: "deepseek-chat"})
@@ -1342,7 +1221,6 @@ func TestView_MenuCloseRemovesPopupRows(t *testing.T) {
 	m.ready = true
 	m.input.SetWidth(118)
 
-	// Menu open → footer is present.
 	m.commandMenuOpen = true
 	m.commandMenuFiltered = []command{{usage: "/help", description: "Show this help."}}
 	if !strings.Contains(stripANSI(m.View().Content), "Tab to complete") {
@@ -1357,11 +1235,6 @@ func TestView_MenuCloseRemovesPopupRows(t *testing.T) {
 	}
 }
 
-// TestView_ShownReasoningFoldsToTail: with showReasoning on, a long
-// streaming reasoning body must render as a bounded TAIL (fold marker
-// + last rows), never the full body — the full block would push the
-// live region past the terminal height and trip the inline-renderer
-// freeze during the thinking phase, before any chunk commit can fire.
 func TestView_ShownReasoningFoldsToTail(t *testing.T) {
 	SetTheme("dark")
 	m := emptyModel()
@@ -1392,11 +1265,6 @@ func TestView_ShownReasoningFoldsToTail(t *testing.T) {
 	}
 }
 
-// TestRelayout_ChunkThresholdFloor pins the threshold contract across
-// terminal heights: height-10 wherever that is livable, floored at 4 —
-// NOT at a "sane minimum" like 12, which on short terminals (height
-// ≤ 22, e.g. vertical splits) would exceed height-10 and re-enable the
-// overflow/freeze the threshold exists to prevent.
 func TestRelayout_ChunkThresholdFloor(t *testing.T) {
 	m := emptyModel()
 	m.width = 100

@@ -108,7 +108,6 @@ func TestStatsCacheErrorCodes(t *testing.T) {
 		})
 	}
 
-	// The unknown-sid error names the sid in structured data.
 	_, err := env.reg.Dispatch(context.Background(), "stats/cache", json.RawMessage(fmt.Sprintf(`{"sid":%q}`, unknownSID)))
 	var e *rpc.Error
 	if !errors.As(err, &e) {
@@ -138,12 +137,8 @@ func TestStatsCacheEmptyStoreDefault(t *testing.T) {
 	}
 }
 
-// The store-resolving W4.3 families (Projects, Stats) share Sessions'
-// lazy env contract: construction touches nothing, the first dispatch
-// resolves, and a broken root fails STICKY as a plain error the host
-// maps to -32603 (never silently resolving elsewhere). The blocker
-// file makes NewStore's MkdirAll fail with ENOTDIR — deterministic on
-// every OS, same trick as the session family's test.
+// The blocker file makes NewStore's MkdirAll fail with ENOTDIR, deterministic
+// on every OS.
 func TestEnvResolvedFamiliesStickyBrokenRoot(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("SEEK_HOME", home)
@@ -187,10 +182,6 @@ func TestEnvResolvedFamiliesStickyBrokenRoot(t *testing.T) {
 	}
 }
 
-// A store that resolves fine but whose directory vanishes before a
-// List (deleted underneath the serve process): a plain error the host
-// maps to -32603, on both the project/list and stats/cache paths —
-// not an app code, not a panic.
 func TestStoreListFailureIsPlainError(t *testing.T) {
 	env := newAssetEnv(t)
 	if err := os.RemoveAll(env.store.Dir()); err != nil {

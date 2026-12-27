@@ -256,14 +256,8 @@ func TestStore_ConcurrentObserveAndCheck(t *testing.T) {
 	}
 }
 
-// ---- file-identity half of the token (dev:ino) ----
-
-// TestCheck_RenameOverIsDetected is the case size+mtime alone can miss.
-// Formatters, code generators and `git checkout` do not modify files in
-// place — they write a temp file and rename it over the target. The
-// content is different but the size can easily be identical, and on a
-// filesystem with coarse mtime granularity the timestamp can be too.
-// The inode always changes.
+// Formatters, code generators and `git checkout` do not modify files in place
+// — they write a temp file and rename it over the target.
 func TestCheck_RenameOverIsDetected(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("file identity is unavailable off Unix; the token degrades to size+mtime by design")
@@ -319,8 +313,6 @@ func TestCheck_InPlaceModificationStillDetected(t *testing.T) {
 		t.Errorf("Check after in-place modification = %v, want StatusStale", got)
 	}
 }
-
-// ---- Plan: the shape the write tool consumes ----
 
 func TestPlan_AbsentTargetIsGuardedCreate(t *testing.T) {
 	s := New()

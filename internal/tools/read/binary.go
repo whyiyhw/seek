@@ -26,25 +26,20 @@ const sniffLen = 8 * 1024
 // EXIF/APPn segments, so allow more, but never decode pixel data.
 const headerScanLimit = 1 << 20
 
-// binaryNotice classifies the head of a file (peeked from r, not
-// consumed) and, when the file is not text read can show, returns the
-// single LLM-facing line read emits instead of content. ok=false means
-// "text — take the normal line path", whose output is unchanged.
+// binaryNotice classifies the head of a file (peeked from r, not consumed)
+// and, when the file is not text read can show, returns the single LLM-facing
+// line read emits instead of content. ok=false means "text — take the normal
+// line path", whose output is unchanged.
 //
 // Detection is deliberately conservative — a false "binary" hides a
 // text file from the model, which is worse than the bytes it saves:
-//   - a PNG / JPEG / GIF / WebP magic is binary (an image);
-//   - a UTF-16 BOM gets its own notice: read shows UTF-8 lines only, and
-//     the NUL-interleaved code units would be noise, not text;
-//   - a NUL byte anywhere in the chunk is binary (no text encoding read
-//     shows contains one);
 //   - invalid UTF-8 counts only when http.DetectContentType also finds
 //     no text (a non-text signature, or control bytes text never has),
 //     so Latin-1 / GBK text stays text.
 //
-// Weak magics (DetectContentType maps a leading "BM" to image/bmp and
-// "ID3" to audio/mpeg) never decide alone, so a valid-UTF-8 file that
-// happens to start with one is still text. An empty file is text.
+// Weak magics (DetectContentType maps a leading "BM" to image/bmp and "ID3" to
+// audio/mpeg) never decide alone, so a valid-UTF-8 file that happens to start
+// with one is still text.
 func binaryNotice(r *bufio.Reader, path string, size int64) (string, bool) {
 	head, _ := r.Peek(sniffLen) // short read at EOF is fine: head is what exists
 	if len(head) == 0 {

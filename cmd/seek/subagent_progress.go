@@ -8,31 +8,9 @@ import (
 	"github.com/whyiyhw/seek/internal/acp"
 )
 
-// Subagent progress bridge (paseo / ACP).
-//
-// A running subagent emits rich events (MessageDelta, ToolExecStart,
-// ToolDelta) that the production Runner otherwise discards — it only keeps
-// TurnEnd / AgentEnd / ErrorEvent for accounting. The ACP lane wants those
-// events live: paseo renders agent_thought_chunk into a collapsible reasoning
-// region, which is the ONLY standard session/update variant it will show for
-// "process text" (its subagent cards ride a private OMP runtime channel that
-// an extends:"acp" provider cannot reach).
-//
-// The bridge is a per-turn context value, NOT a new StreamingTool and NOT
-// agent.EmitEvent:
-//   - agent.Tool is marked ReadOnlyTool and dispatched concurrently; making
-//     it a StreamingTool would break TestNoToolStreamsAndIsReadOnly and the
-//     TUI's single-writer live region.
-//   - EmitEvent reads Agent.currentEvents, which is set/cleared by the Prompt
-//     goroutine — calling it from a concurrently-dispatched tool would race.
-//   - A context sink rides the exact ctx the tool passes to Manager.Spawn;
-//     for sync spawns runCtx derives from it, for background spawns runCtx
-//     derives from SessionCtx (no sink) — so background and non-ACP lanes
-//     are byte-for-byte unchanged.
-//
-// The sink writes straight to the ACP session/update sender (which serialises
-// under the server mutex), so concurrent siblings are safe; each line is
-// prefixed with the sub-sid so interleaved progress stays attributable.
+// Subagent progress reaches ACP through a context value, not agent.EmitEvent
+// (tools dispatch concurrently, so that would race); lines are prefixed with
+// the sub-sid.
 
 // subagentProgressCtxKey is a private context key — no collision with other
 // packages' values.
@@ -68,11 +46,8 @@ func subagentProgressFrom(ctx context.Context) subagentProgressSink {
 	return sink
 }
 
-// newACPProgressSink builds the ACP-facing progress sink for one turn.
-// turnCtx is captured (not the derived ctx) so a cancelled turn drops late
-// flushes — no frame may land after the termination/response frames.
-// sendU serialises writes under the server mutex, so concurrent sibling
-// spawns cannot interleave mid-frame.
+// turnCtx is the turn's own context, so a cancelled turn drops late flushes:
+// no frame may land after the response frames.
 func newACPProgressSink(turnCtx context.Context, sessionID string, sendU func(acp.SessionUpdate)) subagentProgressSink {
 	return func(sp subagentProgress) {
 		if turnCtx.Err() != nil {
@@ -85,10 +60,8 @@ func newACPProgressSink(turnCtx context.Context, sessionID string, sendU func(ac
 	}
 }
 
-// subagentProgressPump coalesces token-level deltas into readable lines.
-// One ACP frame per model token would flood the wire and the client's
-// reasoning region; flush on newline, on a size threshold, and at tool
-// boundaries / run end instead.
+// Coalesces token deltas into lines: one ACP frame per token would flood the
+// wire.
 type subagentProgressPump struct {
 	sink   subagentProgressSink
 	subSid string
@@ -154,13 +127,8 @@ func (p *subagentProgressPump) flushN(n int) {
 	if n > len(b) {
 		n = len(b)
 	}
-	// Back up to a rune boundary on a THRESHOLD cut (n < len(b)): a model
-	// delta can be Chinese (3-byte runes), and cutting at an arbitrary byte
-	// would split one mid-sequence into a U+FFFD on the wire. b[n] is the
-	// first byte left in the buffer; backing up until it starts a rune keeps
-	// the emitted prefix whole. A flush at the buffer end (n == len(b)) is
-	// already whole — every JSON delta is valid UTF-8 on its own — so this
-	// loop deliberately does not run there.
+	// On a threshold cut, back up to a rune boundary so a multi-byte rune is
+	// not split into U+FFFD.
 	for n > 1 && n < len(b) && !utf8.RuneStart(b[n]) {
 		n--
 	}

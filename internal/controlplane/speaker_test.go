@@ -1,12 +1,5 @@
 package controlplane
 
-// V1a speaker tests (feature-deepseek-app-api §4.3): the outbound TTS
-// sink exercised end-to-end with zero network — a stub VoiceTTS, a
-// stub (or absent) Player, temp dirs. The degrade path (no player →
-// wav file IS the delivery) is the card's named sandbox-testable
-// acceptance; the sliding-window throttle is the other. Cost tallying
-// asserts the §6 serve-side JSONL bookkeeping.
-
 import (
 	"context"
 	"encoding/json"
@@ -138,10 +131,6 @@ func wavFiles(t *testing.T, sp *Speaker) []string {
 
 // ---- acceptance ①: 合成播放, sandbox via the degrade path ----
 
-// No player configured → every broadcast degrades to the wav file:
-// bytes on disk, path logged, usage row marked wav_fallback with the
-// Han×2 billable count priced. This is the card's "沙盒走降级写 wav
-// 路径可测" acceptance.
 func TestSpeaker_NoPlayerDegradesToWavFile(t *testing.T) {
 	tts := &stubTTS{audio: fakeWave}
 	sp, _ := newTestSpeaker(t, tts, nil) // Player nil → degrade by construction
@@ -284,8 +273,6 @@ func TestSpeaker_ThrottleCountsAttempts(t *testing.T) {
 	}
 }
 
-// ---- failure / edge faces ----
-
 // Blank text is a silent no-op: no synthesis, no file, no usage row.
 func TestSpeaker_BlankTextNoop(t *testing.T) {
 	tts := &stubTTS{audio: fakeWave}
@@ -335,10 +322,6 @@ func TestNewSpeaker_RequiresTTS(t *testing.T) {
 	}
 }
 
-// SpeakNotification (the routines sibling adapter): joins title+body,
-// keys the throttle by event so concurrent event kinds each get their
-// own budget, and swallows throttle drops (the guard working is not an
-// error worth stderr).
 func TestSpeaker_SpeakNotification(t *testing.T) {
 	tts := &stubTTS{audio: fakeWave}
 	sp, _ := newTestSpeaker(t, tts, func(c *SpeakerConfig) { c.MaxPerConvPerMin = 1 })
@@ -423,13 +406,6 @@ func TestSpeakNameSafe(t *testing.T) {
 	}
 }
 
-// ---- router integration: the serve Reply exit speaks ----
-
-// The V1a acceptance at plane level: a bound session's reply goes out
-// via Send AND is synthesized+spoken (here through the degrade path —
-// no player, wav on disk). The bind ack is a reply too, so both rows
-// land. RouterConfig.Speaker nil (every pre-existing router test)
-// changes nothing — covered by those suites still passing.
 func TestRouter_ReplySpoken(t *testing.T) {
 	tts := &stubTTS{audio: fakeWave}
 	sp, _ := newTestSpeaker(t, tts, nil)

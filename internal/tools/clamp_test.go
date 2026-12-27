@@ -7,11 +7,6 @@ import (
 	"testing"
 )
 
-// clamp_test.go pins ClampMiddle — the shared head+tail elision used by
-// bash's clampOutput and mcptool's clampResult. Both-end retention is the
-// contract: commands put the verdict LAST and MCP listings put fresh detail
-// at either end, so a head-only cut would hide the outcome.
-
 const testClampMarker = "\n... [%d KiB elided] ...\n"
 
 func TestClampMiddle_UnderBudgetIsUntouched(t *testing.T) {

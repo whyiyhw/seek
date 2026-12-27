@@ -1,31 +1,5 @@
 package main
 
-// ACP·P1-3 (card c_4pczu3) end-to-end fixtures through the REAL binary:
-// `seek acp` against a fake OpenAI-compatible backend that records the
-// request bodies it is sent. Two fixture states, because they are the
-// two ways an image reaches seek:
-//
-//	① image-only     — the pre-M-P.5 behaviour was "text == \"\" →
-//	                   end_turn, nothing happens". Now the block must
-//	                   reach the model as an in-band marker inside a
-//	                   real turn.
-//	② text+image+text — the marker must sit BETWEEN the two sentences in
-//	                   the request seek actually sends, not be appended
-//	                   at the tail.
-//
-// The wire params come from cmd/seek/testdata/acp-image/*.json — one
-// file per state, so the shape a client (Zed) sends is a reviewed
-// artifact rather than an inline literal, and the smoke script can post
-// the very same bytes.
-//
-// The child is pinned to the GLM-compatible lane with a NON-vision model
-// id (e2e-model), so the deterministic expectation is the switch-model
-// note rather than a native attach — the fixture asserts the transport,
-// not the vision table (that one is modelcap's, already covered).
-//
-// Sandbox-only: httptest backend + temp SEEK_HOME/HOME, no keys, no
-// network.
-
 import (
 	"encoding/base64"
 	"encoding/json"
@@ -181,11 +155,9 @@ func TestACPImageE2E_MixedOrderPreserved(t *testing.T) {
 	}
 }
 
-// The fixtures are load-bearing: a corrupted base64 literal would make
-// both fixtures pass vacuously through the "corrupt base64 is skipped"
-// path, which is the one way these tests could lie. Decode the bytes and
-// check the real PNG signature, and check the block decodes into the
-// protocol type (guards against a typo'd key).
+// The fixtures are load-bearing: a corrupted base64 literal would make both
+// fixtures pass vacuously through the "corrupt base64 is skipped" path, which
+// is the one way these tests could lie.
 func TestACPImageFixtures_AreRealPNGBlocks(t *testing.T) {
 	for _, state := range []string{"image-only", "mixed"} {
 		t.Run(state, func(t *testing.T) {

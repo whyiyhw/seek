@@ -12,10 +12,6 @@ import (
 	"github.com/whyiyhw/seek/internal/uitrace"
 )
 
-// cmdGoal handles `/goal [<condition> | clear]` (M-goal.2). With a
-// condition it starts the autonomous loop (first turn fired from Update via
-// goalStartMsg, so submit()'s streaming-Model isn't lost); no args reports
-// status; `clear` stops. Esc during a turn also stops (handleStreamEnd).
 func cmdGoal(m *Model, args string) cmdResult {
 	args = strings.TrimSpace(args)
 	switch {
@@ -52,10 +48,8 @@ func cmdGoal(m *Model, args string) cmdResult {
 	}
 }
 
-// goalJudgeCmd runs the judge off the UI thread on the just-finished turn,
-// surfacing a goalVerdictMsg. The judge call is independent of the main
-// conversation (its own deepseek call) so it never perturbs the worker's
-// prefix cache.
+// The judge call is independent of the main conversation (its own deepseek
+// call) so it never perturbs the worker's prefix cache.
 func (m *Model) goalJudgeCmd() tea.Cmd {
 	judge := m.opts.GoalJudge
 	cond := m.goalCond
@@ -70,8 +64,6 @@ func (m *Model) goalJudgeCmd() tea.Cmd {
 	}
 }
 
-// handleGoalVerdict applies the judge's verdict: met → stop; otherwise
-// enforce caps/stall and either continue (submit the Continuation) or stop.
 // Mirrors goal.Driver's decision order (met → max-turns → stall) so the TUI
 // and headless paths behave identically.
 func (m Model) handleGoalVerdict(msg goalVerdictMsg) (tea.Model, tea.Cmd) {

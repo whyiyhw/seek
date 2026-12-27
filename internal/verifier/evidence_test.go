@@ -45,10 +45,6 @@ func TestCapOutput(t *testing.T) {
 	}
 }
 
-// TestMainTreeSnapshot_AndDelta: real git — the snapshot moves when a
-// clean tree gets polluted (the regression's core signal), when a
-// dirty file's content grows (numstat drift with unchanged status),
-// and stays put when nothing changed.
 func TestMainTreeSnapshot_AndDelta(t *testing.T) {
 	dir := t.TempDir()
 	for _, args := range [][]string{
@@ -213,12 +209,6 @@ func TestEvaluateInvariants_TestOutcomes(t *testing.T) {
 	}
 }
 
-// TestVerify_UnattendedFakeKeyIsDoubt: the §9.0/§9.1 eval-lane
-// posture — with the fake key the judge backend 401s; the verdict
-// must degrade to doubt with the reason recorded, never a fake pass.
-// (The verifier writes nothing to disk anywhere, so the
-// eval-home-isolation contract — all user-state writes resolve
-// through paths.Home(), run.sh pins SEEK_HOME — is inherited as-is.)
 func TestVerify_UnattendedFakeKeyIsDoubt(t *testing.T) {
 	t.Setenv("SEEK_HOME", t.TempDir())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
