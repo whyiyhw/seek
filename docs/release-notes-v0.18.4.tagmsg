@@ -1,0 +1,14 @@
+v0.18.4 — a model-catalogue update. OpenDesign's menu grows from 11 models to 43, including `kimi-k3.2-flash` and `kimi-k3.2-flash-eco`, and the OpenCode Go baseline is synced to the pool's current list.
+
+Model catalogues:
+
+- **OpenDesign (`--provider=opendesign`)**: `pricing.OpenDesignModels` now lists 43 models. Every row was called with a real OpenDesign key over Chat Completions and answered HTTP 200. New entries include `kimi-k3.2-flash` ($0.30 / $0.006 / $1.20 per 1M tokens, 1M context, vision), `kimi-k3.2-flash-eco`, `kimi-k3`, `kimi-k3.1-pro`, Claude Sonnet 5 / 5.5 / 5.6 and Opus 4.8 / 5, GPT-5.6 / GPT-6 / 6.1 / 6.2 variants, Grok 4.5–4.7, Qwen3.7 Max / Qwen4 Max, Hy4 / Hy4.1 Flash, MiniMax M4, Muse and Seed models.
+  - Models that return `402 model_funding_unavailable` for the workspace (such as `claude-fable-*`, `claude-opus-5.5` / `5.6` and `gpt-6*-astra`) are left out of the picker. If you top up credits, `/model <id>` still selects them directly.
+  - Legacy `deepseek-v4-flash` ids, dated snapshot aliases (`-1214`) and text-only `glm-5.4` (which cannot see images on this gateway) are also omitted from the picker but can be passed explicitly with `/model` or `--model`.
+- **OpenCode Go (`--provider=opencode`)**: the compiled baseline `pricing.OpenCodeGoModels` now matches the gateway's Chat-Completions list (21 models): adds `kimi-k3.2-flash`, `glm-5.4`, `minimax-m4`, `deepseek-v4.1-flash-fast`, `glm-5.3-fast` and `kimi-k3.1-pro-fast`; removes retired `hy4-preview` and `hy3`; replaces `beam-free` with `beam-contributor`.
+- **Free model detection**: a model is treated as free when its rate card is $0, not only when its id ends in `-free`. This keeps `beam-contributor` priced at $0 in the embedded catalogue.
+- **Pricing, budgets and capabilities**: rate cards, the verified-on ledger, context windows, output-token ceilings and `modelcap.Vision` entries are synced to the 2026-12-28 gateway listings. `docs/guide-config.md` is updated to match.
+
+Default model and protocol surfaces are unchanged; tool schemas and the system prompt are byte-identical.
+
+Verification: probed all 43 OpenDesign menu rows against the live gateway (Chat Completions HTTP 200; vision probed with real PNGs on `kimi-k3.2-flash` and `kimi-k3.2-flash-eco`). `go test -race` passes on pricing, budget, modelcap, opencatalog, subagent, TUI, controlplane, servecli and cmd packages; `price-audit.sh` reports 0 stale and 0 orphan entries.
