@@ -225,12 +225,13 @@ func TestInstall_RatesAndLimits(t *testing.T) {
 }
 
 func TestInstall_VisionGrants(t *testing.T) {
+	const newID = "catalogue-only-vision-model"
 	resetOverrides(t)
-	if modelcap.Vision("kimi-k3") {
-		t.Fatal("kimi-k3 must not be vision before the catalogue installs")
+	if modelcap.Vision(newID) {
+		t.Fatalf("%s must not be vision before the catalogue installs", newID)
 	}
 	payload := `{"data":[
-	  {"id":"kimi-k3","type":"chat","api":{"chat-completions":{}},
+	  {"id":"catalogue-only-vision-model","type":"chat","api":{"chat-completions":{}},
 	   "cost":{"text":{"input":{"price":3,"cache":{"read":0.3}},"output":{"price":15}}},
 	   "limit":{"context":1048576},
 	   "modalities":{"input":["text","image/png","application/pdf"],"output":["text"]}},
@@ -245,8 +246,8 @@ func TestInstall_VisionGrants(t *testing.T) {
 	}
 	New().Install(snap)
 
-	if !modelcap.Vision("kimi-k3") {
-		t.Error("kimi-k3: catalogue declared image input but modelcap says no")
+	if !modelcap.Vision(newID) {
+		t.Errorf("%s: catalogue declared image input but modelcap says no", newID)
 	}
 	if !modelcap.Vision("deepseek-v4-pro") {
 		t.Error("deepseek-v4-pro: vision grant must not be skipped with the rate card")
@@ -259,8 +260,8 @@ func TestInstall_VisionGrants(t *testing.T) {
 	}
 	// The document axis rides the same install: pdf-declared → grant;
 	// image-but-no-pdf → no file grant (the axes are independent).
-	if !modelcap.Files("kimi-k3") {
-		t.Error("kimi-k3: catalogue declared application/pdf input but modelcap says no")
+	if !modelcap.Files(newID) {
+		t.Errorf("%s: catalogue declared application/pdf input but modelcap says no", newID)
 	}
 	if modelcap.Files("deepseek-v4-pro") {
 		t.Error("deepseek-v4-pro declared no pdf input → no file grant")
@@ -491,8 +492,8 @@ func TestEmbedded_MatchesCompiledTables(t *testing.T) {
 		if m.Context == 0 {
 			t.Errorf("%s: no context window — budget.Known missed it", m.ID)
 		}
-		if strings.HasSuffix(m.ID, "-free") != m.Free {
-			t.Errorf("%s: Free = %v, want the -free suffix rule", m.ID, m.Free)
+		if (m.Input == 0 && m.Output == 0) != m.Free {
+			t.Errorf("%s: Free = %v, want the $0-card rule", m.ID, m.Free)
 		}
 	}
 }

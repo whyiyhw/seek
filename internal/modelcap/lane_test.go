@@ -18,7 +18,9 @@ func TestLaneOf(t *testing.T) {
 		// Go pool membership, not prefix, decides the pool rows: kimi/longcat
 		// have no vendor prefix of their own yet are Go-gateway ids.
 		{"kimi-k3", "opencode", "OpenCode 网关"},
-		{"beam-free", "opencode", "OpenCode 网关"},
+		{"beam-contributor", "opencode", "OpenCode 网关"},
+		{"kimi-k3.2-flash", "opencode", "OpenCode 网关"},         // shared by Go + OpenDesign → older claim
+		{"kimi-k3.2-flash-eco", "opendesign", "OpenDesign 网关"}, // OpenDesign-only row
 		// Shared first-tier ids win over pool membership (the pricing
 		// tie-break, directLaneIDs).
 		{"glm-5.3", "glm", "GLM"},
@@ -89,8 +91,10 @@ func TestServes(t *testing.T) {
 		{LaneOpenCode, "deepseek-v4.1-flash-eco", false},
 		{LaneOpenDesign, pricing.ModelOpenDesignV41Flash, true}, // shared default
 		{LaneOpenCode, pricing.ModelOpenDesignV41Flash, true},   // …served by the Go lane too
-		{LaneOpenDesign, "kimi-k3", false},                      // Go-only id
+		{LaneOpenDesign, "kimi-k3", true},                       // shared since 2026-12-28
 		{LaneOpenCode, "kimi-k3", true},
+		{LaneOpenDesign, "longcat-2.5", false}, // Go-only id
+		{LaneOpenCode, "longcat-2.5", true},
 		{LaneOpenDesign, "deepseek-flash", false}, // first-tier id
 		{LaneOpenCode, "deepseek-flash", false},
 		{"deepseek", "deepseek-v4.1-flash-eco", false}, // no gateway menu

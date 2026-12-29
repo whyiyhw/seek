@@ -80,6 +80,37 @@ var visionModels = map[string]bool{
 	"minimax-m3.1-flash":      true,
 	"mimo-v2.6-flash":         true,
 	"mimo-v2.6-pro":           true,
+	// OpenCode Go 2026-12-28 catalogue modalities.input (image/jpeg, …).
+	"glm-5.4":                  true,
+	"minimax-m4":               true,
+	"deepseek-v4.1-flash-fast": true,
+	// kimi-k3 / kimi-k3.1-pro / kimi-k3.2-flash: declared image+video on both
+	// gateways; k3.2-flash and k3.2-flash-eco also probed with a real blue PNG
+	// on OpenDesign 2026-12-28 (answered "blue").
+	"kimi-k3":             true,
+	"kimi-k3.1-pro":       true,
+	"kimi-k3.2-flash":     true,
+	"kimi-k3.2-flash-eco": true,
+	// OpenDesign 2026-12-28 gateway input_modalities includes image.
+	"claude-opus-4.8":   true,
+	"claude-opus-5":     true,
+	"claude-sonnet-5":   true,
+	"claude-sonnet-5.5": true,
+	"claude-sonnet-5.6": true,
+	"gpt-5.6-luna":      true,
+	"gpt-5.6-sol":       true,
+	"gpt-5.6-terra":     true,
+	"gpt-6-sol":         true,
+	"gpt-6.1-sol":       true,
+	"gpt-6.1-terra":     true,
+	"gpt-6.2-sol":       true,
+	"grok-4.5":          true,
+	"grok-4.6":          true,
+	"grok-4.7":          true,
+	"qwen4-max":         true,
+	"hy4":               true,
+	"hy4-flash":         true,
+	"hy4.1-flash":       true,
 }
 
 // Which document formats each wire accepts is a transport fact (pkg/llm), not

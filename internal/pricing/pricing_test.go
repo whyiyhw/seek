@@ -326,7 +326,9 @@ func TestOpenCodeGoCatalogue(t *testing.T) {
 			t.Errorf("%s: no registry entry — the unknown-model fallback would price it as Flash", m.ID)
 			continue
 		}
-		if isFree := strings.HasSuffix(m.ID, "-free"); isFree {
+		// Free is defined by a $0 card, not by the "-free" suffix: the pool
+		// also names $0 rows like beam-contributor without that suffix.
+		if isFree := card.InputMissPerMTok == 0 && card.OutputPerMTok == 0; isFree || strings.HasSuffix(m.ID, "-free") {
 			if card.InputMissPerMTok != 0 || card.InputHitPerMTok != 0 || card.OutputPerMTok != 0 {
 				t.Errorf("%s: free row must carry a $0 card, got %+v", m.ID, card)
 			}

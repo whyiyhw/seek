@@ -33,13 +33,14 @@ func TestVision_Static(t *testing.T) {
 // compiled table has never heard of (every other OpenCode Go row today)
 // becomes vision-capable without a release.
 func TestVision_GrantPromotes(t *testing.T) {
+	const unknownID = "catalogue-only-vision-model"
 	t.Cleanup(func() { SetVision(nil) })
-	if Vision("kimi-k3") {
-		t.Fatal("kimi-k3 must not be vision before the catalogue says so")
+	if Vision(unknownID) {
+		t.Fatalf("%s must not be vision before the catalogue says so", unknownID)
 	}
-	SetVision(map[string]bool{"kimi-k3": true})
-	if !Vision("kimi-k3") {
-		t.Error("grant did not promote kimi-k3")
+	SetVision(map[string]bool{unknownID: true})
+	if !Vision(unknownID) {
+		t.Errorf("grant did not promote %s", unknownID)
 	}
 	// Grants never revoke: a false/missing entry leaves the static table
 	// authoritative (see the package comment — an older cache has no
@@ -54,7 +55,7 @@ func TestVision_GrantPromotes(t *testing.T) {
 		t.Error("empty id must never be vision")
 	}
 	SetVision(nil)
-	if Vision("kimi-k3") {
+	if Vision(unknownID) {
 		t.Error("cleared grants must not survive")
 	}
 }
@@ -107,13 +108,14 @@ func TestFiles_Static(t *testing.T) {
 // TestFiles_GrantPromotes: same contract as vision grants — the
 // catalogue may promote, never demote; empty ids are dropped.
 func TestFiles_GrantPromotes(t *testing.T) {
+	const unknownID = "catalogue-only-file-model"
 	t.Cleanup(func() { SetFiles(nil) })
-	if Files("kimi-k3") {
-		t.Fatal("kimi-k3 must not be file-capable before the catalogue says so")
+	if Files(unknownID) {
+		t.Fatalf("%s must not be file-capable before the catalogue says so", unknownID)
 	}
-	SetFiles(map[string]bool{"kimi-k3": true})
-	if !Files("kimi-k3") {
-		t.Error("grant did not promote kimi-k3")
+	SetFiles(map[string]bool{unknownID: true})
+	if !Files(unknownID) {
+		t.Errorf("grant did not promote %s", unknownID)
 	}
 	SetFiles(map[string]bool{"gpt-4o": false})
 	if !Files("gpt-4o") {
@@ -124,13 +126,13 @@ func TestFiles_GrantPromotes(t *testing.T) {
 		t.Error("empty id must never be file-capable")
 	}
 	SetFiles(nil)
-	if Files("kimi-k3") {
+	if Files(unknownID) {
 		t.Error("cleared grants must not survive")
 	}
 	// The two axes are independent: installing a files grant must not
 	// touch vision, and vice versa.
-	SetFiles(map[string]bool{"kimi-k3": true})
-	if Vision("kimi-k3") {
+	SetFiles(map[string]bool{unknownID: true})
+	if Vision(unknownID) {
 		t.Error("files grant leaked into the vision axis")
 	}
 }

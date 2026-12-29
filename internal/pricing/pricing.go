@@ -57,11 +57,11 @@ type LaneModel = OpenCodeGoModel
 
 // OpenCodeGoModels is the lane's entire menu: ACP's session/new dropdown
 // and the TUI /model picker both render from this slice, so a model can't
-// exist in one surface and not the other. Verified against the
-// gateway's public (no key) GET https://opencode.ai/inference/go/v1/models
-// (date in ledger.go): these are the Go-allowance models that speak
-// Chat-Completions — seek's
-// compatible-adapter wire. Deliberately absent:
+// exist in one surface and not the other. Verified 2026-12-28 against the
+// gateway's public (no key) GET https://opencode.ai/inference/go/v1/models:
+// these are the Go-allowance models that speak Chat-Completions — seek's
+// compatible-adapter wire. Deliberately absent: Responses-only or
+// messages-only rows (grok/gpt/gemini/claude/muse/qwen/gemini-decision/…).
 //
 // The pool churns on a days-long cadence, and a RETIRED id answers HTTP 410
 // (ModelDeprecated) rather than falling back — so a saved session pinning one
@@ -74,38 +74,75 @@ var OpenCodeGoModels = []OpenCodeGoModel{
 	{ModelV4Pro, "1M ctx · pro"},
 	{ModelGLM53, "1M ctx · top GLM"},
 	{"glm-5.3-flash", "1M ctx · fast GLM"},
+	{"glm-5.4", "1M ctx · vision · GLM 5.4"},
 	{"kimi-k3", "1M ctx · long output"},
 	{"kimi-k3.1-pro", "1M ctx · top Kimi"},
+	{"kimi-k3.2-flash", "1M ctx · vision · Kimi flash"},
 	{"minimax-m3.1-flash", "1M ctx · fast"},
+	{"minimax-m4", "1M ctx · vision · MiniMax M4"},
 	{"mimo-v2.6-flash", "1M ctx · fast"},
 	{"mimo-v2.6-pro", "1M ctx"},
 	{"longcat-2.5", "1M ctx · vision"},
 	{"hy4", "1M ctx · vision"},
-	{"hy4-preview", "1M ctx · preview"},
 	{"hy4-flash", "1M ctx · fast"},
-	{"hy3", "256K ctx"},
 	{"step-5", "1M ctx · vision"},
+	{"deepseek-v4.1-flash-fast", "1M ctx · vision · fast"},
+	{"glm-5.3-fast", "1M ctx · fast GLM"},
+	{"kimi-k3.1-pro-fast", "1M ctx · top Kimi fast"},
 	// Free (time-limited) rows — $0 cards, no monthly allowance.
-	{"beam-free", "free · 1M ctx"},
-	{"iceman-contributor-free", "free · 256K ctx"},
+	{"beam-contributor", "free · 1M ctx"},
+	{"iceman-contributor-free", "free · 1M ctx"},
 }
 
-// OpenDesignModels is the lane's menu. Models outside the key's plan are
-// absent, as are the legacy v4-flash ids, whose price can't be shown honestly.
+// OpenDesignModels is the lane's menu. Rows are models the key's plan serves
+// (probed 2026-12-28 with real completions over Chat Completions): models
+// answering 402 model_funding_unavailable (claude-fable-*, claude-opus-5.5+,
+// gpt-6*-astra), the legacy v4-flash ids whose price collides with V4.1 Flash,
+// dated snapshot aliases, and text-only-on-gateway glm-5.4 are left out.
 var OpenDesignModels = []LaneModel{
 	{ModelOpenDesignV41Flash, "1M ctx · vision · lane default"},
-	{"deepseek-v4.1-flash-eco", "1M ctx · 0.27× quota · batch"},
-	{ModelV4Pro, "1M ctx · pro · Responses wire"},
-	{"glm-5.3-flash", "1M ctx · fast GLM · messages wire"},
+	{"deepseek-v4.1-flash-eco", "1M ctx · eco quota · batch"},
+	{ModelV4Pro, "1M ctx · pro"},
+	{"kimi-k3.2-flash", "1M ctx · vision · Kimi flash"},
+	{"kimi-k3.2-flash-eco", "1M ctx · vision · Kimi flash eco"},
+	{"kimi-k3", "1M ctx · vision · Kimi"},
+	{"kimi-k3.1-pro", "1M ctx · vision · Kimi pro"},
+	{"glm-5.3-flash", "1M ctx · vision · fast GLM"},
 	{"glm-5.3-flashx", "1M ctx · GLM flashx"},
-	{"claude-haiku-5.5", "1M ctx · vision · Responses wire"},
-	{"gpt-6-luna", "1M ctx · vision · Responses wire"},
-	{"kimi-k2.7-code", "256K ctx · code-tuned"},
+	{"claude-haiku-5.5", "1M ctx · vision"},
+	{"claude-opus-4.8", "1M ctx · vision · Opus"},
+	{"claude-opus-5", "1M ctx · vision · Opus 5"},
+	{"claude-sonnet-5", "1M ctx · vision · Sonnet 5"},
+	{"claude-sonnet-5.5", "1M ctx · vision · Sonnet 5.5"},
+	{"claude-sonnet-5.6", "1M ctx · vision · Sonnet 5.6"},
+	{"gpt-5.6-luna", "1M ctx · vision · GPT Luna"},
+	{"gpt-5.6-sol", "1M ctx · vision · GPT Sol"},
+	{"gpt-5.6-terra", "1M ctx · vision · GPT Terra"},
+	{"gpt-6-luna", "1M ctx · vision"},
+	{"gpt-6-sol", "1M ctx · vision · GPT 6 Sol"},
+	{"gpt-6.1-sol", "1M ctx · vision · GPT 6.1 Sol"},
+	{"gpt-6.1-terra", "1M ctx · vision · GPT 6.1 Terra"},
+	{"gpt-6.2-sol", "1M ctx · vision · GPT 6.2 Sol"},
+	{"grok-4.5", "500K ctx · vision · Grok"},
+	{"grok-4.6", "500K ctx · vision · Grok 4.6"},
+	{"grok-4.7", "500K ctx · vision · Grok 4.7"},
+	{"qwen3.7-max", "1M ctx · Qwen max"},
+	{"qwen4-max", "1M ctx · vision · Qwen4 max"},
+	{"hy4", "1M ctx · vision"},
+	{"hy4-flash", "1M ctx · vision · fast"},
+	{"hy4.1-flash", "1M ctx · vision · fast"},
 	{"minimax-m3.1-flash", "1M ctx · fast"},
+	{"minimax-m4", "1M ctx · MiniMax M4"},
 	{"mimo-v2.6-flash", "1M ctx · fast"},
 	{"mimo-v2.6-pro", "1M ctx"},
-	// hy4-preview is omitted: the gateway answered 404 upstream_error; re-add
-	// once a real completion succeeds.
+	{"muse-ember-1.0", "1M ctx · Muse ember"},
+	{"muse-ember-1.1", "1M ctx · Muse ember 1.1"},
+	{"muse-spark-1.3", "1M ctx · Muse spark"},
+	{"muse-wonder", "1M ctx · Muse wonder"},
+	{"seed-2.1-lite", "1M ctx · Seed lite"},
+	{"seed-2.1-pro", "1M ctx · Seed pro"},
+	{"seed-2.1-turbo", "256K ctx · Seed turbo"},
+	{"seed-2.2-turbo", "1M ctx · Seed 2.2 turbo"},
 }
 
 // Has its own card: the unknown-model fallback would undercharge it at Flash
@@ -158,6 +195,48 @@ var standardRates = map[string]ModelPricing{
 		OutputPerMTok:     10.00,
 		NoOffPeakDiscount: true,
 	},
+	"kimi-k3.2-flash": {
+		InputMissPerMTok:  0.30,
+		InputHitPerMTok:   0.006,
+		OutputPerMTok:     1.20,
+		NoOffPeakDiscount: true,
+	},
+	"kimi-k3.2-flash-eco": {
+		InputMissPerMTok:  0.30,
+		InputHitPerMTok:   0.006,
+		OutputPerMTok:     1.20,
+		NoOffPeakDiscount: true,
+	},
+	"glm-5.4": {
+		InputMissPerMTok:  1.40,
+		InputHitPerMTok:   0.26,
+		OutputPerMTok:     4.40,
+		NoOffPeakDiscount: true,
+	},
+	"minimax-m4": {
+		InputMissPerMTok:  0.80,
+		InputHitPerMTok:   0.05,
+		OutputPerMTok:     3.10,
+		NoOffPeakDiscount: true,
+	},
+	"deepseek-v4.1-flash-fast": {
+		InputMissPerMTok:  0.30,
+		InputHitPerMTok:   0.006,
+		OutputPerMTok:     1.20,
+		NoOffPeakDiscount: true,
+	},
+	"glm-5.3-fast": {
+		InputMissPerMTok:  2.80,
+		InputHitPerMTok:   0.52,
+		OutputPerMTok:     8.80,
+		NoOffPeakDiscount: true,
+	},
+	"kimi-k3.1-pro-fast": {
+		InputMissPerMTok:  4.00,
+		InputHitPerMTok:   0.40,
+		OutputPerMTok:     20.00,
+		NoOffPeakDiscount: true,
+	},
 	"kimi-k2.7-code": {
 		InputMissPerMTok:  0.95,
 		InputHitPerMTok:   0.19,
@@ -200,16 +279,10 @@ var standardRates = map[string]ModelPricing{
 		OutputPerMTok:     2.501,
 		NoOffPeakDiscount: true,
 	},
-	"hy4-preview": {
-		InputMissPerMTok:  0.834,
-		InputHitPerMTok:   0.042,
-		OutputPerMTok:     2.501,
-		NoOffPeakDiscount: true,
-	},
-	"hy3": {
-		InputMissPerMTok:  0.14,
-		InputHitPerMTok:   0.035,
-		OutputPerMTok:     0.58,
+	"hy4.1-flash": {
+		InputMissPerMTok:  0.035,
+		InputHitPerMTok:   0.0015,
+		OutputPerMTok:     0.1405,
 		NoOffPeakDiscount: true,
 	},
 	"step-5": {
@@ -220,10 +293,163 @@ var standardRates = map[string]ModelPricing{
 	},
 	// Free rows need explicit zero cards, or the fallback would price them as
 	// Flash.
-	"beam-free": {
+	"beam-contributor": {
 		NoOffPeakDiscount: true,
 	},
 	"iceman-contributor-free": {
+		NoOffPeakDiscount: true,
+	},
+	// OpenDesign-exclusive rows (checked 2026-12-28 against
+	// https://amr-api.open-design.ai/api/v1/public/model-prices; display-only
+	// list prices for a monthly allowance).
+	"claude-opus-4.8": {
+		InputMissPerMTok:  5.00,
+		InputHitPerMTok:   0.50,
+		OutputPerMTok:     25.00,
+		NoOffPeakDiscount: true,
+	},
+	"claude-opus-5": {
+		InputMissPerMTok:  5.00,
+		InputHitPerMTok:   0.50,
+		OutputPerMTok:     25.00,
+		NoOffPeakDiscount: true,
+	},
+	"claude-sonnet-5": {
+		InputMissPerMTok:  2.00,
+		InputHitPerMTok:   0.20,
+		OutputPerMTok:     10.00,
+		NoOffPeakDiscount: true,
+	},
+	"claude-sonnet-5.5": {
+		InputMissPerMTok:  2.00,
+		InputHitPerMTok:   0.20,
+		OutputPerMTok:     10.00,
+		NoOffPeakDiscount: true,
+	},
+	"claude-sonnet-5.6": {
+		InputMissPerMTok:  2.00,
+		InputHitPerMTok:   0.10,
+		OutputPerMTok:     10.00,
+		NoOffPeakDiscount: true,
+	},
+	"gpt-5.6-luna": {
+		InputMissPerMTok:  0.20,
+		InputHitPerMTok:   0.02,
+		OutputPerMTok:     1.20,
+		NoOffPeakDiscount: true,
+	},
+	"gpt-5.6-sol": {
+		InputMissPerMTok:  5.00,
+		InputHitPerMTok:   0.50,
+		OutputPerMTok:     30.00,
+		NoOffPeakDiscount: true,
+	},
+	"gpt-5.6-terra": {
+		InputMissPerMTok:  2.00,
+		InputHitPerMTok:   0.20,
+		OutputPerMTok:     12.00,
+		NoOffPeakDiscount: true,
+	},
+	"gpt-6-sol": {
+		InputMissPerMTok:  2.00,
+		InputHitPerMTok:   0.20,
+		OutputPerMTok:     10.00,
+		NoOffPeakDiscount: true,
+	},
+	"gpt-6.1-sol": {
+		InputMissPerMTok:  2.00,
+		InputHitPerMTok:   0.10,
+		OutputPerMTok:     10.00,
+		NoOffPeakDiscount: true,
+	},
+	"gpt-6.1-terra": {
+		InputMissPerMTok:  1.00,
+		InputHitPerMTok:   0.05,
+		OutputPerMTok:     5.00,
+		NoOffPeakDiscount: true,
+	},
+	"gpt-6.2-sol": {
+		InputMissPerMTok:  2.00,
+		InputHitPerMTok:   0.10,
+		OutputPerMTok:     10.00,
+		NoOffPeakDiscount: true,
+	},
+	"grok-4.5": {
+		InputMissPerMTok:  2.00,
+		InputHitPerMTok:   0.50,
+		OutputPerMTok:     6.00,
+		NoOffPeakDiscount: true,
+	},
+	"grok-4.6": {
+		InputMissPerMTok:  2.00,
+		InputHitPerMTok:   0.50,
+		OutputPerMTok:     6.00,
+		NoOffPeakDiscount: true,
+	},
+	"grok-4.7": {
+		InputMissPerMTok:  2.00,
+		InputHitPerMTok:   0.50,
+		OutputPerMTok:     6.00,
+		NoOffPeakDiscount: true,
+	},
+	"qwen3.7-max": {
+		InputMissPerMTok:  2.50,
+		InputHitPerMTok:   0.50,
+		OutputPerMTok:     7.50,
+		NoOffPeakDiscount: true,
+	},
+	"qwen4-max": {
+		InputMissPerMTok:  1.50,
+		InputHitPerMTok:   0.075,
+		OutputPerMTok:     4.50,
+		NoOffPeakDiscount: true,
+	},
+	"muse-ember-1.0": {
+		InputMissPerMTok:  0.10,
+		InputHitPerMTok:   0.004,
+		OutputPerMTok:     0.50,
+		NoOffPeakDiscount: true,
+	},
+	"muse-ember-1.1": {
+		InputMissPerMTok:  0.10,
+		InputHitPerMTok:   0.004,
+		OutputPerMTok:     0.50,
+		NoOffPeakDiscount: true,
+	},
+	"muse-spark-1.3": {
+		InputMissPerMTok:  1.25,
+		InputHitPerMTok:   0.15,
+		OutputPerMTok:     4.25,
+		NoOffPeakDiscount: true,
+	},
+	"muse-wonder": {
+		InputMissPerMTok:  4.00,
+		InputHitPerMTok:   0.20,
+		OutputPerMTok:     20.00,
+		NoOffPeakDiscount: true,
+	},
+	"seed-2.1-lite": {
+		InputMissPerMTok:  0.11977,
+		InputHitPerMTok:   0.02395,
+		OutputPerMTok:     0.40423,
+		NoOffPeakDiscount: true,
+	},
+	"seed-2.1-pro": {
+		InputMissPerMTok:  0.8983,
+		InputHitPerMTok:   0.17966,
+		OutputPerMTok:     4.49149,
+		NoOffPeakDiscount: true,
+	},
+	"seed-2.1-turbo": {
+		InputMissPerMTok:  0.50,
+		InputHitPerMTok:   0.10,
+		OutputPerMTok:     2.50,
+		NoOffPeakDiscount: true,
+	},
+	"seed-2.2-turbo": {
+		InputMissPerMTok:  0.44765,
+		InputHitPerMTok:   0.02238,
+		OutputPerMTok:     2.23823,
 		NoOffPeakDiscount: true,
 	},
 	// Display-only list value of an allowance plan. Ids shared with the Go

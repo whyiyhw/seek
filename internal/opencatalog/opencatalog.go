@@ -175,7 +175,6 @@ func Embedded() Snapshot {
 		m := Model{
 			ID:     row.ID,
 			Label:  row.Label,
-			Free:   strings.HasSuffix(row.ID, "-free"),
 			Vision: modelcap.Vision(row.ID),
 			Files:  modelcap.Files(row.ID),
 		}
@@ -187,6 +186,8 @@ func Embedded() Snapshot {
 		}
 		if card, ok := pricing.LookupRate(row.ID); ok {
 			m.Input, m.Hit, m.Output = card.InputMissPerMTok, card.InputHitPerMTok, card.OutputPerMTok
+			// Free is a $0 card, not only a "-free" id suffix (beam-contributor).
+			m.Free = card.InputMissPerMTok == 0 && card.OutputPerMTok == 0
 		}
 		models = append(models, m)
 	}
