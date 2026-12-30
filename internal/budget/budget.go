@@ -41,7 +41,7 @@ var contextLimits = map[string]int{
 	"step-5":                   1_000_000,
 	"deepseek-v4.1-flash-fast": 1_000_000,
 	// Free (time-limited) pool rows — same source, same field.
-	"beam-contributor":   1_048_576,
+	"beam-contributor":        1_048_576,
 	"iceman-contributor-free": 1_048_576,
 	"deepseek-v4.1-flash-eco": 1_048_000,
 	"glm-5.3-flashx":          1_000_000,
