@@ -4,7 +4,7 @@ package pricing
 // entry must stay on one line. Currency is the source page's native currency;
 // diff like-for-like.
 var verifiedOn = map[string]verification{
-	"beam-contributor":    {VerifiedOn: "2026-12-28", SourceURL: "https://opencode.ai/inference/go/v1/models", Currency: "USD"},
+	"beam-contributor":         {VerifiedOn: "2026-12-28", SourceURL: "https://opencode.ai/inference/go/v1/models", Currency: "USD"},
 	"claude-haiku-5.5":         {VerifiedOn: "2026-11-24", SourceURL: "https://amr-api.open-design.ai/api/v1/public/model-prices", Currency: "USD"},
 	"claude-opus-4.8":          {VerifiedOn: "2026-12-28", SourceURL: "https://amr-api.open-design.ai/api/v1/public/model-prices", Currency: "USD"},
 	"claude-opus-5":            {VerifiedOn: "2026-12-28", SourceURL: "https://amr-api.open-design.ai/api/v1/public/model-prices", Currency: "USD"},
