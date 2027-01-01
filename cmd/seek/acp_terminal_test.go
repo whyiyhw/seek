@@ -59,7 +59,11 @@ type fakeTerminalClient struct {
 	clientEnv []string
 	// onWait, when set, runs when wait_for_exit arrives — the moment the
 	// command is running in the client's terminal.
-	onWait func()
+	onWait      func()
+	holdTail    int
+	growOnRead  bool
+	deltaReads  bool
+	outputReads int
 
 	term *fakeTerm
 }
@@ -189,6 +193,21 @@ func (c *fakeTerminalClient) handle(m map[string]json.RawMessage) {
 		}
 		res := map[string]any{"output": term.output(), "truncated": false}
 		if done {
+			c.mu.Lock()
+			c.outputReads++
+			short, grow, delta := c.holdTail >= c.outputReads, c.growOnRead, c.deltaReads
+			c.mu.Unlock()
+			out := term.outputAfterExit()
+			if short {
+				out = dropLastLine(out)
+			}
+			if grow {
+				out += strings.Repeat("still running\n", c.outputReads)
+			}
+			if delta && c.outputReads > 1 {
+				out = ""
+			}
+			res["output"] = out
 			res["exitStatus"] = term.status()
 		}
 		c.reply(m["id"], res)
@@ -278,6 +297,23 @@ func (t *fakeTerm) output() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.out.String()
+}
+
+// A grandchild can hold the pipe open for good; the agent gives up on output at 5s.
+const drainGrace = time.Second
+
+// `done` says the process is gone, not that its output was read: answering
+// with the buffer as it stands can cut off the tail.
+func (t *fakeTerm) outputAfterExit() string {
+	return t.outputAfterExitWithin(drainGrace)
+}
+
+func (t *fakeTerm) outputAfterExitWithin(grace time.Duration) string {
+	select {
+	case <-t.drained:
+	case <-time.After(grace):
+	}
+	return t.output()
 }
 
 // lockedWriter funnels the pipe reader's writes into the terminal's buffer.
@@ -687,6 +723,30 @@ func (c *fakeTerminalClient) setOnWait(fn func()) {
 	c.onWait = fn
 }
 
+// setOnReads shapes the post-exit output replies: the first holdTail one
+// line short; with grow each one longer; with delta all after the first empty.
+func (c *fakeTerminalClient) setOnReads(holdTail int, grow, delta bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.holdTail, c.growOnRead, c.deltaReads = holdTail, grow, delta
+}
+
+// postExitReads is how many output replies this client sent after the exit.
+func (c *fakeTerminalClient) postExitReads() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.outputReads
+}
+
+// dropLastLine removes the last complete line of s.
+func dropLastLine(s string) string {
+	s = strings.TrimSuffix(s, "\n")
+	if i := strings.LastIndex(s, "\n"); i >= 0 {
+		return s[:i+1]
+	}
+	return ""
+}
+
 // methodCalls is the ordered list of terminal methods this client saw.
 func (c *fakeTerminalClient) methodCalls() []string {
 	c.mu.Lock()
@@ -1024,6 +1084,151 @@ func (h *terminalHarness) assertTerminalDead(t *testing.T) {
 	case <-term.done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the client's terminal process is still running after terminal/kill")
+	}
+}
+
+// Must not answer before the last line arrives, and must give up when the
+// pipe never closes.
+func TestFakeTerm_OutputAfterExitWaitsForDrain(t *testing.T) {
+	t.Run("waits for the last write", func(t *testing.T) {
+		term := &fakeTerm{done: make(chan struct{}), drained: make(chan struct{})}
+		close(term.done)
+		go func() {
+			time.Sleep(30 * time.Millisecond)
+			term.mu.Lock()
+			term.out.WriteString("GH_TOKEN=[last line]\n")
+			term.mu.Unlock()
+			close(term.drained)
+		}()
+		begin := time.Now()
+		if got := term.outputAfterExitWithin(time.Second); got != "GH_TOKEN=[last line]\n" {
+			t.Fatalf("outputAfterExit = %q, want the drained output", got)
+		}
+		if time.Since(begin) < 30*time.Millisecond {
+			t.Fatal("it answered before the pipe drained")
+		}
+	})
+
+	t.Run("gives up on a pipe that never closes", func(t *testing.T) {
+		term := &fakeTerm{done: make(chan struct{}), drained: make(chan struct{})}
+		close(term.done)
+		term.out.WriteString("partial")
+		begin := time.Now()
+		if got := term.outputAfterExitWithin(80 * time.Millisecond); got != "partial" {
+			t.Fatalf("outputAfterExit = %q, want what the terminal has", got)
+		}
+		if waited := time.Since(begin); waited < 80*time.Millisecond || waited > 2*time.Second {
+			t.Fatalf("waited %s, want about the grace period", waited)
+		}
+	})
+}
+
+// The first read after a normal exit can be a line short. The marker is
+// split in the command on purpose: the result also quotes the command.
+func TestACPTerminal_OutputSettlesAfterExit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the lane never delegates on windows")
+	}
+	const command = "printf 'settled-%s\\n' tail-marker"
+
+	t.Run("a late last line still reaches the result", func(t *testing.T) {
+		h := newTerminalHarness(t, false)
+		h.initialize(t, true)
+		h.client.setOnReads(1, false, false)
+		res, _ := h.prompt(t, command, "call-term")
+		if !strings.Contains(res, "settled-tail-marker") {
+			t.Fatalf("the command's last line never reached the result: %q", res)
+		}
+	})
+
+	// The control: settling is what carries the line, not an accident of
+	// timing.
+	t.Run("without settling the line is lost", func(t *testing.T) {
+		h := newTerminalHarness(t, false)
+		h.initialize(t, true)
+		h.terminals.mu.Lock()
+		h.terminals.settleBudget = 0
+		h.terminals.mu.Unlock()
+		h.client.setOnReads(1, false, false)
+		res, _ := h.prompt(t, command, "call-term")
+		if strings.Contains(res, "settled-tail-marker") {
+			t.Fatalf("the control meant to lose the tail, got %q", res)
+		}
+	})
+}
+
+// A client answering in deltas makes every re-read shorter than the first;
+// settling must keep the fullest read.
+func TestACPTerminal_OutputSettlingKeepsTheFullestRead(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the lane never delegates on windows")
+	}
+	h := newTerminalHarness(t, false)
+	h.initialize(t, true)
+	h.client.setOnReads(0, false, true)
+	res, _ := h.prompt(t, "printf 'fullest-%s\\n' read-marker", "call-term")
+	if !strings.Contains(res, "fullest-read-marker") {
+		t.Fatalf("settling traded the first, fullest read for a shorter one: %q", res)
+	}
+	if reads := h.client.postExitReads(); reads < 2 {
+		t.Fatalf("post-exit output reads = %d, want at least one re-read", reads)
+	}
+}
+
+// Output that never stops growing — a grandchild the exit left behind —
+// must not hold the turn past the settle budget.
+func TestACPTerminal_OutputSettlingIsBounded(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the lane never delegates on windows")
+	}
+	h := newTerminalHarness(t, false)
+	h.initialize(t, true)
+	h.terminals.mu.Lock()
+	h.terminals.settleDelay, h.terminals.settleBudget = 5*time.Millisecond, 60*time.Millisecond
+	h.terminals.mu.Unlock()
+	h.client.setOnReads(0, true, false)
+	begin := time.Now()
+	h.prompt(t, "echo keeps-growing", "call-term")
+	if elapsed := time.Since(begin); elapsed > 3*time.Second {
+		t.Fatalf("a terminal that never settles held the turn for %s; the budget is 60ms", elapsed)
+	}
+	if reads := h.client.postExitReads(); reads < 3 {
+		t.Fatalf("post-exit output reads = %d, want the agent to have re-read until its budget ran out", reads)
+	}
+}
+
+// A turn cancelled while the output is still settling must answer at once
+// with what was read, not sit out the budget.
+func TestACPTerminal_OutputSettlingStopsOnCancel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the lane never delegates on windows")
+	}
+	h := newTerminalHarness(t, false)
+	h.initialize(t, true)
+	h.terminals.mu.Lock()
+	h.terminals.settleDelay, h.terminals.settleBudget = 10*time.Millisecond, 5*time.Second
+	h.terminals.mu.Unlock()
+	h.client.setOnReads(0, true, false) // never settles
+	ch := h.startPrompt(t, "echo cancel-while-settling")
+
+	// The first re-read answered: the agent is inside the settle loop.
+	deadline := time.Now().Add(10 * time.Second)
+	for h.client.postExitReads() < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("settling never began")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	select {
+	case <-ch:
+		t.Fatal("the turn finished before the cancel, so nothing was left to interrupt")
+	default:
+	}
+	h.cancelTurn(t)
+	begin := time.Now()
+	h.awaitPrompt(t, ch)
+	if elapsed := time.Since(begin); elapsed > 2*time.Second {
+		t.Fatalf("a cancel mid-settle took %s; the budget is 5s and nothing may wait it out", elapsed)
 	}
 }
 

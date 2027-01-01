@@ -202,6 +202,7 @@ func (c *terminalE2EClient) readLoop() {
 			}
 			res := map[string]any{"output": term.output(), "truncated": false}
 			if done {
+				res["output"] = term.outputAfterExit()
 				res["exitStatus"] = term.status()
 			}
 			c.reply(m["id"], res)
@@ -299,8 +300,29 @@ func (c *terminalE2EClient) waitFor(t *testing.T, label string, timeout time.Dur
 		c.mu.Unlock()
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("no %s within %s\nstderr:\n%s", label, timeout, c.stderrText())
+	t.Fatalf("no %s within %s\n%s\nstderr:\n%s", label, timeout, c.dump(), c.stderrText())
 	return nil
+}
+
+// "Nothing matched" alone cannot tell a missing tool call from a short
+// output, so a timeout prints every update and the method sequence.
+func (c *terminalE2EClient) dump() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var b strings.Builder
+	fmt.Fprintf(&b, "terminal calls: %v\nupdates seen: %d", c.calls, len(c.updates))
+	for _, u := range c.updates {
+		var kind, status, title string
+		_ = json.Unmarshal(u["sessionUpdate"], &kind)
+		_ = json.Unmarshal(u["status"], &status)
+		_ = json.Unmarshal(u["title"], &title)
+		raw := compactJSON(u["rawOutput"])
+		if len(raw) > 400 {
+			raw = append(raw[:400:400], []byte("…")...)
+		}
+		fmt.Fprintf(&b, "\n  %s status=%q title=%q rawOutput=%s", kind, status, title, raw)
+	}
+	return b.String()
 }
 
 // handshake drives initialize (with an explicit capability set) and
@@ -473,12 +495,13 @@ func completedBashUpdate(marker string) func(map[string]json.RawMessage) bool {
 }
 
 // assertTerminalSequence pins the client-side method order and the
-// release-after-update invariant, then returns them unlocked.
+// release-after-update invariant, then returns them unlocked. Only `output`
+// may repeat: the agent re-reads it until it stops growing.
 func (c *terminalE2EClient) assertTerminalSequence(t *testing.T, want []string) (creates, kills int) {
 	t.Helper()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if got := append([]string(nil), c.calls...); !reflect.DeepEqual(want, got) {
+	if got := collapseOutputReads(append([]string(nil), c.calls...)); !reflect.DeepEqual(want, got) {
 		t.Fatalf("terminal method order\n want: %v\n  got: %v", want, got)
 	}
 	if c.releaseCount != 1 {
@@ -488,6 +511,18 @@ func (c *terminalE2EClient) assertTerminalSequence(t *testing.T, want []string) 
 		t.Fatal("terminal/release arrived before the terminal-carrying tool_call_update — the client's card would be blank")
 	}
 	return c.createCount, c.killCount
+}
+
+// collapseOutputReads drops every `output` that directly follows another.
+func collapseOutputReads(names []string) []string {
+	var out []string
+	for _, n := range names {
+		if n == "output" && len(out) > 0 && out[len(out)-1] == "output" {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
 }
 
 func TestACPTerminalE2E_DelegatedCommandCannotSeeClientCredentials(t *testing.T) {

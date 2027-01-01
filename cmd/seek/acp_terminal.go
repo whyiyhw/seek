@@ -38,7 +38,15 @@ type acpTerminals struct {
 	// resolveEnvPath yields envPath's candidate. A field so a test can
 	// model a platform with no usable `env` without hiding the real one.
 	resolveEnvPath func() string
+	// Fields, not consts: tests shrink them.
+	settleDelay  time.Duration
+	settleBudget time.Duration
 }
+
+const (
+	outputSettleDelay  = 20 * time.Millisecond
+	outputSettleBudget = 500 * time.Millisecond
+)
 
 // newACPTerminals returns the lane state before the server exists. The
 // runner is already installable; it declines (ok=false) until attach+arm.
@@ -47,6 +55,8 @@ func newACPTerminals() *acpTerminals {
 		byCall:         map[string]string{},
 		limit:          acpTerminalOutputLimit,
 		resolveEnvPath: func() string { return terminalEnvPath(runtime.GOOS) },
+		settleDelay:    outputSettleDelay,
+		settleBudget:   outputSettleBudget,
 	}
 }
 
@@ -198,8 +208,57 @@ func (t *acpTerminals) runner(ctx context.Context, req bash.RunnerRequest) (bash
 		if ores.ExitStatus != nil && ores.ExitStatus.ExitCode != nil {
 			out.ExitCode = *ores.ExitStatus.ExitCode
 		}
+		if werr == nil && !timedOut && !cancelled {
+			// The turn's ctx, not octx: a cancelled turn skips the refinement.
+			t.settleOutput(ctx, tc, sessionID, created.TerminalID, &out)
+		}
 	}
 	return out, true
+}
+
+// settleOutput re-reads until two reads settleDelay apart agree, keeping at
+// least the first read. terminal/output is a snapshot and a client answers
+// terminal/wait_for_exit on process exit, not on drained output — paseo
+// 0.22.4 resolves it from `exit` while still appending the pipe's `data`
+// events. Only a normal exit is settled: after a kill the output is a
+// snapshot by definition.
+func (t *acpTerminals) settleOutput(ctx context.Context, tc *acp.TerminalClient, sessionID, terminalID string, out *bash.Result) {
+	t.mu.Lock()
+	delay, budget := t.settleDelay, t.settleBudget
+	t.mu.Unlock()
+	if delay <= 0 || budget <= 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget) // bounds a hung re-read too
+	defer cancel()
+	params := acp.TerminalOutputParams{SessionID: sessionID, TerminalID: terminalID}
+	last := out.Output
+	for {
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		ores, err := tc.Output(ctx, params)
+		if err != nil {
+			return // keep the best read so far
+		}
+		// Never trade a fuller read for a shorter one (a client may answer in deltas).
+		unchanged := ores.Output == last
+		last = ores.Output
+		if len(ores.Output) >= len(out.Output) {
+			out.Output = ores.Output
+			out.Truncated = ores.Truncated
+			if ores.ExitStatus != nil && ores.ExitStatus.ExitCode != nil {
+				out.ExitCode = *ores.ExitStatus.ExitCode
+			}
+		}
+		if unchanged {
+			return
+		}
+	}
 }
 
 // The path is resolved here and handed to the client ABSOLUTE: the client
