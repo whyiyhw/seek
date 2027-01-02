@@ -1016,21 +1016,29 @@ func (m *Model) startCodeReview(effort string, fix, comment bool, branch string)
 	return cmdResult{text: styleErr.Render("no diff found between current branch and " + branch)}
 }
 
-// Each git invocation is wrapped with a short timeout (2 s) to prevent a hung
-// git process from freezing the TUI. If any command times out the function
-// returns nil and the caller falls back gracefully.
+// reviewGitTimeout bounds each individual git invocation in reviewChoices.
+// 5 s absorbs cold git.exe starts on loaded Windows runners while still
+// bounding a hung git on the UI goroutine (rev-parse runs first and aborts).
+const reviewGitTimeout = 5 * time.Second
+
+// Each git invocation gets its own timeout so an earlier slow command doesn't
+// eat into the budget of later ones. Only a failed or timed-out rev-parse (not
+// a git repo, or git itself hung) returns nil and the caller falls back
+// gracefully; later failures just omit their option. Called from
+// updateCommandMenu on the UI goroutine.
 func reviewChoices(cwd string) []modelChoice {
+	return reviewChoicesWithTimeout(cwd, reviewGitTimeout)
+}
+
+func reviewChoicesWithTimeout(cwd string, gitTimeout time.Duration) []modelChoice {
 	if cwd == "" {
 		return nil
 	}
 
-	// Short timeout so a hung git (network fs, auth prompt) doesn't
-	// freeze the TUI. Called from updateCommandMenu on the UI goroutine.
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
 	// Check if this is a git repo at all.
-	gitCmd := childenv.Git(ctx, cwd, "rev-parse", "--git-dir")
+	revCtx, revCancel := context.WithTimeout(context.Background(), gitTimeout)
+	defer revCancel()
+	gitCmd := childenv.Git(revCtx, cwd, "rev-parse", "--git-dir")
 	if err := gitCmd.Run(); err != nil {
 		return nil
 	}
@@ -1038,8 +1046,10 @@ func reviewChoices(cwd string) []modelChoice {
 	var choices []modelChoice
 
 	// Option 1: working tree changes (if any).
-	statusCmd := childenv.Git(ctx, cwd, "status", "--porcelain")
-	if out, err := statusCmd.Output(); err == nil && len(strings.TrimSpace(string(out))) > 0 {
+	statusCtx, statusCancel := context.WithTimeout(context.Background(), gitTimeout)
+	statusOut, statusErr := childenv.Git(statusCtx, cwd, "status", "--porcelain").Output()
+	statusCancel()
+	if statusErr == nil && len(strings.TrimSpace(string(statusOut))) > 0 {
 		choices = append(choices, modelChoice{
 			id:          "working-tree",
 			description: "Review uncommitted changes in the working tree",
@@ -1047,16 +1057,20 @@ func reviewChoices(cwd string) []modelChoice {
 	}
 
 	// Option 2..N: local branches.
-	branchCmd := childenv.Git(ctx, cwd, "branch", "--format=%(refname:short)")
-	if out, err := branchCmd.Output(); err == nil {
+	branchCtx, branchCancel := context.WithTimeout(context.Background(), gitTimeout)
+	branchOut, branchErr := childenv.Git(branchCtx, cwd, "branch", "--format=%(refname:short)").Output()
+	branchCancel()
+	if branchErr == nil {
 		var branches []string
-		for b := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		for b := range strings.SplitSeq(strings.TrimSpace(string(branchOut)), "\n") {
 			if b != "" {
 				branches = append(branches, b)
 			}
 		}
 		sort.Strings(branches)
-		current := currentGitBranch(ctx, cwd)
+		curCtx, curCancel := context.WithTimeout(context.Background(), gitTimeout)
+		current := currentGitBranch(curCtx, cwd)
+		curCancel()
 		for _, b := range branches {
 			if b == current {
 				continue // diff against yourself is a no-op
