@@ -1672,6 +1672,41 @@ func TestReviewChoices_NonGitDir(t *testing.T) {
 	}
 }
 
+func TestReviewChoices_Timeout(t *testing.T) {
+	t.Parallel()
+	requireGit(t)
+
+	t.Run("expired budget returns nil", func(t *testing.T) {
+		t.Parallel()
+		dir := initGitRepo(t)
+		start := time.Now()
+		if got := reviewChoicesWithTimeout(dir, time.Nanosecond); got != nil {
+			t.Errorf("reviewChoicesWithTimeout(1ns) = %v, want nil", got)
+		}
+		// The rev-parse timeout must abort before the later git calls run.
+		if elapsed := time.Since(start); elapsed > 5*time.Second {
+			t.Errorf("timed-out reviewChoices took %v, want < 5s", elapsed)
+		}
+	})
+
+	t.Run("later command timeout still returns manual entry", func(t *testing.T) {
+		t.Parallel()
+		dir := initGitRepo(t)
+		// A budget large enough for rev-parse but too short to guarantee
+		// status + branch + rev-parse all finish must never drop the manual
+		// entry: non-repo is the only nil case.
+		for _, budget := range []time.Duration{20 * time.Millisecond, 150 * time.Millisecond, 500 * time.Millisecond} {
+			choices := reviewChoicesWithTimeout(dir, budget)
+			if len(choices) == 0 {
+				continue // rev-parse itself didn't fit the budget
+			}
+			if last := choices[len(choices)-1]; last.id != "type-branch" {
+				t.Fatalf("budget %v: last choice = %q, want type-branch (choices=%v)", budget, last.id, choices)
+			}
+		}
+	})
+}
+
 func TestCodeReviewPrompt_WorkingTreeIncludesChanges(t *testing.T) {
 	t.Parallel()
 	prompt := codeReviewPrompt("quick", false, false,
