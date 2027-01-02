@@ -186,12 +186,12 @@ func TestACPBackend_Effort_SetEchoAndLanes(t *testing.T) {
 }
 
 func TestACPModelMenu_RowMeta(t *testing.T) {
-	for _, lane := range []string{"deepseek", "opencode"} {
+	for _, lane := range []string{"deepseek", "opencode", "opendesign"} {
 		if m := acpModelRowMeta(lane); m != nil {
 			t.Fatalf("%s row meta = %v, want none", lane, m)
 		}
 	}
-	for _, lane := range []string{"glm", "anthropic", "opendesign"} {
+	for _, lane := range []string{"glm", "anthropic"} {
 		if m := acpModelRowMeta(lane); m["supportsReasoningEffort"] != false {
 			t.Fatalf("%s row meta = %v", lane, m)
 		}

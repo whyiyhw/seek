@@ -5394,7 +5394,11 @@ func opendesignEndpoint(cfg config.Config, baseURLFlag string) string {
 // newOpenDesignProvider is the single construction point for the
 // OpenDesign lane, same contract as newGLMProvider / newOpenCodeProvider.
 func newOpenDesignProvider(cfg config.Config, apiKey, baseURLFlag string) llm.Provider {
-	return compatible.New(apiKey, opendesignEndpoint(cfg, baseURLFlag), "OpenDesign")
+	c := compatible.New(apiKey, opendesignEndpoint(cfg, baseURLFlag), "OpenDesign")
+	// Every menu model takes reasoning_effort low/medium/high/max, with a
+	// tool-call history (probed 2027-01-01); an unknown value is a 400.
+	c.SetReasoningEffort(true)
+	return c
 }
 
 // Tools keep bridge registration order (the same order the model sees in the
