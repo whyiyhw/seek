@@ -410,9 +410,9 @@ func TestACPBackend_Effort_OpencodeLane(t *testing.T) {
 	}
 }
 
-// TestACPBackend_Effort_OtherLanesKeepBytes: a second-tier lane that is
-// NOT the OpenCode gateway (glm here, via a real compatible client) never
-// emits reasoning_effort even when the session effort is set.
+// TestACPBackend_Effort_OtherLanesKeepBytes: a second-tier lane that has
+// not opted in (glm here, via a real compatible client) never emits
+// reasoning_effort even when the session effort is set.
 func TestACPBackend_Effort_OtherLanesKeepBytes(t *testing.T) {
 	rec := newRecordingSSE(t)
 	b := multiBackend(t, rec.srv.URL)

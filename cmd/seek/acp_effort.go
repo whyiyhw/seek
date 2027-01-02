@@ -2,7 +2,7 @@ package main
 
 // The effort select changes only request params, never prompt bytes. It is
 // shown only on lanes whose wire takes reasoning_effort (DeepSeek, OpenCode
-// Go).
+// Go, OpenDesign).
 
 import (
 	"fmt"
@@ -82,7 +82,7 @@ func acpEffortOption(effort string) (acp.ConfigOption, bool) {
 		ID:           acpEffortConfigID,
 		Name:         "Effort",
 		Category:     "thought_level",
-		Description:  "DeepSeek reasoning effort for the next turns (same as the TUI's /effort).",
+		Description:  "Reasoning effort for the next turns (same as the TUI's /effort).",
 		Type:         "select",
 		CurrentValue: cur,
 		Options:      opts,
@@ -110,10 +110,10 @@ func (b *acpBackend) acpSessionLane(st *acpSession) string {
 }
 
 // acpEffortLane reports whether a lane's wire takes a reasoning effort
-// (acp_effort.go's policy): the DeepSeek first-class lane and the OpenCode Go
-// gateway lane.
+// (acp_effort.go's policy): the DeepSeek first-class lane and the two gateway
+// lanes, whose constructors opt in with SetReasoningEffort.
 func acpEffortLane(lane string) bool {
-	return lane == "deepseek" || lane == modelcap.LaneOpenCode
+	return lane == "deepseek" || lane == modelcap.LaneOpenCode || lane == modelcap.LaneOpenDesign
 }
 
 // effortOptionFor is the effort select for st, or ok=false when it is not
@@ -131,7 +131,7 @@ func (b *acpBackend) effortOptionFor(st *acpSession) (acp.ConfigOption, bool) {
 // transcript header (saveTurn re-reads the agent's value anyway).
 func (b *acpBackend) setEffort(st *acpSession, installed bool, value string) (acp.SetConfigOptionResult, error) {
 	if _, ok := b.effortOptionFor(st); !ok {
-		return acp.SetConfigOptionResult{}, fmt.Errorf("effort is not available on this session's lane (%q) — only the DeepSeek lanes (deepseek, opencode) take a reasoning effort", b.acpSessionLane(st))
+		return acp.SetConfigOptionResult{}, fmt.Errorf("effort is not available on this session's lane (%q) — only deepseek, opencode and opendesign take a reasoning effort", b.acpSessionLane(st))
 	}
 	effort, ok := acpEffortFromValue(value)
 	if !ok {

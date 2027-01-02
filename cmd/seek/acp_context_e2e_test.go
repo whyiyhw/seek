@@ -100,7 +100,16 @@ func TestACPPaseoE2E_ContextLength(t *testing.T) {
 	}
 }
 
-func TestACPPaseoE2E_OpenCodeEffortWire(t *testing.T) {
+// Both gateway lanes, through their real constructors: the select is served
+// and the pick reaches the wire.
+func TestACPPaseoE2E_GatewayEffortWire(t *testing.T) {
+	for _, lane := range []string{"opencode", "opendesign"} {
+		t.Run(lane, func(t *testing.T) { gatewayEffortWire(t, lane) })
+	}
+}
+
+func gatewayEffortWire(t *testing.T, lane string) {
+	t.Helper()
 	workDir := t.TempDir()
 	var mu sync.Mutex
 	var bodies []string
@@ -121,8 +130,9 @@ func TestACPPaseoE2E_OpenCodeEffortWire(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	c := startACPChild(t, srv.URL, workDir,
-		"SEEK_ACP_PROVIDER=opencode", "SEEK_ACP_MODEL=deepseek-v4.1-flash",
-		"OPENCODE_API_KEY=e2e-key", "OPENCODE_BASE_URL="+srv.URL,
+		"SEEK_ACP_PROVIDER="+lane, "SEEK_ACP_MODEL=deepseek-v4.1-flash",
+		"OPENCODE_API_KEY=", "OPENDESIGN_API_KEY=",
+		strings.ToUpper(lane)+"_API_KEY=e2e-key", strings.ToUpper(lane)+"_BASE_URL="+srv.URL,
 		"DEEPSEEK_API_KEY=", "GLM_API_KEY=", "ANTHROPIC_API_KEY=",
 		"SEEK_AUTO_COMPACT=0", "SEEK_ACP_EFFORT=high")
 
@@ -146,11 +156,11 @@ func TestACPPaseoE2E_OpenCodeEffortWire(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("opencode lane must serve effort at high: %s", newRes["result"])
+		t.Fatalf("%s lane must serve effort at high: %s", lane, newRes["result"])
 	}
 	// The model rows on this lane must not carry supportsReasoningEffort:false.
 	if strings.Contains(string(newRes["result"]), `"supportsReasoningEffort":false`) {
-		t.Fatalf("opencode model rows must not hide the thinking picker: %s", newRes["result"])
+		t.Fatalf("%s model rows must not hide the thinking picker: %s", lane, newRes["result"])
 	}
 
 	lastBody := func() map[string]json.RawMessage {
@@ -174,7 +184,7 @@ func TestACPPaseoE2E_OpenCodeEffortWire(t *testing.T) {
 		t.Fatalf("stopReason = %q", reason)
 	}
 	if got := reasoningEffortOf(lastBody()); got != "high" {
-		t.Fatalf("opencode request reasoning_effort = %q, want high", got)
+		t.Fatalf("%s request reasoning_effort = %q, want high", lane, got)
 	}
 
 	c.rpc(t, 4, "session/set_config_option", map[string]any{"sessionId": ns.SessionID, "configId": "effort", "value": "off"})
@@ -187,7 +197,7 @@ func TestACPPaseoE2E_OpenCodeEffortWire(t *testing.T) {
 		t.Fatalf("stopReason = %q", reason)
 	}
 	if body := lastBody(); body["reasoning_effort"] != nil {
-		t.Fatalf("effort off must omit reasoning_effort on the opencode lane: %s", body["reasoning_effort"])
+		t.Fatalf("effort off must omit reasoning_effort on the %s lane: %s", lane, body["reasoning_effort"])
 	}
 }
 

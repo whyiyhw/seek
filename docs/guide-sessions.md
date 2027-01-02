@@ -52,7 +52,7 @@ seek --no-title                  # disable naming for this launch
 | `/help`, `/?` or `?` hotkey | Show help — no arg opens a topic picker (all, commands, keys, about); pass a topic to skip the picker |
 | `/clear`, `/new` | Start a fresh conversation (saves the current session, opens a new one, clears the screen). Ctrl+L if you only want to blank the visible terminal without resetting state |
 | `/model` | Switch model — no arg opens a picker; pass an id to skip it |
-| `/effort` | Set DeepSeek reasoning effort: `off`, `high`, or `max` |
+| `/effort` | Set reasoning effort: `off`, `high`, or `max` |
 | `/yolo` | Toggle `--yolo` (bypass permission prompts) for this session |
 | `/plan` | Toggle plan mode (read-only exploration) for this session |
 | `/steer`, `/s` | Mid-stream steer. With text: `/steer <text>` injects at the next turn boundary (see below); bare `/steer` promotes a queued message to a steer (Mac-friendly Alt+Enter alternative) |

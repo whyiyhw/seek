@@ -39,9 +39,8 @@ func (c *Client) SetHeader(key, value string) { c.inner.SetHeader(key, value) }
 
 // SetReasoningEffort opts the client into forwarding
 // llm.ChatRequest.ReasoningEffort as the wire's reasoning_effort key. Only
-// the OpenCode Go lane turns it on (its gateway publishes
-// capabilities.reasoning.effort and accepts the key); GLM / OpenDesign /
-// generic compatible endpoints keep the key absent.
+// the OpenCode Go and OpenDesign lanes turn it on (both gateways accept the
+// key); GLM / generic compatible endpoints keep it absent.
 func (c *Client) SetReasoningEffort(on bool) { c.inner.SetReasoningEffort(on) }
 
 // ChatStream satisfies llm.Provider — delegates directly.
